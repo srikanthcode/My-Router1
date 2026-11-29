@@ -5,6 +5,7 @@ import { Activity, Ban, CheckCircle2, KeyRound } from "lucide-react";
 import { ApiError, api, formatINR, timeAgo } from "@/lib/api";
 import { Badge, Button, Card, CopyButton, EmptyState, Input, Modal, Skeleton, useToast } from "@/components/ui";
 import { useSession } from "@/components/DashboardShell";
+import { useDashboardEvents } from "@/lib/useDashboardEvents";
 
 interface ApiKey {
   id: string;
@@ -41,7 +42,23 @@ export default function KeysPage() {
 
   useEffect(() => {
     void load();
+    const timer = setInterval(() => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      void load();
+    }, 5000);
+    const onFocus = () => void load();
+    window.addEventListener("focus", onFocus);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener("focus", onFocus);
+    };
   }, [load]);
+
+  useDashboardEvents((evt) => {
+    if (evt.type === "usage.request.completed" || evt.type === "usage.request.failed") {
+      void load();
+    }
+  });
 
   async function revoke(key: ApiKey) {
     try {

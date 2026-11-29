@@ -3127,6 +3127,9 @@ async function keyRoutes(app) {
   });
 }
 
+// apps/api/src/routes/catalog.ts
+import { gte as gte2, sql as sql4 } from "drizzle-orm";
+
 // apps/api/src/lib/catalog.ts
 import { desc as desc3, eq as eq7, gte, or, sql as sql3 } from "drizzle-orm";
 
@@ -6611,11 +6614,52 @@ async function catalogRoutes(app) {
     if (!detail) throw new ApiError("not_found", `Provider '${slug2}' not found.`);
     return reply.send(detail);
   });
+  const publicStatsHandler = async () => {
+    const db2 = await getDb();
+    const now = /* @__PURE__ */ new Date();
+    const startOfUtcDay = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+    const [[todayStats], [allTimeStats], [userCountRow]] = await Promise.all([
+      db2.select({
+        requests: sql4`count(*)::int`,
+        inputTokens: sql4`coalesce(sum(${requests.inputTokens}), 0)::bigint`,
+        outputTokens: sql4`coalesce(sum(${requests.outputTokens}), 0)::bigint`,
+        totalTokens: sql4`coalesce(sum(${requests.totalTokens}), 0)::bigint`,
+        activeUsers: sql4`count(distinct ${requests.userId})::int`
+      }).from(requests).where(gte2(requests.createdAt, startOfUtcDay)),
+      db2.select({
+        requests: sql4`count(*)::int`,
+        inputTokens: sql4`coalesce(sum(${requests.inputTokens}), 0)::bigint`,
+        outputTokens: sql4`coalesce(sum(${requests.outputTokens}), 0)::bigint`,
+        totalTokens: sql4`coalesce(sum(${requests.totalTokens}), 0)::bigint`,
+        activeUsers: sql4`count(distinct ${requests.userId})::int`
+      }).from(requests),
+      db2.select({ n: sql4`count(*)::int` }).from(users)
+    ]);
+    return {
+      today: {
+        requests: Number(todayStats?.requests ?? 0),
+        inputTokens: Number(todayStats?.inputTokens ?? 0),
+        outputTokens: Number(todayStats?.outputTokens ?? 0),
+        totalTokens: Number(todayStats?.totalTokens ?? 0),
+        activeUsers: Number(todayStats?.activeUsers ?? 0)
+      },
+      allTime: {
+        requests: Number(allTimeStats?.requests ?? 0),
+        inputTokens: Number(allTimeStats?.inputTokens ?? 0),
+        outputTokens: Number(allTimeStats?.outputTokens ?? 0),
+        totalTokens: Number(allTimeStats?.totalTokens ?? 0),
+        totalUsers: Math.max(Number(userCountRow?.n ?? 0), Number(allTimeStats?.activeUsers ?? 0))
+      },
+      updatedAt: now.toISOString()
+    };
+  };
+  app.get("/public/stats", publicStatsHandler);
+  app.get("/api/public/stats", publicStatsHandler);
 }
 
 // apps/api/src/routes/chat.ts
 import { z as z3 } from "zod";
-import { eq as eq11, sql as sql7 } from "drizzle-orm";
+import { eq as eq11, sql as sql8 } from "drizzle-orm";
 
 // packages/providers/src/adapter.ts
 var ProviderError = class extends Error {
@@ -7333,7 +7377,7 @@ function enforceRateLimits(request, auth) {
 }
 
 // apps/api/src/lib/freequota.ts
-import { eq as eq8, sql as sql4 } from "drizzle-orm";
+import { eq as eq8, sql as sql5 } from "drizzle-orm";
 function bucketKeys(userId, now = Date.now()) {
   const minute = Math.floor(now / 6e4);
   const hour = Math.floor(now / 36e5);
@@ -7363,7 +7407,7 @@ async function consumeFreeQuota(userId, limits) {
   try {
     for (const b of buckets2) {
       const limit = limitsByWindow[b.window];
-      const insertSql = sql4`INSERT INTO free_usage (user_id, bucket_key, count, updated_at) VALUES (${userId}, ${b.key}, 1, now()) ON CONFLICT (user_id, bucket_key) DO UPDATE SET count = free_usage.count + 1, updated_at = now() RETURNING count`;
+      const insertSql = sql5`INSERT INTO free_usage (user_id, bucket_key, count, updated_at) VALUES (${userId}, ${b.key}, 1, now()) ON CONFLICT (user_id, bucket_key) DO UPDATE SET count = free_usage.count + 1, updated_at = now() RETURNING count`;
       const rows = await db2.execute(insertSql);
       const count = Number(rows.rows?.[0]?.count ?? 1);
       consumed.push(b);
@@ -7371,7 +7415,7 @@ async function consumeFreeQuota(userId, limits) {
     }
   } catch (err) {
     for (const c of consumed) {
-      await db2.execute(sql4`UPDATE free_usage SET count = GREATEST(count - 1, 0) WHERE user_id = ${userId} AND bucket_key = ${c.key}`);
+      await db2.execute(sql5`UPDATE free_usage SET count = GREATEST(count - 1, 0) WHERE user_id = ${userId} AND bucket_key = ${c.key}`);
     }
     if (err instanceof QuotaExceeded) {
       const retryAfter = err.window === "minute" ? 60 : err.window === "hour" ? 3600 : 86400;
@@ -7383,7 +7427,7 @@ async function consumeFreeQuota(userId, limits) {
 }
 
 // apps/api/src/lib/daily-entitlement.ts
-import { and as and6, eq as eq9, sql as sql5 } from "drizzle-orm";
+import { and as and7, eq as eq9, sql as sql6 } from "drizzle-orm";
 async function getDailyAllowanceLimit() {
   return await getNumber("DAILY_FREE_TOKENS_ENTITLEMENT", DAILY_FREE_ALLOWANCE_TOKENS);
 }
@@ -7391,7 +7435,7 @@ async function getDailyFreeQuota(userId) {
   const db2 = await getDb();
   const dayKey = getTodayUtcKey();
   const dailyLimit = await getDailyAllowanceLimit();
-  const rows = await db2.select().from(dailyFreeTokenUsage).where(and6(eq9(dailyFreeTokenUsage.userId, userId), eq9(dailyFreeTokenUsage.dayKey, dayKey)));
+  const rows = await db2.select().from(dailyFreeTokenUsage).where(and7(eq9(dailyFreeTokenUsage.userId, userId), eq9(dailyFreeTokenUsage.dayKey, dayKey)));
   const consumed = rows[0]?.tokensConsumed ?? 0;
   const reserved = rows[0]?.tokensReserved ?? 0;
   const tokensRemaining = Math.max(0, dailyLimit - consumed - reserved);
@@ -7408,7 +7452,7 @@ async function reserveDailyFreeTokens(params) {
   const db2 = await getDb();
   const dayKey = getTodayUtcKey();
   const dailyLimit = await getDailyAllowanceLimit();
-  await db2.execute(sql5`
+  await db2.execute(sql6`
     INSERT INTO daily_free_token_usage (user_id, day_key, tokens_consumed, tokens_reserved, updated_at)
     VALUES (${params.userId}, ${dayKey}, 0, 0, now())
     ON CONFLICT (user_id, day_key) DO NOTHING
@@ -7416,13 +7460,13 @@ async function reserveDailyFreeTokens(params) {
   const currentRows = await db2.select({
     consumed: dailyFreeTokenUsage.tokensConsumed,
     reserved: dailyFreeTokenUsage.tokensReserved
-  }).from(dailyFreeTokenUsage).where(and6(eq9(dailyFreeTokenUsage.userId, params.userId), eq9(dailyFreeTokenUsage.dayKey, dayKey)));
+  }).from(dailyFreeTokenUsage).where(and7(eq9(dailyFreeTokenUsage.userId, params.userId), eq9(dailyFreeTokenUsage.dayKey, dayKey)));
   const consumedBefore = currentRows[0]?.consumed ?? 0;
   const reservedBefore = currentRows[0]?.reserved ?? 0;
   const remainingBefore = Math.max(0, dailyLimit - consumedBefore - reservedBefore);
   const actualToReserve = Math.min(remainingBefore, params.estimatedTokens);
   if (actualToReserve > 0) {
-    await db2.execute(sql5`
+    await db2.execute(sql6`
       UPDATE daily_free_token_usage
       SET 
         tokens_reserved = tokens_reserved + ${actualToReserve},
@@ -7443,7 +7487,7 @@ async function settleDailyFreeTokens(params) {
   const dayKey = getTodayUtcKey();
   const freeTokensSettled = Math.min(params.reservedTokens, params.actualTokens);
   const spilloverPaidTokens = Math.max(0, params.actualTokens - freeTokensSettled);
-  await db2.execute(sql5`
+  await db2.execute(sql6`
     UPDATE daily_free_token_usage
     SET 
       tokens_consumed = tokens_consumed + ${freeTokensSettled},
@@ -7460,7 +7504,7 @@ async function releaseDailyFreeTokens(params) {
   if (params.reservedTokens <= 0) return;
   const db2 = await getDb();
   const dayKey = getTodayUtcKey();
-  await db2.execute(sql5`
+  await db2.execute(sql6`
     UPDATE daily_free_token_usage
     SET 
       tokens_reserved = GREATEST(tokens_reserved - ${params.reservedTokens}, 0),
@@ -7528,7 +7572,7 @@ function queueSnapshot() {
 }
 
 // apps/api/src/lib/pipeline.ts
-import { and as and7, desc as desc4, eq as eq10, inArray as inArray2, or as or2, sql as sql6 } from "drizzle-orm";
+import { and as and8, desc as desc4, eq as eq10, inArray as inArray2, or as or2, sql as sql7 } from "drizzle-orm";
 var MODEL_ALIASES = {
   // Pro Router Official Tiered Models
   "pr-zenith": "claude-opus-5",
@@ -7676,8 +7720,8 @@ async function loadModelContext(slug2) {
   const lowerSlug = slug2.toLowerCase();
   const rows = await db2.select({ model: models, pricing: modelPricing, tier: pricingTiers, caps: modelCapabilities, limits: modelLimits }).from(models).leftJoin(modelPricing, eq10(modelPricing.modelId, models.id)).leftJoin(pricingTiers, eq10(pricingTiers.slug, models.pricingTier)).leftJoin(modelCapabilities, eq10(modelCapabilities.modelId, models.id)).leftJoin(modelLimits, eq10(modelLimits.modelId, models.id)).where(or2(
     eq10(models.slug, slug2),
-    sql6`lower(${models.slug}) = ${lowerSlug}`,
-    sql6`lower(${models.name}) = ${lowerSlug}`
+    sql7`lower(${models.slug}) = ${lowerSlug}`,
+    sql7`lower(${models.name}) = ${lowerSlug}`
   ));
   let r = rows[0];
   if (!r) {
@@ -7970,7 +8014,7 @@ async function getCandidateKeyPool(candidate) {
   const keys = [];
   try {
     const db2 = await getDb();
-    const creds = await db2.select().from(providerCredentials).where(and7(eq10(providerCredentials.providerId, candidate.providerId), eq10(providerCredentials.active, true)));
+    const creds = await db2.select().from(providerCredentials).where(and8(eq10(providerCredentials.providerId, candidate.providerId), eq10(providerCredentials.active, true)));
     if (creds.length > 0) {
       const start = (credentialCursor.get(candidate.providerId) ?? 0) % creds.length;
       credentialCursor.set(candidate.providerId, start + 1);
@@ -8040,7 +8084,7 @@ async function getAdapter(candidate, apiKeyOverride) {
   if (!provider) throw new ApiError("provider_unavailable", "Provider configuration missing.");
   let apiKey = apiKeyOverride;
   if (!apiKey) {
-    const creds = await db2.select().from(providerCredentials).where(and7(eq10(providerCredentials.providerId, candidate.providerId), eq10(providerCredentials.active, true)));
+    const creds = await db2.select().from(providerCredentials).where(and8(eq10(providerCredentials.providerId, candidate.providerId), eq10(providerCredentials.active, true)));
     if (creds.length > 0) {
       const start = (credentialCursor.get(candidate.providerId) ?? 0) % creds.length;
       credentialCursor.set(candidate.providerId, start + 1);
@@ -8706,7 +8750,7 @@ async function chatRoutes(app) {
         providerId: params.providerId
       }).where(eq11(requests.id, requestId));
       if (auth.apiKey) {
-        await db2.update(apiKeys).set({ requestCount: sql7`${apiKeys.requestCount} + 1`, spendPaise: sql7`${apiKeys.spendPaise} + ${cost}`, lastUsedAt: /* @__PURE__ */ new Date() }).where(eq11(apiKeys.id, auth.apiKey.id));
+        await db2.update(apiKeys).set({ requestCount: sql8`${apiKeys.requestCount} + 1`, spendPaise: sql8`${apiKeys.spendPaise} + ${cost}`, lastUsedAt: /* @__PURE__ */ new Date() }).where(eq11(apiKeys.id, auth.apiKey.id));
       }
       if (params.errorCode) {
         eventHub.publish(auth.user.id, "usage.request.failed", {
@@ -9089,7 +9133,7 @@ async function chatRoutes(app) {
 
 // apps/api/src/routes/messages.ts
 import { z as z4 } from "zod";
-import { eq as eq12 } from "drizzle-orm";
+import { eq as eq12, sql as sql9 } from "drizzle-orm";
 import { randomBytes as randomBytes4 } from "node:crypto";
 var anthropicBodySchema = z4.looseObject({
   model: z4.string().min(1),
@@ -9423,6 +9467,31 @@ var messagesRoutes = async (app) => {
         errorMessage: params.errorMessage ?? null,
         providerId: params.providerId
       }).where(eq12(requests.id, requestId));
+      if (auth.apiKey) {
+        await db2.update(apiKeys).set({
+          requestCount: sql9`${apiKeys.requestCount} + 1`,
+          spendPaise: sql9`${apiKeys.spendPaise} + ${cost}`,
+          lastUsedAt: /* @__PURE__ */ new Date()
+        }).where(eq12(apiKeys.id, auth.apiKey.id));
+      }
+      if (params.errorCode) {
+        eventHub.publish(auth.user.id, "usage.request.failed", {
+          requestId,
+          model: slug2,
+          error: params.errorMessage || params.errorCode
+        });
+      } else {
+        eventHub.publish(auth.user.id, "usage.request.completed", {
+          requestId,
+          model: slug2,
+          totalTokens: usage2.total_tokens,
+          inputTokens: usage2.prompt_tokens,
+          outputTokens: usage2.completion_tokens,
+          costPaise: cost,
+          latencyMs: Date.now() - startedAt,
+          ttftMs: params.ttftMs
+        });
+      }
       return cost;
     };
     const msgId = `msg_${requestId.replace(/^req_/, "").slice(0, 20)}`;
@@ -9652,29 +9721,16 @@ data: ${JSON.stringify(data)}
       res.end();
     }
   });
-  const forwardableHeaders = (raw) => {
-    const out = {};
-    if (!raw || typeof raw !== "object") return out;
-    for (const [k, v] of Object.entries(raw)) {
-      const lk = k.toLowerCase();
-      if (lk === "content-length" || lk === "transfer-encoding" || lk === "host") continue;
-      if (typeof v === "string") out[lk] = v;
-    }
-    return out;
-  };
   app.post("/messages", async (request, reply) => {
     return app.inject({
       method: "POST",
       url: "/v1/messages",
-      headers: forwardableHeaders(request.headers),
+      headers: request.headers,
       payload: request.body
     }).then((res) => {
       reply.code(res.statusCode);
       for (const [k, v] of Object.entries(res.headers)) {
-        const lk = k.toLowerCase();
-        if (v !== void 0 && lk !== "content-length" && lk !== "transfer-encoding") {
-          reply.header(k, v);
-        }
+        if (v !== void 0) reply.header(k, v);
       }
       return reply.send(res.rawPayload);
     });
@@ -9683,15 +9739,12 @@ data: ${JSON.stringify(data)}
     return app.inject({
       method: "POST",
       url: "/v1/messages/count_tokens",
-      headers: forwardableHeaders(request.headers),
+      headers: request.headers,
       payload: request.body
     }).then((res) => {
       reply.code(res.statusCode);
       for (const [k, v] of Object.entries(res.headers)) {
-        const lk = k.toLowerCase();
-        if (v !== void 0 && lk !== "content-length" && lk !== "transfer-encoding") {
-          reply.header(k, v);
-        }
+        if (v !== void 0) reply.header(k, v);
       }
       return reply.send(res.rawPayload);
     });
@@ -10024,16 +10077,16 @@ async function walletRoutes(app) {
 
 // apps/api/src/routes/promotions.ts
 import { z as z6 } from "zod";
-import { and as and10, desc as desc7, eq as eq14, gt as gt5, lt, sql as sql9 } from "drizzle-orm";
+import { and as and11, desc as desc7, eq as eq14, gt as gt5, lt, sql as sql10 } from "drizzle-orm";
 async function getActiveCampaign() {
   const db2 = await getDb();
   const now = /* @__PURE__ */ new Date();
-  const rows = await db2.select().from(astraCampaigns).where(and10(eq14(astraCampaigns.active, true), lt(astraCampaigns.startsAt, now))).orderBy(desc7(astraCampaigns.startsAt));
+  const rows = await db2.select().from(astraCampaigns).where(and11(eq14(astraCampaigns.active, true), lt(astraCampaigns.startsAt, now))).orderBy(desc7(astraCampaigns.startsAt));
   return rows.find((c) => !c.endsAt || c.endsAt > now) ?? null;
 }
 async function getOrCreatePersonalCode(userId, campaignId) {
   const db2 = await getDb();
-  const existing = await db2.select().from(giftCodes).where(and10(eq14(giftCodes.ownerUserId, userId), eq14(giftCodes.campaignId, campaignId)));
+  const existing = await db2.select().from(giftCodes).where(and11(eq14(giftCodes.ownerUserId, userId), eq14(giftCodes.campaignId, campaignId)));
   if (existing[0]) return existing[0].code;
   for (let attempt = 0; attempt < 8; attempt++) {
     const code = `PRO-${randomCode(6)}`;
@@ -10055,7 +10108,7 @@ async function promotionRoutes(app) {
     try {
       const user = await requireUser(request);
       const db2 = await getDb();
-      const ent = await db2.select().from(astraEntitlements).where(and10(eq14(astraEntitlements.userId, user.id), eq14(astraEntitlements.status, "active"), gt5(astraEntitlements.expiresAt, /* @__PURE__ */ new Date()))).orderBy(desc7(astraEntitlements.activatedAt));
+      const ent = await db2.select().from(astraEntitlements).where(and11(eq14(astraEntitlements.userId, user.id), eq14(astraEntitlements.status, "active"), gt5(astraEntitlements.expiresAt, /* @__PURE__ */ new Date()))).orderBy(desc7(astraEntitlements.activatedAt));
       if (ent[0]) {
         const msLeft = ent[0].expiresAt.getTime() - Date.now();
         entitlement = { activatedAt: ent[0].activatedAt.toISOString(), expiresAt: ent[0].expiresAt.toISOString(), daysLeft: Math.max(0, Math.ceil(msLeft / 864e5)) };
@@ -10097,7 +10150,7 @@ async function promotionRoutes(app) {
     if (code.ownerUserId && code.ownerUserId === user.id) {
       throw new ApiError("self_redemption_not_allowed", "You cannot redeem your own referral code. Share it with a friend instead.");
     }
-    const already = await db2.select().from(giftCodeRedemptions).where(and10(eq14(giftCodeRedemptions.codeId, code.id), eq14(giftCodeRedemptions.redeemerUserId, user.id)));
+    const already = await db2.select().from(giftCodeRedemptions).where(and11(eq14(giftCodeRedemptions.codeId, code.id), eq14(giftCodeRedemptions.redeemerUserId, user.id)));
     if (already.length > 0) throw new ApiError("already_redeemed", "You have already redeemed this code.");
     const maxPerCode = code.maxRedemptions ?? campaign.maxRedemptionsPerCode ?? null;
     if (!campaign.allowMultiRedeem && code.redemptionCount > 0) {
@@ -10111,7 +10164,7 @@ async function promotionRoutes(app) {
     try {
       await db2.transaction(async (tx) => {
         await tx.insert(giftCodeRedemptions).values({ campaignId: campaign.id, codeId: code.id, redeemerUserId: user.id });
-        await tx.update(giftCodes).set({ redemptionCount: sql9`${giftCodes.redemptionCount} + 1` }).where(eq14(giftCodes.id, code.id));
+        await tx.update(giftCodes).set({ redemptionCount: sql10`${giftCodes.redemptionCount} + 1` }).where(eq14(giftCodes.id, code.id));
         await tx.insert(astraEntitlements).values({ userId: user.id, campaignId: campaign.id, sourceCodeId: code.id, activatedAt, expiresAt, status: "active" });
         await tx.insert(notifications).values({
           userId: user.id,
@@ -10147,8 +10200,8 @@ async function promotionRoutes(app) {
     const code = await getOrCreatePersonalCode(user.id, campaign.id);
     const codes = await db2.select().from(giftCodes).where(eq14(giftCodes.code, code));
     const codeRow = codes[0];
-    const redemptions = await db2.select({ count: sql9`count(*)::int` }).from(giftCodeRedemptions).where(eq14(giftCodeRedemptions.codeId, codeRow.id));
-    const activeCount = await db2.select({ count: sql9`count(*)::int` }).from(astraEntitlements).where(and10(eq14(astraEntitlements.sourceCodeId, codeRow.id), eq14(astraEntitlements.status, "active"), gt5(astraEntitlements.expiresAt, /* @__PURE__ */ new Date())));
+    const redemptions = await db2.select({ count: sql10`count(*)::int` }).from(giftCodeRedemptions).where(eq14(giftCodeRedemptions.codeId, codeRow.id));
+    const activeCount = await db2.select({ count: sql10`count(*)::int` }).from(astraEntitlements).where(and11(eq14(astraEntitlements.sourceCodeId, codeRow.id), eq14(astraEntitlements.status, "active"), gt5(astraEntitlements.expiresAt, /* @__PURE__ */ new Date())));
     return {
       code,
       sharePath: `/redeem?code=${code}`,
@@ -10254,7 +10307,7 @@ async function promotionRoutes(app) {
 
 // apps/api/src/routes/admin.ts
 import { z as z7 } from "zod";
-import { and as and11, desc as desc8, eq as eq15, gte as gte2, sql as sql10 } from "drizzle-orm";
+import { and as and12, desc as desc8, eq as eq15, gte as gte3, sql as sql11 } from "drizzle-orm";
 async function runHealthCheck(providerId) {
   const db2 = await getDb();
   const rows = await db2.select().from(providers).where(eq15(providers.id, providerId));
@@ -10346,14 +10399,14 @@ async function adminRoutes(app) {
     await requireRole(request, ["admin", "support"]);
     const db2 = await getDb();
     const since = new Date(Date.now() - 30 * 864e5);
-    const [userCount] = await db2.select({ n: sql10`count(*)::int` }).from(users);
-    const [reqCount] = await db2.select({ n: sql10`count(*)::int` }).from(requests).where(gte2(requests.createdAt, since));
-    const revenue = await db2.select({ total: sql10`coalesce(sum(${payments.amountPaise}),0)::bigint` }).from(payments).where(eq15(payments.status, "captured"));
-    const spend = await db2.select({ total: sql10`coalesce(sum(-${walletTransactions.amountPaise}),0)::bigint` }).from(walletTransactions).where(eq15(walletTransactions.type, "usage"));
-    const balance = await db2.select({ total: sql10`coalesce(sum(${wallets.balancePaise}),0)::bigint` }).from(wallets);
-    const [redemptions] = await db2.select({ n: sql10`count(*)::int` }).from(giftCodeRedemptions);
-    const [ents] = await db2.select({ n: sql10`count(*)::int` }).from(astraEntitlements).where(gte2(astraEntitlements.expiresAt, /* @__PURE__ */ new Date()));
-    const [freeReqs] = await db2.select({ n: sql10`count(*)::int` }).from(requests).where(and11(gte2(requests.createdAt, since), eq15(requests.isFree, true)));
+    const [userCount] = await db2.select({ n: sql11`count(*)::int` }).from(users);
+    const [reqCount] = await db2.select({ n: sql11`count(*)::int` }).from(requests).where(gte3(requests.createdAt, since));
+    const revenue = await db2.select({ total: sql11`coalesce(sum(${payments.amountPaise}),0)::bigint` }).from(payments).where(eq15(payments.status, "captured"));
+    const spend = await db2.select({ total: sql11`coalesce(sum(-${walletTransactions.amountPaise}),0)::bigint` }).from(walletTransactions).where(eq15(walletTransactions.type, "usage"));
+    const balance = await db2.select({ total: sql11`coalesce(sum(${wallets.balancePaise}),0)::bigint` }).from(wallets);
+    const [redemptions] = await db2.select({ n: sql11`count(*)::int` }).from(giftCodeRedemptions);
+    const [ents] = await db2.select({ n: sql11`count(*)::int` }).from(astraEntitlements).where(gte3(astraEntitlements.expiresAt, /* @__PURE__ */ new Date()));
+    const [freeReqs] = await db2.select({ n: sql11`count(*)::int` }).from(requests).where(and12(gte3(requests.createdAt, since), eq15(requests.isFree, true)));
     return {
       users: userCount?.n ?? 0,
       requests30d: reqCount?.n ?? 0,
@@ -10502,7 +10555,7 @@ async function adminRoutes(app) {
     let rows;
     if (q.q) {
       const pattern = `%${q.q.toLowerCase()}%`;
-      rows = await db2.select().from(users).where(sql10`lower(${users.email}) LIKE ${pattern}`).orderBy(desc8(users.createdAt)).limit(Math.min(Number(q.limit ?? 50), 200));
+      rows = await db2.select().from(users).where(sql11`lower(${users.email}) LIKE ${pattern}`).orderBy(desc8(users.createdAt)).limit(Math.min(Number(q.limit ?? 50), 200));
     } else {
       rows = await db2.select().from(users).orderBy(desc8(users.createdAt)).limit(Math.min(Number(q.limit ?? 50), 200));
     }
@@ -10531,7 +10584,7 @@ async function adminRoutes(app) {
       await creditWallet({ userId: id, amountPaise: body.amountPaise, type: "adjustment", reference: `admin:${admin.id}`, idempotencyKey: `adj:${admin.id}:${Date.now()}`, metadata: { reason: body.reason } });
     } else if (body.amountPaise < 0) {
       await db2.insert(walletTransactions).values({ userId: id, type: "adjustment", amountPaise: body.amountPaise, balanceAfterPaise: -1, reference: `admin:${admin.id}`, metadata: { reason: body.reason } });
-      await db2.update(wallets).set({ balancePaise: sql10`GREATEST(${wallets.balancePaise} + ${body.amountPaise}, 0)`, updatedAt: /* @__PURE__ */ new Date() }).where(eq15(wallets.userId, id));
+      await db2.update(wallets).set({ balancePaise: sql11`GREATEST(${wallets.balancePaise} + ${body.amountPaise}, 0)`, updatedAt: /* @__PURE__ */ new Date() }).where(eq15(wallets.userId, id));
     }
     await db2.insert(auditLogs).values({ actorUserId: admin.id, action: "wallet.adjust", targetType: "user", targetId: id, metadata: { amountPaise: body.amountPaise, reason: body.reason } });
     const w = await db2.select().from(wallets).where(eq15(wallets.userId, id));
@@ -10542,9 +10595,9 @@ async function adminRoutes(app) {
     const db2 = await getDb();
     const campaign = (await db2.select().from(astraCampaigns).orderBy(desc8(astraCampaigns.createdAt)))[0];
     if (!campaign) return { campaign: null, stats: null, codes: [] };
-    const [codeCount] = await db2.select({ n: sql10`count(*)::int` }).from(giftCodes).where(eq15(giftCodes.campaignId, campaign.id));
-    const [redCount] = await db2.select({ n: sql10`count(*)::int` }).from(giftCodeRedemptions).where(eq15(giftCodeRedemptions.campaignId, campaign.id));
-    const [activeUsers] = await db2.select({ n: sql10`count(*)::int` }).from(astraEntitlements).where(and11(eq15(astraEntitlements.campaignId, campaign.id), eq15(astraEntitlements.status, "active"), gte2(astraEntitlements.expiresAt, /* @__PURE__ */ new Date())));
+    const [codeCount] = await db2.select({ n: sql11`count(*)::int` }).from(giftCodes).where(eq15(giftCodes.campaignId, campaign.id));
+    const [redCount] = await db2.select({ n: sql11`count(*)::int` }).from(giftCodeRedemptions).where(eq15(giftCodeRedemptions.campaignId, campaign.id));
+    const [activeUsers] = await db2.select({ n: sql11`count(*)::int` }).from(astraEntitlements).where(and12(eq15(astraEntitlements.campaignId, campaign.id), eq15(astraEntitlements.status, "active"), gte3(astraEntitlements.expiresAt, /* @__PURE__ */ new Date())));
     const codes = await db2.select().from(giftCodes).where(eq15(giftCodes.campaignId, campaign.id)).orderBy(desc8(giftCodes.createdAt)).limit(200);
     return {
       campaign,
@@ -10964,7 +11017,7 @@ function slug(m) {
 }
 
 // apps/api/src/routes/dashboard.ts
-import { and as and12, desc as desc9, eq as eq16, gte as gte3, sql as sql11 } from "drizzle-orm";
+import { and as and13, desc as desc9, eq as eq16, gte as gte4, sql as sql12 } from "drizzle-orm";
 import { and as and22, eq as eq22, gte as gte22 } from "drizzle-orm";
 async function dashboardRoutes(app) {
   app.get("/dashboard/overview", async (request) => {
@@ -10974,30 +11027,30 @@ async function dashboardRoutes(app) {
     const startOfDay = new Date(now.getFullYear(), now.getMonth(), now.getDate());
     const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
     const balance = await getBalance(user.id);
-    const [today] = await db2.select({ n: sql11`count(*)::int`, tokens: sql11`coalesce(sum(${requests.totalTokens}),0)::int`, cost: sql11`coalesce(sum(${requests.costPaise}),0)::bigint` }).from(requests).where(and12(eq16(requests.userId, user.id), gte3(requests.createdAt, startOfDay)));
+    const [today] = await db2.select({ n: sql12`count(*)::int`, tokens: sql12`coalesce(sum(${requests.totalTokens}),0)::int`, cost: sql12`coalesce(sum(${requests.costPaise}),0)::bigint` }).from(requests).where(and13(eq16(requests.userId, user.id), gte4(requests.createdAt, startOfDay)));
     const [monthStats] = await db2.select({
-      n: sql11`count(*)::int`,
-      tokens: sql11`coalesce(sum(${requests.totalTokens}),0)::int`,
-      cost: sql11`coalesce(sum(${requests.costPaise}),0)::bigint`,
-      avgLatencyMs: sql11`coalesce(avg(${requests.latencyMs}),0)::float`
-    }).from(requests).where(and12(eq16(requests.userId, user.id), gte3(requests.createdAt, startOfMonth)));
-    const [keys] = await db2.select({ n: sql11`count(*)::int` }).from(apiKeys).where(and12(eq16(apiKeys.userId, user.id), sql11`${apiKeys.revokedAt} IS NULL`));
+      n: sql12`count(*)::int`,
+      tokens: sql12`coalesce(sum(${requests.totalTokens}),0)::int`,
+      cost: sql12`coalesce(sum(${requests.costPaise}),0)::bigint`,
+      avgLatencyMs: sql12`coalesce(avg(${requests.latencyMs}),0)::float`
+    }).from(requests).where(and13(eq16(requests.userId, user.id), gte4(requests.createdAt, startOfMonth)));
+    const [keys] = await db2.select({ n: sql12`count(*)::int` }).from(apiKeys).where(and13(eq16(apiKeys.userId, user.id), sql12`${apiKeys.revokedAt} IS NULL`));
     const subRows = await db2.select({ plan: plans }).from(subscriptions).innerJoin(plans, eq22(subscriptions.planId, plans.id)).where(eq22(subscriptions.userId, user.id));
     const plan = subRows.find((s) => s.plan)?.plan ?? null;
-    const [freeToday] = await db2.select({ n: sql11`coalesce(sum(count),0)::int` }).from(freeUsage).where(eq22(freeUsage.userId, user.id));
+    const [freeToday] = await db2.select({ n: sql12`coalesce(sum(count),0)::int` }).from(freeUsage).where(eq22(freeUsage.userId, user.id));
     const astraRows = await db2.select().from(astraEntitlements).where(and22(eq22(astraEntitlements.userId, user.id), eq22(astraEntitlements.status, "active"), gte22(astraEntitlements.expiresAt, now)));
     const astra = astraRows[0] ?? null;
     const totalMonthRequests = monthStats?.n ?? 0;
     const modelUsageRows = await db2.select({
       id: models.slug,
-      requests: sql11`count(*)::int`,
-      tokens: sql11`coalesce(sum(${requests.totalTokens}),0)::int`,
-      costPaise: sql11`coalesce(sum(${requests.costPaise}),0)::bigint`
-    }).from(requests).leftJoin(models, eq22(models.id, requests.modelId)).where(and12(eq22(requests.userId, user.id), gte22(requests.createdAt, startOfMonth))).groupBy(models.slug).orderBy(desc9(sql11`count(*)`));
+      requests: sql12`count(*)::int`,
+      tokens: sql12`coalesce(sum(${requests.totalTokens}),0)::int`,
+      costPaise: sql12`coalesce(sum(${requests.costPaise}),0)::bigint`
+    }).from(requests).leftJoin(models, eq22(models.id, requests.modelId)).where(and13(eq22(requests.userId, user.id), gte22(requests.createdAt, startOfMonth))).groupBy(models.slug).orderBy(desc9(sql12`count(*)`));
     const PALETTE = ["#3b82f6", "#10b981", "#8b5cf6", "#f59e0b", "#06b6d4", "#ec4899", "#6366f1", "#14b8a6", "#f97316", "#84cc16"];
     const modelsList = modelUsageRows.filter((r) => r.id).map((r, idx) => ({
       id: r.id,
-      spend: Number((Number(r.costPaise) / 8e3).toFixed(2)),
+      spend: Number((Number(r.costPaise) / 8500).toFixed(2)),
       requests: r.requests,
       tokens: r.tokens,
       sharePercent: totalMonthRequests > 0 ? Number((r.requests / totalMonthRequests * 100).toFixed(1)) : 0,
@@ -11010,7 +11063,7 @@ async function dashboardRoutes(app) {
       model: models.slug,
       totalTokens: requests.totalTokens,
       costPaise: requests.costPaise
-    }).from(requests).leftJoin(models, eq22(models.id, requests.modelId)).where(and12(eq22(requests.userId, user.id), gte22(requests.createdAt, since4Days)));
+    }).from(requests).leftJoin(models, eq22(models.id, requests.modelId)).where(and13(eq22(requests.userId, user.id), gte22(requests.createdAt, since4Days)));
     const monthNames = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
     const dailySeries = [];
     for (let i = daysToShow - 1; i >= 0; i--) {
@@ -11028,7 +11081,7 @@ async function dashboardRoutes(app) {
       for (const r of dayRecords) {
         dayReqs += 1;
         dayTokens += r.totalTokens || 0;
-        const spend = (r.costPaise || 0) / 8e3;
+        const spend = (r.costPaise || 0) / 8500;
         daySpend += spend;
         const mKey = r.model || "unknown";
         if (!breakdown[mKey]) {
@@ -11050,7 +11103,7 @@ async function dashboardRoutes(app) {
     const sinceYear = new Date(Date.now() - 365 * 864e5);
     const yearRows = await db2.select({
       createdAt: requests.createdAt
-    }).from(requests).where(and12(eq22(requests.userId, user.id), gte22(requests.createdAt, sinceYear)));
+    }).from(requests).where(and13(eq22(requests.userId, user.id), gte22(requests.createdAt, sinceYear)));
     const activeDaysMap = {};
     for (const r of yearRows) {
       const dateKey = r.createdAt.toISOString().slice(0, 10);
@@ -11081,7 +11134,7 @@ async function dashboardRoutes(app) {
     const days = Math.min(Math.max(Number(q.days ?? 7), 1), 90);
     const db2 = await getDb();
     const since = new Date(Date.now() - days * 864e5);
-    const rows = await db2.select().from(requests).where(and12(eq16(requests.userId, user.id), gte3(requests.createdAt, since)));
+    const rows = await db2.select().from(requests).where(and13(eq16(requests.userId, user.id), gte4(requests.createdAt, since)));
     const buckets2 = /* @__PURE__ */ new Map();
     for (let i = 0; i < days; i++) {
       const d = new Date(Date.now() - (days - 1 - i) * 864e5);
@@ -11106,8 +11159,8 @@ async function dashboardRoutes(app) {
     const conditions = [eq16(requests.userId, user.id)];
     if (q.status === "errors") conditions.push(eq16(requests.status, "error"));
     if (q.status === "success") conditions.push(eq16(requests.status, "success"));
-    const rows = await db2.select({ r: requests, m: models, p: providers }).from(requests).leftJoin(models, eq22(models.id, requests.modelId)).leftJoin(providers, eq22(providers.id, requests.providerId)).where(and12(...conditions)).orderBy(desc9(requests.createdAt)).limit(Math.min(Number(q.limit ?? 25), 100)).offset(Number(q.offset ?? 0));
-    const [total] = await db2.select({ n: sql11`count(*)::int` }).from(requests).where(and12(...conditions));
+    const rows = await db2.select({ r: requests, m: models, p: providers }).from(requests).leftJoin(models, eq22(models.id, requests.modelId)).leftJoin(providers, eq22(providers.id, requests.providerId)).where(and13(...conditions)).orderBy(desc9(requests.createdAt)).limit(Math.min(Number(q.limit ?? 25), 100)).offset(Number(q.offset ?? 0));
+    const [total] = await db2.select({ n: sql12`count(*)::int` }).from(requests).where(and13(...conditions));
     return {
       total: total?.n ?? 0,
       items: rows.map((x) => ({
@@ -11177,11 +11230,72 @@ async function dashboardRoutes(app) {
   });
   app.get("/dashboard/usage", async (request) => {
     const user = await requireUser(request);
+    const q = request.query;
+    const days = Math.min(Math.max(Number(q?.days ?? 30) || 30, 1), 365);
     const db2 = await getDb();
-    const since = new Date(Date.now() - 30 * 864e5);
-    const byModel = await db2.select({ model: models.slug, n: sql11`count(*)::int`, tokens: sql11`coalesce(sum(${requests.totalTokens}),0)::int`, cost: sql11`coalesce(sum(${requests.costPaise}),0)::bigint` }).from(requests).leftJoin(models, eq22(models.id, requests.modelId)).where(and12(eq22(requests.userId, user.id), gte22(requests.createdAt, since))).groupBy(models.slug).orderBy(desc9(sql11`count(*)`));
-    const byProvider = await db2.select({ provider: providers.slug, n: sql11`count(*)::int`, tokens: sql11`coalesce(sum(${requests.totalTokens}),0)::int` }).from(requests).leftJoin(providers, eq22(providers.id, requests.providerId)).where(and12(eq22(requests.userId, user.id), gte22(requests.createdAt, since))).groupBy(providers.slug).orderBy(desc9(sql11`count(*)`));
-    return { byModel: byModel.map((r) => ({ ...r, cost: Number(r.cost) })), byProvider };
+    const now = /* @__PURE__ */ new Date();
+    const startOfUtcDay = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+    const since = new Date(now.getTime() - days * 864e5);
+    const [byModel, byProvider, [todayStats], [windowStats]] = await Promise.all([
+      db2.select({
+        model: models.slug,
+        n: sql12`count(*)::int`,
+        inputTokens: sql12`coalesce(sum(${requests.inputTokens}),0)::bigint`,
+        outputTokens: sql12`coalesce(sum(${requests.outputTokens}),0)::bigint`,
+        tokens: sql12`coalesce(sum(${requests.totalTokens}),0)::bigint`,
+        cost: sql12`coalesce(sum(${requests.costPaise}),0)::bigint`
+      }).from(requests).leftJoin(models, eq22(models.id, requests.modelId)).where(and13(eq22(requests.userId, user.id), gte22(requests.createdAt, since))).groupBy(models.slug).orderBy(desc9(sql12`count(*)`)),
+      db2.select({
+        provider: providers.slug,
+        n: sql12`count(*)::int`,
+        tokens: sql12`coalesce(sum(${requests.totalTokens}),0)::bigint`
+      }).from(requests).leftJoin(providers, eq22(providers.id, requests.providerId)).where(and13(eq22(requests.userId, user.id), gte22(requests.createdAt, since))).groupBy(providers.slug).orderBy(desc9(sql12`count(*)`)),
+      db2.select({
+        requests: sql12`count(*)::int`,
+        inputTokens: sql12`coalesce(sum(${requests.inputTokens}),0)::bigint`,
+        outputTokens: sql12`coalesce(sum(${requests.outputTokens}),0)::bigint`,
+        totalTokens: sql12`coalesce(sum(${requests.totalTokens}),0)::bigint`,
+        costPaise: sql12`coalesce(sum(${requests.costPaise}),0)::bigint`
+      }).from(requests).where(and13(eq22(requests.userId, user.id), gte22(requests.createdAt, startOfUtcDay))),
+      db2.select({
+        requests: sql12`count(*)::int`,
+        inputTokens: sql12`coalesce(sum(${requests.inputTokens}),0)::bigint`,
+        outputTokens: sql12`coalesce(sum(${requests.outputTokens}),0)::bigint`,
+        totalTokens: sql12`coalesce(sum(${requests.totalTokens}),0)::bigint`,
+        costPaise: sql12`coalesce(sum(${requests.costPaise}),0)::bigint`
+      }).from(requests).where(and13(eq22(requests.userId, user.id), gte22(requests.createdAt, since)))
+    ]);
+    return {
+      byModel: byModel.map((r) => ({
+        model: r.model,
+        n: Number(r.n),
+        inputTokens: Number(r.inputTokens),
+        outputTokens: Number(r.outputTokens),
+        tokens: Number(r.tokens),
+        cost: Number(r.cost)
+      })),
+      byProvider: byProvider.map((r) => ({
+        provider: r.provider,
+        n: Number(r.n),
+        tokens: Number(r.tokens)
+      })),
+      today: {
+        requests: Number(todayStats?.requests ?? 0),
+        inputTokens: Number(todayStats?.inputTokens ?? 0),
+        outputTokens: Number(todayStats?.outputTokens ?? 0),
+        totalTokens: Number(todayStats?.totalTokens ?? 0),
+        costPaise: Number(todayStats?.costPaise ?? 0)
+      },
+      window: {
+        days,
+        requests: Number(windowStats?.requests ?? 0),
+        inputTokens: Number(windowStats?.inputTokens ?? 0),
+        outputTokens: Number(windowStats?.outputTokens ?? 0),
+        totalTokens: Number(windowStats?.totalTokens ?? 0),
+        costPaise: Number(windowStats?.costPaise ?? 0)
+      },
+      updatedAt: now.toISOString()
+    };
   });
   app.get("/notifications", async (request) => {
     const user = await requireUser(request);
@@ -11192,7 +11306,7 @@ async function dashboardRoutes(app) {
   app.post("/notifications/read", async (request) => {
     const user = await requireUser(request);
     const db2 = await getDb();
-    await db2.update(notifications).set({ readAt: /* @__PURE__ */ new Date() }).where(and12(eq16(notifications.userId, user.id), sql11`${notifications.readAt} IS NULL`));
+    await db2.update(notifications).set({ readAt: /* @__PURE__ */ new Date() }).where(and13(eq16(notifications.userId, user.id), sql12`${notifications.readAt} IS NULL`));
     return { ok: true };
   });
   app.get("/status", async () => {
@@ -11251,7 +11365,7 @@ async function planRoutes(app) {
 
 // apps/api/src/routes/usage.ts
 import { z as z8 } from "zod";
-import { and as and13, desc as desc10, eq as eq18, gte as gte4, lte, sql as sql12 } from "drizzle-orm";
+import { and as and14, desc as desc10, eq as eq18, gte as gte5, lte, sql as sql13 } from "drizzle-orm";
 var usageQuery = z8.object({
   limit: z8.coerce.number().int().min(1).max(100).default(50),
   offset: z8.coerce.number().int().min(0).default(0),
@@ -11282,10 +11396,10 @@ async function usageRoutes(app) {
     const conditions = [eq18(requests.userId, auth.user.id)];
     if (q.model) conditions.push(eq18(models.slug, q.model));
     if (q.status) conditions.push(eq18(requests.status, q.status));
-    if (q.from) conditions.push(gte4(requests.createdAt, new Date(q.from)));
+    if (q.from) conditions.push(gte5(requests.createdAt, new Date(q.from)));
     if (q.to) conditions.push(lte(requests.createdAt, new Date(q.to)));
-    const where = and13(...conditions);
-    const totalRows = await db2.select({ n: sql12`count(*)::int` }).from(requests).leftJoin(models, eq18(models.id, requests.modelId)).where(where);
+    const where = and14(...conditions);
+    const totalRows = await db2.select({ n: sql13`count(*)::int` }).from(requests).leftJoin(models, eq18(models.id, requests.modelId)).where(where);
     const rows = await db2.select({
       request: requests,
       modelSlug: models.slug,
@@ -11303,7 +11417,7 @@ async function usageRoutes(app) {
     const auth = await authenticateRequest(request);
     const params = z8.object({ request_id: z8.string().min(1) }).parse(request.params);
     const db2 = await getDb();
-    const rows = await db2.select({ request: requests, modelSlug: models.slug, providerSlug: providers.slug }).from(requests).leftJoin(models, eq18(models.id, requests.modelId)).leftJoin(providers, eq18(providers.id, requests.providerId)).where(and13(eq18(requests.id, params.request_id), eq18(requests.userId, auth.user.id)));
+    const rows = await db2.select({ request: requests, modelSlug: models.slug, providerSlug: providers.slug }).from(requests).leftJoin(models, eq18(models.id, requests.modelId)).leftJoin(providers, eq18(providers.id, requests.providerId)).where(and14(eq18(requests.id, params.request_id), eq18(requests.userId, auth.user.id)));
     const row = rows[0];
     if (!row) throw new ApiError("not_found", "Usage record not found.");
     return { ...toUsageRecord(row), route: row.request.route, queue_wait_ms: row.request.queueWaitMs };

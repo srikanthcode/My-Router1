@@ -1,7 +1,17 @@
 import { NextRequest, NextResponse } from "next/server";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { Buffer } from "node:buffer";
 import { createHash, createHmac, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
-import { getAllActivity, getTelemetryOverview } from "@/lib/telemetry-store";
+import {
+  getAllActivity,
+  getPlatformStats,
+  getTelemetryOverview,
+  getUserDailyFreeTokensUsed,
+  getUserUsageSummary,
+  subscribeTelemetryEvents,
+} from "@/lib/telemetry-store";
 import { DEFAULT_MODELS, DEFAULT_PROVIDERS } from "./server-api";
 
 const SESSION_COOKIE = "uno_session";
@@ -106,6 +116,8 @@ interface FallbackWallet {
 interface FallbackApiKey {
   id: string;
   userId: string;
+  userEmail?: string;
+  accountNumber?: string;
   name: string;
   prefix: string;
   secret: string;
@@ -128,21 +140,202 @@ export interface SessionUser {
   accountNumber: string;
 }
 
-const fallbackWallets = new Map<string, FallbackWallet>();
-const fallbackKeys = new Map<string, FallbackApiKey[]>();
-const demoUsers = new Map<string, { passwordHash: string; salt: string; name: string }>();
+interface BuiltinUserProfile {
+  id: string;
+  email: string;
+  name: string;
+  accountNumber: string;
+}
+
+interface BuiltinGlobalState {
+  wallets: Map<string, FallbackWallet>;
+  keys: Map<string, FallbackApiKey[]>;
+  users: Map<string, { passwordHash: string; salt: string; name: string }>;
+  profiles: Map<string, BuiltinUserProfile>;
+  loaded: boolean;
+}
+
+declare global {
+  // eslint-disable-next-line no-var
+  var __PRO_ROUTER_BUILTIN_STATE__: BuiltinGlobalState | undefined;
+}
+
+function resolveBuiltinStatePath(): string {
+  const candidate = path.join(/*turbopackIgnore: true*/ os.tmpdir(), "prorouter-web-builtin-state.json");
+  try {
+    const dir = path.dirname(candidate);
+    if (!fs.existsSync(/*turbopackIgnore: true*/ dir)) fs.mkdirSync(/*turbopackIgnore: true*/ dir, { recursive: true });
+    fs.accessSync(/*turbopackIgnore: true*/ dir, fs.constants.W_OK);
+  } catch {
+    // Non-fatal
+  }
+  return candidate;
+}
+
+function getBuiltinState(): BuiltinGlobalState {
+  if (!globalThis.__PRO_ROUTER_BUILTIN_STATE__) {
+    globalThis.__PRO_ROUTER_BUILTIN_STATE__ = {
+      wallets: new Map(),
+      keys: new Map(),
+      users: new Map(),
+      profiles: new Map(),
+      loaded: false,
+    };
+  }
+  const state = globalThis.__PRO_ROUTER_BUILTIN_STATE__;
+  if (!state.loaded && !process.env.VITEST) {
+    state.loaded = true;
+    try {
+      const file = resolveBuiltinStatePath();
+      if (fs.existsSync(/*turbopackIgnore: true*/ file)) {
+        const raw = JSON.parse(fs.readFileSync(/*turbopackIgnore: true*/ file, "utf8"));
+        if (raw && typeof raw === "object") {
+          if (Array.isArray(raw.users)) {
+            for (const [k, v] of raw.users) state.users.set(k, v);
+          }
+          if (Array.isArray(raw.profiles)) {
+            for (const [k, v] of raw.profiles) state.profiles.set(k, v);
+          }
+          if (Array.isArray(raw.keys)) {
+            for (const [k, v] of raw.keys) state.keys.set(k, v);
+          }
+          if (Array.isArray(raw.wallets)) {
+            for (const [k, v] of raw.wallets) {
+              state.wallets.set(k, {
+                balancePaise: Number(v.balancePaise || 0),
+                transactions: Array.isArray(v.transactions) ? v.transactions : [],
+                payments: Array.isArray(v.payments) ? v.payments : [],
+                orders: new Map(Array.isArray(v.orders) ? v.orders : []),
+                checkouts: new Map(Array.isArray(v.checkouts) ? v.checkouts : []),
+                redeemedPromos: new Set(Array.isArray(v.redeemedPromos) ? v.redeemedPromos : []),
+                astraExpiresAt: v.astraExpiresAt ?? null,
+                plan: v.plan,
+              });
+            }
+          }
+        }
+      }
+    } catch {
+      // Non-fatal: continue with in-memory state
+    }
+  }
+  return state;
+}
+
+function persistBuiltinState() {
+  if (process.env.VITEST) return;
+  try {
+    const state = getBuiltinState();
+    const file = resolveBuiltinStatePath();
+    const serialized = {
+      users: Array.from(state.users.entries()),
+      profiles: Array.from(state.profiles.entries()),
+      keys: Array.from(state.keys.entries()),
+      wallets: Array.from(state.wallets.entries()).map(([id, w]) => [
+        id,
+        {
+          balancePaise: w.balancePaise,
+          transactions: w.transactions,
+          payments: w.payments,
+          orders: Array.from(w.orders.entries()),
+          checkouts: Array.from(w.checkouts.entries()),
+          redeemedPromos: Array.from(w.redeemedPromos.values()),
+          astraExpiresAt: w.astraExpiresAt,
+          plan: w.plan,
+        },
+      ]),
+    };
+    fs.writeFileSync(/*turbopackIgnore: true*/ file, JSON.stringify(serialized), "utf8");
+  } catch {
+    // Ignore read-only FS failures
+  }
+}
+
+const builtinState = getBuiltinState();
+const fallbackWallets = builtinState.wallets;
+const fallbackKeys = builtinState.keys;
+const demoUsers = builtinState.users;
+const userProfiles = builtinState.profiles;
+
+export function getRegisteredBuiltinUserCount(): number {
+  return getBuiltinState().users.size;
+}
+
+export function resolveBuiltinCaller(
+  req: NextRequest,
+  rawApiKey?: string | null
+): {
+  userId?: string;
+  userEmail?: string;
+  accountNumber?: string;
+  apiKeyId?: string;
+  apiKeyPrefix?: string;
+} {
+  const state = getBuiltinState();
+  const key = (rawApiKey || "").trim();
+  if (key) {
+    const now = Date.now();
+    for (const [ownerId, list] of state.keys.entries()) {
+      const matched = list.find(
+        (k) =>
+          k.secret === key &&
+          !k.revokedAt &&
+          (!k.expiresAt || new Date(k.expiresAt).getTime() > now)
+      );
+      if (matched) {
+        const profile = state.profiles.get(ownerId);
+        return {
+          userId: ownerId,
+          userEmail: profile?.email || matched.userEmail,
+          accountNumber: profile?.accountNumber || matched.accountNumber,
+          apiKeyId: matched.id,
+          apiKeyPrefix: matched.prefix,
+        };
+      }
+    }
+  }
+
+  const sessionUser = parseSessionCookie(req);
+  if (sessionUser) {
+    return {
+      userId: sessionUser.id,
+      userEmail: sessionUser.email,
+      accountNumber: sessionUser.accountNumber,
+    };
+  }
+
+  return {};
+}
+
+export function recordBuiltinKeyUsage(params: {
+  userId?: string;
+  apiKeyId?: string;
+  costPaise?: number;
+}): void {
+  if (!params.userId || !params.apiKeyId) return;
+  const list = getBuiltinState().keys.get(params.userId);
+  if (!list) return;
+  const key = list.find((k) => k.id === params.apiKeyId);
+  if (!key) return;
+  key.requestCount = (key.requestCount || 0) + 1;
+  key.spendPaise = (key.spendPaise || 0) + Math.max(0, Math.round(params.costPaise || 0));
+  key.lastUsedAt = new Date().toISOString();
+  persistBuiltinState();
+}
 
 function keysFor(userId: string): FallbackApiKey[] {
-  let list = fallbackKeys.get(userId);
+  const keysMap = getBuiltinState().keys;
+  let list = keysMap.get(userId);
   if (!list) {
     list = [];
-    fallbackKeys.set(userId, list);
+    keysMap.set(userId, list);
   }
   return list;
 }
 
 function walletFor(userId: string): FallbackWallet {
-  let wallet = fallbackWallets.get(userId);
+  const walletsMap = getBuiltinState().wallets;
+  let wallet = walletsMap.get(userId);
   if (!wallet) {
     wallet = {
       balancePaise: 0,
@@ -153,7 +346,7 @@ function walletFor(userId: string): FallbackWallet {
       redeemedPromos: new Set(),
       astraExpiresAt: null,
     };
-    fallbackWallets.set(userId, wallet);
+    walletsMap.set(userId, wallet);
   }
   return wallet;
 }
@@ -279,14 +472,17 @@ function buildUser(email: string, name?: string): SessionUser {
   };
 }
 
-function sessionResponse(user: SessionUser, status: number) {
+function sessionResponse(user: SessionUser, status: number, req?: NextRequest) {
   const token = createSessionCookie(user);
   if (!token) return sessionUnavailable();
   const res = NextResponse.json({ user }, { status });
+  const forwardedProto = req?.headers.get("x-forwarded-proto")?.split(",")[0]?.trim();
+  const reqProto = req?.nextUrl?.protocol?.replace(/:$/, "");
+  const isHttps = forwardedProto === "https" || reqProto === "https";
   res.cookies.set(SESSION_COOKIE, token, {
     httpOnly: true,
     sameSite: "lax",
-    secure: process.env.NODE_ENV === "production",
+    secure: isHttps,
     path: "/",
     maxAge: 30 * 24 * 3600,
   });
@@ -407,7 +603,10 @@ export async function handleFallback(req: NextRequest, path: string[]) {
     }
     const salt = randomBytes(16).toString("hex");
     demoUsers.set(email, { passwordHash: hashPassword(body.password, salt), salt, name: name || email.split("@")[0] });
-    return sessionResponse(buildUser(email, name), 201);
+    const builtUser = buildUser(email, name);
+    userProfiles.set(builtUser.id, { id: builtUser.id, email: builtUser.email, name: builtUser.name, accountNumber: builtUser.accountNumber });
+    persistBuiltinState();
+    return sessionResponse(builtUser, 201, req);
   }
 
   // ── Auth: Login ──
@@ -434,7 +633,10 @@ export async function handleFallback(req: NextRequest, path: string[]) {
     if (!record || !verifyPassword(password, record.salt, record.passwordHash)) {
       return NextResponse.json({ error: { code: "unauthenticated", message: "Incorrect Gmail or password." } }, { status: 401 });
     }
-    return sessionResponse(buildUser(actualEmail, record.name), 200);
+    const builtUser = buildUser(actualEmail, record.name);
+    userProfiles.set(builtUser.id, { id: builtUser.id, email: builtUser.email, name: builtUser.name, accountNumber: builtUser.accountNumber });
+    persistBuiltinState();
+    return sessionResponse(builtUser, 200, req);
   }
 
   // ── Auth: Logout ──
@@ -469,7 +671,7 @@ export async function handleFallback(req: NextRequest, path: string[]) {
     }
     const record = demoUsers.get(auth.user.email);
     if (record) record.name = name;
-    return sessionResponse({ ...auth.user, name }, 200);
+    return sessionResponse({ ...auth.user, name }, 200, req);
   }
 
   // ── Auth: Password Change ──
@@ -544,6 +746,8 @@ export async function handleFallback(req: NextRequest, path: string[]) {
     const newKey: FallbackApiKey = {
       id,
       userId: auth.user.id,
+      userEmail: auth.user.email,
+      accountNumber: auth.user.accountNumber,
       name,
       prefix,
       secret,
@@ -557,7 +761,14 @@ export async function handleFallback(req: NextRequest, path: string[]) {
       allowedModels,
     };
 
+    userProfiles.set(auth.user.id, {
+      id: auth.user.id,
+      email: auth.user.email,
+      name: auth.user.name,
+      accountNumber: auth.user.accountNumber,
+    });
     list.unshift(newKey);
+    persistBuiltinState();
 
     return NextResponse.json(
       {
@@ -596,6 +807,7 @@ export async function handleFallback(req: NextRequest, path: string[]) {
     key.secret = secret;
     key.prefix = `pr_live_${secretEntropy.slice(0, 8)}`;
     key.revokedAt = null;
+    persistBuiltinState();
 
     return NextResponse.json({
       key: {
@@ -626,19 +838,82 @@ export async function handleFallback(req: NextRequest, path: string[]) {
       return NextResponse.json({ error: { code: "not_found", message: "API key not found." } }, { status: 404 });
     }
     key.revokedAt = new Date().toISOString();
+    persistBuiltinState();
     return NextResponse.json({ ok: true });
   }
 
-  // ── Dashboard Overview & Stats ──
+  // ── Public Network Stats (All Users Real-Time Sum) ──
+  if (subpath === "/public/stats" && method === "GET") {
+    return NextResponse.json(getPlatformStats(demoUsers.size), {
+      headers: { "Cache-Control": "no-store, no-cache, must-revalidate" },
+    });
+  }
+
+  // ── Dashboard Overview & Stats (Strictly Isolated Per Authenticated User) ──
   if (subpath.startsWith("/dashboard") || subpath === "/usage" || subpath.startsWith("/usage/")) {
     const auth = requireSession(req);
     if ("response" in auth) return auth.response;
+    const userScope = { userId: auth.user.id, userEmail: auth.user.email };
+
+    if (subpath === "/dashboard/events") {
+      const wallet = walletFor(auth.user.id);
+      const encoder = new TextEncoder();
+      let unsubscribe: (() => void) | null = null;
+      let pingTimer: ReturnType<typeof setInterval> | null = null;
+
+      const stream = new ReadableStream({
+        start(controller) {
+          const send = (event: string, data: Record<string, unknown>) => {
+            try {
+              controller.enqueue(
+                encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`)
+              );
+            } catch {
+              // Ignore closed stream writes
+            }
+          };
+
+          send("wallet.balance.updated", {
+            balancePaise: wallet.balancePaise,
+            availablePaise: wallet.balancePaise,
+            balanceFormatted: `₹${(wallet.balancePaise / 100).toFixed(2)}`,
+            currency: "INR",
+          });
+
+          unsubscribe = subscribeTelemetryEvents(auth.user.id, (event, data) => {
+            send(event, data);
+          });
+
+          pingTimer = setInterval(() => {
+            try {
+              controller.enqueue(encoder.encode(": keep-alive\n\n"));
+            } catch {
+              if (pingTimer) clearInterval(pingTimer);
+              if (unsubscribe) unsubscribe();
+            }
+          }, 15_000);
+        },
+        cancel() {
+          if (pingTimer) clearInterval(pingTimer);
+          if (unsubscribe) unsubscribe();
+        },
+      });
+
+      return new Response(stream, {
+        status: 200,
+        headers: {
+          "Content-Type": "text/event-stream; charset=utf-8",
+          "Cache-Control": "no-cache, no-transform",
+          Connection: "keep-alive",
+        },
+      });
+    }
 
     if (subpath === "/dashboard/overview") {
       const url = new URL(req.url);
       const timeFilter = url.searchParams.get("time") || "This month";
       const modelFilter = url.searchParams.get("model") || "By Model";
-      const stats = getTelemetryOverview(timeFilter, modelFilter);
+      const stats = getTelemetryOverview(timeFilter, modelFilter, userScope);
       const wallet = walletFor(auth.user.id);
 
       const userPlan = wallet.plan || DEFAULT_FREE_PLAN;
@@ -647,7 +922,7 @@ export async function handleFallback(req: NextRequest, path: string[]) {
         balancePaise: wallet.balancePaise,
         balanceFormatted: `₹${(wallet.balancePaise / 100).toFixed(2)}`,
         activeKeys: keysFor(auth.user.id).filter((k) => !k.revokedAt).length,
-        freeUsed: 0,
+        freeUsed: getUserDailyFreeTokensUsed(userScope),
         plan: userPlan,
         queue: [],
       });
@@ -656,8 +931,11 @@ export async function handleFallback(req: NextRequest, path: string[]) {
     if (subpath.startsWith("/dashboard/activity")) {
       if (subpath.length > "/dashboard/activity/".length && !subpath.includes("?")) {
         const id = subpath.slice("/dashboard/activity/".length);
-        const all = getAllActivity(100, 0);
-        const found = all.items.find((item) => item.id === id) || all.items[0];
+        const all = getAllActivity(100, 0, userScope);
+        const found = all.items.find((item) => item.id === id) || all.items[0] || null;
+        if (!found) {
+          return NextResponse.json({ error: { code: "not_found", message: "Request not found." } }, { status: 404 });
+        }
         return NextResponse.json({
           request: found,
           attempts: [],
@@ -665,21 +943,25 @@ export async function handleFallback(req: NextRequest, path: string[]) {
         });
       }
 
-      const all = getAllActivity(50, 0);
+      const url = new URL(req.url);
+      const limit = Math.min(Number(url.searchParams.get("limit") || 50), 100);
+      const offset = Math.max(Number(url.searchParams.get("offset") || 0), 0);
+      const status = url.searchParams.get("status") || undefined;
+      const all = getAllActivity(limit, offset, userScope, status);
       return NextResponse.json(all);
     }
 
     if (subpath.startsWith("/dashboard/series")) {
-      const overview = getTelemetryOverview();
+      const url = new URL(req.url);
+      const days = Math.min(Math.max(Number(url.searchParams.get("days") || 30), 1), 90);
+      const overview = getTelemetryOverview("All time", "By Model", userScope, days);
       return NextResponse.json({ items: overview.dailySeries });
     }
 
     if (subpath.startsWith("/dashboard/usage") || subpath === "/usage" || subpath.startsWith("/usage/")) {
-      const overview = getTelemetryOverview();
-      return NextResponse.json({
-        byModel: overview.models.map((m) => ({ model: m.id, n: m.requests, tokens: m.tokens, cost: m.spend })),
-        byProvider: [],
-      });
+      const url = new URL(req.url);
+      const days = Math.min(Math.max(Number(url.searchParams.get("days") || 30), 1), 365);
+      return NextResponse.json(getUserUsageSummary(userScope, days));
     }
   }
 
@@ -1137,13 +1419,16 @@ export async function handleFallback(req: NextRequest, path: string[]) {
   // ── Permanent Daily Free-Token Entitlement (§Phase 5) ──
   if (subpath === "/promotions/daily-entitlement" || subpath === "/promotions/launch-48h" || subpath === "/promotions/status") {
     const user = parseSessionCookie(req);
-    const userId = user?.id || req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "guest-session";
     const now = new Date();
     const nextReset = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1, 0, 0, 0, 0));
     const remainingMs = Math.max(0, nextReset.getTime() - now.getTime());
     const hours = Math.floor(remainingMs / (1000 * 60 * 60));
     const mins = Math.floor((remainingMs % (1000 * 60 * 60)) / (1000 * 60));
     const dailyLimit = 1_000_000;
+    const tokensConsumedToday = user
+      ? getUserDailyFreeTokensUsed({ userId: user.id, userEmail: user.email })
+      : 0;
+    const tokensRemainingToday = Math.max(0, dailyLimit - tokensConsumedToday);
 
     return NextResponse.json({
       campaign: "daily-free-entitlement",
@@ -1152,17 +1437,17 @@ export async function handleFallback(req: NextRequest, path: string[]) {
       activated: true,
       active: true,
       dailyAllowanceTokens: dailyLimit,
-      tokensConsumedToday: 0,
-      tokensRemainingToday: dailyLimit,
+      tokensConsumedToday,
+      tokensRemainingToday,
       remainingMs,
-      remainingFormatted: `${dailyLimit.toLocaleString()} free tokens available · Resets in ${hours}h ${mins}m`,
+      remainingFormatted: `${tokensRemainingToday.toLocaleString()} free tokens remaining · Resets in ${hours}h ${mins}m`,
       nextResetAt: nextReset.toISOString(),
       expiresAt: nextReset.toISOString(),
       quota: {
         maxTokensPerDay: dailyLimit,
-        tokensConsumed: 0,
-        tokensRemaining: dailyLimit,
-        quotaExceeded: false,
+        tokensConsumed: tokensConsumedToday,
+        tokensRemaining: tokensRemainingToday,
+        quotaExceeded: tokensRemainingToday <= 0,
       },
     });
   }

@@ -1,6 +1,8 @@
 import type { FastifyInstance } from "fastify";
+import { and, gte, sql } from "drizzle-orm";
 import { z } from "zod";
 import { ApiError, DEFAULT_USD_TO_INR_DISPLAY_RATE, calculateModelPricing, isStrictlyPromotionalEligible } from "@pro/shared";
+import { getDb, requests, users } from "@pro/database";
 import { getProviderDetail, getModelDetail, listModels, listProviders } from "../lib/catalog.js";
 import { ModelCatalogService, ModelProfileRegistry } from "@pro/routing";
 
@@ -263,4 +265,55 @@ export async function catalogRoutes(app: FastifyInstance) {
     if (!detail) throw new ApiError("not_found", `Provider '${slug}' not found.`);
     return reply.send(detail);
   });
+
+  // ── Real-Time Platform Network Stats (Public) ──
+  const publicStatsHandler = async () => {
+    const db = await getDb();
+    const now = new Date();
+    const startOfUtcDay = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+
+    const [[todayStats], [allTimeStats], [userCountRow]] = await Promise.all([
+      db
+        .select({
+          requests: sql<number>`count(*)::int`,
+          inputTokens: sql<number>`coalesce(sum(${requests.inputTokens}), 0)::bigint`,
+          outputTokens: sql<number>`coalesce(sum(${requests.outputTokens}), 0)::bigint`,
+          totalTokens: sql<number>`coalesce(sum(${requests.totalTokens}), 0)::bigint`,
+          activeUsers: sql<number>`count(distinct ${requests.userId})::int`,
+        })
+        .from(requests)
+        .where(gte(requests.createdAt, startOfUtcDay)),
+      db
+        .select({
+          requests: sql<number>`count(*)::int`,
+          inputTokens: sql<number>`coalesce(sum(${requests.inputTokens}), 0)::bigint`,
+          outputTokens: sql<number>`coalesce(sum(${requests.outputTokens}), 0)::bigint`,
+          totalTokens: sql<number>`coalesce(sum(${requests.totalTokens}), 0)::bigint`,
+          activeUsers: sql<number>`count(distinct ${requests.userId})::int`,
+        })
+        .from(requests),
+      db.select({ n: sql<number>`count(*)::int` }).from(users),
+    ]);
+
+    return {
+      today: {
+        requests: Number(todayStats?.requests ?? 0),
+        inputTokens: Number(todayStats?.inputTokens ?? 0),
+        outputTokens: Number(todayStats?.outputTokens ?? 0),
+        totalTokens: Number(todayStats?.totalTokens ?? 0),
+        activeUsers: Number(todayStats?.activeUsers ?? 0),
+      },
+      allTime: {
+        requests: Number(allTimeStats?.requests ?? 0),
+        inputTokens: Number(allTimeStats?.inputTokens ?? 0),
+        outputTokens: Number(allTimeStats?.outputTokens ?? 0),
+        totalTokens: Number(allTimeStats?.totalTokens ?? 0),
+        totalUsers: Math.max(Number(userCountRow?.n ?? 0), Number(allTimeStats?.activeUsers ?? 0)),
+      },
+      updatedAt: now.toISOString(),
+    };
+  };
+
+  app.get("/public/stats", publicStatsHandler);
+  app.get("/api/public/stats", publicStatsHandler);
 }

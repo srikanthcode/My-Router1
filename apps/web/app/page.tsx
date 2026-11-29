@@ -3,8 +3,11 @@ import type { Metadata } from "next";
 import { Activity, ArrowRight, ArrowUpRight, ChartColumn, KeyRound, MessageSquare, ScanSearch, Zap, CheckCircle2, ShieldCheck, Cpu } from "lucide-react";
 import { PublicNav } from "@/components/PublicNav";
 import { Footer } from "@/components/Footer";
+import { LiveNetworkStats } from "@/components/LiveNetworkStats";
 import { Badge, CopyButton } from "@/components/ui";
 import { fetchJson, DEFAULT_MODELS } from "@/lib/server-api";
+import { getPlatformStats, type PlatformStats } from "@/lib/telemetry-store";
+import { getRegisteredBuiltinUserCount } from "@/lib/builtin-gateway";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -117,8 +120,15 @@ function CodeWindow({ filename, code }: { filename: string; code: string }) {
 }
 
 export default async function LandingPage() {
-  const modelsRes = await fetchJson<{ items: Array<{ slug: string; name: string; description: string }> }>("/models?limit=8");
+  const [modelsRes, statsRes] = await Promise.all([
+    fetchJson<{ items: Array<{ slug: string; name: string; description: string }> }>("/models?limit=8"),
+    fetchJson<PlatformStats>("/public/stats"),
+  ]);
   const models = modelsRes?.items && modelsRes.items.length > 0 ? modelsRes.items : DEFAULT_MODELS.slice(0, 8);
+  const initialStats: PlatformStats =
+    statsRes && statsRes.today && statsRes.allTime
+      ? statsRes
+      : getPlatformStats(getRegisteredBuiltinUserCount());
 
   const faqJsonLd = {
     "@context": "https://schema.org",
@@ -176,7 +186,9 @@ export default async function LandingPage() {
             <CodeWindow filename="terminal — quickstart cURL" code={curlExample} />
           </div>
 
-          <div className="mt-12 flex flex-wrap items-center justify-center gap-x-8 gap-y-3 text-[13px] text-mut2">
+          <LiveNetworkStats initialStats={initialStats} />
+
+          <div className="mt-10 flex flex-wrap items-center justify-center gap-x-8 gap-y-3 text-[13px] text-mut2">
             {["OpenAI SDK Compatible", "Streaming Token SSE", "Zero-Downtime Fallback", "Coding Agent Native Tools", "INR Wallet (UPI/Cards)", "Sub-200ms Latency"].map((f) => (
               <span key={f} className="flex items-center gap-1.5">
                 <span className="size-1 rounded-full bg-accent" aria-hidden="true" />

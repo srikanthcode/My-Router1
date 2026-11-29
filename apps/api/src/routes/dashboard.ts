@@ -51,7 +51,7 @@ export async function dashboardRoutes(app: FastifyInstance) {
       .filter((r) => r.id)
       .map((r, idx) => ({
         id: r.id!,
-        spend: Number(((Number(r.costPaise) / 8000)).toFixed(2)),
+        spend: Number(((Number(r.costPaise) / 8500)).toFixed(2)),
         requests: r.requests,
         tokens: r.tokens,
         sharePercent: totalMonthRequests > 0 ? Number(((r.requests / totalMonthRequests) * 100).toFixed(1)) : 0,
@@ -97,7 +97,7 @@ export async function dashboardRoutes(app: FastifyInstance) {
       for (const r of dayRecords) {
         dayReqs += 1;
         dayTokens += r.totalTokens || 0;
-        const spend = (r.costPaise || 0) / 8000;
+        const spend = (r.costPaise || 0) / 8500;
         daySpend += spend;
         const mKey = r.model || "unknown";
         if (!breakdown[mKey]) {
@@ -239,20 +239,85 @@ export async function dashboardRoutes(app: FastifyInstance) {
     };
   });
 
-  // Usage aggregates by model/provider
+  // Usage aggregates by model/provider (strictly scoped to the authenticated user)
   app.get("/dashboard/usage", async (request) => {
     const user = await requireUser(request);
+    const q = request.query as { days?: string };
+    const days = Math.min(Math.max(Number(q?.days ?? 30) || 30, 1), 365);
     const db = await getDb();
-    const since = new Date(Date.now() - 30 * 86400_000);
-    const byModel = await db.select({ model: models.slug, n: sql<number>`count(*)::int`, tokens: sql<number>`coalesce(sum(${requests.totalTokens}),0)::int`, cost: sql<number>`coalesce(sum(${requests.costPaise}),0)::bigint` }).from(requests)
-      .leftJoin(models, eq2(models.id, requests.modelId))
-      .where(and(eq2(requests.userId, user.id), gte2(requests.createdAt, since)))
-      .groupBy(models.slug).orderBy(desc(sql`count(*)`));
-    const byProvider = await db.select({ provider: providers.slug, n: sql<number>`count(*)::int`, tokens: sql<number>`coalesce(sum(${requests.totalTokens}),0)::int` }).from(requests)
-      .leftJoin(providers, eq2(providers.id, requests.providerId))
-      .where(and(eq2(requests.userId, user.id), gte2(requests.createdAt, since)))
-      .groupBy(providers.slug).orderBy(desc(sql`count(*)`));
-    return { byModel: byModel.map((r) => ({ ...r, cost: Number(r.cost) })), byProvider };
+    const now = new Date();
+    const startOfUtcDay = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+    const since = new Date(now.getTime() - days * 86400_000);
+
+    const [byModel, byProvider, [todayStats], [windowStats]] = await Promise.all([
+      db.select({
+        model: models.slug,
+        n: sql<number>`count(*)::int`,
+        inputTokens: sql<number>`coalesce(sum(${requests.inputTokens}),0)::bigint`,
+        outputTokens: sql<number>`coalesce(sum(${requests.outputTokens}),0)::bigint`,
+        tokens: sql<number>`coalesce(sum(${requests.totalTokens}),0)::bigint`,
+        cost: sql<number>`coalesce(sum(${requests.costPaise}),0)::bigint`,
+      }).from(requests)
+        .leftJoin(models, eq2(models.id, requests.modelId))
+        .where(and(eq2(requests.userId, user.id), gte2(requests.createdAt, since)))
+        .groupBy(models.slug).orderBy(desc(sql`count(*)`)),
+      db.select({
+        provider: providers.slug,
+        n: sql<number>`count(*)::int`,
+        tokens: sql<number>`coalesce(sum(${requests.totalTokens}),0)::bigint`,
+      }).from(requests)
+        .leftJoin(providers, eq2(providers.id, requests.providerId))
+        .where(and(eq2(requests.userId, user.id), gte2(requests.createdAt, since)))
+        .groupBy(providers.slug).orderBy(desc(sql`count(*)`)),
+      db.select({
+        requests: sql<number>`count(*)::int`,
+        inputTokens: sql<number>`coalesce(sum(${requests.inputTokens}),0)::bigint`,
+        outputTokens: sql<number>`coalesce(sum(${requests.outputTokens}),0)::bigint`,
+        totalTokens: sql<number>`coalesce(sum(${requests.totalTokens}),0)::bigint`,
+        costPaise: sql<number>`coalesce(sum(${requests.costPaise}),0)::bigint`,
+      }).from(requests)
+        .where(and(eq2(requests.userId, user.id), gte2(requests.createdAt, startOfUtcDay))),
+      db.select({
+        requests: sql<number>`count(*)::int`,
+        inputTokens: sql<number>`coalesce(sum(${requests.inputTokens}),0)::bigint`,
+        outputTokens: sql<number>`coalesce(sum(${requests.outputTokens}),0)::bigint`,
+        totalTokens: sql<number>`coalesce(sum(${requests.totalTokens}),0)::bigint`,
+        costPaise: sql<number>`coalesce(sum(${requests.costPaise}),0)::bigint`,
+      }).from(requests)
+        .where(and(eq2(requests.userId, user.id), gte2(requests.createdAt, since))),
+    ]);
+
+    return {
+      byModel: byModel.map((r) => ({
+        model: r.model,
+        n: Number(r.n),
+        inputTokens: Number(r.inputTokens),
+        outputTokens: Number(r.outputTokens),
+        tokens: Number(r.tokens),
+        cost: Number(r.cost),
+      })),
+      byProvider: byProvider.map((r) => ({
+        provider: r.provider,
+        n: Number(r.n),
+        tokens: Number(r.tokens),
+      })),
+      today: {
+        requests: Number(todayStats?.requests ?? 0),
+        inputTokens: Number(todayStats?.inputTokens ?? 0),
+        outputTokens: Number(todayStats?.outputTokens ?? 0),
+        totalTokens: Number(todayStats?.totalTokens ?? 0),
+        costPaise: Number(todayStats?.costPaise ?? 0),
+      },
+      window: {
+        days,
+        requests: Number(windowStats?.requests ?? 0),
+        inputTokens: Number(windowStats?.inputTokens ?? 0),
+        outputTokens: Number(windowStats?.outputTokens ?? 0),
+        totalTokens: Number(windowStats?.totalTokens ?? 0),
+        costPaise: Number(windowStats?.costPaise ?? 0),
+      },
+      updatedAt: now.toISOString(),
+    };
   });
 
   // Notifications (§38)

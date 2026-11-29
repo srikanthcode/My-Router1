@@ -135,7 +135,7 @@ export function convertAnthropicMessagesToCanonical(
 
     if (Array.isArray(rawContent)) {
       let accumulatedText = "";
-      const contentParts: Array<{ type: string; [key: string]: unknown }> = [];
+      const contentParts: Array<{ type: string;[key: string]: unknown }> = [];
       let hasMediaBlock = false;
       const toolCalls: any[] = [];
 
@@ -425,6 +425,36 @@ export const messagesRoutes: FastifyPluginAsync = async (app) => {
         providerId: params.providerId,
       }).where(eq(requests.id, requestId));
 
+      if (auth.apiKey) {
+        await db
+          .update(apiKeys)
+          .set({
+            requestCount: sql`${apiKeys.requestCount} + 1`,
+            spendPaise: sql`${apiKeys.spendPaise} + ${cost}`,
+            lastUsedAt: new Date(),
+          })
+          .where(eq(apiKeys.id, auth.apiKey.id));
+      }
+
+      if (params.errorCode) {
+        eventHub.publish(auth.user.id, "usage.request.failed", {
+          requestId,
+          model: slug,
+          error: params.errorMessage || params.errorCode,
+        });
+      } else {
+        eventHub.publish(auth.user.id, "usage.request.completed", {
+          requestId,
+          model: slug,
+          totalTokens: usage.total_tokens,
+          inputTokens: usage.prompt_tokens,
+          outputTokens: usage.completion_tokens,
+          costPaise: cost,
+          latencyMs: Date.now() - startedAt,
+          ttftMs: params.ttftMs,
+        });
+      }
+
       return cost;
     };
 
@@ -672,31 +702,17 @@ export const messagesRoutes: FastifyPluginAsync = async (app) => {
     }
   });
 
-  const forwardableHeaders = (raw: unknown): Record<string, string> => {
-    const out: Record<string, string> = {};
-    if (!raw || typeof raw !== "object") return out;
-    for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
-      const lk = k.toLowerCase();
-      if (lk === "content-length" || lk === "transfer-encoding" || lk === "host") continue;
-      if (typeof v === "string") out[lk] = v;
-    }
-    return out;
-  };
-
   // Bare /messages & /messages/count_tokens aliases for Claude Code / SDK compatibility
   app.post("/messages", async (request, reply) => {
     return app.inject({
       method: "POST",
       url: "/v1/messages",
-      headers: forwardableHeaders(request.headers),
+      headers: request.headers as Record<string, string>,
       payload: request.body as Record<string, unknown>,
     }).then((res) => {
       reply.code(res.statusCode);
       for (const [k, v] of Object.entries(res.headers)) {
-        const lk = k.toLowerCase();
-        if (v !== undefined && lk !== "content-length" && lk !== "transfer-encoding") {
-          reply.header(k, v as string);
-        }
+        if (v !== undefined) reply.header(k, v as string);
       }
       return reply.send(res.rawPayload);
     });
@@ -706,15 +722,12 @@ export const messagesRoutes: FastifyPluginAsync = async (app) => {
     return app.inject({
       method: "POST",
       url: "/v1/messages/count_tokens",
-      headers: forwardableHeaders(request.headers),
+      headers: request.headers as Record<string, string>,
       payload: request.body as Record<string, unknown>,
     }).then((res) => {
       reply.code(res.statusCode);
       for (const [k, v] of Object.entries(res.headers)) {
-        const lk = k.toLowerCase();
-        if (v !== undefined && lk !== "content-length" && lk !== "transfer-encoding") {
-          reply.header(k, v as string);
-        }
+        if (v !== undefined) reply.header(k, v as string);
       }
       return reply.send(res.rawPayload);
     });

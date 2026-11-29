@@ -8,7 +8,8 @@ const FREE_PLAYGROUND_LIMIT = 10;
 const ONE_DAY_MS = 24 * 60 * 60 * 1000;
 
 import { NextRequest, NextResponse } from "next/server";
-import { recordTelemetryRequest } from "@/lib/telemetry-store";
+import { getUserDailyFreeTokensUsed, recordTelemetryRequest, type TelemetryUserScope } from "@/lib/telemetry-store";
+import { recordBuiltinKeyUsage, resolveBuiltinCaller } from "@/lib/builtin-gateway";
 import { CodingIntentDetector, isAgentOrStructuredRequest } from "@/lib/coding-intent";
 
 export const dynamic = "force-dynamic";
@@ -1552,6 +1553,73 @@ export function cleanNonStreamingMessage(
 }
 
 
+interface GatewayCallerIdentity extends TelemetryUserScope {
+  accountNumber?: string;
+  apiKeyId?: string;
+  apiKeyPrefix?: string;
+}
+
+function estimateCostPaise(
+  modelSlug: string,
+  promptTokens: number,
+  completionTokens: number,
+  caller?: GatewayCallerIdentity
+): number {
+  const lower = modelSlug.toLowerCase();
+  if (lower.includes("deepseek-v4.1") || lower.includes("qwen3.8")) {
+    const usedToday = caller && (caller.userId || caller.userEmail)
+      ? getUserDailyFreeTokensUsed(caller)
+      : 0;
+    if (usedToday < 1_000_000) return 0;
+  }
+  const profile = MODEL_PROFILES_500.find((m) => m.slug.toLowerCase() === lower);
+  const inPerM = profile?.pricing?.inputPerMillion ?? 1785;
+  const outPerM = profile?.pricing?.outputPerMillion ?? 3485;
+  return Math.ceil((promptTokens * inPerM + completionTokens * outPerM) / 1_000_000);
+}
+
+function logGatewayTelemetry(params: {
+  model: string;
+  provider?: string;
+  promptTokens: number;
+  completionTokens: number;
+  totalTokens?: number;
+  latencyMs: number;
+  status: "success" | "error";
+  clientKey?: string;
+  caller?: GatewayCallerIdentity;
+}) {
+  const isError = params.status === "error";
+  const pt = Math.max(0, Math.round(params.promptTokens));
+  const ct = Math.max(0, Math.round(params.completionTokens));
+  const tt = isError ? 0 : Math.max(pt + ct, Math.round(params.totalTokens ?? (pt + ct)));
+  const costPaise = isError ? 0 : estimateCostPaise(params.model, pt, ct, params.caller);
+
+  recordTelemetryRequest({
+    model: params.model,
+    provider: params.provider,
+    promptTokens: pt,
+    completionTokens: ct,
+    totalTokens: tt,
+    latencyMs: params.latencyMs,
+    costPaise,
+    status: params.status,
+    userId: params.caller?.userId,
+    userEmail: params.caller?.userEmail,
+    accountNumber: params.caller?.accountNumber,
+    apiKey: params.caller?.apiKeyPrefix || (params.clientKey ? params.clientKey.slice(0, 16) + "..." : undefined),
+    apiKeyId: params.caller?.apiKeyId,
+  });
+
+  if (!isError && params.caller?.userId && params.caller?.apiKeyId) {
+    recordBuiltinKeyUsage({
+      userId: params.caller.userId,
+      apiKeyId: params.caller.apiKeyId,
+      costPaise,
+    });
+  }
+}
+
 // ── Stream helper for Upstream AI Gateway ──
 async function streamGateway(
   controller: ReadableStreamDefaultController,
@@ -1569,9 +1637,12 @@ async function streamGateway(
   clientSignal?: AbortSignal,
   isCodingTask = false,
   rawMessages: unknown[] = [],
-  isAgent = false
+  isAgent = false,
+  caller?: GatewayCallerIdentity
 ) {
   const streamStartTime = Date.now();
+  const promptChars = JSON.stringify(rawMessages.length > 0 ? rawMessages : effectiveMessages).length;
+  const fallbackPromptTokens = Math.max(1, Math.ceil(promptChars / 4));
   let emittedTokensCount = 0;
   const pingInterval = setInterval(() => {
     try {
@@ -1613,7 +1684,12 @@ async function streamGateway(
     } catch { }
   };
 
-  const forwardOpenAiStream = async (upstreamRes: Response, servedModel: string, waitFirstChunkMs = 12_000): Promise<boolean> => {
+  const forwardOpenAiStream = async (
+    upstreamRes: Response,
+    servedModel: string,
+    waitFirstChunkMs = 12_000,
+    providerTag = "prorouter"
+  ): Promise<boolean> => {
     if (!upstreamRes.ok || !upstreamRes.body) return false;
     const reader = upstreamRes.body.getReader();
 
@@ -1641,6 +1717,8 @@ async function streamGateway(
     let hasSeenToolCalls = false;
     let streamDone = false;
     let emittedContentTokens = 0;
+    let emittedChars = 0;
+    let upstreamUsage: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number } | null = null;
 
     const handleSseLine = (line: string) => {
       const trimmed = line.trim();
@@ -1664,6 +1742,7 @@ async function streamGateway(
         const parsed = JSON.parse(trimmed.slice(5).trim());
         if (parsed.model) parsed.model = requestedRawModel;
         if (parsed.usage) {
+          upstreamUsage = parsed.usage;
           controller.enqueue(encoder.encode("data: " + JSON.stringify({
             id: reqId,
             object: "chat.completion.chunk",
@@ -1679,11 +1758,18 @@ async function streamGateway(
         const chunkDelta: Record<string, unknown> = {};
         if (processed.content !== undefined) {
           chunkDelta.content = processed.content;
+          emittedChars += processed.content.length;
           if (processed.content.length > 0) emittedContentTokens++;
         }
-        if (processed.reasoning_content !== undefined) chunkDelta.reasoning_content = processed.reasoning_content;
+        if (processed.reasoning_content !== undefined) {
+          chunkDelta.reasoning_content = processed.reasoning_content;
+          emittedChars += processed.reasoning_content.length;
+        }
         if (processed.tool_calls !== undefined) {
           chunkDelta.tool_calls = processed.tool_calls;
+          for (const tc of processed.tool_calls as any[]) {
+            emittedChars += String(tc?.function?.name || "").length + String(tc?.function?.arguments || "").length;
+          }
           hasSeenToolCalls = true;
         }
 
@@ -1771,12 +1857,18 @@ async function streamGateway(
       }) + "\n\n"));
     }
     controller.enqueue(encoder.encode("data: [DONE]\n\n"));
-    recordTelemetryRequest({
+    const finalPromptTokens = upstreamUsage?.prompt_tokens ?? fallbackPromptTokens;
+    const finalCompletionTokens = upstreamUsage?.completion_tokens ?? Math.max(emittedContentTokens, Math.ceil(emittedChars / 4), 1);
+    logGatewayTelemetry({
       model: requestedRawModel,
-      totalTokens: Math.max(30, emittedTokensCount),
+      provider: providerTag,
+      promptTokens: finalPromptTokens,
+      completionTokens: finalCompletionTokens,
+      totalTokens: upstreamUsage?.total_tokens ?? (finalPromptTokens + finalCompletionTokens),
       latencyMs: Date.now() - streamStartTime,
       status: "success",
-      apiKey: clientKey ? clientKey.slice(0, 16) + "..." : undefined,
+      clientKey,
+      caller,
     });
     controller.close();
     return true;
@@ -1788,7 +1880,7 @@ async function streamGateway(
       const upstreamUrl = `${GATEWAY_BASE.replace(/\/+$/, "")}/chat/completions`;
       const upstreamBody = buildUpstreamOpenAiBody(payload, effectiveMessages, GATEWAY_MODEL, true);
       const { res: upstreamRes } = await fetchGatewayWithRetry(upstreamUrl, upstreamBody, clientSignal);
-      if (await forwardOpenAiStream(upstreamRes, GATEWAY_MODEL, 12_000)) {
+      if (await forwardOpenAiStream(upstreamRes, GATEWAY_MODEL, 12_000, "prorouter")) {
         return;
       }
     } catch { }
@@ -1805,7 +1897,7 @@ async function streamGateway(
         clientSignal,
         30_000
       );
-      if (reqHit && (await forwardOpenAiStream(reqHit.res, reqHit.usedModel, 15_000))) {
+      if (reqHit && (await forwardOpenAiStream(reqHit.res, reqHit.usedModel, 15_000, "requesty"))) {
         return;
       }
     } catch { }
@@ -1822,7 +1914,7 @@ async function streamGateway(
         clientSignal,
         30_000
       );
-      if (nabhHit && (await forwardOpenAiStream(nabhHit.res, nabhHit.usedModel, 15_000))) {
+      if (nabhHit && (await forwardOpenAiStream(nabhHit.res, nabhHit.usedModel, 15_000, "nabh"))) {
         return;
       }
     } catch { }
@@ -1853,19 +1945,23 @@ async function streamGateway(
         }),
       }, 30_000, clientSignal);
 
-      if (await forwardOpenAiStream(fmRes, fmModel, 15_000)) {
+      if (await forwardOpenAiStream(fmRes, fmModel, 15_000, "freemodels")) {
         return;
       }
     } catch { }
   }
 
   clearInterval(pingInterval);
-  recordTelemetryRequest({
+  logGatewayTelemetry({
     model: requestedRawModel,
+    provider: "prorouter",
+    promptTokens: 0,
+    completionTokens: 0,
     totalTokens: 0,
     latencyMs: Date.now() - streamStartTime,
     status: "error",
-    apiKey: clientKey ? clientKey.slice(0, 16) + "..." : undefined,
+    clientKey,
+    caller,
   });
   controller.enqueue(encoder.encode(`data: ${JSON.stringify({
     id: reqId,
@@ -2680,9 +2776,11 @@ export async function handleV1(req: NextRequest, rawPath: string[]) {
     const reqModelLower = requestedRawModel.toLowerCase();
 
     // Check Free Playground limit (10 requests per user/IP for free users; Pay-As-You-Go users unlimited)
-    const authHeader = req.headers.get("authorization") || "";
+    const authHeader = req.headers.get("authorization") || req.headers.get("x-api-key") || "";
     const clientKey = authHeader.replace(/^Bearer\s+/i, "").trim();
     const isDefaultPlaygroundKey = !clientKey || clientKey === "pro_sk_live_playground_default";
+    const caller = resolveBuiltinCaller(req, isDefaultPlaygroundKey ? null : clientKey);
+    const reqStartedAt = Date.now();
 
     // Phase 5: Check if requested model qualifies for Permanent Daily Free-Token Entitlement
     // Exactly the 2 designated models: DeepSeek V4.1 Flash & Qwen 27B (qwen3.8-27b)
@@ -2764,7 +2862,7 @@ export async function handleV1(req: NextRequest, rawPath: string[]) {
             controller.enqueue(encoder.encode(": keep-alive\n\n"));
 
             // Unified ProRouter Gateway Engine for all models
-            await streamGateway(controller, encoder, decoder, reqId, createdTimestamp, requestedRawModel, dispatchMessages, payload, shouldCleanAsterisks, modelDisplayName, ownerName, clientKey, req.signal, isCodingTask, effectiveMessages, isAgent);
+            await streamGateway(controller, encoder, decoder, reqId, createdTimestamp, requestedRawModel, dispatchMessages, payload, shouldCleanAsterisks, modelDisplayName, ownerName, clientKey, req.signal, isCodingTask, effectiveMessages, isAgent, caller);
           } catch (streamErr) {
             try {
               controller.enqueue(encoder.encode(`data: ${JSON.stringify({
@@ -2815,12 +2913,24 @@ export async function handleV1(req: NextRequest, rawPath: string[]) {
           const rawMsg = data.choices?.[0]?.message;
           if (rawMsg) {
             const cleanedMsg = cleanNonStreamingMessage(rawMsg, modelDisplayName, ownerName, shouldCleanAsterisks, isCodingTask, effectiveMessages, isAgent);
-            recordTelemetryRequest({
+            const usageObj = data.usage || {
+              prompt_tokens: Math.max(1, Math.ceil(JSON.stringify(effectiveMessages).length / 4)),
+              completion_tokens: Math.max(1, Math.ceil((cleanedMsg.content || "").length / 4)),
+              total_tokens: 0,
+            };
+            const pt = usageObj.prompt_tokens || 0;
+            const ct = usageObj.completion_tokens || 0;
+            const tt = usageObj.total_tokens || (pt + ct);
+            logGatewayTelemetry({
               model: requestedRawModel,
-              totalTokens: data.usage?.total_tokens || 50,
-              latencyMs: 1450,
+              provider: "prorouter",
+              promptTokens: pt,
+              completionTokens: ct,
+              totalTokens: tt,
+              latencyMs: Date.now() - reqStartedAt,
               status: "success",
-              apiKey: clientKey ? clientKey.slice(0, 16) + "..." : undefined,
+              clientKey,
+              caller,
             });
             return inferenceJsonResponse(subpath, {
               id: reqId,
@@ -2832,7 +2942,7 @@ export async function handleV1(req: NextRequest, rawPath: string[]) {
                 message: cleanedMsg,
                 finish_reason: normalizeFinishReason(data.choices?.[0]?.finish_reason, Array.isArray(cleanedMsg.tool_calls) && cleanedMsg.tool_calls.length > 0),
               }],
-              usage: data.usage || { prompt_tokens: 20, completion_tokens: 30, total_tokens: 50 },
+              usage: data.usage || { prompt_tokens: pt, completion_tokens: ct, total_tokens: tt },
             }, { headers: modelHonestyHeaders(requestedRawModel, GATEWAY_MODEL) });
           }
         }
@@ -2855,12 +2965,24 @@ export async function handleV1(req: NextRequest, rawPath: string[]) {
           const rawMsg = data.choices?.[0]?.message;
           if (rawMsg) {
             const cleanedMsg = cleanNonStreamingMessage(rawMsg, modelDisplayName, ownerName, shouldCleanAsterisks, isCodingTask, effectiveMessages, isAgent);
-            recordTelemetryRequest({
+            const usageObj = data.usage || {
+              prompt_tokens: Math.max(1, Math.ceil(JSON.stringify(effectiveMessages).length / 4)),
+              completion_tokens: Math.max(1, Math.ceil((cleanedMsg.content || "").length / 4)),
+              total_tokens: 0,
+            };
+            const pt = usageObj.prompt_tokens || 0;
+            const ct = usageObj.completion_tokens || 0;
+            const tt = usageObj.total_tokens || (pt + ct);
+            logGatewayTelemetry({
               model: requestedRawModel,
-              totalTokens: data.usage?.total_tokens || 50,
-              latencyMs: 1450,
+              provider: "requesty",
+              promptTokens: pt,
+              completionTokens: ct,
+              totalTokens: tt,
+              latencyMs: Date.now() - reqStartedAt,
               status: "success",
-              apiKey: clientKey ? clientKey.slice(0, 16) + "..." : undefined,
+              clientKey,
+              caller,
             });
             return inferenceJsonResponse(subpath, {
               id: reqId,
@@ -2872,7 +2994,7 @@ export async function handleV1(req: NextRequest, rawPath: string[]) {
                 message: cleanedMsg,
                 finish_reason: normalizeFinishReason(data.choices?.[0]?.finish_reason, Array.isArray(cleanedMsg.tool_calls) && cleanedMsg.tool_calls.length > 0),
               }],
-              usage: data.usage || { prompt_tokens: 20, completion_tokens: 30, total_tokens: 50 },
+              usage: data.usage || { prompt_tokens: pt, completion_tokens: ct, total_tokens: tt },
             }, { headers: modelHonestyHeaders(requestedRawModel, reqHit.usedModel) });
           }
         }
@@ -2895,12 +3017,24 @@ export async function handleV1(req: NextRequest, rawPath: string[]) {
           const rawMsg = data.choices?.[0]?.message;
           if (rawMsg) {
             const cleanedMsg = cleanNonStreamingMessage(rawMsg, modelDisplayName, ownerName, shouldCleanAsterisks, isCodingTask, effectiveMessages, isAgent);
-            recordTelemetryRequest({
+            const usageObj = data.usage || {
+              prompt_tokens: Math.max(1, Math.ceil(JSON.stringify(effectiveMessages).length / 4)),
+              completion_tokens: Math.max(1, Math.ceil((cleanedMsg.content || "").length / 4)),
+              total_tokens: 0,
+            };
+            const pt = usageObj.prompt_tokens || 0;
+            const ct = usageObj.completion_tokens || 0;
+            const tt = usageObj.total_tokens || (pt + ct);
+            logGatewayTelemetry({
               model: requestedRawModel,
-              totalTokens: data.usage?.total_tokens || 70,
-              latencyMs: 1450,
+              provider: "nabh",
+              promptTokens: pt,
+              completionTokens: ct,
+              totalTokens: tt,
+              latencyMs: Date.now() - reqStartedAt,
               status: "success",
-              apiKey: clientKey ? clientKey.slice(0, 16) + "..." : undefined,
+              clientKey,
+              caller,
             });
             return inferenceJsonResponse(subpath, {
               id: reqId,
@@ -2912,7 +3046,7 @@ export async function handleV1(req: NextRequest, rawPath: string[]) {
                 message: cleanedMsg,
                 finish_reason: normalizeFinishReason(data.choices?.[0]?.finish_reason, Array.isArray(cleanedMsg.tool_calls) && cleanedMsg.tool_calls.length > 0),
               }],
-              usage: data.usage || { prompt_tokens: 20, completion_tokens: 50, total_tokens: 70 },
+              usage: data.usage || { prompt_tokens: pt, completion_tokens: ct, total_tokens: tt },
             }, { status: 200, headers: modelHonestyHeaders(requestedRawModel, nabhHit.usedModel) });
           }
         }
@@ -2977,6 +3111,20 @@ export async function handleV1(req: NextRequest, rawPath: string[]) {
               effectiveMessages,
               isAgent
             );
+            const pt = Math.max(1, Math.ceil(JSON.stringify(effectiveMessages).length / 4));
+            const ct = Math.max(1, Math.ceil((cleaned.content || "").length / 4));
+            const tt = pt + ct;
+            logGatewayTelemetry({
+              model: requestedRawModel,
+              provider: "freemodels",
+              promptTokens: pt,
+              completionTokens: ct,
+              totalTokens: tt,
+              latencyMs: Date.now() - reqStartedAt,
+              status: "success",
+              clientKey,
+              caller,
+            });
             const outMessage: Record<string, unknown> = { role: "assistant", content: cleaned.content };
             if (cleaned.tool_calls && cleaned.tool_calls.length > 0) outMessage.tool_calls = cleaned.tool_calls;
             if (cleaned.reasoning_content) outMessage.reasoning_content = cleaned.reasoning_content;
@@ -2990,13 +3138,24 @@ export async function handleV1(req: NextRequest, rawPath: string[]) {
                 message: outMessage,
                 finish_reason: parsedToolCalls.length > 0 ? "tool_calls" : "stop",
               }],
-              usage: { prompt_tokens: 30, completion_tokens: 60, total_tokens: 90 },
+              usage: { prompt_tokens: pt, completion_tokens: ct, total_tokens: tt },
             }, { status: 200, headers: modelHonestyHeaders(requestedRawModel, fmModel) });
           }
         }
       } catch { }
     }
 
+    logGatewayTelemetry({
+      model: requestedRawModel,
+      provider: "prorouter",
+      promptTokens: 0,
+      completionTokens: 0,
+      totalTokens: 0,
+      latencyMs: Date.now() - reqStartedAt,
+      status: "error",
+      clientKey,
+      caller,
+    });
     return NextResponse.json(
       { error: { message: "All inference nodes are currently unavailable. Please retry in a moment.", type: "api_error", code: "provider_unavailable" } },
       { status: 503, headers: CORS_HEADERS }
@@ -3031,6 +3190,9 @@ export async function handleV1(req: NextRequest, rawPath: string[]) {
 
     const authHeader = req.headers.get("authorization") || req.headers.get("x-api-key") || "";
     const clientKey = authHeader.replace(/^Bearer\s+/i, "").trim();
+    const isDefaultAnthropicPlaygroundKey = !clientKey || clientKey === "pro_sk_live_playground_default";
+    const caller = resolveBuiltinCaller(req, isDefaultAnthropicPlaygroundKey ? null : clientKey);
+    const anthropicStartedAt = Date.now();
     const requestedRawModel = typeof anthropicPayload.model === "string" && anthropicPayload.model.trim()
       ? anthropicPayload.model.trim()
       : "deepseek-v4.1-flash";
@@ -3371,7 +3533,8 @@ export async function handleV1(req: NextRequest, rawPath: string[]) {
               req.signal,
               anthropicCodingTask,
               incomingMsgs,
-              isAnthropicAgent
+              isAnthropicAgent,
+              caller
             );
           } catch {
             try { controller.close(); } catch { }
@@ -3394,7 +3557,7 @@ export async function handleV1(req: NextRequest, rawPath: string[]) {
 
     // ── Anthropic Non-Streaming Response ──
     const msgHasTools = Array.isArray(convertedTools) && convertedTools.length > 0;
-    const toAnthropicJson = (data: any, servedModel: string) => {
+    const toAnthropicJson = (data: any, servedModel: string, providerTag = "prorouter") => {
       const rawMsg = data.choices?.[0]?.message;
       const cleaned = cleanNonStreamingMessage(rawMsg, modelDisplayName, ownerName, false, anthropicCodingTask, incomingMsgs, isAnthropicAgent);
       const contentBlocks: any[] = [];
@@ -3415,6 +3578,19 @@ export async function handleV1(req: NextRequest, rawPath: string[]) {
           });
         }
       }
+      const inTokens = data.usage?.prompt_tokens ?? Math.max(1, Math.ceil(JSON.stringify(convertedMessages).length / 4));
+      const outTokens = data.usage?.completion_tokens ?? Math.max(1, Math.ceil((cleaned.content || "").length / 4));
+      logGatewayTelemetry({
+        model: requestedRawModel,
+        provider: providerTag,
+        promptTokens: inTokens,
+        completionTokens: outTokens,
+        totalTokens: data.usage?.total_tokens ?? (inTokens + outTokens),
+        latencyMs: Date.now() - anthropicStartedAt,
+        status: "success",
+        clientKey,
+        caller,
+      });
       const rawFinish = data.choices?.[0]?.finish_reason;
       const stopReason =
         rawFinish === "length"
@@ -3430,7 +3606,7 @@ export async function handleV1(req: NextRequest, rawPath: string[]) {
         content: contentBlocks,
         stop_reason: stopReason,
         stop_sequence: null,
-        usage: data.usage ? { input_tokens: data.usage.prompt_tokens || 0, output_tokens: data.usage.completion_tokens || 0 } : { input_tokens: 0, output_tokens: 0 },
+        usage: { input_tokens: inTokens, output_tokens: outTokens },
       }, { headers: modelHonestyHeaders(requestedRawModel, servedModel) });
     };
 
@@ -3445,7 +3621,7 @@ export async function handleV1(req: NextRequest, rawPath: string[]) {
         if (upstreamRes.ok) {
           const data = await upstreamRes.json();
           if (data.choices?.[0]?.message) {
-            return toAnthropicJson(data, GATEWAY_MODEL);
+            return toAnthropicJson(data, GATEWAY_MODEL, "prorouter");
           }
         }
       } catch { }
@@ -3465,7 +3641,7 @@ export async function handleV1(req: NextRequest, rawPath: string[]) {
         if (reqHit) {
           const data = await reqHit.res.json();
           if (data.choices?.[0]?.message) {
-            return toAnthropicJson(data, reqHit.usedModel);
+            return toAnthropicJson(data, reqHit.usedModel, "requesty");
           }
         }
       } catch { }
@@ -3485,7 +3661,7 @@ export async function handleV1(req: NextRequest, rawPath: string[]) {
         if (nabhHit) {
           const data = await nabhHit.res.json();
           if (data.choices?.[0]?.message) {
-            return toAnthropicJson(data, nabhHit.usedModel);
+            return toAnthropicJson(data, nabhHit.usedModel, "nabh");
           }
         }
       } catch { }
@@ -3541,14 +3717,28 @@ export async function handleV1(req: NextRequest, rawPath: string[]) {
           }
           if (accumulated || parsedToolCalls.length > 0) {
             return toAnthropicJson(
-              { choices: [{ message: { role: "assistant", content: accumulated, tool_calls: parsedToolCalls }, finish_reason: parsedToolCalls.length > 0 ? "tool_calls" : "stop" }], usage: { prompt_tokens: 30, completion_tokens: 60 } },
-              fmModel
+              {
+                choices: [{ message: { role: "assistant", content: accumulated, tool_calls: parsedToolCalls }, finish_reason: parsedToolCalls.length > 0 ? "tool_calls" : "stop" }],
+              },
+              fmModel,
+              "freemodels"
             );
           }
         }
       } catch { }
     }
 
+    logGatewayTelemetry({
+      model: requestedRawModel,
+      provider: "prorouter",
+      promptTokens: 0,
+      completionTokens: 0,
+      totalTokens: 0,
+      latencyMs: Date.now() - anthropicStartedAt,
+      status: "error",
+      clientKey,
+      caller,
+    });
     return NextResponse.json({
       error: {
         type: "api_error",

@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { api, cx } from "@/lib/api";
 import { useSession } from "@/components/DashboardShell";
+import { useDashboardEvents } from "@/lib/useDashboardEvents";
 
 interface ModelUsage {
   id: string;
@@ -96,6 +97,25 @@ export default function DashboardOverviewPage() {
     };
   }, [refresh, selectedTimeFilter, selectedModelFilter]);
 
+  useDashboardEvents((evt) => {
+    if (
+      evt.type === "usage.request.completed" ||
+      evt.type === "usage.request.failed" ||
+      evt.type === "wallet.balance.updated"
+    ) {
+      const query = new URLSearchParams({
+        time: selectedTimeFilter,
+        model: selectedModelFilter,
+      });
+      void api<OverviewTelemetry>(`/dashboard/overview?${query.toString()}`)
+        .then((res) => {
+          if (res) setTelemetry(res);
+        })
+        .catch(() => {});
+      void refresh();
+    }
+  });
+
   const spendFormatted = useMemo(() => {
     const cost = telemetry?.month?.costPaise ?? 0;
     const usd = cost > 0 ? cost / 8500 : 0;
@@ -162,9 +182,15 @@ export default function DashboardOverviewPage() {
       {/* ── Top Header with Filter Buttons ── */}
       <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-white">Overview</h1>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h1 className="text-2xl font-bold tracking-tight text-white">Overview</h1>
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 font-mono text-[11px] text-emerald-400">
+              <span className="size-1.5 rounded-full bg-emerald-400 animate-pulse" />
+              Today: {(telemetry?.today?.requests ?? 0).toLocaleString("en-IN")} req · {(telemetry?.today?.tokens ?? 0).toLocaleString("en-IN")} tok
+            </span>
+          </div>
           <p className="mt-1 text-xs text-zinc-400">
-            Usage across your organization. Filter by user, group, or API key to drill in.
+            Live usage for {me?.user?.email || "your account"}. Updates in real time as API requests complete.
           </p>
         </div>
 
