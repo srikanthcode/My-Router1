@@ -102,10 +102,10 @@ export function PricingContent({
                 <Badge tone="good">100% Free · No Card Required</Badge>
               </div>
               <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-fg">
-                1,000,000 Free Tokens Every Day
+                1,000,000 Free Tokens/Day Per Eligible Model
               </h2>
               <p className="text-[13.5px] text-mut max-w-2xl leading-relaxed">
-                Every registered developer gets 1,000,000 free tokens every single day shared across DeepSeek V4.1 Flash and Qwen 27B. Allowance resets automatically at 00:00 UTC. Seamlessly spills over to paid wallet balance when exceeded with zero request interruption.
+                Every registered developer gets 1,000,000 free tokens every day per eligible model across DeepSeek V4.1 Flash and Qwen3.8-27B (admin configurable). Account-wide daily reset at 00:00 UTC across all your API keys — or upgrade to Pro Unlimited for ₹100/month (~$1 USD).
               </p>
               <div className="flex flex-wrap items-center gap-4 pt-1 font-mono text-xs text-mut2">
                 <div className="flex items-center gap-1.5">
@@ -150,7 +150,7 @@ export function PricingContent({
 
         <div className="mt-6 grid gap-4 md:grid-cols-3">
           {plans.map((p) => {
-            const featured = p.slug.includes("builder");
+            const featured = p.slug === "pro-unlimited";
             return (
               <div
                 key={p.slug}
@@ -208,7 +208,7 @@ export function PricingContent({
                   href={
                     p.pricePaise === 0
                       ? "/signup"
-                      : `/dashboard/wallet?package=${p.slug}&currency=${currency}`
+                      : `/dashboard/subscriptions?plan=${p.slug}&currency=${currency}`
                   }
                   className={`mt-6 ${featured ? linkButtonPrimary : linkButtonSecondary}`}
                 >

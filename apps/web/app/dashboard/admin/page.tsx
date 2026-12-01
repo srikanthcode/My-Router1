@@ -50,7 +50,37 @@ interface AdminUser {
 export default function AdminPage() {
   const { me } = useSession();
   const toast = useToast();
-  const [activeTab, setActiveTab] = useState<"overview" | "models" | "users" | "pricing" | "promotions">("overview");
+  const [activeTab, setActiveTab] = useState<"overview" | "models" | "users" | "pricing" | "promotions" | "diagnostics">("overview");
+  const [diagRows, setDiagRows] = useState<Array<{
+    requestId: string;
+    requestedModel: string | null;
+    resolvedModel: string | null;
+    resolvedProvider: string | null;
+    providerModel: string | null;
+    status: string;
+    httpStatus: number;
+    latencyMs: number | null;
+    ttftMs: number | null;
+    inputTokens: number;
+    outputTokens: number;
+    cachedTokens: number;
+    reasoningTokens: number;
+    toolCount: number;
+    retryCount: number;
+    fairUseFlagged: boolean;
+    errorCode: string | null;
+    errorMessage: string | null;
+    createdAt: string;
+  }>>([]);
+  const [billingCfg, setBillingCfg] = useState({
+    dailyFreeTokensPerModel: 1_000_000,
+    dailyFreeEligibleModels: "deepseek-v4.1-flash,qwen3.8-27b",
+    proUnlimitedPricePaise: 10000,
+    proFairUseRpm: 60,
+    proFairUseConcurrency: 8,
+    proFairUseDailySoftTokens: 25_000_000,
+  });
+  const [savingBillingCfg, setSavingBillingCfg] = useState(false);
 
   // Admin Overview State
   const [loading, setLoading] = useState(true);
@@ -105,6 +135,31 @@ export default function AdminPage() {
   const [creditReason, setCreditReason] = useState("Admin grant / promotional test");
 
   useEffect(() => {
+    api<{ items?: typeof diagRows }>("/admin/diagnostics?limit=40")
+      .then((res) => { if (Array.isArray(res?.items)) setDiagRows(res.items); })
+      .catch(() => { });
+    api<{
+      dailyFreeTokensPerModel?: number;
+      dailyFreeEligibleModels?: string[];
+      proUnlimitedPricePaise?: number;
+      proFairUseRpm?: number;
+      proFairUseConcurrency?: number;
+      proFairUseDailySoftTokens?: number;
+    }>("/admin/billing/config")
+      .then((cfg) => {
+        if (!cfg) return;
+        setBillingCfg({
+          dailyFreeTokensPerModel: cfg.dailyFreeTokensPerModel ?? 1_000_000,
+          dailyFreeEligibleModels: Array.isArray(cfg.dailyFreeEligibleModels)
+            ? cfg.dailyFreeEligibleModels.join(",")
+            : "deepseek-v4.1-flash,qwen3.8-27b",
+          proUnlimitedPricePaise: cfg.proUnlimitedPricePaise ?? 10000,
+          proFairUseRpm: cfg.proFairUseRpm ?? 60,
+          proFairUseConcurrency: cfg.proFairUseConcurrency ?? 8,
+          proFairUseDailySoftTokens: cfg.proFairUseDailySoftTokens ?? 25_000_000,
+        });
+      })
+      .catch(() => { });
     // Attempt to load live overview if available
     api<{ users?: AdminUser[] }>("/admin/users")
       .then((res) => {
@@ -257,6 +312,15 @@ export default function AdminPage() {
             )}
           >
             48h Promotions
+          </button>
+          <button
+            onClick={() => setActiveTab("diagnostics")}
+            className={cx(
+              "rounded-lg px-3 py-1.5 text-xs font-medium transition-all duration-150",
+              activeTab === "diagnostics" ? "bg-accent text-accent-ink font-semibold shadow-xs" : "text-mut hover:text-fg"
+            )}
+          >
+            Diagnostics & Plans
           </button>
         </div>
       </div>
@@ -796,6 +860,136 @@ export default function AdminPage() {
                   <Badge tone="free">Qualified</Badge>
                 </div>
               </div>
+            </div>
+          </Card>
+        </div>
+      )}
+      {activeTab === "diagnostics" && (
+        <div className="space-y-6">
+          <Card className="p-5 space-y-4">
+            <div className="flex items-center justify-between">
+              <h2 className="text-sm font-semibold text-fg">Free Plan & Pro Unlimited Configuration</h2>
+              <Badge tone="accent">Live Backend Settings</Badge>
+            </div>
+            <div className="grid gap-4 sm:grid-cols-3">
+              <div>
+                <label className="text-xs font-medium text-mut">Free Eligible Models (CSV)</label>
+                <Input
+                  value={billingCfg.dailyFreeEligibleModels}
+                  onChange={(e) => setBillingCfg((p) => ({ ...p, dailyFreeEligibleModels: e.target.value }))}
+                  className="mt-1 font-mono text-xs"
+                />
+              </div>
+              <div>
+                <label className="text-xs font-medium text-mut">Free Tokens/Day Per Model</label>
+                <Input
+                  type="number"
+                  value={billingCfg.dailyFreeTokensPerModel}
+                  onChange={(e) => setBillingCfg((p) => ({ ...p, dailyFreeTokensPerModel: Number(e.target.value) }))}
+                  className="mt-1 font-mono text-xs"
+                />
+              </div>
+              <div>
+                <label className="text-xs font-medium text-mut">Pro Unlimited Price (Paise, ₹100 = 10000)</label>
+                <Input
+                  type="number"
+                  value={billingCfg.proUnlimitedPricePaise}
+                  onChange={(e) => setBillingCfg((p) => ({ ...p, proUnlimitedPricePaise: Number(e.target.value) }))}
+                  className="mt-1 font-mono text-xs"
+                />
+              </div>
+              <div>
+                <label className="text-xs font-medium text-mut">Pro Fair-Use RPM</label>
+                <Input
+                  type="number"
+                  value={billingCfg.proFairUseRpm}
+                  onChange={(e) => setBillingCfg((p) => ({ ...p, proFairUseRpm: Number(e.target.value) }))}
+                  className="mt-1 font-mono text-xs"
+                />
+              </div>
+              <div>
+                <label className="text-xs font-medium text-mut">Pro Fair-Use Concurrency</label>
+                <Input
+                  type="number"
+                  value={billingCfg.proFairUseConcurrency}
+                  onChange={(e) => setBillingCfg((p) => ({ ...p, proFairUseConcurrency: Number(e.target.value) }))}
+                  className="mt-1 font-mono text-xs"
+                />
+              </div>
+              <div>
+                <label className="text-xs font-medium text-mut">Pro Daily Soft Cap (Tokens)</label>
+                <Input
+                  type="number"
+                  value={billingCfg.proFairUseDailySoftTokens}
+                  onChange={(e) => setBillingCfg((p) => ({ ...p, proFairUseDailySoftTokens: Number(e.target.value) }))}
+                  className="mt-1 font-mono text-xs"
+                />
+              </div>
+            </div>
+            <div className="flex justify-end">
+              <Button
+                disabled={savingBillingCfg}
+                onClick={async () => {
+                  setSavingBillingCfg(true);
+                  try {
+                    await api("/admin/billing/config", {
+                      method: "PUT",
+                      body: {
+                        dailyFreeEligibleModels: billingCfg.dailyFreeEligibleModels.split(",").map((s) => s.trim()).filter(Boolean),
+                        dailyFreeTokensPerModel: billingCfg.dailyFreeTokensPerModel,
+                        proUnlimitedPricePaise: billingCfg.proUnlimitedPricePaise,
+                        proFairUseRpm: billingCfg.proFairUseRpm,
+                        proFairUseConcurrency: billingCfg.proFairUseConcurrency,
+                        proFairUseDailySoftTokens: billingCfg.proFairUseDailySoftTokens,
+                      },
+                    });
+                    toast.push("Billing & Fair-Use configuration updated.", "success");
+                  } catch {
+                    toast.push("Failed to save configuration.", "error");
+                  } finally {
+                    setSavingBillingCfg(false);
+                  }
+                }}
+              >
+                {savingBillingCfg ? "Saving..." : "Save Plan & Fair-Use Rules"}
+              </Button>
+            </div>
+          </Card>
+
+          <Card className="p-5 space-y-3">
+            <div className="flex items-center justify-between">
+              <h2 className="text-sm font-semibold text-fg">Recent Request Diagnostics</h2>
+              <span className="text-xs font-mono text-mut">{diagRows.length} recent traces</span>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead>
+                  <tr className="border-b border-line text-mut2 font-mono">
+                    <th className="py-2 pr-3">Request ID</th>
+                    <th className="py-2 pr-3">Model / Provider</th>
+                    <th className="py-2 pr-3">Tokens (In/Out/Cache)</th>
+                    <th className="py-2 pr-3">Tools / Retries</th>
+                    <th className="py-2 pr-3">Latency / TTFT</th>
+                    <th className="py-2">Status</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-line font-mono">
+                  {diagRows.length === 0 ? (
+                    <tr><td colSpan={6} className="py-6 text-center text-mut">No diagnostic request traces recorded yet.</td></tr>
+                  ) : diagRows.map((d) => (
+                    <tr key={d.requestId}>
+                      <td className="py-2 pr-3 text-fg">{d.requestId.slice(0, 14)}</td>
+                      <td className="py-2 pr-3 text-mut">{d.requestedModel || d.resolvedModel} → {d.resolvedProvider || "-"}</td>
+                      <td className="py-2 pr-3 text-fg tabular-nums">{d.inputTokens}/{d.outputTokens}/{d.cachedTokens}</td>
+                      <td className="py-2 pr-3 text-mut tabular-nums">{d.toolCount}t / {d.retryCount}r {d.fairUseFlagged ? "⚠" : ""}</td>
+                      <td className="py-2 pr-3 text-mut tabular-nums">{d.latencyMs ?? "-"}ms / {d.ttftMs ?? "-"}ms</td>
+                      <td className="py-2">
+                        <Badge tone={d.status === "success" ? "good" : "bad"}>{d.errorCode || d.status}</Badge>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
           </Card>
         </div>

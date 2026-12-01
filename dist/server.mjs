@@ -390,16 +390,40 @@ function calculateModelPricing(costs, options = {}, usdToInrRate = DEFAULT_USD_T
   };
 }
 var DAILY_FREE_ALLOWANCE_TOKENS = 1e6;
-function resolveDailyFreeEligibleId(identifier) {
+var PRO_UNLIMITED_PRICE_PAISE = 1e4;
+var PRO_UNLIMITED_PRICE_USD_CENTS = 100;
+var PRO_UNLIMITED_DURATION_DAYS = 30;
+var DEFAULT_PRO_FAIR_USE_POLICY = {
+  rpmLimit: 60,
+  concurrencyLimit: 8,
+  dailySoftTokenCap: 25e6,
+  maxContextTokens: 262144,
+  maxOutputTokens: 32768,
+  policySummary: "Unlimited token access on eligible models subject to anti-abuse fair-use guardrails: 60 req/min, 8 concurrent streams, and high-volume automated abuse protection (25M tokens/day soft threshold)."
+};
+var DAILY_FREE_ELIGIBLE_MODELS = [
+  "deepseek-v4.1-flash",
+  "qwen3.8-27b"
+];
+function resolveDailyFreeEligibleId(identifier, configuredModels = DAILY_FREE_ELIGIBLE_MODELS) {
   if (!identifier) return null;
   const clean = identifier.trim().toLowerCase();
+  for (const m of configuredModels) {
+    const mc = m.trim().toLowerCase();
+    if (!mc) continue;
+    if (clean === mc || clean === `prorouter/${mc}` || clean === `uno/${mc}` || clean.endsWith(`/${mc}`)) {
+      if (clean === mc || !clean.includes("deepseek-v4-pro")) {
+        if (mc !== "deepseek-v4.1-flash" && mc !== "qwen3.8-27b") return mc;
+      }
+    }
+  }
   if (clean.includes("qwen-2.5-coder") || clean.includes("qwen2.5-coder") || clean.includes("deepseek-v4-pro") || clean.includes("deepseek-r1") || clean.includes("deepseek-v3")) {
     return null;
   }
-  if (clean === "deepseek-v4.1-flash" || clean === "deepseek-v4.1-flash-1017" || clean === "deepseek-ai/deepseek-v4.1-flash-1017" || clean === "deepseek-ai/deepseek-v4.1-flash" || clean === "prorouter/deepseek-v4.1-flash") {
+  if ((clean === "deepseek-v4.1-flash" || clean === "deepseek-v4.1-flash-1017" || clean === "deepseek-ai/deepseek-v4.1-flash-1017" || clean === "deepseek-ai/deepseek-v4.1-flash" || clean === "prorouter/deepseek-v4.1-flash") && configuredModels.some((m) => m.trim().toLowerCase() === "deepseek-v4.1-flash")) {
     return "deepseek-v4.1-flash";
   }
-  if (clean === "qwen3.8-27b" || clean === "qwen-3.8-27b" || clean === "qwen/qwen3.8-27b" || clean === "groq/qwen3.8-27b" || clean === "qwen3.2-27b" || clean === "qwen-3.2-27b" || clean === "qwen/qwen3.2-27b") {
+  if ((clean === "qwen3.8-27b" || clean === "qwen-3.8-27b" || clean === "qwen/qwen3.8-27b" || clean === "groq/qwen3.8-27b" || clean === "qwen3.2-27b" || clean === "qwen-3.2-27b" || clean === "qwen/qwen3.2-27b") && configuredModels.some((m) => m.trim().toLowerCase() === "qwen3.8-27b")) {
     return "qwen3.8-27b";
   }
   return null;
@@ -937,6 +961,8 @@ var plans = pgTable3(
     concurrency: integer3("concurrency").notNull().default(1),
     queuePriority: integer3("queue_priority").notNull().default(5),
     features: jsonb3("features").$type().notNull().default([]),
+    eligibleModels: jsonb3("eligible_models").$type().notNull().default([]),
+    fairUsePolicy: jsonb3("fair_use_policy").$type().notNull().default({}),
     active: boolean3("active").notNull().default(true),
     sortOrder: integer3("sort_order").notNull().default(100),
     createdAt: timestamp3("created_at", { withTimezone: true, mode: "date" }).notNull().defaultNow()
@@ -950,6 +976,14 @@ var subscriptions = pgTable3(
     userId: uuid3("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
     planId: uuid3("plan_id").notNull().references(() => plans.id),
     status: subscriptionStatusEnum("status").notNull().default("active"),
+    gateway: text3("gateway").notNull().default("razorpay"),
+    gatewaySubscriptionId: text3("gateway_subscription_id"),
+    gatewayOrderId: text3("gateway_order_id"),
+    lastPaymentId: uuid3("last_payment_id"),
+    cancelAtPeriodEnd: boolean3("cancel_at_period_end").notNull().default(false),
+    cancelledAt: timestamp3("cancelled_at", { withTimezone: true, mode: "date" }),
+    renewedAt: timestamp3("renewed_at", { withTimezone: true, mode: "date" }),
+    metadata: jsonb3("metadata").$type().notNull().default({}),
     startedAt: timestamp3("started_at", { withTimezone: true, mode: "date" }).notNull().defaultNow(),
     expiresAt: timestamp3("expires_at", { withTimezone: true, mode: "date" }),
     createdAt: timestamp3("created_at", { withTimezone: true, mode: "date" }).notNull().defaultNow()
@@ -1052,6 +1086,13 @@ var requests = pgTable4(
     inputTokens: integer4("input_tokens").notNull().default(0),
     outputTokens: integer4("output_tokens").notNull().default(0),
     totalTokens: integer4("total_tokens").notNull().default(0),
+    cachedTokens: integer4("cached_tokens").notNull().default(0),
+    reasoningTokens: integer4("reasoning_tokens").notNull().default(0),
+    requestedModel: text4("requested_model"),
+    providerModel: text4("provider_model"),
+    toolCount: integer4("tool_count").notNull().default(0),
+    retryCount: integer4("retry_count").notNull().default(0),
+    fairUseFlagged: boolean4("fair_use_flagged").notNull().default(false),
     costPaise: bigint4("cost_paise", { mode: "number" }).notNull().default(0),
     streaming: boolean4("streaming").notNull().default(false),
     isFree: boolean4("is_free").notNull().default(false),
@@ -1230,13 +1271,16 @@ var dailyFreeTokenUsage = pgTable5(
   {
     id: uuid5("id").primaryKey().defaultRandom(),
     userId: uuid5("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    modelSlug: text5("model_slug").notNull().default("deepseek-v4.1-flash"),
     dayKey: text5("day_key").notNull(),
+    inputTokens: integer5("input_tokens").notNull().default(0),
+    outputTokens: integer5("output_tokens").notNull().default(0),
     tokensConsumed: integer5("tokens_consumed").notNull().default(0),
     tokensReserved: integer5("tokens_reserved").notNull().default(0),
     updatedAt: timestamp5("updated_at", { withTimezone: true, mode: "date" }).notNull().defaultNow()
   },
   (t) => [
-    uniqueIndex5("daily_free_token_usage_user_day_uq").on(t.userId, t.dayKey),
+    uniqueIndex5("daily_free_token_usage_user_model_day_uq").on(t.userId, t.modelSlug, t.dayKey),
     index5("daily_free_token_usage_user_idx").on(t.userId)
   ]
 );
@@ -1513,7 +1557,14 @@ async function seedDatabase(closeAtEnd = false) {
     { key: "MAX_RETRIES", value: 2, description: "Default provider retry attempts" },
     { key: "PLATFORM_NAME", value: "ProRouter", description: "Platform display name" },
     { key: "PUBLIC_API_BASE_URL", value: env.publicApiBaseUrl, description: "Public API base URL shown in docs" },
-    { key: "BILL_ESTIMATED_USAGE", value: false, description: "Bill requests whose token counts were estimated locally instead of reported upstream" }
+    { key: "BILL_ESTIMATED_USAGE", value: false, description: "Bill requests whose token counts were estimated locally instead of reported upstream" },
+    { key: "DAILY_FREE_TOKENS_ENTITLEMENT", value: 1e6, description: "Free daily tokens per eligible model on the Free plan" },
+    { key: "DAILY_FREE_ELIGIBLE_MODELS", value: ["deepseek-v4.1-flash", "qwen3.8-27b"], description: "Configurable list of canonical models included in the Free 1M tokens/day per model allowance" },
+    { key: "PRO_UNLIMITED_PRICE_PAISE", value: 1e4, description: "Pro Unlimited monthly subscription price in paise (\u20B9100 = 10000)" },
+    { key: "PRO_UNLIMITED_ELIGIBLE_MODELS", value: ["*"], description: "Canonical models included in Pro Unlimited subscription (['*'] = all active non-restricted models)" },
+    { key: "PRO_FAIR_USE_RPM", value: 60, description: "Pro Unlimited fair-use requests per minute" },
+    { key: "PRO_FAIR_USE_CONCURRENCY", value: 8, description: "Pro Unlimited fair-use concurrent stream limit" },
+    { key: "PRO_FAIR_USE_DAILY_SOFT_TOKENS", value: 25e6, description: "Pro Unlimited fair-use daily anti-abuse soft token threshold" }
   ];
   for (const s of settings2) await upsert(systemSettings, s, systemSettings.key);
   await db2.insert(exchangeRates).values([
@@ -1534,70 +1585,112 @@ async function seedDatabase(closeAtEnd = false) {
     {
       slug: "free",
       name: "Free",
-      tagline: "Explore frontier AI models with zero upfront commitment.",
+      tagline: "1,000,000 free tokens/day per eligible model across 2 frontier models.",
       pricePaise: 0,
       freeRpm: 10,
-      freeRph: 100,
-      freeRpd: 1e3,
+      freeRph: 200,
+      freeRpd: 2e3,
       concurrency: 2,
       queuePriority: 10,
       sortOrder: 10,
-      features: ["Access to all curated frontier AI models", "1,000,000 free tokens/day (DeepSeek V4.1 & Qwen 27B)", "Standard queue priority", "Streaming SSE responses", "OpenAI SDK compatible endpoint"]
+      eligibleModels: ["deepseek-v4.1-flash", "qwen3.8-27b"],
+      fairUsePolicy: {
+        dailyTokensPerModel: 1e6,
+        rpmLimit: 10,
+        concurrencyLimit: 2,
+        policySummary: "1,000,000 free tokens/day per eligible model (resets 00:00 UTC), enforced at account level across all API keys."
+      },
+      features: [
+        "\u20B90/month forever \u2014 zero credit card required",
+        "1,000,000 free tokens/day per eligible model",
+        "Covers DeepSeek V4.1 Flash & Qwen3.8-27B (admin configurable)",
+        "Native tool calling for Cline, Roo Code, Kilo Code & OpenAI SDK",
+        "Account-wide daily reset at 00:00 UTC"
+      ]
+    },
+    {
+      slug: "pro-unlimited",
+      name: "Pro Unlimited",
+      tagline: "Unlimited token access across eligible ProRouter models under transparent fair-use protection.",
+      pricePaise: 1e4,
+      freeRpm: 60,
+      freeRph: 1500,
+      freeRpd: 2e4,
+      concurrency: 8,
+      queuePriority: 1,
+      sortOrder: 20,
+      eligibleModels: ["*"],
+      fairUsePolicy: {
+        rpmLimit: 60,
+        concurrencyLimit: 8,
+        dailySoftTokenCap: 25e6,
+        maxContextTokens: 262144,
+        policySummary: "Unlimited token access subject to transparent fair-use anti-abuse limits: 60 RPM, 8 concurrent streams, and 25M tokens/day automated abuse threshold."
+      },
+      features: [
+        "\u20B9100/month (~$1.00 USD) \u2014 cancel anytime",
+        "Unlimited token usage on all configured Pro Unlimited models",
+        "Full coding agent tool calling & Anthropic/Responses compatibility",
+        "VIP priority routing & up to 8 concurrent streams",
+        "Protected by transparent Fair-Use Guardrails (60 RPM / 25M soft daily cap)"
+      ]
     },
     {
       slug: "builder",
       name: "Builder",
-      tagline: "For developers and early-stage products building with AI.",
+      tagline: "Legacy pay-as-you-go boost tier.",
       pricePaise: 99900,
       freeRpm: 30,
       freeRph: 500,
       freeRpd: 5e3,
       concurrency: 5,
       queuePriority: 20,
-      sortOrder: 20,
-      features: ["Higher rate limits (30 req/min)", "High-priority queue routing", "Pay-as-you-go balance rollover", "Multiple API keys", "Detailed latency & usage breakdown"]
+      sortOrder: 30,
+      eligibleModels: ["*"],
+      fairUsePolicy: { rpmLimit: 30, concurrencyLimit: 5 },
+      features: ["Higher rate limits (30 req/min)", "High-priority queue routing", "Pay-as-you-go balance rollover", "Multiple API keys"]
     },
     {
       slug: "pro",
       name: "Pro",
-      tagline: "Maximum throughput, dedicated priority queue, and high concurrency.",
-      pricePaise: 249900,
+      tagline: "Pro Unlimited & priority developer access.",
+      pricePaise: 1e4,
       freeRpm: 60,
       freeRph: 1500,
-      freeRpd: 15e3,
-      concurrency: 15,
-      queuePriority: 30,
-      sortOrder: 30,
-      features: ["Ultra-high rate limits (60 req/min)", "VIP priority queue routing", "Unlimited API keys", "Reasoning & thought token support", "Priority customer support"]
-    },
-    {
-      slug: "boost",
-      name: "Boost",
-      tagline: "Faster free-model access",
-      pricePaise: 199900,
-      freeRpm: 5,
-      freeRph: 120,
-      freeRpd: 1500,
-      concurrency: 3,
-      queuePriority: 3,
+      freeRpd: 2e4,
+      concurrency: 8,
+      queuePriority: 2,
       sortOrder: 40,
-      features: ["5 free-model requests / minute", "Faster queue", "Higher concurrency", "Email support"]
-    },
-    {
-      slug: "ultra",
-      name: "Ultra",
-      tagline: "Priority routing for serious workloads",
-      pricePaise: 499900,
-      freeRpm: 10,
-      freeRph: 300,
-      freeRpd: 5e3,
-      concurrency: 5,
-      queuePriority: 1,
-      sortOrder: 50,
-      features: ["10 free-model requests / minute", "Priority routing \u2014 no scheduled queue delay", "Highest concurrency", "Premium support"]
+      eligibleModels: ["*"],
+      fairUsePolicy: {
+        rpmLimit: 60,
+        concurrencyLimit: 8,
+        dailySoftTokenCap: 25e6,
+        policySummary: "Unlimited token access subject to fair-use guardrails (60 RPM, 8 concurrent streams, 25M soft daily cap)."
+      },
+      features: ["\u20B9100/month Pro Unlimited", "Ultra-high rate limits (60 req/min)", "Priority routing", "Reasoning & tool calling support"]
     }
   ];
-  for (const p of planSeeds) await upsert(plans, { ...p, currency: "INR", period: "month", active: true }, plans.slug);
+  for (const p of planSeeds) {
+    await db2.insert(plans).values({ ...p, currency: "INR", period: "month", active: true }).onConflictDoUpdate({
+      target: plans.slug,
+      set: {
+        name: p.name,
+        tagline: p.tagline,
+        pricePaise: p.pricePaise,
+        freeRpm: p.freeRpm,
+        freeRph: p.freeRph,
+        freeRpd: p.freeRpd,
+        concurrency: p.concurrency,
+        queuePriority: p.queuePriority,
+        features: p.features,
+        eligibleModels: p.eligibleModels,
+        fairUsePolicy: p.fairUsePolicy,
+        sortOrder: p.sortOrder,
+        active: true
+      }
+    });
+  }
   const packageSeeds = [
     { slug: "starter-100", name: "Starter", pricePaise: 1e4, bonusPaise: 0, currency: "INR", sortOrder: 1 },
     { slug: "pro-500", name: "Pro", pricePaise: 5e4, bonusPaise: 5e3, currency: "INR", sortOrder: 2 },
@@ -6659,7 +6752,7 @@ async function catalogRoutes(app) {
 
 // apps/api/src/routes/chat.ts
 import { z as z3 } from "zod";
-import { eq as eq11, sql as sql8 } from "drizzle-orm";
+import { eq as eq12, sql as sql9 } from "drizzle-orm";
 
 // packages/providers/src/adapter.ts
 var ProviderError = class extends Error {
@@ -6805,14 +6898,20 @@ var OpenAICompatibleAdapter = class {
       const choice = json.choices?.[0];
       const content = cleanSpecialTokens(choice?.message?.content ?? "");
       const rawToolCalls = choice?.message?.tool_calls ?? [];
-      const toolCalls = rawToolCalls.filter((tc) => !isChannelTokenToolCall(tc.function?.name)).map((tc) => ({
-        ...tc,
-        function: {
-          ...tc.function,
-          name: tc.function?.name ? cleanSpecialTokens(tc.function.name) : tc.function?.name,
-          arguments: tc.function?.arguments ? cleanSpecialTokens(tc.function.arguments) : tc.function?.arguments
-        }
-      }));
+      const toolCalls = rawToolCalls.filter((tc) => !isChannelTokenToolCall(tc.function?.name)).map((tc, idx) => {
+        const rawArgs = tc.function?.arguments;
+        const normalizedArgs = typeof rawArgs === "string" ? cleanSpecialTokens(rawArgs) : rawArgs !== void 0 && rawArgs !== null ? JSON.stringify(rawArgs) : "{}";
+        return {
+          ...tc,
+          id: tc.id || `call_${idx}_${Date.now().toString(36)}`,
+          type: "function",
+          function: {
+            ...tc.function,
+            name: tc.function?.name ? cleanSpecialTokens(tc.function.name) : tc.function?.name,
+            arguments: normalizedArgs
+          }
+        };
+      });
       const usage = json.usage ?? estimateUsage({ messages: params.messages, completion: content });
       const usageSource = json.usage ? "upstream" : "estimated";
       return {
@@ -6857,6 +6956,8 @@ var OpenAICompatibleAdapter = class {
       let usage = null;
       let finishReason = "stop";
       let sawToolCalls = false;
+      const seenToolIndices = /* @__PURE__ */ new Map();
+      let fallbackToolIndex = 0;
       for await (const data of parseSse(res.body)) {
         if (data === "[DONE]") break;
         let chunk;
@@ -6877,15 +6978,25 @@ var OpenAICompatibleAdapter = class {
           if (cleanedContent) yield { type: "delta", text: cleanedContent };
         }
         for (const tc of delta?.tool_calls ?? []) {
-          sawToolCalls = true;
           const rawName = tc.function?.name;
           if (rawName && isChannelTokenToolCall(rawName)) {
             continue;
           }
+          sawToolCalls = true;
+          const tcIndex = typeof tc.index === "number" ? tc.index : fallbackToolIndex;
+          if (typeof tc.index !== "number" && tc.id) {
+            fallbackToolIndex++;
+          }
+          let emitId = tc.id;
+          if (!seenToolIndices.has(tcIndex)) {
+            const assigned = tc.id || `call_${tcIndex}_${Date.now().toString(36)}`;
+            seenToolIndices.set(tcIndex, assigned);
+            emitId = assigned;
+          }
           const cleanedName = rawName !== void 0 ? cleanSpecialTokens(rawName) : void 0;
           const rawArgs = tc.function?.arguments;
-          const cleanedArgs = rawArgs !== void 0 ? cleanSpecialTokens(rawArgs) : void 0;
-          yield { type: "tool_call_delta", index: tc.index, id: tc.id, name: cleanedName, arguments: cleanedArgs };
+          const argsStr = typeof rawArgs === "string" ? cleanSpecialTokens(rawArgs) : rawArgs !== void 0 && rawArgs !== null ? JSON.stringify(rawArgs) : void 0;
+          yield { type: "tool_call_delta", index: tcIndex, id: emitId, name: cleanedName, arguments: argsStr };
         }
       }
       if (usage) yield { type: "usage", usage, usageSource: "upstream" };
@@ -7188,15 +7299,20 @@ ${msg.content}`;
       const json = await res.json();
       const text7 = (json.content ?? []).filter((b) => b.type === "text").map((b) => b.text ?? "").join("");
       const toolCalls = (json.content ?? []).filter((b) => b.type === "tool_use").map((b, i) => ({
-        id: b.id ?? `tool_${i}`,
+        id: b.id ?? `toolu_${i}`,
         type: "function",
-        function: { name: b.name ?? "", arguments: JSON.stringify(b.input ?? {}) }
+        function: {
+          name: b.name ?? "",
+          arguments: typeof b.input === "string" ? b.input : JSON.stringify(b.input ?? {})
+        }
       }));
       const estimated = estimateUsage({ messages: params.messages, completion: text7 });
+      const cachedTokens = json.usage?.cache_read_input_tokens ?? 0;
       const usage = {
         prompt_tokens: json.usage?.input_tokens ?? estimated.prompt_tokens,
         completion_tokens: json.usage?.output_tokens ?? estimated.completion_tokens,
-        total_tokens: 0
+        total_tokens: 0,
+        ...cachedTokens > 0 ? { prompt_tokens_details: { cached_tokens: cachedTokens } } : {}
       };
       usage.total_tokens = usage.prompt_tokens + usage.completion_tokens;
       const usageSource = json.usage ? "upstream" : "estimated";
@@ -7234,8 +7350,12 @@ ${msg.content}`;
       yield { type: "start" };
       let inputTokens = 0;
       let outputTokens = 0;
+      let cachedTokens = 0;
       let finishReason = "stop";
       let sawUsage = false;
+      let sawToolUse = false;
+      const toolBlockIndexMap = /* @__PURE__ */ new Map();
+      let nextToolCallIndex = 0;
       for await (const data of parseSse(res.body)) {
         let event;
         try {
@@ -7247,16 +7367,22 @@ ${msg.content}`;
         if (type === "message_start") {
           const msg = event.message;
           inputTokens = msg?.usage?.input_tokens ?? 0;
+          cachedTokens = msg?.usage?.cache_read_input_tokens ?? 0;
           if (typeof msg?.usage?.input_tokens === "number") sawUsage = true;
         } else if (type === "content_block_start") {
           const block = event.content_block;
           if (block?.type === "tool_use") {
+            sawToolUse = true;
+            const blockIdx = typeof event.index === "number" ? event.index : nextToolCallIndex;
+            const tcIdx = nextToolCallIndex++;
+            toolBlockIndexMap.set(blockIdx, tcIdx);
+            const hasInitialInput = block.input && typeof block.input === "object" && Object.keys(block.input).length > 0;
             yield {
               type: "tool_call_delta",
-              index: typeof event.index === "number" ? event.index : 0,
-              id: block.id,
+              index: tcIdx,
+              id: block.id ?? `toolu_${tcIdx}`,
               name: block.name,
-              arguments: ""
+              arguments: hasInitialInput ? JSON.stringify(block.input) : ""
             };
           }
         } else if (type === "content_block_delta") {
@@ -7264,9 +7390,11 @@ ${msg.content}`;
           if (delta?.type === "text_delta" && delta.text) yield { type: "delta", text: delta.text };
           if (delta?.type === "thinking_delta" && delta.thinking) yield { type: "reasoning_delta", text: delta.thinking };
           if (delta?.type === "input_json_delta" && typeof delta.partial_json === "string") {
+            const blockIdx = typeof event.index === "number" ? event.index : 0;
+            const tcIdx = toolBlockIndexMap.get(blockIdx) ?? 0;
             yield {
               type: "tool_call_delta",
-              index: typeof event.index === "number" ? event.index : 0,
+              index: tcIdx,
               arguments: delta.partial_json
             };
           }
@@ -7285,8 +7413,19 @@ ${msg.content}`;
           break;
         }
       }
-      if (sawUsage) yield { type: "usage", usage: { prompt_tokens: inputTokens, completion_tokens: outputTokens, total_tokens: inputTokens + outputTokens }, usageSource: "upstream" };
-      yield { type: "done", finishReason };
+      if (sawUsage) {
+        yield {
+          type: "usage",
+          usage: {
+            prompt_tokens: inputTokens,
+            completion_tokens: outputTokens,
+            total_tokens: inputTokens + outputTokens,
+            ...cachedTokens > 0 ? { prompt_tokens_details: { cached_tokens: cachedTokens } } : {}
+          },
+          usageSource: "upstream"
+        };
+      }
+      yield { type: "done", finishReason: sawToolUse && finishReason === "stop" ? "tool_calls" : finishReason };
     } catch (err) {
       if (err instanceof ProviderError) throw err;
       const aborted = err instanceof Error && err.name === "AbortError";
@@ -7431,69 +7570,123 @@ import { and as and7, eq as eq9, sql as sql6 } from "drizzle-orm";
 async function getDailyAllowanceLimit() {
   return await getNumber("DAILY_FREE_TOKENS_ENTITLEMENT", DAILY_FREE_ALLOWANCE_TOKENS);
 }
-async function getDailyFreeQuota(userId) {
+async function getConfiguredFreeModels() {
+  const raw = await getSetting("DAILY_FREE_ELIGIBLE_MODELS", [...DAILY_FREE_ELIGIBLE_MODELS]);
+  if (Array.isArray(raw)) {
+    const cleaned = raw.map((s) => String(s).trim().toLowerCase()).filter(Boolean);
+    if (cleaned.length > 0) return cleaned;
+  }
+  if (typeof raw === "string") {
+    const cleaned = raw.split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
+    if (cleaned.length > 0) return cleaned;
+  }
+  return [...DAILY_FREE_ELIGIBLE_MODELS];
+}
+async function resolveConfiguredFreeModelSlug(identifier) {
+  const configured = await getConfiguredFreeModels();
+  return resolveDailyFreeEligibleId(identifier, configured);
+}
+async function getDailyFreeQuota(userId, modelSlug) {
   const db2 = await getDb();
   const dayKey = getTodayUtcKey();
   const dailyLimit = await getDailyAllowanceLimit();
+  const configuredModels = modelSlug ? [modelSlug] : await getConfiguredFreeModels();
   const rows = await db2.select().from(dailyFreeTokenUsage).where(and7(eq9(dailyFreeTokenUsage.userId, userId), eq9(dailyFreeTokenUsage.dayKey, dayKey)));
-  const consumed = rows[0]?.tokensConsumed ?? 0;
-  const reserved = rows[0]?.tokensReserved ?? 0;
-  const tokensRemaining = Math.max(0, dailyLimit - consumed - reserved);
+  const rowMap = new Map(rows.map((r) => [r.modelSlug.toLowerCase(), r]));
+  const nextResetAt = getNextUtcResetTime().toISOString();
+  const perModel = configuredModels.map((slug2) => {
+    const row = rowMap.get(slug2.toLowerCase());
+    const consumed = row?.tokensConsumed ?? 0;
+    const reserved = row?.tokensReserved ?? 0;
+    return {
+      modelSlug: slug2,
+      dailyLimit,
+      inputTokens: row?.inputTokens ?? 0,
+      outputTokens: row?.outputTokens ?? 0,
+      tokensConsumed: consumed,
+      tokensReserved: reserved,
+      tokensRemaining: Math.max(0, dailyLimit - consumed - reserved),
+      dayKey,
+      nextResetAt
+    };
+  });
+  const primarySlug = (modelSlug || configuredModels[0] || "deepseek-v4.1-flash").toLowerCase();
+  const primary = perModel.find((m) => m.modelSlug.toLowerCase() === primarySlug) ?? perModel[0];
   return {
-    dailyLimit,
-    tokensConsumed: consumed,
-    tokensReserved: reserved,
-    tokensRemaining,
+    dailyLimit: primary.dailyLimit,
+    tokensConsumed: primary.tokensConsumed,
+    tokensReserved: primary.tokensReserved,
+    tokensRemaining: primary.tokensRemaining,
     dayKey,
-    nextResetAt: getNextUtcResetTime().toISOString()
+    nextResetAt,
+    perModel
   };
 }
 async function reserveDailyFreeTokens(params) {
   const db2 = await getDb();
   const dayKey = getTodayUtcKey();
   const dailyLimit = await getDailyAllowanceLimit();
-  await db2.execute(sql6`
-    INSERT INTO daily_free_token_usage (user_id, day_key, tokens_consumed, tokens_reserved, updated_at)
-    VALUES (${params.userId}, ${dayKey}, 0, 0, now())
-    ON CONFLICT (user_id, day_key) DO NOTHING
-  `);
-  const currentRows = await db2.select({
-    consumed: dailyFreeTokenUsage.tokensConsumed,
-    reserved: dailyFreeTokenUsage.tokensReserved
-  }).from(dailyFreeTokenUsage).where(and7(eq9(dailyFreeTokenUsage.userId, params.userId), eq9(dailyFreeTokenUsage.dayKey, dayKey)));
-  const consumedBefore = currentRows[0]?.consumed ?? 0;
-  const reservedBefore = currentRows[0]?.reserved ?? 0;
-  const remainingBefore = Math.max(0, dailyLimit - consumedBefore - reservedBefore);
-  const actualToReserve = Math.min(remainingBefore, params.estimatedTokens);
-  if (actualToReserve > 0) {
-    await db2.execute(sql6`
-      UPDATE daily_free_token_usage
-      SET 
-        tokens_reserved = tokens_reserved + ${actualToReserve},
-        updated_at = now()
-      WHERE user_id = ${params.userId} AND day_key = ${dayKey}
+  const modelSlug = (params.modelSlug || "deepseek-v4.1-flash").trim().toLowerCase();
+  return await db2.transaction(async (tx) => {
+    await tx.execute(sql6`
+      INSERT INTO daily_free_token_usage (user_id, model_slug, day_key, input_tokens, output_tokens, tokens_consumed, tokens_reserved, updated_at)
+      VALUES (${params.userId}, ${modelSlug}, ${dayKey}, 0, 0, 0, 0, now())
+      ON CONFLICT (user_id, model_slug, day_key) DO NOTHING
     `);
-  }
-  const spilloverTokens = Math.max(0, params.estimatedTokens - actualToReserve);
-  const tokensRemaining = Math.max(0, remainingBefore - actualToReserve);
-  return {
-    reservedTokens: actualToReserve,
-    spilloverTokens,
-    tokensRemaining
-  };
+    const lockedRows = await tx.select({
+      consumed: dailyFreeTokenUsage.tokensConsumed,
+      reserved: dailyFreeTokenUsage.tokensReserved
+    }).from(dailyFreeTokenUsage).where(
+      and7(
+        eq9(dailyFreeTokenUsage.userId, params.userId),
+        eq9(dailyFreeTokenUsage.modelSlug, modelSlug),
+        eq9(dailyFreeTokenUsage.dayKey, dayKey)
+      )
+    ).for("update");
+    const consumedBefore = lockedRows[0]?.consumed ?? 0;
+    const reservedBefore = lockedRows[0]?.reserved ?? 0;
+    const remainingBefore = Math.max(0, dailyLimit - consumedBefore - reservedBefore);
+    const actualToReserve = Math.min(remainingBefore, Math.max(0, params.estimatedTokens));
+    if (actualToReserve > 0) {
+      await tx.execute(sql6`
+        UPDATE daily_free_token_usage
+        SET
+          tokens_reserved = tokens_reserved + ${actualToReserve},
+          updated_at = now()
+        WHERE user_id = ${params.userId}
+          AND model_slug = ${modelSlug}
+          AND day_key = ${dayKey}
+      `);
+    }
+    return {
+      modelSlug,
+      reservedTokens: actualToReserve,
+      spilloverTokens: Math.max(0, params.estimatedTokens - actualToReserve),
+      tokensRemaining: Math.max(0, remainingBefore - actualToReserve),
+      dailyLimit
+    };
+  });
 }
 async function settleDailyFreeTokens(params) {
   const db2 = await getDb();
   const dayKey = getTodayUtcKey();
-  const freeTokensSettled = Math.min(params.reservedTokens, params.actualTokens);
+  const modelSlug = (params.modelSlug || "deepseek-v4.1-flash").trim().toLowerCase();
+  const freeTokensSettled = Math.min(params.reservedTokens, Math.max(0, params.actualTokens));
   const spilloverPaidTokens = Math.max(0, params.actualTokens - freeTokensSettled);
+  const ratio = params.actualTokens > 0 ? freeTokensSettled / params.actualTokens : 0;
+  const freeInput = Math.round((params.inputTokens ?? 0) * ratio);
+  const freeOutput = Math.round((params.outputTokens ?? 0) * ratio);
   await db2.execute(sql6`
     UPDATE daily_free_token_usage
-    SET 
+    SET
+      input_tokens = input_tokens + ${freeInput},
+      output_tokens = output_tokens + ${freeOutput},
       tokens_consumed = tokens_consumed + ${freeTokensSettled},
       tokens_reserved = GREATEST(tokens_reserved - ${params.reservedTokens}, 0),
       updated_at = now()
-    WHERE user_id = ${params.userId} AND day_key = ${dayKey}
+    WHERE user_id = ${params.userId}
+      AND model_slug = ${modelSlug}
+      AND day_key = ${dayKey}
   `);
   return {
     freeTokensSettled,
@@ -7504,14 +7697,655 @@ async function releaseDailyFreeTokens(params) {
   if (params.reservedTokens <= 0) return;
   const db2 = await getDb();
   const dayKey = getTodayUtcKey();
+  const modelSlug = (params.modelSlug || "deepseek-v4.1-flash").trim().toLowerCase();
   await db2.execute(sql6`
     UPDATE daily_free_token_usage
-    SET 
+    SET
       tokens_reserved = GREATEST(tokens_reserved - ${params.reservedTokens}, 0),
       updated_at = now()
-    WHERE user_id = ${params.userId} AND day_key = ${dayKey}
+    WHERE user_id = ${params.userId}
+      AND model_slug = ${modelSlug}
+      AND day_key = ${dayKey}
   `).catch(() => {
   });
+}
+
+// apps/api/src/lib/subscription.ts
+import { createHmac, randomUUID, timingSafeEqual as timingSafeEqual3 } from "node:crypto";
+import { and as and8, desc as desc4, eq as eq10, sql as sql7 } from "drizzle-orm";
+var PRO_PLAN_SLUGS = /* @__PURE__ */ new Set(["pro-unlimited", "pro", "ultra"]);
+async function getProFairUseConfig() {
+  const pricePaise = await getNumber("PRO_UNLIMITED_PRICE_PAISE", PRO_UNLIMITED_PRICE_PAISE);
+  const rawEligible = await getSetting("PRO_UNLIMITED_ELIGIBLE_MODELS", ["*"]);
+  const eligibleModels = Array.isArray(rawEligible) ? rawEligible.map((m) => String(m).trim().toLowerCase()).filter(Boolean) : typeof rawEligible === "string" ? rawEligible.split(",").map((m) => m.trim().toLowerCase()).filter(Boolean) : ["*"];
+  const rpmLimit = await getNumber("PRO_FAIR_USE_RPM", DEFAULT_PRO_FAIR_USE_POLICY.rpmLimit);
+  const concurrencyLimit = await getNumber("PRO_FAIR_USE_CONCURRENCY", DEFAULT_PRO_FAIR_USE_POLICY.concurrencyLimit);
+  const dailySoftTokenCap = await getNumber(
+    "PRO_FAIR_USE_DAILY_SOFT_TOKENS",
+    DEFAULT_PRO_FAIR_USE_POLICY.dailySoftTokenCap
+  );
+  return {
+    pricePaise,
+    eligibleModels: eligibleModels.length > 0 ? eligibleModels : ["*"],
+    fairUse: {
+      rpmLimit,
+      concurrencyLimit,
+      dailySoftTokenCap,
+      maxContextTokens: DEFAULT_PRO_FAIR_USE_POLICY.maxContextTokens,
+      maxOutputTokens: DEFAULT_PRO_FAIR_USE_POLICY.maxOutputTokens,
+      policySummary: `Unlimited tokens on eligible models subject to anti-abuse fair-use limits: ${rpmLimit} req/min, ${concurrencyLimit} concurrent streams, and ${(dailySoftTokenCap / 1e6).toFixed(0)}M tokens/day high-volume protection.`
+    }
+  };
+}
+async function getActiveSubscriptionState(userId) {
+  const db2 = await getDb();
+  const proCfg = await getProFairUseConfig();
+  const rows = await db2.select({ sub: subscriptions, plan: plans }).from(subscriptions).innerJoin(plans, eq10(subscriptions.planId, plans.id)).where(eq10(subscriptions.userId, userId)).orderBy(desc4(subscriptions.createdAt));
+  const now = /* @__PURE__ */ new Date();
+  let matched;
+  for (const row of rows) {
+    if (row.sub.status === "expired" || row.sub.status === "cancelled") continue;
+    if (row.sub.expiresAt && row.sub.expiresAt <= now) {
+      await db2.update(subscriptions).set({ status: "expired" }).where(eq10(subscriptions.id, row.sub.id)).catch(() => {
+      });
+      continue;
+    }
+    if (row.plan.active && (row.sub.status === "active" || row.sub.status === "trialing")) {
+      matched = row;
+      break;
+    }
+  }
+  if (!matched) {
+    const freePlanRows = await db2.select().from(plans).where(eq10(plans.slug, "free"));
+    const freePlan = freePlanRows[0];
+    return {
+      hasSubscription: false,
+      planSlug: "free",
+      planName: freePlan?.name ?? "Free",
+      isProUnlimited: false,
+      status: "free",
+      expiresAt: null,
+      startedAt: null,
+      cancelAtPeriodEnd: false,
+      freeRpm: freePlan?.freeRpm ?? 10,
+      freeRph: freePlan?.freeRph ?? 200,
+      freeRpd: freePlan?.freeRpd ?? 2e3,
+      concurrency: freePlan?.concurrency ?? 2,
+      queuePriority: freePlan?.queuePriority ?? 10,
+      eligibleModels: Array.isArray(freePlan?.eligibleModels) && freePlan.eligibleModels.length > 0 ? freePlan.eligibleModels : ["deepseek-v4.1-flash", "qwen3.8-27b"],
+      fairUsePolicy: proCfg.fairUse
+    };
+  }
+  const isProUnlimited = PRO_PLAN_SLUGS.has(matched.plan.slug);
+  const planEligible = Array.isArray(matched.plan.eligibleModels) && matched.plan.eligibleModels.length > 0 ? matched.plan.eligibleModels : proCfg.eligibleModels;
+  const planFairUse = matched.plan.fairUsePolicy;
+  const mergedFairUse = {
+    rpmLimit: Number(planFairUse?.rpmLimit ?? proCfg.fairUse.rpmLimit),
+    concurrencyLimit: Number(planFairUse?.concurrencyLimit ?? proCfg.fairUse.concurrencyLimit),
+    dailySoftTokenCap: Number(planFairUse?.dailySoftTokenCap ?? proCfg.fairUse.dailySoftTokenCap),
+    maxContextTokens: Number(planFairUse?.maxContextTokens ?? proCfg.fairUse.maxContextTokens),
+    maxOutputTokens: Number(planFairUse?.maxOutputTokens ?? proCfg.fairUse.maxOutputTokens),
+    policySummary: String(planFairUse?.policySummary ?? proCfg.fairUse.policySummary)
+  };
+  return {
+    hasSubscription: true,
+    planSlug: matched.plan.slug,
+    planName: matched.plan.name,
+    isProUnlimited,
+    status: matched.sub.status,
+    expiresAt: matched.sub.expiresAt ? matched.sub.expiresAt.toISOString() : null,
+    startedAt: matched.sub.startedAt.toISOString(),
+    cancelAtPeriodEnd: matched.sub.cancelAtPeriodEnd,
+    freeRpm: matched.plan.freeRpm,
+    freeRph: matched.plan.freeRph,
+    freeRpd: matched.plan.freeRpd,
+    concurrency: mergedFairUse.concurrencyLimit,
+    queuePriority: matched.plan.queuePriority,
+    eligibleModels: planEligible,
+    fairUsePolicy: mergedFairUse
+  };
+}
+function isModelCoveredByProUnlimited(modelSlug, eligibleModels) {
+  if (eligibleModels.includes("*")) return true;
+  const normalized = modelSlug.trim().toLowerCase();
+  return eligibleModels.some((entry) => {
+    const e = entry.trim().toLowerCase();
+    return e === normalized || e === `prorouter/${normalized}` || `prorouter/${e}` === normalized;
+  });
+}
+async function checkProFairUse(params) {
+  const rpm = checkRateLimit(`pro_fair:${params.userId}`, params.fairUse.rpmLimit, 60);
+  if (!rpm.allowed) {
+    throw new ApiError(
+      "rate_limit_exceeded",
+      `Pro Unlimited fair-use RPM limit reached (${params.fairUse.rpmLimit} requests/min). Retry in ${rpm.retryAfterSec}s.`,
+      { retryAfter: rpm.retryAfterSec }
+    );
+  }
+  if (params.estimatedInputTokens > params.fairUse.maxContextTokens) {
+    throw new ApiError(
+      "invalid_request",
+      `Request context (${params.estimatedInputTokens} tokens) exceeds Pro Unlimited fair-use context guardrail (${params.fairUse.maxContextTokens} tokens).`
+    );
+  }
+  const db2 = await getDb();
+  const startOfUtcDay = /* @__PURE__ */ new Date();
+  startOfUtcDay.setUTCHours(0, 0, 0, 0);
+  const agg = await db2.select({
+    tokens: sql7`coalesce(sum(${requests.totalTokens}), 0)::int`
+  }).from(requests).where(and8(eq10(requests.userId, params.userId), sql7`${requests.createdAt} >= ${startOfUtcDay}`));
+  const dailyTokensUsed = Number(agg[0]?.tokens ?? 0);
+  const softCap = params.fairUse.dailySoftTokenCap;
+  const hardAntiAbuseCap = softCap * 2;
+  if (dailyTokensUsed >= hardAntiAbuseCap) {
+    throw new ApiError(
+      "free_quota_exceeded",
+      `Pro Unlimited daily fair-use anti-abuse threshold reached (${(dailyTokensUsed / 1e6).toFixed(1)}M tokens used today). Resets at 00:00 UTC.`,
+      { retryAfter: 3600 }
+    );
+  }
+  return {
+    fairUseFlagged: dailyTokensUsed >= softCap,
+    dailyTokensUsed
+  };
+}
+function verifyRazorpaySignature(params) {
+  const expected = createHmac("sha256", params.secret).update(`${params.orderId}|${params.paymentId}`).digest("hex");
+  const expectedBuf = Buffer.from(expected, "utf8");
+  const receivedBuf = Buffer.from(params.signature, "utf8");
+  return expectedBuf.length === receivedBuf.length && timingSafeEqual3(expectedBuf, receivedBuf);
+}
+async function activateSubscriptionForPayment(params) {
+  const db2 = await getDb();
+  const targetSlug = params.planSlug.replace("-usd", "");
+  const planRows = await db2.select().from(plans).where(eq10(plans.slug, targetSlug));
+  const planRow = planRows[0];
+  if (!planRow) {
+    throw new ApiError("not_found", `Subscription plan '${targetSlug}' not found.`);
+  }
+  const durationDays = params.durationDays ?? PRO_UNLIMITED_DURATION_DAYS;
+  const now = /* @__PURE__ */ new Date();
+  const existing = await db2.select().from(subscriptions).where(eq10(subscriptions.userId, params.userId)).orderBy(desc4(subscriptions.createdAt));
+  const current = existing[0];
+  const baseStart = current && current.status === "active" && current.expiresAt && current.expiresAt > now && current.planId === planRow.id ? current.expiresAt : now;
+  const expiresAt = new Date(baseStart.getTime() + durationDays * 24 * 60 * 60 * 1e3);
+  let subId;
+  if (current) {
+    await db2.update(subscriptions).set({
+      planId: planRow.id,
+      status: "active",
+      gateway: "razorpay",
+      gatewayOrderId: params.gatewayOrderId ?? current.gatewayOrderId,
+      gatewaySubscriptionId: params.gatewaySubscriptionId ?? current.gatewaySubscriptionId,
+      lastPaymentId: params.paymentId,
+      cancelAtPeriodEnd: false,
+      cancelledAt: null,
+      renewedAt: now,
+      startedAt: current.status === "active" ? current.startedAt : now,
+      expiresAt
+    }).where(eq10(subscriptions.id, current.id));
+    subId = current.id;
+  } else {
+    const [inserted] = await db2.insert(subscriptions).values({
+      userId: params.userId,
+      planId: planRow.id,
+      status: "active",
+      gateway: "razorpay",
+      gatewayOrderId: params.gatewayOrderId ?? null,
+      gatewaySubscriptionId: params.gatewaySubscriptionId ?? null,
+      lastPaymentId: params.paymentId,
+      cancelAtPeriodEnd: false,
+      startedAt: now,
+      expiresAt
+    }).returning();
+    subId = inserted.id;
+  }
+  eventHub.publish(params.userId, "subscription.activated", {
+    subscriptionId: subId,
+    planSlug: planRow.slug,
+    planName: planRow.name,
+    expiresAt: expiresAt.toISOString()
+  });
+  return { subscriptionId: subId, planSlug: planRow.slug, expiresAt };
+}
+async function createProCheckoutOrder(params) {
+  const db2 = await getDb();
+  const requestedSlug = (params.planSlug || "pro-unlimited").trim().toLowerCase();
+  const planRows = await db2.select().from(plans).where(eq10(plans.slug, requestedSlug));
+  const plan = planRows[0];
+  if (!plan || !plan.active) {
+    throw new ApiError("not_found", `Subscription plan '${requestedSlug}' not found.`);
+  }
+  if (plan.pricePaise <= 0) {
+    throw new ApiError("invalid_request", "The Free plan requires no payment checkout.");
+  }
+  const currency = params.currency ?? "INR";
+  const proPriceSetting = await getNumber("PRO_UNLIMITED_PRICE_PAISE", plan.pricePaise);
+  const effectiveInrPaise = requestedSlug === "pro-unlimited" ? proPriceSetting : plan.pricePaise;
+  const amountMinor = currency === "USD" ? Math.max(100, Math.round(effectiveInrPaise / 100) || PRO_UNLIMITED_PRICE_USD_CENTS) : effectiveInrPaise;
+  if (params.idempotencyKey) {
+    const existing = await db2.select().from(payments).where(eq10(payments.idempotencyKey, params.idempotencyKey));
+    if (existing[0]) {
+      return {
+        paymentId: existing[0].id,
+        invoice: existing[0].invoiceNumber,
+        amountPaise: existing[0].amountPaise,
+        currency,
+        gateway: "razorpay",
+        gatewayOrderId: existing[0].gatewayOrderId,
+        keyId: env.razorpayKeyId,
+        planSlug: plan.slug
+      };
+    }
+  }
+  if (!env.razorpayKeyId || !env.razorpayKeySecret) {
+    throw new ApiError(
+      "provider_unavailable",
+      "Razorpay checkout is not configured on this server. Set RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET."
+    );
+  }
+  const invoice = `SUB-${Date.now().toString(36).toUpperCase()}-${randomUUID().slice(0, 4).toUpperCase()}`;
+  const [payment] = await db2.insert(payments).values({
+    userId: params.userId,
+    packageId: null,
+    gateway: "razorpay",
+    amountPaise: amountMinor,
+    status: "created",
+    idempotencyKey: params.idempotencyKey ?? null,
+    invoiceNumber: invoice,
+    metadata: {
+      flow: "subscription",
+      planSlug: plan.slug,
+      planId: plan.id,
+      currency,
+      durationDays: PRO_UNLIMITED_DURATION_DAYS
+    }
+  }).returning();
+  const auth = Buffer.from(`${env.razorpayKeyId}:${env.razorpayKeySecret}`).toString("base64");
+  const fetcher = params.fetchImpl ?? fetch;
+  const res = await fetcher("https://api.razorpay.com/v1/orders", {
+    method: "POST",
+    headers: { authorization: `Basic ${auth}`, "content-type": "application/json" },
+    body: JSON.stringify({
+      amount: amountMinor,
+      currency,
+      receipt: invoice,
+      notes: {
+        prorouter_payment_id: payment.id,
+        prorouter_flow: "subscription",
+        plan_slug: plan.slug,
+        user_id: params.userId
+      }
+    })
+  });
+  if (!res.ok) {
+    const detail = await res.text().catch(() => "");
+    throw new ApiError("provider_error", `Payment gateway error: ${detail.slice(0, 200)}`);
+  }
+  const order = await res.json();
+  await db2.update(payments).set({ gatewayOrderId: order.id, updatedAt: /* @__PURE__ */ new Date() }).where(eq10(payments.id, payment.id));
+  return {
+    paymentId: payment.id,
+    invoice,
+    amountPaise: amountMinor,
+    amountFormatted: currency === "USD" ? `$${(amountMinor / 100).toFixed(2)}` : formatMoney(amountMinor),
+    currency,
+    gateway: "razorpay",
+    gatewayOrderId: order.id,
+    keyId: env.razorpayKeyId,
+    planSlug: plan.slug
+  };
+}
+
+// apps/api/src/lib/responses-translator.ts
+import { randomBytes as randomBytes3 } from "node:crypto";
+function convertResponsesPayloadToChat(rawBody) {
+  const out = { ...rawBody };
+  if (!Array.isArray(out.messages)) {
+    const converted = [];
+    if (typeof out.instructions === "string" && out.instructions.trim()) {
+      converted.push({ role: "system", content: out.instructions.trim() });
+    }
+    if (typeof out.input === "string") {
+      converted.push({ role: "user", content: out.input });
+    } else if (Array.isArray(out.input)) {
+      let pendingAssistantToolCalls = [];
+      const flushPendingToolCalls = () => {
+        if (pendingAssistantToolCalls.length > 0) {
+          converted.push({
+            role: "assistant",
+            content: null,
+            tool_calls: pendingAssistantToolCalls
+          });
+          pendingAssistantToolCalls = [];
+        }
+      };
+      for (const item of out.input) {
+        if (!item || typeof item !== "object") {
+          flushPendingToolCalls();
+          converted.push({ role: "user", content: String(item ?? "") });
+          continue;
+        }
+        if (item.type === "function_call") {
+          const callId = item.call_id || item.id || `call_${randomBytes3(6).toString("hex")}`;
+          pendingAssistantToolCalls.push({
+            id: callId,
+            type: "function",
+            function: {
+              name: String(item.name || "tool"),
+              arguments: typeof item.arguments === "string" ? item.arguments : JSON.stringify(item.arguments ?? {})
+            }
+          });
+          continue;
+        }
+        if (item.type === "function_call_output") {
+          flushPendingToolCalls();
+          const outputStr = typeof item.output === "string" ? item.output : item.output !== void 0 ? JSON.stringify(item.output) : "";
+          converted.push({
+            role: "tool",
+            tool_call_id: String(item.call_id || item.id || "call_unknown"),
+            content: outputStr
+          });
+          continue;
+        }
+        flushPendingToolCalls();
+        if (item.role && item.content !== void 0) {
+          const normalizedContent = Array.isArray(item.content) ? item.content.map((p) => {
+            if (p?.type === "input_text") return { type: "text", text: p.text ?? "" };
+            if (p?.type === "output_text") return { type: "text", text: p.text ?? "" };
+            if (p?.type === "input_image" && p.image_url) {
+              return {
+                type: "image_url",
+                image_url: typeof p.image_url === "string" ? { url: p.image_url } : p.image_url
+              };
+            }
+            return p;
+          }) : item.content;
+          converted.push({ role: String(item.role), content: normalizedContent });
+        } else if (item.type === "message") {
+          converted.push({ role: String(item.role || "user"), content: item.content ?? "" });
+        } else if (typeof item.text === "string") {
+          converted.push({ role: "user", content: item.text });
+        } else {
+          converted.push({ role: "user", content: JSON.stringify(item) });
+        }
+      }
+      flushPendingToolCalls();
+    }
+    out.messages = converted;
+  }
+  if (Array.isArray(out.tools) && out.tools.length > 0) {
+    out.tools = out.tools.map((t) => {
+      if (t && typeof t === "object" && t.type === "function" && !t.function && t.name) {
+        return {
+          type: "function",
+          function: {
+            name: t.name,
+            description: t.description ?? "",
+            parameters: t.parameters ?? { type: "object", properties: {} },
+            ...t.strict !== void 0 ? { strict: t.strict } : {}
+          }
+        };
+      }
+      return t;
+    });
+  }
+  if (out.tool_choice && typeof out.tool_choice === "object") {
+    const tc = out.tool_choice;
+    if (tc.type === "function" && typeof tc.name === "string" && !tc.function) {
+      out.tool_choice = { type: "function", function: { name: tc.name } };
+    }
+  }
+  if (typeof out.max_output_tokens === "number" && out.max_tokens === void 0 && out.max_completion_tokens === void 0) {
+    out.max_completion_tokens = out.max_output_tokens;
+  }
+  return out;
+}
+function convertChatSseBufferToResponsesSse(chatSseText, requestedModel) {
+  const responseId = `resp_${randomBytes3(10).toString("hex")}`;
+  const msgItemId = `msg_${randomBytes3(8).toString("hex")}`;
+  const createdAt = Math.floor(Date.now() / 1e3);
+  const lines = [];
+  const emit = (event, data) => {
+    lines.push(`event: ${event}
+data: ${JSON.stringify({ type: event, ...data })}
+
+`);
+  };
+  const baseResponse = {
+    id: responseId,
+    object: "response",
+    created_at: createdAt,
+    model: requestedModel,
+    status: "in_progress",
+    output: []
+  };
+  emit("response.created", { response: baseResponse });
+  emit("response.in_progress", { response: baseResponse });
+  let messageAdded = false;
+  let messageOutputIndex = 0;
+  let fullText = "";
+  let nextOutputIndex = 0;
+  const toolItems = /* @__PURE__ */ new Map();
+  let finalUsage = null;
+  let streamError = null;
+  for (const rawLine of chatSseText.split(/\r?\n/)) {
+    const trimmed = rawLine.trim();
+    if (!trimmed.startsWith("data:")) continue;
+    const payload = trimmed.slice(5).trim();
+    if (!payload || payload === "[DONE]") continue;
+    let chunk;
+    try {
+      chunk = JSON.parse(payload);
+    } catch {
+      continue;
+    }
+    if (chunk.error) {
+      streamError = chunk.error;
+      continue;
+    }
+    if (chunk.usage) {
+      finalUsage = chunk.usage;
+    }
+    const choice = chunk.choices?.[0];
+    const delta = choice?.delta;
+    if (!delta) continue;
+    if (typeof delta.content === "string" && delta.content.length > 0) {
+      if (!messageAdded) {
+        messageAdded = true;
+        messageOutputIndex = nextOutputIndex++;
+        emit("response.output_item.added", {
+          output_index: messageOutputIndex,
+          item: {
+            id: msgItemId,
+            type: "message",
+            status: "in_progress",
+            role: "assistant",
+            content: []
+          }
+        });
+        emit("response.content_part.added", {
+          item_id: msgItemId,
+          output_index: messageOutputIndex,
+          content_index: 0,
+          part: { type: "output_text", text: "", annotations: [] }
+        });
+      }
+      fullText += delta.content;
+      emit("response.output_text.delta", {
+        item_id: msgItemId,
+        output_index: messageOutputIndex,
+        content_index: 0,
+        delta: delta.content
+      });
+    }
+    if (Array.isArray(delta.tool_calls)) {
+      for (const tc of delta.tool_calls) {
+        const tcIdx = typeof tc.index === "number" ? tc.index : 0;
+        let state2 = toolItems.get(tcIdx);
+        if (!state2) {
+          const itemId = `fc_${randomBytes3(8).toString("hex")}`;
+          const callId = tc.id || `call_${tcIdx}_${randomBytes3(4).toString("hex")}`;
+          const fnName = tc.function?.name || "tool";
+          const outIdx = nextOutputIndex++;
+          state2 = {
+            outputIndex: outIdx,
+            itemId,
+            callId,
+            name: fnName,
+            arguments: "",
+            done: false
+          };
+          toolItems.set(tcIdx, state2);
+          emit("response.output_item.added", {
+            output_index: outIdx,
+            item: {
+              id: itemId,
+              call_id: callId,
+              type: "function_call",
+              name: fnName,
+              arguments: "",
+              status: "in_progress"
+            }
+          });
+        } else if (tc.function?.name && state2.name === "tool") {
+          state2.name = tc.function.name;
+        }
+        if (typeof tc.function?.arguments === "string" && tc.function.arguments.length > 0) {
+          state2.arguments += tc.function.arguments;
+          emit("response.function_call_arguments.delta", {
+            item_id: state2.itemId,
+            output_index: state2.outputIndex,
+            delta: tc.function.arguments
+          });
+        }
+      }
+    }
+  }
+  if (streamError) {
+    emit("response.failed", {
+      response: {
+        ...baseResponse,
+        status: "failed",
+        error: streamError
+      }
+    });
+    return lines.join("");
+  }
+  const finalOutput = [];
+  if (messageAdded) {
+    emit("response.output_text.done", {
+      item_id: msgItemId,
+      output_index: messageOutputIndex,
+      content_index: 0,
+      text: fullText
+    });
+    emit("response.content_part.done", {
+      item_id: msgItemId,
+      output_index: messageOutputIndex,
+      content_index: 0,
+      part: { type: "output_text", text: fullText, annotations: [] }
+    });
+    const completedMsg = {
+      id: msgItemId,
+      type: "message",
+      status: "completed",
+      role: "assistant",
+      content: [{ type: "output_text", text: fullText, annotations: [] }]
+    };
+    emit("response.output_item.done", {
+      output_index: messageOutputIndex,
+      item: completedMsg
+    });
+    finalOutput.push(completedMsg);
+  }
+  for (const state2 of toolItems.values()) {
+    const argsFinal = state2.arguments || "{}";
+    emit("response.function_call_arguments.done", {
+      item_id: state2.itemId,
+      output_index: state2.outputIndex,
+      arguments: argsFinal
+    });
+    const completedCall = {
+      id: state2.itemId,
+      call_id: state2.callId,
+      type: "function_call",
+      name: state2.name,
+      arguments: argsFinal,
+      status: "completed"
+    };
+    emit("response.output_item.done", {
+      output_index: state2.outputIndex,
+      item: completedCall
+    });
+    finalOutput.push(completedCall);
+  }
+  const promptTokens = Number(finalUsage?.prompt_tokens ?? 0);
+  const completionTokens = Number(finalUsage?.completion_tokens ?? 0);
+  const totalTokens = Number(finalUsage?.total_tokens ?? promptTokens + completionTokens);
+  emit("response.completed", {
+    response: {
+      id: responseId,
+      object: "response",
+      created_at: createdAt,
+      model: requestedModel,
+      status: "completed",
+      output: finalOutput,
+      output_text: fullText,
+      usage: {
+        input_tokens: promptTokens,
+        output_tokens: completionTokens,
+        total_tokens: totalTokens,
+        prompt_tokens: promptTokens,
+        completion_tokens: completionTokens
+      }
+    }
+  });
+  return lines.join("");
+}
+function buildNonStreamingResponseObject(chatJson, fallbackId) {
+  const msg = chatJson?.choices?.[0]?.message || {};
+  const outputText = typeof msg.content === "string" ? msg.content : "";
+  const outputItems = [];
+  if (outputText) {
+    outputItems.push({
+      id: "msg_" + String(chatJson.id || fallbackId).replace(/^req_/, ""),
+      type: "message",
+      status: "completed",
+      role: msg.role || "assistant",
+      content: [{ type: "output_text", text: outputText, annotations: [] }]
+    });
+  }
+  if (Array.isArray(msg.tool_calls)) {
+    for (const tc of msg.tool_calls) {
+      outputItems.push({
+        id: tc.id || `call_${randomBytes3(4).toString("hex")}`,
+        call_id: tc.id || `call_${randomBytes3(4).toString("hex")}`,
+        type: "function_call",
+        name: tc.function?.name || "tool",
+        arguments: tc.function?.arguments || "{}",
+        status: "completed"
+      });
+    }
+  }
+  const usage = chatJson.usage || {};
+  const promptTokens = usage.prompt_tokens || 0;
+  const completionTokens = usage.completion_tokens || 0;
+  return {
+    ...chatJson,
+    id: "resp_" + String(chatJson.id || fallbackId).replace(/^req_/, ""),
+    object: "response",
+    status: "completed",
+    output: outputItems,
+    output_text: outputText,
+    usage: {
+      total_tokens: usage.total_tokens || promptTokens + completionTokens,
+      input_tokens: promptTokens,
+      output_tokens: completionTokens,
+      prompt_tokens: promptTokens,
+      completion_tokens: completionTokens
+    }
+  };
 }
 
 // apps/api/src/lib/queue.ts
@@ -7572,7 +8406,7 @@ function queueSnapshot() {
 }
 
 // apps/api/src/lib/pipeline.ts
-import { and as and8, desc as desc4, eq as eq10, inArray as inArray2, or as or2, sql as sql7 } from "drizzle-orm";
+import { and as and9, desc as desc5, eq as eq11, inArray as inArray2, or as or2, sql as sql8 } from "drizzle-orm";
 var MODEL_ALIASES = {
   // Pro Router Official Tiered Models
   "pr-zenith": "claude-opus-5",
@@ -7718,16 +8552,16 @@ async function resolveModelInput(input) {
 async function loadModelContext(slug2) {
   const db2 = await getDb();
   const lowerSlug = slug2.toLowerCase();
-  const rows = await db2.select({ model: models, pricing: modelPricing, tier: pricingTiers, caps: modelCapabilities, limits: modelLimits }).from(models).leftJoin(modelPricing, eq10(modelPricing.modelId, models.id)).leftJoin(pricingTiers, eq10(pricingTiers.slug, models.pricingTier)).leftJoin(modelCapabilities, eq10(modelCapabilities.modelId, models.id)).leftJoin(modelLimits, eq10(modelLimits.modelId, models.id)).where(or2(
-    eq10(models.slug, slug2),
-    sql7`lower(${models.slug}) = ${lowerSlug}`,
-    sql7`lower(${models.name}) = ${lowerSlug}`
+  const rows = await db2.select({ model: models, pricing: modelPricing, tier: pricingTiers, caps: modelCapabilities, limits: modelLimits }).from(models).leftJoin(modelPricing, eq11(modelPricing.modelId, models.id)).leftJoin(pricingTiers, eq11(pricingTiers.slug, models.pricingTier)).leftJoin(modelCapabilities, eq11(modelCapabilities.modelId, models.id)).leftJoin(modelLimits, eq11(modelLimits.modelId, models.id)).where(or2(
+    eq11(models.slug, slug2),
+    sql8`lower(${models.slug}) = ${lowerSlug}`,
+    sql8`lower(${models.name}) = ${lowerSlug}`
   ));
   let r = rows[0];
   if (!r) {
     const profile = ModelProfileRegistry.get(slug2) || ModelProfileRegistry.get(lowerSlug);
     if (profile) {
-      const fallbackRows = await db2.select({ model: models, pricing: modelPricing, tier: pricingTiers, caps: modelCapabilities, limits: modelLimits }).from(models).leftJoin(modelPricing, eq10(modelPricing.modelId, models.id)).leftJoin(pricingTiers, eq10(pricingTiers.slug, models.pricingTier)).leftJoin(modelCapabilities, eq10(modelCapabilities.modelId, models.id)).leftJoin(modelLimits, eq10(modelLimits.modelId, models.id)).where(eq10(models.slug, "deepseek-v4.1-flash-1017"));
+      const fallbackRows = await db2.select({ model: models, pricing: modelPricing, tier: pricingTiers, caps: modelCapabilities, limits: modelLimits }).from(models).leftJoin(modelPricing, eq11(modelPricing.modelId, models.id)).leftJoin(pricingTiers, eq11(pricingTiers.slug, models.pricingTier)).leftJoin(modelCapabilities, eq11(modelCapabilities.modelId, models.id)).leftJoin(modelLimits, eq11(modelLimits.modelId, models.id)).where(eq11(models.slug, "deepseek-v4.1-flash-1017"));
       const baseRow = fallbackRows[0];
       const inPriceUsd = profile.customerPricingUsd?.inputPerMillion ?? 0.2;
       const outPriceUsd = profile.customerPricingUsd?.outputPerMillion ?? 0.8;
@@ -7805,15 +8639,15 @@ async function loadModelContext(slug2) {
 }
 async function hydrateCandidates(modelId, forcedProvider, requirements) {
   const db2 = await getDb();
-  const linkRows = await db2.select({ link: modelProviders, provider: providers }).from(modelProviders).innerJoin(providers, eq10(providers.id, modelProviders.providerId)).where(eq10(modelProviders.modelId, modelId));
-  const modelRows = await db2.select().from(models).where(eq10(models.id, modelId));
+  const linkRows = await db2.select({ link: modelProviders, provider: providers }).from(modelProviders).innerJoin(providers, eq11(providers.id, modelProviders.providerId)).where(eq11(modelProviders.modelId, modelId));
+  const modelRows = await db2.select().from(models).where(eq11(models.id, modelId));
   const model = modelRows[0];
-  const pricingRows = await db2.select().from(modelPricing).where(eq10(modelPricing.modelId, modelId));
+  const pricingRows = await db2.select().from(modelPricing).where(eq11(modelPricing.modelId, modelId));
   const pricing = pricingRows[0];
-  const tier = model?.pricingTier ? (await db2.select().from(pricingTiers).where(eq10(pricingTiers.slug, model.pricingTier)))[0] ?? null : null;
+  const tier = model?.pricingTier ? (await db2.select().from(pricingTiers).where(eq11(pricingTiers.slug, model.pricingTier)))[0] ?? null : null;
   const effective = model ? resolveEffectivePricing(model, pricing ?? null, tier, await getUsdToInrRate()) : null;
   const providerIds = linkRows.map((l) => l.provider.id);
-  const healthRows = providerIds.length ? await db2.select().from(providerHealth).where(inArray2(providerHealth.providerId, providerIds)).orderBy(desc4(providerHealth.checkedAt)) : [];
+  const healthRows = providerIds.length ? await db2.select().from(providerHealth).where(inArray2(providerHealth.providerId, providerIds)).orderBy(desc5(providerHealth.checkedAt)) : [];
   const latestHealth = /* @__PURE__ */ new Map();
   for (const h of healthRows) if (!latestHealth.has(h.providerId)) latestHealth.set(h.providerId, h);
   if (linkRows.length === 0) {
@@ -8014,7 +8848,7 @@ async function getCandidateKeyPool(candidate) {
   const keys = [];
   try {
     const db2 = await getDb();
-    const creds = await db2.select().from(providerCredentials).where(and8(eq10(providerCredentials.providerId, candidate.providerId), eq10(providerCredentials.active, true)));
+    const creds = await db2.select().from(providerCredentials).where(and9(eq11(providerCredentials.providerId, candidate.providerId), eq11(providerCredentials.active, true)));
     if (creds.length > 0) {
       const start = (credentialCursor.get(candidate.providerId) ?? 0) % creds.length;
       credentialCursor.set(candidate.providerId, start + 1);
@@ -8079,12 +8913,12 @@ async function getCandidateKeyPool(candidate) {
 }
 async function getAdapter(candidate, apiKeyOverride) {
   const db2 = await getDb();
-  const providerRows = await db2.select().from(providers).where(eq10(providers.id, candidate.providerId));
+  const providerRows = await db2.select().from(providers).where(eq11(providers.id, candidate.providerId));
   const provider = providerRows[0];
   if (!provider) throw new ApiError("provider_unavailable", "Provider configuration missing.");
   let apiKey = apiKeyOverride;
   if (!apiKey) {
-    const creds = await db2.select().from(providerCredentials).where(and8(eq10(providerCredentials.providerId, candidate.providerId), eq10(providerCredentials.active, true)));
+    const creds = await db2.select().from(providerCredentials).where(and9(eq11(providerCredentials.providerId, candidate.providerId), eq11(providerCredentials.active, true)));
     if (creds.length > 0) {
       const start = (credentialCursor.get(candidate.providerId) ?? 0) % creds.length;
       credentialCursor.set(candidate.providerId, start + 1);
@@ -8291,7 +9125,7 @@ async function* streamChat(decision, params, onMeta, signal) {
 }
 async function resolveAutoModel(hints) {
   const db2 = await getDb();
-  const all = await db2.select({ model: models, caps: modelCapabilities }).from(models).leftJoin(modelCapabilities, eq10(modelCapabilities.modelId, models.id)).where(eq10(models.status, "active"));
+  const all = await db2.select({ model: models, caps: modelCapabilities }).from(models).leftJoin(modelCapabilities, eq11(modelCapabilities.modelId, models.id)).where(eq11(models.status, "active"));
   const links = await db2.select().from(modelProviders);
   const providerRows = await db2.select().from(providers);
   const providerById = new Map(providerRows.map((p) => [p.id, p]));
@@ -8322,7 +9156,7 @@ function extractHints(messages2) {
 }
 
 // apps/api/src/routes/chat.ts
-import { randomBytes as randomBytes3 } from "node:crypto";
+import { randomBytes as randomBytes4 } from "node:crypto";
 var bodySchema = z3.looseObject({
   model: z3.string().min(1),
   messages: z3.array(z3.looseObject({ role: z3.string() })).min(1).max(500),
@@ -8348,13 +9182,6 @@ var bodySchema = z3.looseObject({
   top_logprobs: z3.number().int().optional(),
   n: z3.number().int().positive().optional()
 });
-async function getUserPlan(userId) {
-  const db2 = await getDb();
-  const rows = await db2.select({ plan: plans }).from(subscriptions).innerJoin(plans, eq11(subscriptions.planId, plans.id)).where(eq11(subscriptions.userId, userId));
-  const sub = rows.find((r) => r.plan && r.plan.active);
-  if (sub) return { slug: sub.plan.slug, name: sub.plan.name, freeRpm: sub.plan.freeRpm, freeRph: sub.plan.freeRph, freeRpd: sub.plan.freeRpd, concurrency: sub.plan.concurrency, queuePriority: sub.plan.queuePriority };
-  return { slug: "free", name: "Free", freeRpm: 1, freeRph: 20, freeRpd: 100, concurrency: 1, queuePriority: 5 };
-}
 function countMessageTokens(messages2) {
   let chars = 0;
   for (const m of messages2) {
@@ -8367,14 +9194,23 @@ function countMessageTokens(messages2) {
   return Math.max(1, Math.ceil(chars / 4));
 }
 function newRequestId() {
-  return `req_${randomBytes3(12).toString("hex")}`;
+  return `req_${randomBytes4(12).toString("hex")}`;
 }
 async function chatRoutes(app) {
   app.get("/v1/models", async (_request, reply) => {
     const catalog = await listModels({ limit: 200, sort: "popularity" });
     const data = catalog.items.map((model) => {
       const caps2 = model.capabilities;
-      const toolCalling = caps2?.tool_calling !== false && caps2?.tools !== false;
+      const toolCalling = Boolean(caps2?.toolCalls);
+      const supportedParams = [
+        ...toolCalling ? ["tools", "tool_choice", "parallel_tool_calls"] : [],
+        "temperature",
+        "top_p",
+        "max_tokens",
+        "max_completion_tokens",
+        "stream",
+        "response_format"
+      ];
       return {
         id: model.slug,
         object: "model",
@@ -8385,21 +9221,14 @@ async function chatRoutes(app) {
         context_length: model.contextWindow || 128e3,
         max_output_tokens: model.maxOutputTokens || 16384,
         max_completion_tokens: model.maxOutputTokens || 16384,
-        supported_parameters: [
-          "tools",
-          "tool_choice",
-          "temperature",
-          "top_p",
-          "max_tokens",
-          "max_completion_tokens",
-          "stream",
-          "response_format"
-        ],
+        supported_parameters: supportedParams,
         capabilities: {
           tool_calls: toolCalling,
-          streaming: true,
+          function_calling: toolCalling,
+          streaming: Boolean(caps2?.streaming ?? true),
           reasoning: Boolean(caps2?.reasoning),
-          vision: Boolean(caps2?.vision)
+          vision: Boolean(caps2?.vision),
+          structured_outputs: Boolean(caps2?.structuredOutputs)
         }
       };
     });
@@ -8532,6 +9361,12 @@ async function chatRoutes(app) {
     if (auth.apiKey?.allowedModels?.length && !auth.apiKey.allowedModels.includes(slug2)) {
       throw new ApiError("forbidden", "This API key is not permitted to use the requested model.");
     }
+    if (requiresTools && ctx.caps && !ctx.caps.toolCalls) {
+      throw new ApiError(
+        "invalid_request",
+        `Model '${ctx.model.name}' (${slug2}) does not support native tool/function calling. Select a tool-capable model such as 'deepseek-v4.1-flash' or 'qwen3.8-27b'.`
+      );
+    }
     const candidates = await hydrateCandidates(ctx.model.id, resolved.forcedProvider, {
       tools: requiresTools,
       reasoning: Boolean(ctx.caps?.reasoning)
@@ -8542,18 +9377,39 @@ async function chatRoutes(app) {
       }
       throw new ApiError("provider_unavailable", `No providers are configured for '${ctx.model.name}'.`);
     }
-    const plan = await getUserPlan(auth.user.id);
+    const subState = await getActiveSubscriptionState(auth.user.id);
+    const plan = {
+      slug: subState.planSlug,
+      name: subState.planName,
+      freeRpm: subState.freeRpm,
+      freeRph: subState.freeRph,
+      freeRpd: subState.freeRpd,
+      concurrency: subState.concurrency,
+      queuePriority: subState.queuePriority
+    };
     const fallbackEnabled = await getFlag("provider_fallback", true);
-    const isDailyFree = isDailyFreeEligible(slug2);
+    const configuredFreeModelSlug = await resolveConfiguredFreeModelSlug(slug2);
+    const coveredByProUnlimited = subState.isProUnlimited && isModelCoveredByProUnlimited(slug2, subState.eligibleModels);
     let freeTokensReserved = 0;
     let hasReservation = false;
+    let fairUseFlagged = false;
     let isFree = Boolean(ctx.model.isFree);
     const inputTokens = countMessageTokens(messages2);
     const maxOut = Math.min(body.max_tokens ?? body.max_completion_tokens ?? 4096, ctx.model.maxOutputTokens);
     const estimatedTotalTokens = inputTokens + maxOut;
-    if (isDailyFree) {
+    if (coveredByProUnlimited) {
+      const fairUse = await checkProFairUse({
+        userId: auth.user.id,
+        fairUse: subState.fairUsePolicy,
+        estimatedInputTokens: inputTokens,
+        requestedMaxTokens: maxOut
+      });
+      fairUseFlagged = fairUse.fairUseFlagged;
+      isFree = true;
+    } else if (configuredFreeModelSlug) {
       const freeRes = await reserveDailyFreeTokens({
         userId: auth.user.id,
+        modelSlug: configuredFreeModelSlug,
         estimatedTokens: estimatedTotalTokens
       });
       freeTokensReserved = freeRes.reservedTokens;
@@ -8572,7 +9428,19 @@ async function chatRoutes(app) {
           await reserveBalance({ userId: auth.user.id, requestId, amountPaise: spilloverCost });
           hasReservation = true;
         } catch (resErr) {
-          await releaseDailyFreeTokens({ userId: auth.user.id, reservedTokens: freeTokensReserved });
+          await releaseDailyFreeTokens({
+            userId: auth.user.id,
+            modelSlug: configuredFreeModelSlug,
+            reservedTokens: freeTokensReserved
+          });
+          freeTokensReserved = 0;
+          if (resErr instanceof ApiError && resErr.code === "insufficient_balance") {
+            throw new ApiError(
+              "free_quota_exceeded",
+              `Daily free quota (${freeRes.dailyLimit.toLocaleString()} tokens/day for '${configuredFreeModelSlug}') exhausted across your account. Resets at 00:00 UTC. Upgrade to Pro Unlimited (\u20B9100/month) or add wallet credits to continue.`,
+              { retryAfter: 3600 }
+            );
+          }
           throw resErr;
         }
         isFree = false;
@@ -8587,7 +9455,7 @@ async function chatRoutes(app) {
         perDay: (modelLimitsRow?.perDay ?? 200) * plan.freeRpm
       });
       if (!quota.allowed) {
-        throw new ApiError("free_quota_exceeded", `Free ${quota.window} quota reached (${quota.limit}). Upgrade your plan or try again later.`, { retryAfter: quota.retryAfterSec });
+        throw new ApiError("free_quota_exceeded", `Free ${quota.window} quota reached (${quota.limit}). Upgrade to Pro Unlimited (\u20B9100/month) or try again later.`, { retryAfter: quota.retryAfterSec });
       }
     } else {
       const feePercent = await getNumber("PLATFORM_FEE_PERCENT", 0);
@@ -8659,6 +9527,10 @@ async function chatRoutes(app) {
       apiKeyId: auth.apiKey?.id ?? null,
       modelId: ctx.model.id,
       providerId: decision.primary.providerId,
+      requestedModel: body.model,
+      providerModel: decision.primary.upstreamModelId,
+      toolCount: effectiveTools?.length ?? 0,
+      fairUseFlagged,
       status: "queued",
       route: resolved.auto ? "auto" : resolved.forcedProvider ? "direct" : "direct",
       streaming: stream,
@@ -8674,7 +9546,11 @@ async function chatRoutes(app) {
       const totalActualTokens = usage.total_tokens || usage.prompt_tokens + usage.completion_tokens;
       if (params.errorCode) {
         if (freeTokensReserved > 0) {
-          await releaseDailyFreeTokens({ userId: auth.user.id, reservedTokens: freeTokensReserved }).catch(() => {
+          await releaseDailyFreeTokens({
+            userId: auth.user.id,
+            modelSlug: configuredFreeModelSlug ?? slug2,
+            reservedTokens: freeTokensReserved
+          }).catch(() => {
           });
           freeTokensReserved = 0;
         }
@@ -8684,12 +9560,15 @@ async function chatRoutes(app) {
           hasReservation = false;
         }
       } else {
-        let spilloverPaidTokens = totalActualTokens;
+        let spilloverPaidTokens = coveredByProUnlimited ? 0 : totalActualTokens;
         if (freeTokensReserved > 0) {
           const settlement = await settleDailyFreeTokens({
             userId: auth.user.id,
+            modelSlug: configuredFreeModelSlug ?? slug2,
             reservedTokens: freeTokensReserved,
-            actualTokens: totalActualTokens
+            actualTokens: totalActualTokens,
+            inputTokens: usage.prompt_tokens,
+            outputTokens: usage.completion_tokens
           });
           spilloverPaidTokens = settlement.spilloverPaidTokens;
           if (spilloverPaidTokens === 0) {
@@ -8743,14 +9622,18 @@ async function chatRoutes(app) {
         inputTokens: usage.prompt_tokens,
         outputTokens: usage.completion_tokens,
         totalTokens: usage.total_tokens,
+        cachedTokens: usage.prompt_tokens_details?.cached_tokens ?? 0,
+        reasoningTokens: usage.completion_tokens_details?.reasoning_tokens ?? 0,
+        providerModel: params.providerModelId ?? decision.primary.upstreamModelId,
+        retryCount: params.retryCount ?? 0,
         costPaise: cost,
         usageSource,
         errorCode: params.errorCode ?? null,
         errorMessage: params.errorMessage ?? null,
         providerId: params.providerId
-      }).where(eq11(requests.id, requestId));
+      }).where(eq12(requests.id, requestId));
       if (auth.apiKey) {
-        await db2.update(apiKeys).set({ requestCount: sql8`${apiKeys.requestCount} + 1`, spendPaise: sql8`${apiKeys.spendPaise} + ${cost}`, lastUsedAt: /* @__PURE__ */ new Date() }).where(eq11(apiKeys.id, auth.apiKey.id));
+        await db2.update(apiKeys).set({ requestCount: sql9`${apiKeys.requestCount} + 1`, spendPaise: sql9`${apiKeys.spendPaise} + ${cost}`, lastUsedAt: /* @__PURE__ */ new Date() }).where(eq12(apiKeys.id, auth.apiKey.id));
       }
       if (params.errorCode) {
         eventHub.publish(auth.user.id, "usage.request.failed", {
@@ -8786,7 +9669,15 @@ async function chatRoutes(app) {
         for (const [i, a] of result.attempts.entries()) {
           await db2.insert(requestAttempts).values({ requestId, providerId: a.providerId, attempt: i + 1, status: a.status, httpStatus: a.httpStatus, latencyMs: a.latencyMs, error: a.error });
         }
-        const cost2 = await finalize({ usage: result.usage, usageSource: result.usageSource, providerId: result.providerId, providerSlug: result.providerSlug, ttftMs: null });
+        const cost2 = await finalize({
+          usage: result.usage,
+          usageSource: result.usageSource,
+          providerId: result.providerId,
+          providerSlug: result.providerSlug,
+          providerModelId: result.providerModelId,
+          retryCount: Math.max(0, result.attempts.length - 1),
+          ttftMs: null
+        });
         reply.header("x-prorouter-usage-source", result.usageSource);
         const created2 = Math.floor(Date.now() / 1e3);
         const hasToolCalls = result.toolCalls.length > 0;
@@ -8890,10 +9781,13 @@ async function chatRoutes(app) {
       let usageSource = "none";
       let ttftMs = null;
       let contentSoFar = "";
+      let toolPayloadSoFar = "";
       let finishReason = "stop";
       let hasSeenToolCalls = false;
       let providerSlug = decision.primary.providerSlug;
       let outcomeProviderId = null;
+      let outcomeProviderModelId;
+      let outcomeRetryCount = 0;
       const heartbeatTimer = setInterval(() => {
         if (!res.destroyed && !res.writableEnded) res.write(": keep-alive\n\n");
       }, 15e3);
@@ -8926,8 +9820,14 @@ async function chatRoutes(app) {
               if (ttftMs === null) ttftMs = Date.now() - startedAt;
               ensureRoleAnnouncement();
               const tcFunc = {};
-              if (ev.name !== void 0) tcFunc.name = cleanSpecialTokens(ev.name);
-              if (ev.arguments !== void 0) tcFunc.arguments = cleanSpecialTokens(ev.arguments);
+              if (ev.name !== void 0) {
+                tcFunc.name = cleanSpecialTokens(ev.name);
+                toolPayloadSoFar += tcFunc.name;
+              }
+              if (ev.arguments !== void 0) {
+                tcFunc.arguments = cleanSpecialTokens(ev.arguments);
+                toolPayloadSoFar += tcFunc.arguments;
+              }
               const tcEntry = { index: ev.index, function: tcFunc };
               if (ev.id !== void 0) {
                 tcEntry.id = ev.id;
@@ -8946,6 +9846,8 @@ async function chatRoutes(app) {
         clearInterval(heartbeatTimer);
         providerSlug = outcome.providerSlug;
         outcomeProviderId = outcome.providerId;
+        outcomeProviderModelId = outcome.providerModelId;
+        outcomeRetryCount = Math.max(0, outcome.attempts.length - 1);
         usage = outcome.usage;
         usageSource = outcome.usageSource;
         finishReason = outcome.finishReason === "stop" && hasSeenToolCalls ? "tool_calls" : outcome.finishReason;
@@ -8966,14 +9868,24 @@ async function chatRoutes(app) {
       ensureRoleAnnouncement();
       write(oaiChunk({}, finishReason));
       if (usage.total_tokens === 0) {
+        const completionEst = Math.max(1, estimateTokens(contentSoFar + toolPayloadSoFar));
+        const promptEst = countMessageTokens(messages2);
         usage = {
-          prompt_tokens: countMessageTokens(messages2),
-          completion_tokens: estimateTokens(contentSoFar),
-          total_tokens: countMessageTokens(messages2) + estimateTokens(contentSoFar)
+          prompt_tokens: promptEst,
+          completion_tokens: completionEst,
+          total_tokens: promptEst + completionEst
         };
         usageSource = "estimated";
       }
-      const cost = await finalize({ usage, usageSource, providerId: outcomeProviderId ?? decision.primary.providerId, providerSlug, ttftMs });
+      const cost = await finalize({
+        usage,
+        usageSource,
+        providerId: outcomeProviderId ?? decision.primary.providerId,
+        providerSlug,
+        providerModelId: outcomeProviderModelId,
+        retryCount: outcomeRetryCount,
+        ttftMs
+      });
       app.log.info({
         tag: "coding_agent_telemetry",
         requestId,
@@ -9044,32 +9956,13 @@ async function chatRoutes(app) {
   });
   const handleResponses = async (request, reply) => {
     const rawBody = request.body && typeof request.body === "object" ? { ...request.body } : {};
-    if (!Array.isArray(rawBody.messages)) {
-      const converted = [];
-      if (typeof rawBody.instructions === "string" && rawBody.instructions.trim()) {
-        converted.push({ role: "system", content: rawBody.instructions.trim() });
-      }
-      if (typeof rawBody.input === "string") {
-        converted.push({ role: "user", content: rawBody.input });
-      } else if (Array.isArray(rawBody.input)) {
-        for (const item of rawBody.input) {
-          if (item && typeof item === "object") {
-            if (item.role && item.content !== void 0) converted.push({ role: String(item.role), content: item.content });
-            else if (item.type === "message") converted.push({ role: String(item.role || "user"), content: item.content ?? "" });
-            else if (typeof item.text === "string") converted.push({ role: "user", content: item.text });
-            else converted.push({ role: "user", content: JSON.stringify(item) });
-          } else {
-            converted.push({ role: "user", content: String(item) });
-          }
-        }
-      }
-      rawBody.messages = converted;
-    }
+    const normalizedPayload = convertResponsesPayloadToChat(rawBody);
+    const requestedModel = String(normalizedPayload.model || "deepseek-v4.1-flash");
     const res = await app.inject({
       method: "POST",
       url: "/v1/chat/completions",
       headers: forwardableHeaders(request.headers),
-      payload: rawBody
+      payload: normalizedPayload
     });
     reply.code(res.statusCode);
     for (const [k, v] of Object.entries(res.headers)) {
@@ -9078,51 +9971,17 @@ async function chatRoutes(app) {
         reply.header(k, v);
       }
     }
-    if (rawBody.stream === true || res.statusCode >= 400) {
+    if (res.statusCode >= 400) {
       return reply.send(res.rawPayload);
+    }
+    if (normalizedPayload.stream === true) {
+      reply.header("content-type", "text/event-stream; charset=utf-8");
+      const sseOut = convertChatSseBufferToResponsesSse(res.rawPayload.toString("utf8"), requestedModel);
+      return reply.send(sseOut);
     }
     try {
       const chatJson = JSON.parse(res.rawPayload.toString("utf8"));
-      const msg = chatJson?.choices?.[0]?.message || {};
-      const outputText = typeof msg.content === "string" ? msg.content : "";
-      const outputItems = [];
-      if (outputText) {
-        outputItems.push({
-          id: "msg_" + String(chatJson.id || newRequestId()).replace(/^req_/, ""),
-          type: "message",
-          status: "completed",
-          role: msg.role || "assistant",
-          content: [{ type: "output_text", text: outputText }]
-        });
-      }
-      if (Array.isArray(msg.tool_calls)) {
-        for (const tc of msg.tool_calls) {
-          outputItems.push({
-            id: tc.id || `call_${randomBytes3(4).toString("hex")}`,
-            call_id: tc.id || `call_${randomBytes3(4).toString("hex")}`,
-            type: "function_call",
-            name: tc.function?.name || "tool",
-            arguments: tc.function?.arguments || "{}",
-            status: "completed"
-          });
-        }
-      }
-      const usage = chatJson.usage || {};
-      return reply.send({
-        ...chatJson,
-        id: "resp_" + String(chatJson.id || newRequestId()).replace(/^req_/, ""),
-        object: "response",
-        status: "completed",
-        output: outputItems,
-        output_text: outputText,
-        usage: {
-          total_tokens: usage.total_tokens || (usage.prompt_tokens || 0) + (usage.completion_tokens || 0),
-          input_tokens: usage.prompt_tokens || 0,
-          output_tokens: usage.completion_tokens || 0,
-          prompt_tokens: usage.prompt_tokens || 0,
-          completion_tokens: usage.completion_tokens || 0
-        }
-      });
+      return reply.send(buildNonStreamingResponseObject(chatJson, newRequestId()));
     } catch {
       return reply.send(res.rawPayload);
     }
@@ -9133,8 +9992,8 @@ async function chatRoutes(app) {
 
 // apps/api/src/routes/messages.ts
 import { z as z4 } from "zod";
-import { eq as eq12, sql as sql9 } from "drizzle-orm";
-import { randomBytes as randomBytes4 } from "node:crypto";
+import { eq as eq13, sql as sql10 } from "drizzle-orm";
+import { randomBytes as randomBytes5 } from "node:crypto";
 var anthropicBodySchema = z4.looseObject({
   model: z4.string().min(1),
   messages: z4.array(z4.unknown()).min(1).max(500),
@@ -9148,7 +10007,7 @@ var anthropicBodySchema = z4.looseObject({
   tool_choice: z4.unknown().optional()
 });
 function newRequestId2() {
-  return `req_${randomBytes4(12).toString("hex")}`;
+  return `req_${randomBytes5(12).toString("hex")}`;
 }
 function countMessageTokens2(messages2) {
   let chars = 0;
@@ -9222,7 +10081,7 @@ function convertAnthropicMessagesToCanonical(messages2, system) {
           if (url) contentParts.push({ type: "image_url", image_url: { url } });
         } else if (block.type === "tool_use") {
           toolCalls.push({
-            id: block.id || `toolu_${randomBytes4(8).toString("hex")}`,
+            id: block.id || `toolu_${randomBytes5(8).toString("hex")}`,
             type: "function",
             function: {
               name: block.name,
@@ -9294,6 +10153,12 @@ var messagesRoutes = async (app) => {
       throw new ApiError("forbidden", "This API key is not permitted to use the requested model.");
     }
     const requiresTools = Boolean(convertedTools && convertedTools.length > 0);
+    if (requiresTools && ctx.caps && !ctx.caps.toolCalls) {
+      throw new ApiError(
+        "invalid_request",
+        `Model '${ctx.model.name}' (${slug2}) does not support native tool/function calling. Select a tool-capable model such as 'deepseek-v4.1-flash' or 'qwen3.8-27b'.`
+      );
+    }
     const candidates = await hydrateCandidates(ctx.model.id, resolved.forcedProvider, {
       tools: requiresTools,
       reasoning: Boolean(ctx.caps?.reasoning)
@@ -9305,22 +10170,38 @@ var messagesRoutes = async (app) => {
       throw new ApiError("provider_unavailable", `No providers are configured for '${ctx.model.name}'.`);
     }
     const db2 = await getDb();
-    const rows = await db2.select({ plan: plans }).from(subscriptions).innerJoin(plans, eq12(subscriptions.planId, plans.id)).where(eq12(subscriptions.userId, auth.user.id));
-    const sub = rows.find((r) => r.plan && r.plan.active);
-    const plan = sub ? { slug: sub.plan.slug, freeRpm: sub.plan.freeRpm, concurrency: sub.plan.concurrency, queuePriority: sub.plan.queuePriority } : { slug: "free", freeRpm: 1, concurrency: 1, queuePriority: 5 };
+    const subState = await getActiveSubscriptionState(auth.user.id);
+    const plan = {
+      slug: subState.planSlug,
+      freeRpm: subState.freeRpm,
+      concurrency: subState.concurrency,
+      queuePriority: subState.queuePriority
+    };
     const fallbackEnabled = await getFlag("provider_fallback", true);
     const isAgentRequest = requiresTools || isAgentOrStructuredRequest(request, request.body);
-    const isDailyFree = isDailyFreeEligible(slug2);
+    const configuredFreeModelSlug = await resolveConfiguredFreeModelSlug(slug2);
+    const coveredByProUnlimited = subState.isProUnlimited && isModelCoveredByProUnlimited(slug2, subState.eligibleModels);
     let freeTokensReserved = 0;
     let isFree = Boolean(ctx.model.isFree);
     const stream = body.stream === true;
     let hasReservation = false;
+    let fairUseFlagged = false;
     const inputTokens = countMessageTokens2(canonicalMessages);
     const maxOut = Math.min(body.max_tokens ?? 4096, ctx.model.maxOutputTokens);
     const estimatedTotalTokens = inputTokens + maxOut;
-    if (isDailyFree) {
+    if (coveredByProUnlimited) {
+      const fairUse = await checkProFairUse({
+        userId: auth.user.id,
+        fairUse: subState.fairUsePolicy,
+        estimatedInputTokens: inputTokens,
+        requestedMaxTokens: maxOut
+      });
+      fairUseFlagged = fairUse.fairUseFlagged;
+      isFree = true;
+    } else if (configuredFreeModelSlug) {
       const freeRes = await reserveDailyFreeTokens({
         userId: auth.user.id,
+        modelSlug: configuredFreeModelSlug,
         estimatedTokens: estimatedTotalTokens
       });
       freeTokensReserved = freeRes.reservedTokens;
@@ -9339,7 +10220,19 @@ var messagesRoutes = async (app) => {
           await reserveBalance({ userId: auth.user.id, requestId, amountPaise: spilloverCost });
           hasReservation = true;
         } catch (resErr) {
-          await releaseDailyFreeTokens({ userId: auth.user.id, reservedTokens: freeTokensReserved });
+          await releaseDailyFreeTokens({
+            userId: auth.user.id,
+            modelSlug: configuredFreeModelSlug,
+            reservedTokens: freeTokensReserved
+          });
+          freeTokensReserved = 0;
+          if (resErr instanceof ApiError && resErr.code === "insufficient_balance") {
+            throw new ApiError(
+              "free_quota_exceeded",
+              `Daily free quota (${freeRes.dailyLimit.toLocaleString()} tokens/day for '${configuredFreeModelSlug}') exhausted across your account. Resets at 00:00 UTC. Upgrade to Pro Unlimited (\u20B9100/month) or add wallet credits to continue.`,
+              { retryAfter: 3600 }
+            );
+          }
           throw resErr;
         }
         isFree = false;
@@ -9389,6 +10282,10 @@ var messagesRoutes = async (app) => {
       apiKeyId: auth.apiKey?.id ?? null,
       modelId: ctx.model.id,
       providerId: decision.primary.providerId,
+      requestedModel: body.model,
+      providerModel: decision.primary.upstreamModelId,
+      toolCount: convertedTools?.length ?? 0,
+      fairUseFlagged,
       status: "queued",
       route: "direct",
       streaming: stream,
@@ -9403,7 +10300,11 @@ var messagesRoutes = async (app) => {
       let cost = 0;
       if (params.errorCode) {
         if (freeTokensReserved > 0) {
-          await releaseDailyFreeTokens({ userId: auth.user.id, reservedTokens: freeTokensReserved }).catch(() => {
+          await releaseDailyFreeTokens({
+            userId: auth.user.id,
+            modelSlug: configuredFreeModelSlug ?? slug2,
+            reservedTokens: freeTokensReserved
+          }).catch(() => {
           });
           freeTokensReserved = 0;
         }
@@ -9413,12 +10314,15 @@ var messagesRoutes = async (app) => {
           hasReservation = false;
         }
       } else {
-        let spilloverPaidTokens = totalActualTokens;
+        let spilloverPaidTokens = coveredByProUnlimited ? 0 : totalActualTokens;
         if (freeTokensReserved > 0) {
           const settlement = await settleDailyFreeTokens({
             userId: auth.user.id,
+            modelSlug: configuredFreeModelSlug ?? slug2,
             reservedTokens: freeTokensReserved,
-            actualTokens: totalActualTokens
+            actualTokens: totalActualTokens,
+            inputTokens: usage2.prompt_tokens,
+            outputTokens: usage2.completion_tokens
           });
           spilloverPaidTokens = settlement.spilloverPaidTokens;
           if (spilloverPaidTokens === 0) isFree = true;
@@ -9461,18 +10365,22 @@ var messagesRoutes = async (app) => {
         inputTokens: usage2.prompt_tokens,
         outputTokens: usage2.completion_tokens,
         totalTokens: usage2.total_tokens,
+        cachedTokens: usage2.prompt_tokens_details?.cached_tokens ?? 0,
+        reasoningTokens: usage2.completion_tokens_details?.reasoning_tokens ?? 0,
+        providerModel: params.providerModelId ?? decision.primary.upstreamModelId,
+        retryCount: params.retryCount ?? 0,
         costPaise: cost,
         usageSource: usageSource2,
         errorCode: params.errorCode ?? null,
         errorMessage: params.errorMessage ?? null,
         providerId: params.providerId
-      }).where(eq12(requests.id, requestId));
+      }).where(eq13(requests.id, requestId));
       if (auth.apiKey) {
         await db2.update(apiKeys).set({
-          requestCount: sql9`${apiKeys.requestCount} + 1`,
-          spendPaise: sql9`${apiKeys.spendPaise} + ${cost}`,
+          requestCount: sql10`${apiKeys.requestCount} + 1`,
+          spendPaise: sql10`${apiKeys.spendPaise} + ${cost}`,
           lastUsedAt: /* @__PURE__ */ new Date()
-        }).where(eq12(apiKeys.id, auth.apiKey.id));
+        }).where(eq13(apiKeys.id, auth.apiKey.id));
       }
       if (params.errorCode) {
         eventHub.publish(auth.user.id, "usage.request.failed", {
@@ -9513,7 +10421,15 @@ var messagesRoutes = async (app) => {
         });
         throw err instanceof ApiError ? err : new ApiError("provider_unavailable", message);
       }
-      await finalize({ usage: result.usage, usageSource: result.usageSource, providerId: result.providerId, providerSlug: result.providerSlug, ttftMs: null });
+      await finalize({
+        usage: result.usage,
+        usageSource: result.usageSource,
+        providerId: result.providerId,
+        providerSlug: result.providerSlug,
+        providerModelId: result.providerModelId,
+        retryCount: Math.max(0, result.attempts.length - 1),
+        ttftMs: null
+      });
       const contentBlocks = [];
       const sanitizedContent = isAgentRequest ? result.content : sanitizeModelOutput(result.content, ctx.model.name);
       if (sanitizedContent) {
@@ -9528,7 +10444,7 @@ var messagesRoutes = async (app) => {
         }
         contentBlocks.push({
           type: "tool_use",
-          id: tc.id || `toolu_${randomBytes4(8).toString("hex")}`,
+          id: tc.id || `toolu_${randomBytes5(8).toString("hex")}`,
           name: tc.function?.name || "tool",
           input: parsedInput
         });
@@ -9605,6 +10521,8 @@ data: ${JSON.stringify(data)}
       }
     };
     try {
+      let outcomeProviderModelId;
+      let outcomeRetryCount = 0;
       const iterator = streamChat(decision, adapterParams, void 0, request.signal);
       while (true) {
         const step = await iterator.next();
@@ -9612,6 +10530,8 @@ data: ${JSON.stringify(data)}
           const outcome = step.value;
           providerSlug = outcome.providerSlug;
           outcomeProviderId = outcome.providerId;
+          outcomeProviderModelId = outcome.providerModelId;
+          outcomeRetryCount = Math.max(0, outcome.attempts.length - 1);
           if (outcome.usage) usage = outcome.usage;
           if (outcome.finishReason === "length") stopReason = "max_tokens";
           break;
@@ -9668,7 +10588,7 @@ data: ${JSON.stringify(data)}
             const blockIndex = nextBlockIndex++;
             toolBlock = {
               blockIndex,
-              id: ev.id || `toolu_${randomBytes4(8).toString("hex")}`,
+              id: ev.id || `toolu_${randomBytes5(8).toString("hex")}`,
               name: cleanSpecialTokens(ev.name || "tool") || "tool"
             };
             toolBlocks.set(tcIndex, toolBlock);
@@ -9711,7 +10631,15 @@ data: ${JSON.stringify(data)}
         usage: { output_tokens: Math.max(1, usage.completion_tokens) }
       });
       sendEvent("message_stop", { type: "message_stop" });
-      await finalize({ usage, usageSource, providerId: outcomeProviderId ?? decision.primary.providerId, providerSlug, ttftMs });
+      await finalize({
+        usage,
+        usageSource,
+        providerId: outcomeProviderId ?? decision.primary.providerId,
+        providerSlug,
+        providerModelId: outcomeProviderModelId,
+        retryCount: outcomeRetryCount,
+        ttftMs
+      });
       res.end();
     } catch (err) {
       const message = err instanceof Error ? err.message : "Upstream provider error.";
@@ -9753,13 +10681,13 @@ data: ${JSON.stringify(data)}
 
 // apps/api/src/routes/wallet.ts
 import { z as z5 } from "zod";
-import { createHmac, randomUUID, timingSafeEqual as timingSafeEqual3 } from "node:crypto";
-import { desc as desc6, eq as eq13 } from "drizzle-orm";
+import { createHmac as createHmac2, randomUUID as randomUUID2, timingSafeEqual as timingSafeEqual4 } from "node:crypto";
+import { desc as desc7, eq as eq14 } from "drizzle-orm";
 async function walletRoutes(app) {
   app.get("/wallet", async (request) => {
     const user = await requireUser(request);
     const db2 = await getDb();
-    const rows = await db2.select().from(walletTransactions).where(eq13(walletTransactions.userId, user.id)).orderBy(desc6(walletTransactions.createdAt)).limit(50);
+    const rows = await db2.select().from(walletTransactions).where(eq14(walletTransactions.userId, user.id)).orderBy(desc7(walletTransactions.createdAt)).limit(50);
     const balance = await getBalance(user.id);
     return {
       balancePaise: balance,
@@ -9778,7 +10706,7 @@ async function walletRoutes(app) {
   });
   app.get("/wallet/packages", async () => {
     const db2 = await getDb();
-    const rows = await db2.select().from(creditPackages).where(eq13(creditPackages.active, true));
+    const rows = await db2.select().from(creditPackages).where(eq14(creditPackages.active, true));
     return {
       items: rows.sort((a, b) => a.sortOrder - b.sortOrder).map((p) => ({
         id: p.id,
@@ -9803,7 +10731,7 @@ async function walletRoutes(app) {
       idempotencyKey: z5.string().min(8).max(128).optional()
     }).parse(request.body);
     const db2 = await getDb();
-    const dbPkg = (await db2.select().from(creditPackages).where(eq13(creditPackages.slug, body.packageSlug)))[0];
+    const dbPkg = (await db2.select().from(creditPackages).where(eq14(creditPackages.slug, body.packageSlug)))[0];
     const STATIC_PACKAGES = {
       "starter-100": { priceMinor: 1e4, bonusPaise: 0, name: "Starter Pack", currency: "INR" },
       "pro-500": { priceMinor: 5e4, bonusPaise: 5e3, name: "Pro Pack", currency: "INR" },
@@ -9827,7 +10755,7 @@ async function walletRoutes(app) {
     const bonusPaise = dbPkg ? dbPkg.bonusPaise : fallbackPkg.bonusPaise;
     const selectedCurrency = isUSD ? "USD" : dbPkg?.currency || fallbackPkg?.currency || "INR";
     if (body.idempotencyKey) {
-      const existing = await db2.select().from(payments).where(eq13(payments.idempotencyKey, body.idempotencyKey));
+      const existing = await db2.select().from(payments).where(eq14(payments.idempotencyKey, body.idempotencyKey));
       if (existing.length > 0) {
         const p = existing[0];
         return reply.send({ paymentId: p.id, invoice: p.invoiceNumber, amountPaise: p.amountPaise, status: p.status, gateway: p.gateway, gatewayOrderId: p.gatewayOrderId });
@@ -9836,7 +10764,7 @@ async function walletRoutes(app) {
     if (!env.razorpayKeyId || !env.razorpayKeySecret) {
       throw new ApiError("provider_unavailable", "Online payments are not configured on this deployment yet. Contact an administrator to add wallet credits.");
     }
-    const invoice = `PRO-${Date.now().toString(36).toUpperCase()}-${randomUUID().slice(0, 4).toUpperCase()}`;
+    const invoice = `PRO-${Date.now().toString(36).toUpperCase()}-${randomUUID2().slice(0, 4).toUpperCase()}`;
     const paymentRows = await db2.insert(payments).values({
       userId: user.id,
       packageId: dbPkg ? dbPkg.id : null,
@@ -9859,7 +10787,7 @@ async function walletRoutes(app) {
       throw new ApiError("provider_error", `Payment gateway error: ${text7.slice(0, 200)}`);
     }
     const order = await res.json();
-    await db2.update(payments).set({ gatewayOrderId: order.id, updatedAt: /* @__PURE__ */ new Date() }).where(eq13(payments.id, payment.id));
+    await db2.update(payments).set({ gatewayOrderId: order.id, updatedAt: /* @__PURE__ */ new Date() }).where(eq14(payments.id, payment.id));
     return reply.send({ paymentId: payment.id, invoice, amountPaise: priceMinor, currency: selectedCurrency, gateway: "razorpay", gatewayOrderId: order.id, keyId: env.razorpayKeyId });
   });
   app.post("/wallet/verify", async (request, reply) => {
@@ -9874,14 +10802,14 @@ async function walletRoutes(app) {
     if (!secret) {
       throw new ApiError("provider_unavailable", "Payment verification is not configured.");
     }
-    const expected = createHmac("sha256", secret).update(`${body.razorpayOrderId}|${body.razorpayPaymentId}`).digest("hex");
+    const expected = createHmac2("sha256", secret).update(`${body.razorpayOrderId}|${body.razorpayPaymentId}`).digest("hex");
     const expectedBuf = Buffer.from(expected, "utf8");
     const receivedBuf = Buffer.from(body.razorpaySignature, "utf8");
-    if (expectedBuf.length !== receivedBuf.length || !timingSafeEqual3(expectedBuf, receivedBuf)) {
+    if (expectedBuf.length !== receivedBuf.length || !timingSafeEqual4(expectedBuf, receivedBuf)) {
       throw new ApiError("forbidden", "Payment verification failed: invalid signature.");
     }
     const db2 = await getDb();
-    const paymentRows = await db2.select().from(payments).where(eq13(payments.id, body.paymentId));
+    const paymentRows = await db2.select().from(payments).where(eq14(payments.id, body.paymentId));
     const payment = paymentRows[0];
     if (!payment) {
       throw new ApiError("not_found", "Payment record not found.");
@@ -9893,6 +10821,38 @@ async function walletRoutes(app) {
       return reply.send({ success: true, status: "already_credited" });
     }
     const paymentMeta = payment.metadata;
+    if (paymentMeta?.flow === "subscription") {
+      await db2.update(payments).set({
+        status: "captured",
+        gatewayPaymentId: body.razorpayPaymentId,
+        creditedAt: /* @__PURE__ */ new Date(),
+        updatedAt: /* @__PURE__ */ new Date()
+      }).where(eq14(payments.id, payment.id));
+      const activated = await activateSubscriptionForPayment({
+        userId: user.id,
+        planSlug: paymentMeta.planSlug || "pro-unlimited",
+        paymentId: payment.id,
+        gatewayOrderId: body.razorpayOrderId,
+        gatewayPaymentId: body.razorpayPaymentId,
+        durationDays: paymentMeta.durationDays
+      });
+      eventHub.publish(user.id, "payment.completed", {
+        paymentId: payment.id,
+        invoice: payment.invoiceNumber,
+        amountPaise: payment.amountPaise,
+        amountFormatted: formatMoney(payment.amountPaise),
+        gateway: "razorpay",
+        planSlug: activated.planSlug
+      });
+      return reply.send({
+        success: true,
+        status: "activated",
+        amountPaise: payment.amountPaise,
+        paymentId: payment.id,
+        planSlug: activated.planSlug,
+        expiresAt: activated.expiresAt.toISOString()
+      });
+    }
     const bonus = Number(paymentMeta?.bonusPaise ?? 0);
     const isUSD = paymentMeta?.currency === "USD";
     const totalCredit = isUSD ? Math.round((payment.amountPaise + bonus) * 97) : payment.amountPaise + bonus;
@@ -9909,22 +10869,22 @@ async function walletRoutes(app) {
       gatewayPaymentId: body.razorpayPaymentId,
       creditedAt: /* @__PURE__ */ new Date(),
       updatedAt: /* @__PURE__ */ new Date()
-    }).where(eq13(payments.id, payment.id));
+    }).where(eq14(payments.id, payment.id));
     const planSlug = paymentMeta?.packageSlug;
     if (planSlug && (planSlug === "builder" || planSlug === "pro" || planSlug === "builder-usd" || planSlug === "pro-usd")) {
       const targetSlug = planSlug.replace("-usd", "");
-      const planRows = await db2.select().from(plans).where(eq13(plans.slug, targetSlug));
+      const planRows = await db2.select().from(plans).where(eq14(plans.slug, targetSlug));
       const planRow = planRows[0];
       if (planRow) {
         const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1e3);
-        const existingSub = await db2.select().from(subscriptions).where(eq13(subscriptions.userId, user.id));
+        const existingSub = await db2.select().from(subscriptions).where(eq14(subscriptions.userId, user.id));
         if (existingSub.length > 0) {
           await db2.update(subscriptions).set({
             planId: planRow.id,
             status: "active",
             startedAt: /* @__PURE__ */ new Date(),
             expiresAt
-          }).where(eq13(subscriptions.userId, user.id));
+          }).where(eq14(subscriptions.userId, user.id));
         } else {
           await db2.insert(subscriptions).values({
             userId: user.id,
@@ -9956,18 +10916,19 @@ async function walletRoutes(app) {
       throw new ApiError("forbidden", "Webhook not configured or signature missing.");
     }
     const raw = request.rawBody ?? JSON.stringify(request.body);
-    const expected = createHmac("sha256", env.razorpayWebhookSecret).update(raw).digest("hex");
+    const expected = createHmac2("sha256", env.razorpayWebhookSecret).update(raw).digest("hex");
     const expectedBuf = Buffer.from(expected, "utf8");
     const signatureBuf = Buffer.from(signature, "utf8");
-    if (expectedBuf.length !== signatureBuf.length || !timingSafeEqual3(expectedBuf, signatureBuf)) {
+    if (expectedBuf.length !== signatureBuf.length || !timingSafeEqual4(expectedBuf, signatureBuf)) {
       throw new ApiError("forbidden", "Invalid webhook signature.");
     }
     const event = request.body;
     const paymentEntity = event.payload?.payment?.entity;
+    const subscriptionEntity = event.payload?.subscription?.entity;
     const orderId = paymentEntity?.order_id || event.payload?.order?.entity?.id;
-    const eventId = `${event.event}:${paymentEntity?.id ?? "unknown"}:${orderId ?? ""}`;
+    const eventId = `${event.event}:${paymentEntity?.id ?? subscriptionEntity?.id ?? "unknown"}:${orderId ?? ""}`;
     const db2 = await getDb();
-    const existingEvents = await db2.select().from(paymentWebhooks).where(eq13(paymentWebhooks.eventId, eventId));
+    const existingEvents = await db2.select().from(paymentWebhooks).where(eq14(paymentWebhooks.eventId, eventId));
     if (existingEvents.length > 0) return reply.send({ status: "duplicate_ignored" });
     await db2.insert(paymentWebhooks).values({
       eventId,
@@ -9975,18 +10936,60 @@ async function walletRoutes(app) {
       payload: event,
       signatureValid: true
     });
-    if (event.event !== "payment.captured" && event.event !== "order.paid") {
+    if (event.event === "subscription.cancelled" && subscriptionEntity?.id) {
+      await db2.update(subscriptions).set({ status: "cancelled", cancelAtPeriodEnd: true, cancelledAt: /* @__PURE__ */ new Date() }).where(eq14(subscriptions.gatewaySubscriptionId, subscriptionEntity.id));
+      return reply.send({ status: "subscription_cancelled" });
+    }
+    if (event.event !== "payment.captured" && event.event !== "order.paid" && event.event !== "subscription.activated" && event.event !== "subscription.charged") {
       return reply.send({ status: "ignored" });
     }
-    const paymentRows = orderId ? await db2.select().from(payments).where(eq13(payments.gatewayOrderId, orderId)) : [];
+    const paymentRows = orderId ? await db2.select().from(payments).where(eq14(payments.gatewayOrderId, orderId)) : [];
     const payment = paymentRows[0];
-    if (!payment) throw new ApiError("not_found", "Payment not found for order.");
+    if (!payment) {
+      if ((event.event === "subscription.activated" || event.event === "subscription.charged") && subscriptionEntity?.notes?.user_id) {
+        const subPlan = subscriptionEntity.notes.plan_slug || "pro-unlimited";
+        await activateSubscriptionForPayment({
+          userId: subscriptionEntity.notes.user_id,
+          planSlug: subPlan,
+          paymentId: paymentEntity?.id || randomUUID2(),
+          gatewaySubscriptionId: subscriptionEntity.id,
+          gatewayPaymentId: paymentEntity?.id ?? null
+        });
+        return reply.send({ status: "subscription_activated" });
+      }
+      throw new ApiError("not_found", "Payment not found for order.");
+    }
     if (payment.creditedAt || payment.status === "captured") {
       return reply.send({ status: "already_credited" });
     }
-    const paymentMeta = payment.metadata;
-    const bonus = Number(paymentMeta?.bonusPaise ?? 0);
-    const isUSD = paymentMeta?.currency === "USD";
+    const webhookMeta = payment.metadata;
+    if (webhookMeta?.flow === "subscription") {
+      await db2.update(payments).set({
+        status: "captured",
+        gatewayPaymentId: paymentEntity?.id ?? null,
+        creditedAt: /* @__PURE__ */ new Date(),
+        updatedAt: /* @__PURE__ */ new Date()
+      }).where(eq14(payments.id, payment.id));
+      await activateSubscriptionForPayment({
+        userId: payment.userId,
+        planSlug: webhookMeta.planSlug || "pro-unlimited",
+        paymentId: payment.id,
+        gatewayOrderId: orderId,
+        gatewayPaymentId: paymentEntity?.id ?? null,
+        durationDays: webhookMeta.durationDays
+      });
+      eventHub.publish(payment.userId, "payment.completed", {
+        paymentId: payment.id,
+        invoice: payment.invoiceNumber,
+        amountPaise: payment.amountPaise,
+        amountFormatted: formatMoney(payment.amountPaise),
+        gateway: "razorpay",
+        planSlug: webhookMeta.planSlug || "pro-unlimited"
+      });
+      return reply.send({ status: "subscription_activated" });
+    }
+    const bonus = Number(webhookMeta?.bonusPaise ?? 0);
+    const isUSD = webhookMeta?.currency === "USD";
     const totalCredit = isUSD ? Math.round((payment.amountPaise + bonus) * 97) : payment.amountPaise + bonus;
     await creditWallet({
       userId: payment.userId,
@@ -10001,22 +11004,22 @@ async function walletRoutes(app) {
       gatewayPaymentId: paymentEntity?.id ?? null,
       creditedAt: /* @__PURE__ */ new Date(),
       updatedAt: /* @__PURE__ */ new Date()
-    }).where(eq13(payments.id, payment.id));
-    const planSlug = paymentMeta?.packageSlug;
+    }).where(eq14(payments.id, payment.id));
+    const planSlug = webhookMeta?.packageSlug;
     if (planSlug && (planSlug === "builder" || planSlug === "pro" || planSlug === "builder-usd" || planSlug === "pro-usd")) {
       const targetSlug = planSlug.replace("-usd", "");
-      const planRows = await db2.select().from(plans).where(eq13(plans.slug, targetSlug));
+      const planRows = await db2.select().from(plans).where(eq14(plans.slug, targetSlug));
       const planRow = planRows[0];
       if (planRow) {
         const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1e3);
-        const existingSub = await db2.select().from(subscriptions).where(eq13(subscriptions.userId, payment.userId));
+        const existingSub = await db2.select().from(subscriptions).where(eq14(subscriptions.userId, payment.userId));
         if (existingSub.length > 0) {
           await db2.update(subscriptions).set({
             planId: planRow.id,
             status: "active",
             startedAt: /* @__PURE__ */ new Date(),
             expiresAt
-          }).where(eq13(subscriptions.userId, payment.userId));
+          }).where(eq14(subscriptions.userId, payment.userId));
         } else {
           await db2.insert(subscriptions).values({
             userId: payment.userId,
@@ -10043,7 +11046,7 @@ async function walletRoutes(app) {
     const user = await requireUser(request);
     const { id } = request.params;
     const db2 = await getDb();
-    const rows = await db2.select().from(payments).where(eq13(payments.id, id));
+    const rows = await db2.select().from(payments).where(eq14(payments.id, id));
     const p = rows[0];
     if (!p || p.userId !== user.id) throw new ApiError("not_found", "Payment not found.");
     return {
@@ -10060,7 +11063,7 @@ async function walletRoutes(app) {
   app.get("/payments", async (request) => {
     const user = await requireUser(request);
     const db2 = await getDb();
-    const rows = await db2.select().from(payments).where(eq13(payments.userId, user.id)).orderBy(desc6(payments.createdAt)).limit(50);
+    const rows = await db2.select().from(payments).where(eq14(payments.userId, user.id)).orderBy(desc7(payments.createdAt)).limit(50);
     return {
       items: rows.map((p) => ({
         id: p.id,
@@ -10077,20 +11080,20 @@ async function walletRoutes(app) {
 
 // apps/api/src/routes/promotions.ts
 import { z as z6 } from "zod";
-import { and as and11, desc as desc7, eq as eq14, gt as gt5, lt, sql as sql10 } from "drizzle-orm";
+import { and as and12, desc as desc8, eq as eq15, gt as gt5, lt, sql as sql11 } from "drizzle-orm";
 async function getActiveCampaign() {
   const db2 = await getDb();
   const now = /* @__PURE__ */ new Date();
-  const rows = await db2.select().from(astraCampaigns).where(and11(eq14(astraCampaigns.active, true), lt(astraCampaigns.startsAt, now))).orderBy(desc7(astraCampaigns.startsAt));
+  const rows = await db2.select().from(astraCampaigns).where(and12(eq15(astraCampaigns.active, true), lt(astraCampaigns.startsAt, now))).orderBy(desc8(astraCampaigns.startsAt));
   return rows.find((c) => !c.endsAt || c.endsAt > now) ?? null;
 }
 async function getOrCreatePersonalCode(userId, campaignId) {
   const db2 = await getDb();
-  const existing = await db2.select().from(giftCodes).where(and11(eq14(giftCodes.ownerUserId, userId), eq14(giftCodes.campaignId, campaignId)));
+  const existing = await db2.select().from(giftCodes).where(and12(eq15(giftCodes.ownerUserId, userId), eq15(giftCodes.campaignId, campaignId)));
   if (existing[0]) return existing[0].code;
   for (let attempt = 0; attempt < 8; attempt++) {
     const code = `PRO-${randomCode(6)}`;
-    const clash = await db2.select({ id: giftCodes.id }).from(giftCodes).where(eq14(giftCodes.code, code));
+    const clash = await db2.select({ id: giftCodes.id }).from(giftCodes).where(eq15(giftCodes.code, code));
     if (clash.length === 0) {
       await db2.insert(giftCodes).values({ campaignId, code, ownerUserId: userId, status: "active" });
       return code;
@@ -10108,7 +11111,7 @@ async function promotionRoutes(app) {
     try {
       const user = await requireUser(request);
       const db2 = await getDb();
-      const ent = await db2.select().from(astraEntitlements).where(and11(eq14(astraEntitlements.userId, user.id), eq14(astraEntitlements.status, "active"), gt5(astraEntitlements.expiresAt, /* @__PURE__ */ new Date()))).orderBy(desc7(astraEntitlements.activatedAt));
+      const ent = await db2.select().from(astraEntitlements).where(and12(eq15(astraEntitlements.userId, user.id), eq15(astraEntitlements.status, "active"), gt5(astraEntitlements.expiresAt, /* @__PURE__ */ new Date()))).orderBy(desc8(astraEntitlements.activatedAt));
       if (ent[0]) {
         const msLeft = ent[0].expiresAt.getTime() - Date.now();
         entitlement = { activatedAt: ent[0].activatedAt.toISOString(), expiresAt: ent[0].expiresAt.toISOString(), daysLeft: Math.max(0, Math.ceil(msLeft / 864e5)) };
@@ -10142,7 +11145,7 @@ async function promotionRoutes(app) {
     const db2 = await getDb();
     const campaign = await getActiveCampaign();
     if (!campaign) throw new ApiError("campaign_inactive", "No active Astra campaign.");
-    const codes = await db2.select().from(giftCodes).where(eq14(giftCodes.code, rawCode));
+    const codes = await db2.select().from(giftCodes).where(eq15(giftCodes.code, rawCode));
     const code = codes[0];
     if (!code) throw new ApiError("invalid_code", "This code is not valid.");
     if (code.status !== "active") throw new ApiError("invalid_code", "This code has been suspended or revoked.");
@@ -10150,7 +11153,7 @@ async function promotionRoutes(app) {
     if (code.ownerUserId && code.ownerUserId === user.id) {
       throw new ApiError("self_redemption_not_allowed", "You cannot redeem your own referral code. Share it with a friend instead.");
     }
-    const already = await db2.select().from(giftCodeRedemptions).where(and11(eq14(giftCodeRedemptions.codeId, code.id), eq14(giftCodeRedemptions.redeemerUserId, user.id)));
+    const already = await db2.select().from(giftCodeRedemptions).where(and12(eq15(giftCodeRedemptions.codeId, code.id), eq15(giftCodeRedemptions.redeemerUserId, user.id)));
     if (already.length > 0) throw new ApiError("already_redeemed", "You have already redeemed this code.");
     const maxPerCode = code.maxRedemptions ?? campaign.maxRedemptionsPerCode ?? null;
     if (!campaign.allowMultiRedeem && code.redemptionCount > 0) {
@@ -10164,7 +11167,7 @@ async function promotionRoutes(app) {
     try {
       await db2.transaction(async (tx) => {
         await tx.insert(giftCodeRedemptions).values({ campaignId: campaign.id, codeId: code.id, redeemerUserId: user.id });
-        await tx.update(giftCodes).set({ redemptionCount: sql10`${giftCodes.redemptionCount} + 1` }).where(eq14(giftCodes.id, code.id));
+        await tx.update(giftCodes).set({ redemptionCount: sql11`${giftCodes.redemptionCount} + 1` }).where(eq15(giftCodes.id, code.id));
         await tx.insert(astraEntitlements).values({ userId: user.id, campaignId: campaign.id, sourceCodeId: code.id, activatedAt, expiresAt, status: "active" });
         await tx.insert(notifications).values({
           userId: user.id,
@@ -10198,10 +11201,10 @@ async function promotionRoutes(app) {
     if (!campaign) throw new ApiError("campaign_inactive", "No active campaign.");
     const db2 = await getDb();
     const code = await getOrCreatePersonalCode(user.id, campaign.id);
-    const codes = await db2.select().from(giftCodes).where(eq14(giftCodes.code, code));
+    const codes = await db2.select().from(giftCodes).where(eq15(giftCodes.code, code));
     const codeRow = codes[0];
-    const redemptions = await db2.select({ count: sql10`count(*)::int` }).from(giftCodeRedemptions).where(eq14(giftCodeRedemptions.codeId, codeRow.id));
-    const activeCount = await db2.select({ count: sql10`count(*)::int` }).from(astraEntitlements).where(and11(eq14(astraEntitlements.sourceCodeId, codeRow.id), eq14(astraEntitlements.status, "active"), gt5(astraEntitlements.expiresAt, /* @__PURE__ */ new Date())));
+    const redemptions = await db2.select({ count: sql11`count(*)::int` }).from(giftCodeRedemptions).where(eq15(giftCodeRedemptions.codeId, codeRow.id));
+    const activeCount = await db2.select({ count: sql11`count(*)::int` }).from(astraEntitlements).where(and12(eq15(astraEntitlements.sourceCodeId, codeRow.id), eq15(astraEntitlements.status, "active"), gt5(astraEntitlements.expiresAt, /* @__PURE__ */ new Date())));
     return {
       code,
       sharePath: `/redeem?code=${code}`,
@@ -10307,13 +11310,13 @@ async function promotionRoutes(app) {
 
 // apps/api/src/routes/admin.ts
 import { z as z7 } from "zod";
-import { and as and12, desc as desc8, eq as eq15, gte as gte3, sql as sql11 } from "drizzle-orm";
+import { and as and13, desc as desc9, eq as eq16, gte as gte3, sql as sql12 } from "drizzle-orm";
 async function runHealthCheck(providerId) {
   const db2 = await getDb();
-  const rows = await db2.select().from(providers).where(eq15(providers.id, providerId));
+  const rows = await db2.select().from(providers).where(eq16(providers.id, providerId));
   const provider = rows[0];
   if (!provider) throw new ApiError("not_found", "Provider not found.");
-  const creds = await db2.select().from(providerCredentials).where(eq15(providerCredentials.providerId, providerId));
+  const creds = await db2.select().from(providerCredentials).where(eq16(providerCredentials.providerId, providerId));
   const candidate = {
     linkId: "",
     providerId: provider.id,
@@ -10335,7 +11338,7 @@ async function runHealthCheck(providerId) {
   const result = await adapter.healthCheck();
   const status = result.available ? "active" : creds.length > 0 ? "degraded" : "unknown";
   await db2.insert(providerHealth).values({ providerId, available: result.available, latencyMs: result.latencyMs, successRateBp: result.available ? 1e4 : 0, errorRateBp: result.available ? 0 : 1e4, message: result.message ?? null });
-  await db2.update(providers).set({ status, healthMessage: result.message ?? null, lastHealthAt: /* @__PURE__ */ new Date(), updatedAt: /* @__PURE__ */ new Date() }).where(eq15(providers.id, providerId));
+  await db2.update(providers).set({ status, healthMessage: result.message ?? null, lastHealthAt: /* @__PURE__ */ new Date(), updatedAt: /* @__PURE__ */ new Date() }).where(eq16(providers.id, providerId));
   return { available: result.available, latencyMs: result.latencyMs, message: result.message ?? null, status };
 }
 var providerSchema = z7.object({
@@ -10391,7 +11394,7 @@ var pricingTierPatchSchema = z7.object({
 });
 async function assertPricingTier(slug2) {
   const db2 = await getDb();
-  const rows = await db2.select({ id: pricingTiers.id }).from(pricingTiers).where(eq15(pricingTiers.slug, slug2));
+  const rows = await db2.select({ id: pricingTiers.id }).from(pricingTiers).where(eq16(pricingTiers.slug, slug2));
   if (!rows[0]) throw new ApiError("invalid_request", `Unknown pricing tier '${slug2}'.`);
 }
 async function adminRoutes(app) {
@@ -10399,14 +11402,14 @@ async function adminRoutes(app) {
     await requireRole(request, ["admin", "support"]);
     const db2 = await getDb();
     const since = new Date(Date.now() - 30 * 864e5);
-    const [userCount] = await db2.select({ n: sql11`count(*)::int` }).from(users);
-    const [reqCount] = await db2.select({ n: sql11`count(*)::int` }).from(requests).where(gte3(requests.createdAt, since));
-    const revenue = await db2.select({ total: sql11`coalesce(sum(${payments.amountPaise}),0)::bigint` }).from(payments).where(eq15(payments.status, "captured"));
-    const spend = await db2.select({ total: sql11`coalesce(sum(-${walletTransactions.amountPaise}),0)::bigint` }).from(walletTransactions).where(eq15(walletTransactions.type, "usage"));
-    const balance = await db2.select({ total: sql11`coalesce(sum(${wallets.balancePaise}),0)::bigint` }).from(wallets);
-    const [redemptions] = await db2.select({ n: sql11`count(*)::int` }).from(giftCodeRedemptions);
-    const [ents] = await db2.select({ n: sql11`count(*)::int` }).from(astraEntitlements).where(gte3(astraEntitlements.expiresAt, /* @__PURE__ */ new Date()));
-    const [freeReqs] = await db2.select({ n: sql11`count(*)::int` }).from(requests).where(and12(gte3(requests.createdAt, since), eq15(requests.isFree, true)));
+    const [userCount] = await db2.select({ n: sql12`count(*)::int` }).from(users);
+    const [reqCount] = await db2.select({ n: sql12`count(*)::int` }).from(requests).where(gte3(requests.createdAt, since));
+    const revenue = await db2.select({ total: sql12`coalesce(sum(${payments.amountPaise}),0)::bigint` }).from(payments).where(eq16(payments.status, "captured"));
+    const spend = await db2.select({ total: sql12`coalesce(sum(-${walletTransactions.amountPaise}),0)::bigint` }).from(walletTransactions).where(eq16(walletTransactions.type, "usage"));
+    const balance = await db2.select({ total: sql12`coalesce(sum(${wallets.balancePaise}),0)::bigint` }).from(wallets);
+    const [redemptions] = await db2.select({ n: sql12`count(*)::int` }).from(giftCodeRedemptions);
+    const [ents] = await db2.select({ n: sql12`count(*)::int` }).from(astraEntitlements).where(gte3(astraEntitlements.expiresAt, /* @__PURE__ */ new Date()));
+    const [freeReqs] = await db2.select({ n: sql12`count(*)::int` }).from(requests).where(and13(gte3(requests.createdAt, since), eq16(requests.isFree, true)));
     return {
       users: userCount?.n ?? 0,
       requests30d: reqCount?.n ?? 0,
@@ -10423,7 +11426,7 @@ async function adminRoutes(app) {
     await requireRole(request, ["admin", "support"]);
     const q = request.query;
     const db2 = await getDb();
-    const rows = await db2.select({ r: requests, u: email(users), m: slug(models), p: slug(providers) }).from(requests).leftJoin(users, eq15(users.id, requests.userId)).leftJoin(models, eq15(models.id, requests.modelId)).leftJoin(providers, eq15(providers.id, requests.providerId)).orderBy(desc8(requests.createdAt)).limit(Math.min(Number(q.limit ?? 50), 200));
+    const rows = await db2.select({ r: requests, u: email(users), m: slug(models), p: slug(providers) }).from(requests).leftJoin(users, eq16(users.id, requests.userId)).leftJoin(models, eq16(models.id, requests.modelId)).leftJoin(providers, eq16(providers.id, requests.providerId)).orderBy(desc9(requests.createdAt)).limit(Math.min(Number(q.limit ?? 50), 200));
     return { items: rows.map((x) => ({ id: x.r.id, createdAt: x.r.createdAt.toISOString(), user: x.u, model: x.m, provider: x.p, status: x.r.status, httpStatus: x.r.httpStatus, latencyMs: x.r.latencyMs, costPaise: x.r.costPaise, tokens: x.r.totalTokens, errorCode: x.r.errorCode })) };
   });
   app.get("/admin/providers", async (request) => {
@@ -10446,7 +11449,7 @@ async function adminRoutes(app) {
     const { id } = request.params;
     const body = providerSchema.partial().partial().parse(request.body);
     const db2 = await getDb();
-    const rows = await db2.update(providers).set({ ...body, updatedAt: /* @__PURE__ */ new Date() }).where(eq15(providers.id, id)).returning();
+    const rows = await db2.update(providers).set({ ...body, updatedAt: /* @__PURE__ */ new Date() }).where(eq16(providers.id, id)).returning();
     if (!rows[0]) throw new ApiError("not_found", "Provider not found.");
     await db2.insert(auditLogs).values({ actorUserId: admin.id, action: "provider.update", targetType: "provider", targetId: id, metadata: body });
     return { provider: rows[0] };
@@ -10456,7 +11459,7 @@ async function adminRoutes(app) {
     const { id } = request.params;
     const body = z7.object({ apiKey: z7.string().min(1).max(512) }).parse(request.body);
     const db2 = await getDb();
-    const prov = await db2.select().from(providers).where(eq15(providers.id, id));
+    const prov = await db2.select().from(providers).where(eq16(providers.id, id));
     if (!prov[0]) throw new ApiError("not_found", "Provider not found.");
     const enc = encryptSecret(body.apiKey);
     await db2.insert(providerCredentials).values({ providerId: id, keyName: "default", ciphertext: enc.ciphertext, iv: enc.iv, authTag: enc.authTag, active: true }).onConflictDoUpdate({ target: [providerCredentials.providerId, providerCredentials.keyName], set: { ciphertext: enc.ciphertext, iv: enc.iv, authTag: enc.authTag, active: true } });
@@ -10471,14 +11474,14 @@ async function adminRoutes(app) {
   app.get("/admin/models", async (request) => {
     await requireRole(request, ["admin", "support"]);
     const db2 = await getDb();
-    const rows = await db2.select({ m: models, p: modelPricing, t: pricingTiers }).from(models).leftJoin(modelPricing, eq15(modelPricing.modelId, models.id)).leftJoin(pricingTiers, eq15(pricingTiers.slug, models.pricingTier)).orderBy(models.rank);
+    const rows = await db2.select({ m: models, p: modelPricing, t: pricingTiers }).from(models).leftJoin(modelPricing, eq16(modelPricing.modelId, models.id)).leftJoin(pricingTiers, eq16(pricingTiers.slug, models.pricingTier)).orderBy(models.rank);
     return { items: rows.map((r) => ({ ...r.m, pricing: r.p, tier: r.t })) };
   });
   app.post("/admin/models", async (request, reply) => {
     const admin = await requireRole(request, ["admin"]);
     const body = modelSchema.parse(request.body);
     const db2 = await getDb();
-    const exists = await db2.select({ id: models.id }).from(models).where(eq15(models.slug, body.slug));
+    const exists = await db2.select({ id: models.id }).from(models).where(eq16(models.slug, body.slug));
     if (exists[0]) throw new ApiError("invalid_request", "A model with this slug already exists.");
     const pricingTier = body.pricingTier ?? null;
     if (pricingTier) await assertPricingTier(pricingTier);
@@ -10489,7 +11492,7 @@ async function adminRoutes(app) {
     await db2.insert(modelCapabilities).values({ modelId: model.id, reasoning: body.reasoning, toolCalls: body.toolCalls, vision: body.vision, structuredOutputs: body.structuredOutputs, streaming: true, jsonMode: true });
     if (body.isFree) await db2.insert(modelLimits).values({ modelId: model.id, perMinute: 1, perHour: 30, perDay: 200, concurrency: 1, queuePriority: 5 });
     for (const link of body.links) {
-      const prov = (await db2.select().from(providers).where(eq15(providers.slug, link.providerSlug)))[0];
+      const prov = (await db2.select().from(providers).where(eq16(providers.slug, link.providerSlug)))[0];
       if (!prov) continue;
       await db2.insert(modelProviders).values({ modelId: model.id, providerId: prov.id, providerModelId: link.providerModelId, priority: link.priority, status: "active" }).onConflictDoNothing();
     }
@@ -10513,10 +11516,10 @@ async function adminRoutes(app) {
     const db2 = await getDb();
     const { inputPerMillion, outputPerMillion, pricingTier, ...modelFields } = body;
     if (pricingTier) await assertPricingTier(pricingTier);
-    const updated = await db2.update(models).set({ ...modelFields, ...pricingTier !== void 0 && { pricingTier }, updatedAt: /* @__PURE__ */ new Date() }).where(eq15(models.id, id)).returning();
+    const updated = await db2.update(models).set({ ...modelFields, ...pricingTier !== void 0 && { pricingTier }, updatedAt: /* @__PURE__ */ new Date() }).where(eq16(models.id, id)).returning();
     if (!updated[0]) throw new ApiError("not_found", "Model not found.");
     if (inputPerMillion !== void 0 || outputPerMillion !== void 0) {
-      await db2.update(modelPricing).set({ ...inputPerMillion !== void 0 && { inputPerMillion }, ...outputPerMillion !== void 0 && { outputPerMillion } }).where(eq15(modelPricing.modelId, id));
+      await db2.update(modelPricing).set({ ...inputPerMillion !== void 0 && { inputPerMillion }, ...outputPerMillion !== void 0 && { outputPerMillion } }).where(eq16(modelPricing.modelId, id));
     }
     await db2.insert(auditLogs).values({ actorUserId: admin.id, action: "model.update", targetType: "model", targetId: id, metadata: body });
     return { model: updated[0] };
@@ -10532,7 +11535,7 @@ async function adminRoutes(app) {
     const admin = await requireRole(request, ["admin"]);
     const body = pricingTierSchema.parse(request.body);
     const db2 = await getDb();
-    const exists = await db2.select({ id: pricingTiers.id }).from(pricingTiers).where(eq15(pricingTiers.slug, body.slug));
+    const exists = await db2.select({ id: pricingTiers.id }).from(pricingTiers).where(eq16(pricingTiers.slug, body.slug));
     if (exists[0]) throw new ApiError("invalid_request", "A pricing tier with this slug already exists.");
     const [tier] = await db2.insert(pricingTiers).values(body).returning();
     await db2.insert(auditLogs).values({ actorUserId: admin.id, action: "pricing_tier.create", targetType: "pricing_tier", targetId: tier.id, metadata: { slug: body.slug } });
@@ -10543,7 +11546,7 @@ async function adminRoutes(app) {
     const { id } = request.params;
     const body = pricingTierPatchSchema.parse(request.body);
     const db2 = await getDb();
-    const rows = await db2.update(pricingTiers).set({ ...body, updatedAt: /* @__PURE__ */ new Date() }).where(eq15(pricingTiers.id, id)).returning();
+    const rows = await db2.update(pricingTiers).set({ ...body, updatedAt: /* @__PURE__ */ new Date() }).where(eq16(pricingTiers.id, id)).returning();
     if (!rows[0]) throw new ApiError("not_found", "Pricing tier not found.");
     await db2.insert(auditLogs).values({ actorUserId: admin.id, action: "pricing_tier.update", targetType: "pricing_tier", targetId: id, metadata: body });
     return { tier: rows[0] };
@@ -10555,9 +11558,9 @@ async function adminRoutes(app) {
     let rows;
     if (q.q) {
       const pattern = `%${q.q.toLowerCase()}%`;
-      rows = await db2.select().from(users).where(sql11`lower(${users.email}) LIKE ${pattern}`).orderBy(desc8(users.createdAt)).limit(Math.min(Number(q.limit ?? 50), 200));
+      rows = await db2.select().from(users).where(sql12`lower(${users.email}) LIKE ${pattern}`).orderBy(desc9(users.createdAt)).limit(Math.min(Number(q.limit ?? 50), 200));
     } else {
-      rows = await db2.select().from(users).orderBy(desc8(users.createdAt)).limit(Math.min(Number(q.limit ?? 50), 200));
+      rows = await db2.select().from(users).orderBy(desc9(users.createdAt)).limit(Math.min(Number(q.limit ?? 50), 200));
     }
     return { items: rows.map((u) => ({ id: u.id, email: u.email, name: u.name, role: u.role, status: u.status, createdAt: u.createdAt.toISOString() })) };
   });
@@ -10568,7 +11571,7 @@ async function adminRoutes(app) {
     if (body.role && admin.role !== "admin") throw new ApiError("forbidden", "Only admins can change roles.");
     if (body.role && id === admin.id) throw new ApiError("invalid_request", "You cannot change your own role.");
     const db2 = await getDb();
-    const rows = await db2.update(users).set({ ...body, updatedAt: /* @__PURE__ */ new Date() }).where(eq15(users.id, id)).returning();
+    const rows = await db2.update(users).set({ ...body, updatedAt: /* @__PURE__ */ new Date() }).where(eq16(users.id, id)).returning();
     if (!rows[0]) throw new ApiError("not_found", "User not found.");
     await db2.insert(auditLogs).values({ actorUserId: admin.id, action: "user.update", targetType: "user", targetId: id, metadata: body });
     return { user: { id: rows[0].id, email: rows[0].email, status: rows[0].status, role: rows[0].role } };
@@ -10578,27 +11581,27 @@ async function adminRoutes(app) {
     const { id } = request.params;
     const body = z7.object({ amountPaise: z7.number().int().min(-1e9).max(1e9).refine((n) => n !== 0, "Amount cannot be zero"), reason: z7.string().min(3).max(200) }).parse(request.body);
     const db2 = await getDb();
-    const target = await db2.select().from(users).where(eq15(users.id, id));
+    const target = await db2.select().from(users).where(eq16(users.id, id));
     if (!target[0]) throw new ApiError("not_found", "User not found.");
     if (body.amountPaise > 0) {
       await creditWallet({ userId: id, amountPaise: body.amountPaise, type: "adjustment", reference: `admin:${admin.id}`, idempotencyKey: `adj:${admin.id}:${Date.now()}`, metadata: { reason: body.reason } });
     } else if (body.amountPaise < 0) {
       await db2.insert(walletTransactions).values({ userId: id, type: "adjustment", amountPaise: body.amountPaise, balanceAfterPaise: -1, reference: `admin:${admin.id}`, metadata: { reason: body.reason } });
-      await db2.update(wallets).set({ balancePaise: sql11`GREATEST(${wallets.balancePaise} + ${body.amountPaise}, 0)`, updatedAt: /* @__PURE__ */ new Date() }).where(eq15(wallets.userId, id));
+      await db2.update(wallets).set({ balancePaise: sql12`GREATEST(${wallets.balancePaise} + ${body.amountPaise}, 0)`, updatedAt: /* @__PURE__ */ new Date() }).where(eq16(wallets.userId, id));
     }
     await db2.insert(auditLogs).values({ actorUserId: admin.id, action: "wallet.adjust", targetType: "user", targetId: id, metadata: { amountPaise: body.amountPaise, reason: body.reason } });
-    const w = await db2.select().from(wallets).where(eq15(wallets.userId, id));
+    const w = await db2.select().from(wallets).where(eq16(wallets.userId, id));
     return { balancePaise: w[0]?.balancePaise ?? 0 };
   });
   app.get("/admin/promotions/astra", async (request) => {
     await requireRole(request, ["admin", "support"]);
     const db2 = await getDb();
-    const campaign = (await db2.select().from(astraCampaigns).orderBy(desc8(astraCampaigns.createdAt)))[0];
+    const campaign = (await db2.select().from(astraCampaigns).orderBy(desc9(astraCampaigns.createdAt)))[0];
     if (!campaign) return { campaign: null, stats: null, codes: [] };
-    const [codeCount] = await db2.select({ n: sql11`count(*)::int` }).from(giftCodes).where(eq15(giftCodes.campaignId, campaign.id));
-    const [redCount] = await db2.select({ n: sql11`count(*)::int` }).from(giftCodeRedemptions).where(eq15(giftCodeRedemptions.campaignId, campaign.id));
-    const [activeUsers] = await db2.select({ n: sql11`count(*)::int` }).from(astraEntitlements).where(and12(eq15(astraEntitlements.campaignId, campaign.id), eq15(astraEntitlements.status, "active"), gte3(astraEntitlements.expiresAt, /* @__PURE__ */ new Date())));
-    const codes = await db2.select().from(giftCodes).where(eq15(giftCodes.campaignId, campaign.id)).orderBy(desc8(giftCodes.createdAt)).limit(200);
+    const [codeCount] = await db2.select({ n: sql12`count(*)::int` }).from(giftCodes).where(eq16(giftCodes.campaignId, campaign.id));
+    const [redCount] = await db2.select({ n: sql12`count(*)::int` }).from(giftCodeRedemptions).where(eq16(giftCodeRedemptions.campaignId, campaign.id));
+    const [activeUsers] = await db2.select({ n: sql12`count(*)::int` }).from(astraEntitlements).where(and13(eq16(astraEntitlements.campaignId, campaign.id), eq16(astraEntitlements.status, "active"), gte3(astraEntitlements.expiresAt, /* @__PURE__ */ new Date())));
+    const codes = await db2.select().from(giftCodes).where(eq16(giftCodes.campaignId, campaign.id)).orderBy(desc9(giftCodes.createdAt)).limit(200);
     return {
       campaign,
       stats: { totalCodes: codeCount?.n ?? 0, totalRedemptions: redCount?.n ?? 0, activeAstraUsers: activeUsers?.n ?? 0, conversions: codeCount?.n ? Math.round((redCount?.n ?? 0) / codeCount.n * 100) : 0 },
@@ -10618,9 +11621,9 @@ async function adminRoutes(app) {
       maxRedemptionsPerCode: z7.number().int().min(1).nullable().optional()
     }).parse(request.body);
     const db2 = await getDb();
-    const campaign = (await db2.select().from(astraCampaigns).orderBy(desc8(astraCampaigns.createdAt)))[0];
+    const campaign = (await db2.select().from(astraCampaigns).orderBy(desc9(astraCampaigns.createdAt)))[0];
     if (!campaign) throw new ApiError("not_found", "No campaign configured.");
-    const rows = await db2.update(astraCampaigns).set({ ...body, endsAt: body.endsAt === null ? null : body.endsAt ? new Date(body.endsAt) : void 0, updatedAt: /* @__PURE__ */ new Date() }).where(eq15(astraCampaigns.id, campaign.id)).returning();
+    const rows = await db2.update(astraCampaigns).set({ ...body, endsAt: body.endsAt === null ? null : body.endsAt ? new Date(body.endsAt) : void 0, updatedAt: /* @__PURE__ */ new Date() }).where(eq16(astraCampaigns.id, campaign.id)).returning();
     await db2.insert(auditLogs).values({ actorUserId: admin.id, action: "campaign.update", targetType: "astra_campaign", targetId: campaign.id, metadata: body });
     await loadSettings(true);
     return { campaign: rows[0] };
@@ -10629,14 +11632,14 @@ async function adminRoutes(app) {
     const admin = await requireRole(request, ["admin"]);
     const body = z7.object({ count: z7.number().int().min(1).max(500), ownerUserId: z7.string().uuid().nullable().optional(), maxRedemptions: z7.number().int().min(1).nullable().optional() }).parse(request.body);
     const db2 = await getDb();
-    const campaign = (await db2.select().from(astraCampaigns).orderBy(desc8(astraCampaigns.createdAt)))[0];
+    const campaign = (await db2.select().from(astraCampaigns).orderBy(desc9(astraCampaigns.createdAt)))[0];
     if (!campaign) throw new ApiError("not_found", "No campaign configured.");
     const created = [];
     for (let i = 0; i < body.count; i++) {
       let code = "";
       for (let attempt = 0; attempt < 10; attempt++) {
         code = `PRO-${randomCode(6)}`;
-        const clash = await db2.select({ id: giftCodes.id }).from(giftCodes).where(eq15(giftCodes.code, code));
+        const clash = await db2.select({ id: giftCodes.id }).from(giftCodes).where(eq16(giftCodes.code, code));
         if (!clash[0]) break;
       }
       await db2.insert(giftCodes).values({ campaignId: campaign.id, code, ownerUserId: body.ownerUserId ?? null, maxRedemptions: body.maxRedemptions ?? null, status: "active" });
@@ -10650,7 +11653,7 @@ async function adminRoutes(app) {
     const { id } = request.params;
     const body = z7.object({ status: z7.enum(["active", "suspended", "revoked"]) }).parse(request.body);
     const db2 = await getDb();
-    const rows = await db2.update(giftCodes).set({ status: body.status }).where(eq15(giftCodes.id, id)).returning();
+    const rows = await db2.update(giftCodes).set({ status: body.status }).where(eq16(giftCodes.id, id)).returning();
     if (!rows[0]) throw new ApiError("not_found", "Code not found.");
     await db2.insert(auditLogs).values({ actorUserId: admin.id, action: "code.status", targetType: "gift_code", targetId: id, metadata: { status: body.status } });
     return { code: rows[0] };
@@ -10665,7 +11668,7 @@ async function adminRoutes(app) {
     const { id } = request.params;
     const body = z7.object({ pricePaise: z7.number().int().min(0).optional(), freeRpm: z7.number().int().min(1).optional(), freeRph: z7.number().int().min(1).optional(), freeRpd: z7.number().int().min(1).optional(), concurrency: z7.number().int().min(1).optional(), queuePriority: z7.number().int().min(1).max(10).optional(), active: z7.boolean().optional(), features: z7.array(z7.string()).optional() }).parse(request.body);
     const db2 = await getDb();
-    const rows = await db2.update(plans).set(body).where(eq15(plans.id, id)).returning();
+    const rows = await db2.update(plans).set(body).where(eq16(plans.id, id)).returning();
     if (!rows[0]) throw new ApiError("not_found", "Plan not found.");
     await db2.insert(auditLogs).values({ actorUserId: admin.id, action: "plan.update", targetType: "plan", targetId: id, metadata: body });
     return { plan: rows[0] };
@@ -10680,7 +11683,7 @@ async function adminRoutes(app) {
     const { id } = request.params;
     const body = z7.object({ name: z7.string().optional(), pricePaise: z7.number().int().min(0).optional(), bonusPaise: z7.number().int().min(0).optional(), active: z7.boolean().optional() }).parse(request.body);
     const db2 = await getDb();
-    const rows = await db2.update(creditPackages).set(body).where(eq15(creditPackages.id, id)).returning();
+    const rows = await db2.update(creditPackages).set(body).where(eq16(creditPackages.id, id)).returning();
     if (!rows[0]) throw new ApiError("not_found", "Package not found.");
     await db2.insert(auditLogs).values({ actorUserId: admin.id, action: "package.update", targetType: "credit_package", targetId: id, metadata: body });
     return { package: rows[0] };
@@ -10696,7 +11699,7 @@ async function adminRoutes(app) {
     const { key } = request.params;
     const body = z7.object({ value: z7.unknown() }).parse(request.body);
     const db2 = await getDb();
-    await db2.update(systemSettings).set({ value: body.value, updatedAt: /* @__PURE__ */ new Date() }).where(eq15(systemSettings.key, key));
+    await db2.update(systemSettings).set({ value: body.value, updatedAt: /* @__PURE__ */ new Date() }).where(eq16(systemSettings.key, key));
     await db2.insert(auditLogs).values({ actorUserId: admin.id, action: "setting.update", targetType: "system_setting", targetId: key });
     await loadSettings(true);
     return { ok: true };
@@ -10706,7 +11709,7 @@ async function adminRoutes(app) {
     const { key } = request.params;
     const body = z7.object({ enabled: z7.boolean() }).parse(request.body);
     const db2 = await getDb();
-    await db2.update(featureFlags).set({ enabled: body.enabled, updatedAt: /* @__PURE__ */ new Date() }).where(eq15(featureFlags.key, key));
+    await db2.update(featureFlags).set({ enabled: body.enabled, updatedAt: /* @__PURE__ */ new Date() }).where(eq16(featureFlags.key, key));
     await db2.insert(auditLogs).values({ actorUserId: admin.id, action: "flag.update", targetType: "feature_flag", targetId: key, metadata: { enabled: body.enabled } });
     await loadSettings(true);
     return { ok: true };
@@ -10960,7 +11963,7 @@ async function adminRoutes(app) {
   const getAuditLogsHandler = async (request) => {
     await requireRole(request, ["admin"]);
     const db2 = await getDb();
-    const rows = await db2.select().from(pricingAuditLogs).orderBy(desc8(pricingAuditLogs.createdAt)).limit(100);
+    const rows = await db2.select().from(pricingAuditLogs).orderBy(desc9(pricingAuditLogs.createdAt)).limit(100);
     return {
       items: rows.map((r) => ({
         ...r,
@@ -10983,7 +11986,7 @@ async function adminRoutes(app) {
       totalTokens: requests.totalTokens,
       costPaise: requests.costPaise,
       createdAt: requests.createdAt
-    }).from(requests).where(user.role === "admin" ? void 0 : eq15(requests.userId, user.id)).orderBy(desc8(requests.createdAt)).limit(200);
+    }).from(requests).where(user.role === "admin" ? void 0 : eq16(requests.userId, user.id)).orderBy(desc9(requests.createdAt)).limit(200);
     return {
       items: rows.map((r) => ({
         ...r,
@@ -10994,7 +11997,7 @@ async function adminRoutes(app) {
   app.get("/api/billing/transactions", async (request) => {
     const user = await requireUser(request);
     const db2 = await getDb();
-    const rows = await db2.select().from(walletTransactions).where(user.role === "admin" ? void 0 : eq15(walletTransactions.userId, user.id)).orderBy(desc8(walletTransactions.createdAt)).limit(200);
+    const rows = await db2.select().from(walletTransactions).where(user.role === "admin" ? void 0 : eq16(walletTransactions.userId, user.id)).orderBy(desc9(walletTransactions.createdAt)).limit(200);
     return {
       items: rows.map((r) => ({
         ...r,
@@ -11005,9 +12008,126 @@ async function adminRoutes(app) {
   app.get("/admin/audit", async (request) => {
     await requireRole(request, ["admin"]);
     const db2 = await getDb();
-    const rows = await db2.select().from(auditLogs).orderBy(desc8(auditLogs.createdAt)).limit(200);
+    const rows = await db2.select().from(auditLogs).orderBy(desc9(auditLogs.createdAt)).limit(200);
     return { items: rows.map((a) => ({ ...a, createdAt: a.createdAt.toISOString() })) };
   });
+  const getDiagnosticsHandler = async (request) => {
+    await requireRole(request, ["admin", "support"]);
+    const q = request.query || {};
+    const limit = Math.min(200, Math.max(1, Number(q.limit ?? 50)));
+    const db2 = await getDb();
+    const rows = await db2.select({
+      r: requests,
+      modelSlug: models.slug,
+      providerSlug: providers.slug
+    }).from(requests).leftJoin(models, eq16(models.id, requests.modelId)).leftJoin(providers, eq16(providers.id, requests.providerId)).orderBy(desc9(requests.createdAt)).limit(limit);
+    const filtered = q.status ? rows.filter((row) => row.r.status === q.status) : rows;
+    return {
+      total: filtered.length,
+      items: filtered.map(({ r, modelSlug, providerSlug }) => ({
+        requestId: r.id,
+        userId: r.userId,
+        apiKeyId: r.apiKeyId,
+        requestedModel: r.requestedModel ?? modelSlug,
+        resolvedModel: modelSlug,
+        resolvedProvider: providerSlug,
+        providerModel: r.providerModel,
+        status: r.status,
+        httpStatus: r.httpStatus,
+        route: r.route,
+        latencyMs: r.latencyMs,
+        ttftMs: r.ttftMs,
+        queueWaitMs: r.queueWaitMs,
+        inputTokens: r.inputTokens,
+        outputTokens: r.outputTokens,
+        totalTokens: r.totalTokens,
+        cachedTokens: r.cachedTokens,
+        reasoningTokens: r.reasoningTokens,
+        toolCount: r.toolCount,
+        retryCount: r.retryCount,
+        fairUseFlagged: r.fairUseFlagged,
+        streaming: r.streaming,
+        isFree: r.isFree,
+        usageSource: r.usageSource,
+        costPaise: r.costPaise,
+        errorCode: r.errorCode,
+        errorMessage: r.errorMessage,
+        createdAt: r.createdAt.toISOString()
+      })),
+      providerHealth: ProviderHealthMonitor.getReport()
+    };
+  };
+  app.get("/admin/diagnostics", getDiagnosticsHandler);
+  app.get("/api/admin/diagnostics", getDiagnosticsHandler);
+  const getBillingConfigHandler = async (request) => {
+    await requireRole(request, ["admin", "support"]);
+    await loadSettings(true);
+    const db2 = await getDb();
+    const settingRows = await db2.select().from(systemSettings);
+    const map = new Map(settingRows.map((s) => [s.key, s.value]));
+    const planRows = await db2.select().from(plans).orderBy(plans.sortOrder);
+    return {
+      dailyFreeTokensPerModel: Number(map.get("DAILY_FREE_TOKENS_ENTITLEMENT") ?? 1e6),
+      dailyFreeEligibleModels: map.get("DAILY_FREE_ELIGIBLE_MODELS") ?? ["deepseek-v4.1-flash", "qwen3.8-27b"],
+      proUnlimitedPricePaise: Number(map.get("PRO_UNLIMITED_PRICE_PAISE") ?? 1e4),
+      proUnlimitedEligibleModels: map.get("PRO_UNLIMITED_ELIGIBLE_MODELS") ?? ["*"],
+      proFairUseRpm: Number(map.get("PRO_FAIR_USE_RPM") ?? 60),
+      proFairUseConcurrency: Number(map.get("PRO_FAIR_USE_CONCURRENCY") ?? 8),
+      proFairUseDailySoftTokens: Number(map.get("PRO_FAIR_USE_DAILY_SOFT_TOKENS") ?? 25e6),
+      plans: planRows
+    };
+  };
+  app.get("/admin/billing/config", getBillingConfigHandler);
+  app.get("/api/admin/billing/config", getBillingConfigHandler);
+  const updateBillingConfigHandler = async (request) => {
+    const admin = await requireRole(request, ["admin"]);
+    const body = z7.object({
+      dailyFreeTokensPerModel: z7.number().int().min(1e3).max(5e7).optional(),
+      dailyFreeEligibleModels: z7.array(z7.string().min(1)).min(1).max(10).optional(),
+      proUnlimitedPricePaise: z7.number().int().min(100).max(1e6).optional(),
+      proUnlimitedEligibleModels: z7.array(z7.string().min(1)).min(1).optional(),
+      proFairUseRpm: z7.number().int().min(1).max(1e3).optional(),
+      proFairUseConcurrency: z7.number().int().min(1).max(100).optional(),
+      proFairUseDailySoftTokens: z7.number().int().min(1e5).max(5e8).optional()
+    }).parse(request.body ?? {});
+    const db2 = await getDb();
+    const pairs = [];
+    if (body.dailyFreeTokensPerModel !== void 0) pairs.push(["DAILY_FREE_TOKENS_ENTITLEMENT", body.dailyFreeTokensPerModel]);
+    if (body.dailyFreeEligibleModels !== void 0) pairs.push(["DAILY_FREE_ELIGIBLE_MODELS", body.dailyFreeEligibleModels]);
+    if (body.proUnlimitedPricePaise !== void 0) pairs.push(["PRO_UNLIMITED_PRICE_PAISE", body.proUnlimitedPricePaise]);
+    if (body.proUnlimitedEligibleModels !== void 0) pairs.push(["PRO_UNLIMITED_ELIGIBLE_MODELS", body.proUnlimitedEligibleModels]);
+    if (body.proFairUseRpm !== void 0) pairs.push(["PRO_FAIR_USE_RPM", body.proFairUseRpm]);
+    if (body.proFairUseConcurrency !== void 0) pairs.push(["PRO_FAIR_USE_CONCURRENCY", body.proFairUseConcurrency]);
+    if (body.proFairUseDailySoftTokens !== void 0) pairs.push(["PRO_FAIR_USE_DAILY_SOFT_TOKENS", body.proFairUseDailySoftTokens]);
+    for (const [key, value] of pairs) {
+      await db2.insert(systemSettings).values({ key, value, description: `Admin configured ${key}`, updatedAt: /* @__PURE__ */ new Date() }).onConflictDoUpdate({
+        target: systemSettings.key,
+        set: { value, updatedAt: /* @__PURE__ */ new Date() }
+      });
+    }
+    if (body.dailyFreeEligibleModels) {
+      await db2.update(plans).set({ eligibleModels: body.dailyFreeEligibleModels }).where(eq16(plans.slug, "free"));
+    }
+    if (body.proUnlimitedPricePaise !== void 0 || body.proUnlimitedEligibleModels !== void 0 || body.proFairUseRpm !== void 0 || body.proFairUseConcurrency !== void 0 || body.proFairUseDailySoftTokens !== void 0) {
+      const patch = {};
+      if (body.proUnlimitedPricePaise !== void 0) patch.pricePaise = body.proUnlimitedPricePaise;
+      if (body.proUnlimitedEligibleModels !== void 0) patch.eligibleModels = body.proUnlimitedEligibleModels;
+      if (body.proFairUseRpm !== void 0) patch.freeRpm = body.proFairUseRpm;
+      if (body.proFairUseConcurrency !== void 0) patch.concurrency = body.proFairUseConcurrency;
+      await db2.update(plans).set(patch).where(eq16(plans.slug, "pro-unlimited"));
+    }
+    await loadSettings(true);
+    await db2.insert(auditLogs).values({
+      actorUserId: admin.id,
+      action: "billing.config.update",
+      targetType: "system_settings",
+      targetId: "billing",
+      metadata: body
+    });
+    return await getBillingConfigHandler(request);
+  };
+  app.put("/admin/billing/config", updateBillingConfigHandler);
+  app.put("/api/admin/billing/config", updateBillingConfigHandler);
 }
 function email(u) {
   return u.email;
@@ -11017,7 +12137,7 @@ function slug(m) {
 }
 
 // apps/api/src/routes/dashboard.ts
-import { and as and13, desc as desc9, eq as eq16, gte as gte4, sql as sql12 } from "drizzle-orm";
+import { and as and14, desc as desc10, eq as eq17, gte as gte4, sql as sql13 } from "drizzle-orm";
 import { and as and22, eq as eq22, gte as gte22 } from "drizzle-orm";
 async function dashboardRoutes(app) {
   app.get("/dashboard/overview", async (request) => {
@@ -11027,26 +12147,30 @@ async function dashboardRoutes(app) {
     const startOfDay = new Date(now.getFullYear(), now.getMonth(), now.getDate());
     const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
     const balance = await getBalance(user.id);
-    const [today] = await db2.select({ n: sql12`count(*)::int`, tokens: sql12`coalesce(sum(${requests.totalTokens}),0)::int`, cost: sql12`coalesce(sum(${requests.costPaise}),0)::bigint` }).from(requests).where(and13(eq16(requests.userId, user.id), gte4(requests.createdAt, startOfDay)));
+    const [subscriptionState, dailyFreeQuota] = await Promise.all([
+      getActiveSubscriptionState(user.id),
+      getDailyFreeQuota(user.id)
+    ]);
+    const [today] = await db2.select({ n: sql13`count(*)::int`, tokens: sql13`coalesce(sum(${requests.totalTokens}),0)::int`, cost: sql13`coalesce(sum(${requests.costPaise}),0)::bigint` }).from(requests).where(and14(eq17(requests.userId, user.id), gte4(requests.createdAt, startOfDay)));
     const [monthStats] = await db2.select({
-      n: sql12`count(*)::int`,
-      tokens: sql12`coalesce(sum(${requests.totalTokens}),0)::int`,
-      cost: sql12`coalesce(sum(${requests.costPaise}),0)::bigint`,
-      avgLatencyMs: sql12`coalesce(avg(${requests.latencyMs}),0)::float`
-    }).from(requests).where(and13(eq16(requests.userId, user.id), gte4(requests.createdAt, startOfMonth)));
-    const [keys] = await db2.select({ n: sql12`count(*)::int` }).from(apiKeys).where(and13(eq16(apiKeys.userId, user.id), sql12`${apiKeys.revokedAt} IS NULL`));
+      n: sql13`count(*)::int`,
+      tokens: sql13`coalesce(sum(${requests.totalTokens}),0)::int`,
+      cost: sql13`coalesce(sum(${requests.costPaise}),0)::bigint`,
+      avgLatencyMs: sql13`coalesce(avg(${requests.latencyMs}),0)::float`
+    }).from(requests).where(and14(eq17(requests.userId, user.id), gte4(requests.createdAt, startOfMonth)));
+    const [keys] = await db2.select({ n: sql13`count(*)::int` }).from(apiKeys).where(and14(eq17(apiKeys.userId, user.id), sql13`${apiKeys.revokedAt} IS NULL`));
     const subRows = await db2.select({ plan: plans }).from(subscriptions).innerJoin(plans, eq22(subscriptions.planId, plans.id)).where(eq22(subscriptions.userId, user.id));
     const plan = subRows.find((s) => s.plan)?.plan ?? null;
-    const [freeToday] = await db2.select({ n: sql12`coalesce(sum(count),0)::int` }).from(freeUsage).where(eq22(freeUsage.userId, user.id));
+    const [freeToday] = await db2.select({ n: sql13`coalesce(sum(count),0)::int` }).from(freeUsage).where(eq22(freeUsage.userId, user.id));
     const astraRows = await db2.select().from(astraEntitlements).where(and22(eq22(astraEntitlements.userId, user.id), eq22(astraEntitlements.status, "active"), gte22(astraEntitlements.expiresAt, now)));
     const astra = astraRows[0] ?? null;
     const totalMonthRequests = monthStats?.n ?? 0;
     const modelUsageRows = await db2.select({
       id: models.slug,
-      requests: sql12`count(*)::int`,
-      tokens: sql12`coalesce(sum(${requests.totalTokens}),0)::int`,
-      costPaise: sql12`coalesce(sum(${requests.costPaise}),0)::bigint`
-    }).from(requests).leftJoin(models, eq22(models.id, requests.modelId)).where(and13(eq22(requests.userId, user.id), gte22(requests.createdAt, startOfMonth))).groupBy(models.slug).orderBy(desc9(sql12`count(*)`));
+      requests: sql13`count(*)::int`,
+      tokens: sql13`coalesce(sum(${requests.totalTokens}),0)::int`,
+      costPaise: sql13`coalesce(sum(${requests.costPaise}),0)::bigint`
+    }).from(requests).leftJoin(models, eq22(models.id, requests.modelId)).where(and14(eq22(requests.userId, user.id), gte22(requests.createdAt, startOfMonth))).groupBy(models.slug).orderBy(desc10(sql13`count(*)`));
     const PALETTE = ["#3b82f6", "#10b981", "#8b5cf6", "#f59e0b", "#06b6d4", "#ec4899", "#6366f1", "#14b8a6", "#f97316", "#84cc16"];
     const modelsList = modelUsageRows.filter((r) => r.id).map((r, idx) => ({
       id: r.id,
@@ -11063,7 +12187,7 @@ async function dashboardRoutes(app) {
       model: models.slug,
       totalTokens: requests.totalTokens,
       costPaise: requests.costPaise
-    }).from(requests).leftJoin(models, eq22(models.id, requests.modelId)).where(and13(eq22(requests.userId, user.id), gte22(requests.createdAt, since4Days)));
+    }).from(requests).leftJoin(models, eq22(models.id, requests.modelId)).where(and14(eq22(requests.userId, user.id), gte22(requests.createdAt, since4Days)));
     const monthNames = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
     const dailySeries = [];
     for (let i = daysToShow - 1; i >= 0; i--) {
@@ -11103,7 +12227,7 @@ async function dashboardRoutes(app) {
     const sinceYear = new Date(Date.now() - 365 * 864e5);
     const yearRows = await db2.select({
       createdAt: requests.createdAt
-    }).from(requests).where(and13(eq22(requests.userId, user.id), gte22(requests.createdAt, sinceYear)));
+    }).from(requests).where(and14(eq22(requests.userId, user.id), gte22(requests.createdAt, sinceYear)));
     const activeDaysMap = {};
     for (const r of yearRows) {
       const dateKey = r.createdAt.toISOString().slice(0, 10);
@@ -11123,7 +12247,9 @@ async function dashboardRoutes(app) {
       activeDaysMap,
       activeKeys: keys?.n ?? 0,
       freeUsed: freeToday?.n ?? 0,
-      plan: plan ? { slug: plan.slug, name: plan.name, freeRpm: plan.freeRpm, queuePriority: plan.queuePriority } : null,
+      dailyFreeQuota,
+      subscription: subscriptionState,
+      plan: plan ? { slug: plan.slug, name: plan.name, freeRpm: plan.freeRpm, queuePriority: plan.queuePriority } : { slug: subscriptionState.planSlug, name: subscriptionState.planName, freeRpm: subscriptionState.freeRpm, queuePriority: subscriptionState.queuePriority },
       astra: astra ? { active: true, expiresAt: astra.expiresAt.toISOString(), daysLeft: Math.max(0, Math.ceil((astra.expiresAt.getTime() - now.getTime()) / 864e5)) } : { active: false, expiresAt: null },
       queue: queueSnapshot()
     };
@@ -11134,7 +12260,7 @@ async function dashboardRoutes(app) {
     const days = Math.min(Math.max(Number(q.days ?? 7), 1), 90);
     const db2 = await getDb();
     const since = new Date(Date.now() - days * 864e5);
-    const rows = await db2.select().from(requests).where(and13(eq16(requests.userId, user.id), gte4(requests.createdAt, since)));
+    const rows = await db2.select().from(requests).where(and14(eq17(requests.userId, user.id), gte4(requests.createdAt, since)));
     const buckets2 = /* @__PURE__ */ new Map();
     for (let i = 0; i < days; i++) {
       const d = new Date(Date.now() - (days - 1 - i) * 864e5);
@@ -11156,11 +12282,11 @@ async function dashboardRoutes(app) {
     const user = await requireUser(request);
     const q = request.query;
     const db2 = await getDb();
-    const conditions = [eq16(requests.userId, user.id)];
-    if (q.status === "errors") conditions.push(eq16(requests.status, "error"));
-    if (q.status === "success") conditions.push(eq16(requests.status, "success"));
-    const rows = await db2.select({ r: requests, m: models, p: providers }).from(requests).leftJoin(models, eq22(models.id, requests.modelId)).leftJoin(providers, eq22(providers.id, requests.providerId)).where(and13(...conditions)).orderBy(desc9(requests.createdAt)).limit(Math.min(Number(q.limit ?? 25), 100)).offset(Number(q.offset ?? 0));
-    const [total] = await db2.select({ n: sql12`count(*)::int` }).from(requests).where(and13(...conditions));
+    const conditions = [eq17(requests.userId, user.id)];
+    if (q.status === "errors") conditions.push(eq17(requests.status, "error"));
+    if (q.status === "success") conditions.push(eq17(requests.status, "success"));
+    const rows = await db2.select({ r: requests, m: models, p: providers }).from(requests).leftJoin(models, eq22(models.id, requests.modelId)).leftJoin(providers, eq22(providers.id, requests.providerId)).where(and14(...conditions)).orderBy(desc10(requests.createdAt)).limit(Math.min(Number(q.limit ?? 25), 100)).offset(Number(q.offset ?? 0));
+    const [total] = await db2.select({ n: sql13`count(*)::int` }).from(requests).where(and14(...conditions));
     return {
       total: total?.n ?? 0,
       items: rows.map((x) => ({
@@ -11239,31 +12365,31 @@ async function dashboardRoutes(app) {
     const [byModel, byProvider, [todayStats], [windowStats]] = await Promise.all([
       db2.select({
         model: models.slug,
-        n: sql12`count(*)::int`,
-        inputTokens: sql12`coalesce(sum(${requests.inputTokens}),0)::bigint`,
-        outputTokens: sql12`coalesce(sum(${requests.outputTokens}),0)::bigint`,
-        tokens: sql12`coalesce(sum(${requests.totalTokens}),0)::bigint`,
-        cost: sql12`coalesce(sum(${requests.costPaise}),0)::bigint`
-      }).from(requests).leftJoin(models, eq22(models.id, requests.modelId)).where(and13(eq22(requests.userId, user.id), gte22(requests.createdAt, since))).groupBy(models.slug).orderBy(desc9(sql12`count(*)`)),
+        n: sql13`count(*)::int`,
+        inputTokens: sql13`coalesce(sum(${requests.inputTokens}),0)::bigint`,
+        outputTokens: sql13`coalesce(sum(${requests.outputTokens}),0)::bigint`,
+        tokens: sql13`coalesce(sum(${requests.totalTokens}),0)::bigint`,
+        cost: sql13`coalesce(sum(${requests.costPaise}),0)::bigint`
+      }).from(requests).leftJoin(models, eq22(models.id, requests.modelId)).where(and14(eq22(requests.userId, user.id), gte22(requests.createdAt, since))).groupBy(models.slug).orderBy(desc10(sql13`count(*)`)),
       db2.select({
         provider: providers.slug,
-        n: sql12`count(*)::int`,
-        tokens: sql12`coalesce(sum(${requests.totalTokens}),0)::bigint`
-      }).from(requests).leftJoin(providers, eq22(providers.id, requests.providerId)).where(and13(eq22(requests.userId, user.id), gte22(requests.createdAt, since))).groupBy(providers.slug).orderBy(desc9(sql12`count(*)`)),
+        n: sql13`count(*)::int`,
+        tokens: sql13`coalesce(sum(${requests.totalTokens}),0)::bigint`
+      }).from(requests).leftJoin(providers, eq22(providers.id, requests.providerId)).where(and14(eq22(requests.userId, user.id), gte22(requests.createdAt, since))).groupBy(providers.slug).orderBy(desc10(sql13`count(*)`)),
       db2.select({
-        requests: sql12`count(*)::int`,
-        inputTokens: sql12`coalesce(sum(${requests.inputTokens}),0)::bigint`,
-        outputTokens: sql12`coalesce(sum(${requests.outputTokens}),0)::bigint`,
-        totalTokens: sql12`coalesce(sum(${requests.totalTokens}),0)::bigint`,
-        costPaise: sql12`coalesce(sum(${requests.costPaise}),0)::bigint`
-      }).from(requests).where(and13(eq22(requests.userId, user.id), gte22(requests.createdAt, startOfUtcDay))),
+        requests: sql13`count(*)::int`,
+        inputTokens: sql13`coalesce(sum(${requests.inputTokens}),0)::bigint`,
+        outputTokens: sql13`coalesce(sum(${requests.outputTokens}),0)::bigint`,
+        totalTokens: sql13`coalesce(sum(${requests.totalTokens}),0)::bigint`,
+        costPaise: sql13`coalesce(sum(${requests.costPaise}),0)::bigint`
+      }).from(requests).where(and14(eq22(requests.userId, user.id), gte22(requests.createdAt, startOfUtcDay))),
       db2.select({
-        requests: sql12`count(*)::int`,
-        inputTokens: sql12`coalesce(sum(${requests.inputTokens}),0)::bigint`,
-        outputTokens: sql12`coalesce(sum(${requests.outputTokens}),0)::bigint`,
-        totalTokens: sql12`coalesce(sum(${requests.totalTokens}),0)::bigint`,
-        costPaise: sql12`coalesce(sum(${requests.costPaise}),0)::bigint`
-      }).from(requests).where(and13(eq22(requests.userId, user.id), gte22(requests.createdAt, since)))
+        requests: sql13`count(*)::int`,
+        inputTokens: sql13`coalesce(sum(${requests.inputTokens}),0)::bigint`,
+        outputTokens: sql13`coalesce(sum(${requests.outputTokens}),0)::bigint`,
+        totalTokens: sql13`coalesce(sum(${requests.totalTokens}),0)::bigint`,
+        costPaise: sql13`coalesce(sum(${requests.costPaise}),0)::bigint`
+      }).from(requests).where(and14(eq22(requests.userId, user.id), gte22(requests.createdAt, since)))
     ]);
     return {
       byModel: byModel.map((r) => ({
@@ -11300,20 +12426,20 @@ async function dashboardRoutes(app) {
   app.get("/notifications", async (request) => {
     const user = await requireUser(request);
     const db2 = await getDb();
-    const rows = await db2.select().from(notifications).where(eq16(notifications.userId, user.id)).orderBy(desc9(notifications.createdAt)).limit(30);
+    const rows = await db2.select().from(notifications).where(eq17(notifications.userId, user.id)).orderBy(desc10(notifications.createdAt)).limit(30);
     return { items: rows.map((n) => ({ ...n, createdAt: n.createdAt.toISOString(), readAt: n.readAt?.toISOString() ?? null })) };
   });
   app.post("/notifications/read", async (request) => {
     const user = await requireUser(request);
     const db2 = await getDb();
-    await db2.update(notifications).set({ readAt: /* @__PURE__ */ new Date() }).where(and13(eq16(notifications.userId, user.id), sql12`${notifications.readAt} IS NULL`));
+    await db2.update(notifications).set({ readAt: /* @__PURE__ */ new Date() }).where(and14(eq17(notifications.userId, user.id), sql13`${notifications.readAt} IS NULL`));
     return { ok: true };
   });
   app.get("/status", async () => {
     const db2 = await getDb();
     const providerRows = await db2.select().from(providers);
-    const healthRows = await db2.select().from(providerHealth).orderBy(desc9(providerHealth.checkedAt)).limit(50);
-    const incidentRows = await db2.select().from(incidents).orderBy(desc9(incidents.startedAt)).limit(20);
+    const healthRows = await db2.select().from(providerHealth).orderBy(desc10(providerHealth.checkedAt)).limit(50);
+    const incidentRows = await db2.select().from(incidents).orderBy(desc10(incidents.startedAt)).limit(20);
     const snapshot = queueSnapshot();
     const services = [
       { name: "API", operational: true },
@@ -11336,11 +12462,12 @@ async function dashboardRoutes(app) {
 }
 
 // apps/api/src/routes/plans.ts
-import { eq as eq17 } from "drizzle-orm";
+import { desc as desc11, eq as eq18 } from "drizzle-orm";
+import { z as z8 } from "zod";
 async function planRoutes(app) {
   app.get("/plans", async () => {
     const db2 = await getDb();
-    const rows = await db2.select().from(plans).where(eq17(plans.active, true)).orderBy(plans.sortOrder);
+    const rows = await db2.select().from(plans).where(eq18(plans.active, true)).orderBy(plans.sortOrder);
     return {
       items: rows.map((p) => ({
         id: p.id,
@@ -11357,54 +12484,192 @@ async function planRoutes(app) {
         concurrency: p.concurrency,
         queuePriority: p.queuePriority,
         features: p.features,
+        eligibleModels: p.eligibleModels ?? [],
+        fairUsePolicy: p.fairUsePolicy ?? {},
         sortOrder: p.sortOrder
       }))
     };
   });
+  app.get("/subscriptions/me", async (request) => {
+    const user = await requireUser(request);
+    const [subState, dailyFree] = await Promise.all([
+      getActiveSubscriptionState(user.id),
+      getDailyFreeQuota(user.id)
+    ]);
+    return {
+      subscription: subState,
+      dailyFreeQuota: dailyFree
+    };
+  });
+  app.post("/subscriptions/checkout", async (request, reply) => {
+    const user = await requireUser(request);
+    const body = z8.object({
+      planSlug: z8.string().default("pro-unlimited"),
+      currency: z8.enum(["INR", "USD"]).optional(),
+      idempotencyKey: z8.string().min(8).max(128).optional()
+    }).parse(request.body ?? {});
+    const order = await createProCheckoutOrder({
+      userId: user.id,
+      planSlug: body.planSlug,
+      currency: body.currency ?? "INR",
+      idempotencyKey: body.idempotencyKey
+    });
+    return reply.send(order);
+  });
+  app.post("/subscriptions/verify", async (request, reply) => {
+    const user = await requireUser(request);
+    const body = z8.object({
+      paymentId: z8.string().uuid(),
+      razorpayPaymentId: z8.string().min(4),
+      razorpayOrderId: z8.string().min(4),
+      razorpaySignature: z8.string().min(10)
+    }).parse(request.body);
+    const secret = env.razorpayKeySecret;
+    if (!secret) {
+      throw new ApiError("provider_unavailable", "Razorpay verification is not configured.");
+    }
+    const valid = verifyRazorpaySignature({
+      orderId: body.razorpayOrderId,
+      paymentId: body.razorpayPaymentId,
+      signature: body.razorpaySignature,
+      secret
+    });
+    if (!valid) {
+      throw new ApiError("forbidden", "Payment verification failed: invalid signature.");
+    }
+    const db2 = await getDb();
+    const paymentRows = await db2.select().from(payments).where(eq18(payments.id, body.paymentId));
+    const payment = paymentRows[0];
+    if (!payment) {
+      throw new ApiError("not_found", "Payment record not found.");
+    }
+    if (payment.userId !== user.id) {
+      throw new ApiError("forbidden", "Payment belongs to another user.");
+    }
+    if (payment.gatewayOrderId && payment.gatewayOrderId !== body.razorpayOrderId) {
+      throw new ApiError("forbidden", "Order ID mismatch for payment record.");
+    }
+    const meta = payment.metadata ?? {};
+    const planSlug = meta.planSlug || "pro-unlimited";
+    if (payment.status === "captured") {
+      const subState = await getActiveSubscriptionState(user.id);
+      return reply.send({ success: true, status: "already_activated", subscription: subState });
+    }
+    await db2.update(payments).set({
+      status: "captured",
+      gatewayPaymentId: body.razorpayPaymentId,
+      creditedAt: /* @__PURE__ */ new Date(),
+      updatedAt: /* @__PURE__ */ new Date()
+    }).where(eq18(payments.id, payment.id));
+    const activated = await activateSubscriptionForPayment({
+      userId: user.id,
+      planSlug,
+      paymentId: payment.id,
+      gatewayOrderId: body.razorpayOrderId,
+      gatewayPaymentId: body.razorpayPaymentId,
+      durationDays: meta.durationDays
+    });
+    eventHub.publish(user.id, "payment.completed", {
+      paymentId: payment.id,
+      invoice: payment.invoiceNumber,
+      amountPaise: payment.amountPaise,
+      amountFormatted: formatMoney(payment.amountPaise),
+      gateway: "razorpay",
+      planSlug: activated.planSlug
+    });
+    return reply.send({
+      success: true,
+      status: "activated",
+      subscriptionId: activated.subscriptionId,
+      planSlug: activated.planSlug,
+      expiresAt: activated.expiresAt.toISOString()
+    });
+  });
+  app.post("/subscriptions/cancel", async (request, reply) => {
+    const user = await requireUser(request);
+    const body = z8.object({
+      immediate: z8.boolean().optional()
+    }).parse(request.body ?? {});
+    const db2 = await getDb();
+    const rows = await db2.select().from(subscriptions).where(eq18(subscriptions.userId, user.id)).orderBy(desc11(subscriptions.createdAt));
+    const current = rows[0];
+    if (!current || current.status !== "active") {
+      throw new ApiError("not_found", "No active subscription found to cancel.");
+    }
+    const now = /* @__PURE__ */ new Date();
+    await db2.update(subscriptions).set({
+      cancelAtPeriodEnd: true,
+      cancelledAt: now,
+      ...body.immediate ? { status: "cancelled", expiresAt: now } : {}
+    }).where(eq18(subscriptions.id, current.id));
+    eventHub.publish(user.id, "subscription.cancelled", {
+      subscriptionId: current.id,
+      immediate: Boolean(body.immediate),
+      expiresAt: body.immediate ? now.toISOString() : current.expiresAt?.toISOString() ?? null
+    });
+    return reply.send({
+      success: true,
+      status: body.immediate ? "cancelled" : "cancel_scheduled",
+      cancelAtPeriodEnd: true,
+      expiresAt: body.immediate ? now.toISOString() : current.expiresAt?.toISOString() ?? null
+    });
+  });
 }
 
 // apps/api/src/routes/usage.ts
-import { z as z8 } from "zod";
-import { and as and14, desc as desc10, eq as eq18, gte as gte5, lte, sql as sql13 } from "drizzle-orm";
-var usageQuery = z8.object({
-  limit: z8.coerce.number().int().min(1).max(100).default(50),
-  offset: z8.coerce.number().int().min(0).default(0),
-  model: z8.string().min(1).optional(),
-  status: z8.enum(["success", "error", "rate_limited", "blocked", "queued"]).optional(),
-  from: z8.string().datetime().optional(),
-  to: z8.string().datetime().optional()
+import { z as z9 } from "zod";
+import { and as and15, desc as desc12, eq as eq19, gte as gte5, lte, sql as sql14 } from "drizzle-orm";
+var usageQuery = z9.object({
+  limit: z9.coerce.number().int().min(1).max(100).default(50),
+  offset: z9.coerce.number().int().min(0).default(0),
+  model: z9.string().min(1).optional(),
+  status: z9.enum(["success", "error", "rate_limited", "blocked", "queued"]).optional(),
+  from: z9.string().datetime().optional(),
+  to: z9.string().datetime().optional()
 });
 async function usageRoutes(app) {
   app.get("/v1/account/balance", async (request) => {
     const auth = await authenticateRequest(request);
     const db2 = await getDb();
-    const rows = await db2.select().from(wallets).where(eq18(wallets.userId, auth.user.id));
+    const rows = await db2.select().from(wallets).where(eq19(wallets.userId, auth.user.id));
     const wallet = rows[0];
     const balancePaise = wallet?.balancePaise ?? 0;
+    const [subscription, dailyFreeQuota] = await Promise.all([
+      getActiveSubscriptionState(auth.user.id),
+      getDailyFreeQuota(auth.user.id)
+    ]);
     return {
       object: "balance",
       currency: "INR",
       balance_paise: balancePaise,
       balance: balancePaise / 100,
-      updated_at: wallet?.updatedAt.toISOString() ?? null
+      updated_at: wallet?.updatedAt.toISOString() ?? null,
+      subscription: {
+        plan_slug: subscription.planSlug,
+        plan_name: subscription.planName,
+        is_pro_unlimited: subscription.isProUnlimited,
+        status: subscription.status,
+        expires_at: subscription.expiresAt
+      },
+      daily_free_quota: dailyFreeQuota
     };
   });
   app.get("/v1/usage", async (request) => {
     const auth = await authenticateRequest(request);
     const q = usageQuery.parse(request.query);
     const db2 = await getDb();
-    const conditions = [eq18(requests.userId, auth.user.id)];
-    if (q.model) conditions.push(eq18(models.slug, q.model));
-    if (q.status) conditions.push(eq18(requests.status, q.status));
+    const conditions = [eq19(requests.userId, auth.user.id)];
+    if (q.model) conditions.push(eq19(models.slug, q.model));
+    if (q.status) conditions.push(eq19(requests.status, q.status));
     if (q.from) conditions.push(gte5(requests.createdAt, new Date(q.from)));
     if (q.to) conditions.push(lte(requests.createdAt, new Date(q.to)));
-    const where = and14(...conditions);
-    const totalRows = await db2.select({ n: sql13`count(*)::int` }).from(requests).leftJoin(models, eq18(models.id, requests.modelId)).where(where);
+    const where = and15(...conditions);
+    const totalRows = await db2.select({ n: sql14`count(*)::int` }).from(requests).leftJoin(models, eq19(models.id, requests.modelId)).where(where);
     const rows = await db2.select({
       request: requests,
       modelSlug: models.slug,
       providerSlug: providers.slug
-    }).from(requests).leftJoin(models, eq18(models.id, requests.modelId)).leftJoin(providers, eq18(providers.id, requests.providerId)).where(where).orderBy(desc10(requests.createdAt)).limit(q.limit).offset(q.offset);
+    }).from(requests).leftJoin(models, eq19(models.id, requests.modelId)).leftJoin(providers, eq19(providers.id, requests.providerId)).where(where).orderBy(desc12(requests.createdAt)).limit(q.limit).offset(q.offset);
     return {
       object: "list",
       data: rows.map(toUsageRecord),
@@ -11415,9 +12680,9 @@ async function usageRoutes(app) {
   });
   app.get("/v1/usage/:request_id", async (request) => {
     const auth = await authenticateRequest(request);
-    const params = z8.object({ request_id: z8.string().min(1) }).parse(request.params);
+    const params = z9.object({ request_id: z9.string().min(1) }).parse(request.params);
     const db2 = await getDb();
-    const rows = await db2.select({ request: requests, modelSlug: models.slug, providerSlug: providers.slug }).from(requests).leftJoin(models, eq18(models.id, requests.modelId)).leftJoin(providers, eq18(providers.id, requests.providerId)).where(and14(eq18(requests.id, params.request_id), eq18(requests.userId, auth.user.id)));
+    const rows = await db2.select({ request: requests, modelSlug: models.slug, providerSlug: providers.slug }).from(requests).leftJoin(models, eq19(models.id, requests.modelId)).leftJoin(providers, eq19(providers.id, requests.providerId)).where(and15(eq19(requests.id, params.request_id), eq19(requests.userId, auth.user.id)));
     const row = rows[0];
     if (!row) throw new ApiError("not_found", "Usage record not found.");
     return { ...toUsageRecord(row), route: row.request.route, queue_wait_ms: row.request.queueWaitMs };
@@ -11430,14 +12695,21 @@ function toUsageRecord(row) {
     object: "usage.record",
     created: r.createdAt.toISOString(),
     model: row.modelSlug,
+    requested_model: r.requestedModel ?? row.modelSlug,
     provider: row.providerSlug,
+    provider_model: r.providerModel ?? null,
     status: r.status,
     http_status: r.httpStatus,
     usage: {
       prompt_tokens: r.inputTokens,
       completion_tokens: r.outputTokens,
-      total_tokens: r.totalTokens
+      total_tokens: r.totalTokens,
+      cached_tokens: r.cachedTokens,
+      reasoning_tokens: r.reasoningTokens
     },
+    tool_count: r.toolCount,
+    retry_count: r.retryCount,
+    fair_use_flagged: r.fairUseFlagged,
     cost_paise: r.costPaise,
     is_free: r.isFree,
     streaming: r.streaming,
@@ -11501,7 +12773,7 @@ data: ${JSON.stringify({
 }
 
 // apps/api/src/app.ts
-import { randomBytes as randomBytes5 } from "node:crypto";
+import { randomBytes as randomBytes6 } from "node:crypto";
 function isAllowedOrigin(origin) {
   if (!origin) return true;
   const allowed = [
@@ -11549,7 +12821,7 @@ async function buildApp() {
   });
   app.addHook("onRequest", async (request, reply) => {
     const incoming = request.headers["x-request-id"];
-    const rid = typeof incoming === "string" && /^[\w-]{8,64}$/.test(incoming) ? incoming : `req_${randomBytes5(12).toString("hex")}`;
+    const rid = typeof incoming === "string" && /^[\w-]{8,64}$/.test(incoming) ? incoming : `req_${randomBytes6(12).toString("hex")}`;
     request.requestId = rid;
     reply.header("x-request-id", rid);
   });

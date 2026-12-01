@@ -4,6 +4,8 @@ import { and, desc, eq, gte, lte, sql } from "drizzle-orm";
 import { getDb, models, providers, requests, wallets } from "@pro/database";
 import { ApiError } from "@pro/shared";
 import { authenticateRequest } from "../lib/request-auth.js";
+import { getDailyFreeQuota } from "../lib/daily-entitlement.js";
+import { getActiveSubscriptionState } from "../lib/subscription.js";
 
 const usageQuery = z.object({
   limit: z.coerce.number().int().min(1).max(100).default(50),
@@ -21,12 +23,24 @@ export async function usageRoutes(app: FastifyInstance) {
     const rows = await db.select().from(wallets).where(eq(wallets.userId, auth.user.id));
     const wallet = rows[0];
     const balancePaise = wallet?.balancePaise ?? 0;
+    const [subscription, dailyFreeQuota] = await Promise.all([
+      getActiveSubscriptionState(auth.user.id),
+      getDailyFreeQuota(auth.user.id),
+    ]);
     return {
       object: "balance",
       currency: "INR",
       balance_paise: balancePaise,
       balance: balancePaise / 100,
       updated_at: wallet?.updatedAt.toISOString() ?? null,
+      subscription: {
+        plan_slug: subscription.planSlug,
+        plan_name: subscription.planName,
+        is_pro_unlimited: subscription.isProUnlimited,
+        status: subscription.status,
+        expires_at: subscription.expiresAt,
+      },
+      daily_free_quota: dailyFreeQuota,
     };
   });
 
@@ -98,14 +112,21 @@ function toUsageRecord(row: {
     object: "usage.record",
     created: r.createdAt.toISOString(),
     model: row.modelSlug,
+    requested_model: r.requestedModel ?? row.modelSlug,
     provider: row.providerSlug,
+    provider_model: r.providerModel ?? null,
     status: r.status,
     http_status: r.httpStatus,
     usage: {
       prompt_tokens: r.inputTokens,
       completion_tokens: r.outputTokens,
       total_tokens: r.totalTokens,
+      cached_tokens: r.cachedTokens,
+      reasoning_tokens: r.reasoningTokens,
     },
+    tool_count: r.toolCount,
+    retry_count: r.retryCount,
+    fair_use_flagged: r.fairUseFlagged,
     cost_paise: r.costPaise,
     is_free: r.isFree,
     streaming: r.streaming,

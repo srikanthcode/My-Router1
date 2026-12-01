@@ -796,6 +796,160 @@ export async function adminRoutes(app: FastifyInstance) {
     const rows = await db.select().from(auditLogs).orderBy(desc(auditLogs.createdAt)).limit(200);
     return { items: rows.map((a) => ({ ...a, createdAt: a.createdAt.toISOString() })) };
   });
+
+  // ── Request Diagnostics & Observability (§Phase 4) ──
+  const getDiagnosticsHandler = async (request: any) => {
+    await requireRole(request, ["admin", "support"]);
+    const q = (request.query || {}) as { limit?: string; status?: string };
+    const limit = Math.min(200, Math.max(1, Number(q.limit ?? 50)));
+    const db = await getDb();
+
+    const rows = await db
+      .select({
+        r: requests,
+        modelSlug: models.slug,
+        providerSlug: providers.slug,
+      })
+      .from(requests)
+      .leftJoin(models, eq(models.id, requests.modelId))
+      .leftJoin(providers, eq(providers.id, requests.providerId))
+      .orderBy(desc(requests.createdAt))
+      .limit(limit);
+
+    const filtered = q.status ? rows.filter((row) => row.r.status === q.status) : rows;
+
+    return {
+      total: filtered.length,
+      items: filtered.map(({ r, modelSlug, providerSlug }) => ({
+        requestId: r.id,
+        userId: r.userId,
+        apiKeyId: r.apiKeyId,
+        requestedModel: r.requestedModel ?? modelSlug,
+        resolvedModel: modelSlug,
+        resolvedProvider: providerSlug,
+        providerModel: r.providerModel,
+        status: r.status,
+        httpStatus: r.httpStatus,
+        route: r.route,
+        latencyMs: r.latencyMs,
+        ttftMs: r.ttftMs,
+        queueWaitMs: r.queueWaitMs,
+        inputTokens: r.inputTokens,
+        outputTokens: r.outputTokens,
+        totalTokens: r.totalTokens,
+        cachedTokens: r.cachedTokens,
+        reasoningTokens: r.reasoningTokens,
+        toolCount: r.toolCount,
+        retryCount: r.retryCount,
+        fairUseFlagged: r.fairUseFlagged,
+        streaming: r.streaming,
+        isFree: r.isFree,
+        usageSource: r.usageSource,
+        costPaise: r.costPaise,
+        errorCode: r.errorCode,
+        errorMessage: r.errorMessage,
+        createdAt: r.createdAt.toISOString(),
+      })),
+      providerHealth: ProviderHealthMonitor.getReport(),
+    };
+  };
+
+  app.get("/admin/diagnostics", getDiagnosticsHandler);
+  app.get("/api/admin/diagnostics", getDiagnosticsHandler);
+
+  // ── Free Plan & Pro Unlimited Admin Config (§Phase 11) ──
+  const getBillingConfigHandler = async (request: any) => {
+    await requireRole(request, ["admin", "support"]);
+    await loadSettings(true);
+    const db = await getDb();
+    const settingRows = await db.select().from(systemSettings);
+    const map = new Map(settingRows.map((s) => [s.key, s.value]));
+    const planRows = await db.select().from(plans).orderBy(plans.sortOrder);
+
+    return {
+      dailyFreeTokensPerModel: Number(map.get("DAILY_FREE_TOKENS_ENTITLEMENT") ?? 1_000_000),
+      dailyFreeEligibleModels: map.get("DAILY_FREE_ELIGIBLE_MODELS") ?? ["deepseek-v4.1-flash", "qwen3.8-27b"],
+      proUnlimitedPricePaise: Number(map.get("PRO_UNLIMITED_PRICE_PAISE") ?? 10000),
+      proUnlimitedEligibleModels: map.get("PRO_UNLIMITED_ELIGIBLE_MODELS") ?? ["*"],
+      proFairUseRpm: Number(map.get("PRO_FAIR_USE_RPM") ?? 60),
+      proFairUseConcurrency: Number(map.get("PRO_FAIR_USE_CONCURRENCY") ?? 8),
+      proFairUseDailySoftTokens: Number(map.get("PRO_FAIR_USE_DAILY_SOFT_TOKENS") ?? 25_000_000),
+      plans: planRows,
+    };
+  };
+
+  app.get("/admin/billing/config", getBillingConfigHandler);
+  app.get("/api/admin/billing/config", getBillingConfigHandler);
+
+  const updateBillingConfigHandler = async (request: any) => {
+    const admin = await requireRole(request, ["admin"]);
+    const body = z
+      .object({
+        dailyFreeTokensPerModel: z.number().int().min(1000).max(50_000_000).optional(),
+        dailyFreeEligibleModels: z.array(z.string().min(1)).min(1).max(10).optional(),
+        proUnlimitedPricePaise: z.number().int().min(100).max(1_000_000).optional(),
+        proUnlimitedEligibleModels: z.array(z.string().min(1)).min(1).optional(),
+        proFairUseRpm: z.number().int().min(1).max(1000).optional(),
+        proFairUseConcurrency: z.number().int().min(1).max(100).optional(),
+        proFairUseDailySoftTokens: z.number().int().min(100_000).max(500_000_000).optional(),
+      })
+      .parse(request.body ?? {});
+
+    const db = await getDb();
+    const pairs: Array<[string, unknown]> = [];
+    if (body.dailyFreeTokensPerModel !== undefined) pairs.push(["DAILY_FREE_TOKENS_ENTITLEMENT", body.dailyFreeTokensPerModel]);
+    if (body.dailyFreeEligibleModels !== undefined) pairs.push(["DAILY_FREE_ELIGIBLE_MODELS", body.dailyFreeEligibleModels]);
+    if (body.proUnlimitedPricePaise !== undefined) pairs.push(["PRO_UNLIMITED_PRICE_PAISE", body.proUnlimitedPricePaise]);
+    if (body.proUnlimitedEligibleModels !== undefined) pairs.push(["PRO_UNLIMITED_ELIGIBLE_MODELS", body.proUnlimitedEligibleModels]);
+    if (body.proFairUseRpm !== undefined) pairs.push(["PRO_FAIR_USE_RPM", body.proFairUseRpm]);
+    if (body.proFairUseConcurrency !== undefined) pairs.push(["PRO_FAIR_USE_CONCURRENCY", body.proFairUseConcurrency]);
+    if (body.proFairUseDailySoftTokens !== undefined) pairs.push(["PRO_FAIR_USE_DAILY_SOFT_TOKENS", body.proFairUseDailySoftTokens]);
+
+    for (const [key, value] of pairs) {
+      await db
+        .insert(systemSettings)
+        .values({ key, value, description: `Admin configured ${key}`, updatedAt: new Date() })
+        .onConflictDoUpdate({
+          target: systemSettings.key,
+          set: { value, updatedAt: new Date() },
+        });
+    }
+
+    if (body.dailyFreeEligibleModels) {
+      await db
+        .update(plans)
+        .set({ eligibleModels: body.dailyFreeEligibleModels })
+        .where(eq(plans.slug, "free"));
+    }
+    if (
+      body.proUnlimitedPricePaise !== undefined ||
+      body.proUnlimitedEligibleModels !== undefined ||
+      body.proFairUseRpm !== undefined ||
+      body.proFairUseConcurrency !== undefined ||
+      body.proFairUseDailySoftTokens !== undefined
+    ) {
+      const patch: Record<string, unknown> = {};
+      if (body.proUnlimitedPricePaise !== undefined) patch.pricePaise = body.proUnlimitedPricePaise;
+      if (body.proUnlimitedEligibleModels !== undefined) patch.eligibleModels = body.proUnlimitedEligibleModels;
+      if (body.proFairUseRpm !== undefined) patch.freeRpm = body.proFairUseRpm;
+      if (body.proFairUseConcurrency !== undefined) patch.concurrency = body.proFairUseConcurrency;
+      await db.update(plans).set(patch).where(eq(plans.slug, "pro-unlimited"));
+    }
+
+    await loadSettings(true);
+    await db.insert(auditLogs).values({
+      actorUserId: admin.id,
+      action: "billing.config.update",
+      targetType: "system_settings",
+      targetId: "billing",
+      metadata: body as Record<string, unknown>,
+    });
+
+    return await getBillingConfigHandler(request);
+  };
+
+  app.put("/admin/billing/config", updateBillingConfigHandler);
+  app.put("/api/admin/billing/config", updateBillingConfigHandler);
 }
 
 // small helpers for typed column refs in select

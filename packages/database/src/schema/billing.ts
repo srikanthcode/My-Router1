@@ -83,7 +83,7 @@ export const creditPackages = pgTable(
   (t) => [uniqueIndex("credit_packages_slug_uq").on(t.slug)],
 );
 
-/** Plans (§23) — free/boost/ultra with configurable free-model limits. */
+/** Plans (§23) — free/pro-unlimited/boost/ultra with configurable limits and fair-use policies. */
 export const plans = pgTable(
   "plans",
   {
@@ -100,6 +100,8 @@ export const plans = pgTable(
     concurrency: integer("concurrency").notNull().default(1),
     queuePriority: integer("queue_priority").notNull().default(5),
     features: jsonb("features").$type<string[]>().notNull().default([]),
+    eligibleModels: jsonb("eligible_models").$type<string[]>().notNull().default([]),
+    fairUsePolicy: jsonb("fair_use_policy").$type<Record<string, unknown>>().notNull().default({}),
     active: boolean("active").notNull().default(true),
     sortOrder: integer("sort_order").notNull().default(100),
     createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull().defaultNow(),
@@ -118,6 +120,14 @@ export const subscriptions = pgTable(
       .notNull()
       .references(() => plans.id),
     status: subscriptionStatusEnum("status").notNull().default("active"),
+    gateway: text("gateway").notNull().default("razorpay"),
+    gatewaySubscriptionId: text("gateway_subscription_id"),
+    gatewayOrderId: text("gateway_order_id"),
+    lastPaymentId: uuid("last_payment_id"),
+    cancelAtPeriodEnd: boolean("cancel_at_period_end").notNull().default(false),
+    cancelledAt: timestamp("cancelled_at", { withTimezone: true, mode: "date" }),
+    renewedAt: timestamp("renewed_at", { withTimezone: true, mode: "date" }),
+    metadata: jsonb("metadata").$type<Record<string, unknown>>().notNull().default({}),
     startedAt: timestamp("started_at", { withTimezone: true, mode: "date" }).notNull().defaultNow(),
     expiresAt: timestamp("expires_at", { withTimezone: true, mode: "date" }),
     createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull().defaultNow(),

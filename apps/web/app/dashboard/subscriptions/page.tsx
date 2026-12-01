@@ -48,29 +48,48 @@ const INR_PLANS: PlanItem[] = [
   {
     slug: "free",
     name: "Free",
-    tagline: "Explore frontier AI models with zero upfront commitment.",
+    tagline: "1,000,000 free tokens/day per eligible model across 2 frontier models.",
     pricePaise: 0,
     priceFormatted: "₹0",
     currency: "INR",
     period: "forever",
     freeRpm: 10,
-    freeRph: 100,
-    freeRpd: 1000,
+    freeRph: 200,
+    freeRpd: 2000,
     concurrency: 2,
     queuePriority: 10,
     features: [
-      "Access to all curated frontier AI models",
-      "1,000,000 free daily tokens on DeepSeek V4.1 & Qwen 27B",
-      "Standard queue priority (10)",
-      "Streaming SSE responses",
-      "OpenAI & Anthropic SDK compatibility",
-      "1 active API key",
+      "1,000,000 free tokens/day per model (DeepSeek V4.1 Flash & Qwen3.8-27B)",
+      "Full native tool calling (Cline, Roo Code, Kilo Code, OpenCode)",
+      "Account-wide daily reset at 00:00 UTC across all API keys",
+      "Streaming SSE & Anthropic/Responses API compatible",
+    ],
+  },
+  {
+    slug: "pro-unlimited",
+    name: "Pro Unlimited",
+    tagline: "Unlimited token access across eligible models under transparent fair-use guardrails.",
+    pricePaise: 10000,
+    priceFormatted: "₹100",
+    currency: "INR",
+    period: "month",
+    freeRpm: 60,
+    freeRph: 1500,
+    freeRpd: 20000,
+    concurrency: 8,
+    queuePriority: 1,
+    features: [
+      "₹100/month (~$1.00 USD) — cancel anytime",
+      "Unlimited token usage on all configured Pro Unlimited models",
+      "60 req/min rate limit & up to 8 concurrent streams",
+      "Fair-Use Guardrail: 25M tokens/day high-volume protection",
+      "VIP priority queue & full request telemetry",
     ],
   },
   {
     slug: "builder",
     name: "Builder",
-    tagline: "For developers and early-stage products building with AI.",
+    tagline: "For teams wanting prepaid balance rollover and custom throughput.",
     pricePaise: 99900,
     priceFormatted: "₹999",
     currency: "INR",
@@ -84,33 +103,8 @@ const INR_PLANS: PlanItem[] = [
       "Higher throughput limits (30 req / min)",
       "5,000 requests per day",
       "High-priority queue routing (20)",
-      "5 concurrent streams",
-      "Multiple API keys",
-      "Detailed latency & usage breakdown",
+      "Multiple API keys & detailed breakdown",
       "Pay-as-you-go balance rollover",
-    ],
-  },
-  {
-    slug: "pro",
-    name: "Pro",
-    tagline: "Maximum throughput, dedicated priority queue, and high concurrency.",
-    pricePaise: 249900,
-    priceFormatted: "₹2,499",
-    currency: "INR",
-    period: "month",
-    freeRpm: 60,
-    freeRph: 1500,
-    freeRpd: 15000,
-    concurrency: 15,
-    queuePriority: 30,
-    features: [
-      "Ultra-high throughput (60 req / min)",
-      "15,000 requests per day",
-      "VIP priority queue routing (30)",
-      "15 concurrent streams",
-      "Unlimited API keys",
-      "Reasoning & thought token support",
-      "Priority customer support",
     ],
   },
 ];
@@ -119,29 +113,48 @@ const USD_PLANS: PlanItem[] = [
   {
     slug: "free",
     name: "Free",
-    tagline: "Explore frontier AI models with zero upfront commitment.",
+    tagline: "1,000,000 free tokens/day per eligible model across 2 frontier models.",
     pricePaise: 0,
     priceFormatted: "$0",
     currency: "USD",
     period: "forever",
     freeRpm: 10,
-    freeRph: 100,
-    freeRpd: 1000,
+    freeRph: 200,
+    freeRpd: 2000,
     concurrency: 2,
     queuePriority: 10,
     features: [
-      "Access to all curated frontier AI models",
-      "1,000,000 free daily tokens on DeepSeek V4.1 & Qwen 27B",
-      "Standard queue priority (10)",
-      "Streaming SSE responses",
-      "OpenAI & Anthropic SDK compatibility",
-      "1 active API key",
+      "1,000,000 free tokens/day per model (DeepSeek V4.1 Flash & Qwen3.8-27B)",
+      "Full native tool calling (Cline, Roo Code, Kilo Code, OpenCode)",
+      "Account-wide daily reset at 00:00 UTC across all API keys",
+      "Streaming SSE & Anthropic/Responses API compatible",
+    ],
+  },
+  {
+    slug: "pro-unlimited",
+    name: "Pro Unlimited",
+    tagline: "Unlimited token access across eligible models under transparent fair-use guardrails.",
+    pricePaise: 100,
+    priceFormatted: "$1",
+    currency: "USD",
+    period: "month",
+    freeRpm: 60,
+    freeRph: 1500,
+    freeRpd: 20000,
+    concurrency: 8,
+    queuePriority: 1,
+    features: [
+      "$1.00 USD / month (~₹100 INR) — cancel anytime",
+      "Unlimited token usage on all configured Pro Unlimited models",
+      "60 req/min rate limit & up to 8 concurrent streams",
+      "Fair-Use Guardrail: 25M tokens/day high-volume protection",
+      "VIP priority queue & full request telemetry",
     ],
   },
   {
     slug: "builder-usd",
     name: "Builder",
-    tagline: "For developers and early-stage products building with AI.",
+    tagline: "For teams wanting prepaid balance rollover and custom throughput.",
     pricePaise: 1200,
     priceFormatted: "$12",
     currency: "USD",
@@ -155,33 +168,8 @@ const USD_PLANS: PlanItem[] = [
       "Higher throughput limits (30 req / min)",
       "5,000 requests per day",
       "High-priority queue routing (20)",
-      "5 concurrent streams",
-      "Multiple API keys",
-      "Detailed latency & usage breakdown",
+      "Multiple API keys & detailed breakdown",
       "Pay-as-you-go balance rollover",
-    ],
-  },
-  {
-    slug: "pro-usd",
-    name: "Pro",
-    tagline: "Maximum throughput, dedicated priority queue, and high concurrency.",
-    pricePaise: 2900,
-    priceFormatted: "$29",
-    currency: "USD",
-    period: "month",
-    freeRpm: 60,
-    freeRph: 1500,
-    freeRpd: 15000,
-    concurrency: 15,
-    queuePriority: 30,
-    features: [
-      "Ultra-high throughput (60 req / min)",
-      "15,000 requests per day",
-      "VIP priority queue routing (30)",
-      "15 concurrent streams",
-      "Unlimited API keys",
-      "Reasoning & thought token support",
-      "Priority customer support",
     ],
   },
 ];
@@ -196,6 +184,39 @@ function SubscriptionsContent() {
   const [currency, setCurrency] = useState<"INR" | "USD">("INR");
   const [busy, setBusy] = useState(false);
   const [activeSlug, setActiveSlug] = useState<string | null>(null);
+  const [subInfo, setSubInfo] = useState<{
+    planSlug: string;
+    planName: string;
+    isProUnlimited: boolean;
+    expiresAt: string | null;
+    cancelAtPeriodEnd: boolean;
+    fairUsePolicy?: { rpmLimit: number; concurrencyLimit: number; dailySoftTokenCap: number; policySummary: string };
+  } | null>(null);
+  const [perModelFree, setPerModelFree] = useState<Array<{ modelSlug: string; dailyLimit: number; tokensConsumed: number; tokensRemaining: number }>>([]);
+
+  const loadSubscriptionDetails = async () => {
+    try {
+      const data = await api<{
+        subscription: typeof subInfo;
+        dailyFreeQuota?: { perModel?: typeof perModelFree };
+      }>("/subscriptions/me");
+      if (data?.subscription) setSubInfo(data.subscription);
+      if (data?.dailyFreeQuota?.perModel) setPerModelFree(data.dailyFreeQuota.perModel);
+    } catch { /* fallback cleanly */ }
+  };
+
+  async function cancelActiveSubscription() {
+    setBusy(true);
+    try {
+      await api("/subscriptions/cancel", { method: "POST", body: {} });
+      toast.push("Subscription cancellation scheduled for end of billing period.", "success");
+      await Promise.all([refresh(), loadSubscriptionDetails()]);
+    } catch (err) {
+      toast.push(err instanceof ApiError ? err.message : "Could not schedule cancellation.", "error");
+    } finally {
+      setBusy(false);
+    }
+  }
 
   useEffect(() => {
     if (requestedCurrency === "USD") {
@@ -208,15 +229,16 @@ function SubscriptionsContent() {
   const plans = currency === "USD" ? USD_PLANS : INR_PLANS;
   const currentPlanSlug = me?.plan?.slug || "free";
   const isBuilder = rawParam.includes("builder");
-  const isPro = rawParam.includes("pro") && !rawParam.includes("500");
+  const isPro = (rawParam.includes("pro") || rawParam.includes("unlimited")) && !rawParam.includes("500");
   const selectedSlug = isBuilder
     ? (currency === "USD" ? "builder-usd" : "builder")
     : isPro
-      ? (currency === "USD" ? "pro-usd" : "pro")
+      ? "pro-unlimited"
       : null;
 
   useEffect(() => {
     void refresh();
+    void loadSubscriptionDetails();
     void loadRazorpayScript();
   }, [refresh]);
 
@@ -234,6 +256,7 @@ function SubscriptionsContent() {
         return;
       }
 
+      const useSubEndpoint = p.slug === "pro-unlimited" || p.slug === "pro";
       const res = await api<{
         paymentId: string;
         invoice: string;
@@ -241,9 +264,11 @@ function SubscriptionsContent() {
         currency: string;
         gatewayOrderId?: string;
         keyId?: string;
-      }>("/wallet/checkout", {
+      }>(useSubEndpoint ? "/subscriptions/checkout" : "/wallet/checkout", {
         method: "POST",
-        body: { packageSlug: p.slug, currency: p.currency || currency, idempotencyKey: `sub-${p.slug}-${Date.now()}` },
+        body: useSubEndpoint
+          ? { planSlug: p.slug, currency: p.currency || currency, idempotencyKey: `sub-${p.slug}-${Date.now()}` }
+          : { packageSlug: p.slug, currency: p.currency || currency, idempotencyKey: `sub-${p.slug}-${Date.now()}` },
       });
 
       if (!res.gatewayOrderId) {
@@ -272,7 +297,7 @@ function SubscriptionsContent() {
           razorpay_signature: string;
         }) {
           try {
-            await api("/wallet/verify", {
+            await api(useSubEndpoint ? "/subscriptions/verify" : "/wallet/verify", {
               method: "POST",
               body: {
                 paymentId: res.paymentId,
@@ -348,22 +373,28 @@ function SubscriptionsContent() {
       </div>
 
       {/* Current Active Plan Status */}
-      <Card className="p-5 border-accent/30 bg-panel">
+      <Card className="p-5 border-accent/30 bg-panel space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="space-y-1">
             <div className="flex items-center gap-2">
               <span className="text-xs font-medium uppercase tracking-wider text-mut2">Active Subscription</span>
-              <Badge tone="accent">Current Plan</Badge>
+              <Badge tone="accent">{subInfo?.cancelAtPeriodEnd ? "Cancelling at period end" : "Active"}</Badge>
             </div>
             <div className="text-2xl font-bold text-fg capitalize">
-              {me?.plan?.name || "Free"} Plan
+              {subInfo?.planName || me?.plan?.name || "Free"} Plan
             </div>
             <p className="text-xs text-mut">
-              Rate Limit: {me?.plan?.freeRpm || 10} RPM · Queue Priority: {me?.plan?.queuePriority || 10} · Status: Active
+              Rate Limit: {me?.plan?.freeRpm || 10} RPM · Queue Priority: {me?.plan?.queuePriority || 10}
+              {subInfo?.expiresAt ? ` · Renews/Expires: ${new Date(subInfo.expiresAt).toLocaleDateString("en-IN")}` : ""}
             </p>
           </div>
 
           <div className="flex items-center gap-3">
+            {subInfo?.isProUnlimited && !subInfo?.cancelAtPeriodEnd && (
+              <Button variant="secondary" disabled={busy} onClick={() => void cancelActiveSubscription()}>
+                Cancel Auto-Renew
+              </Button>
+            )}
             <Link
               href="/dashboard/wallet"
               className="inline-flex h-9 items-center justify-center rounded-lg border border-line bg-white/[0.04] px-4 text-xs font-medium text-fg hover:bg-white/[0.08] transition"
@@ -372,6 +403,28 @@ function SubscriptionsContent() {
             </Link>
           </div>
         </div>
+
+        {perModelFree.length > 0 && (
+          <div className="border-t border-line pt-3">
+            <div className="text-xs font-semibold text-fg mb-2">Daily Free Allowance (1,000,000 Tokens/Day Per Eligible Model · Resets 00:00 UTC)</div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              {perModelFree.map((m) => (
+                <div key={m.modelSlug} className="rounded-lg border border-line bg-panel2/60 p-3 flex items-center justify-between text-xs">
+                  <span className="font-mono text-fg">{m.modelSlug}</span>
+                  <span className="font-mono text-mut tabular-nums">
+                    {m.tokensRemaining.toLocaleString()} / {m.dailyLimit.toLocaleString()} left
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {subInfo?.fairUsePolicy && (
+          <div className="rounded-lg border border-line bg-panel2/40 px-3 py-2 text-[11.5px] text-mut">
+            <strong className="text-fg">Pro Unlimited Fair-Use Policy:</strong> {subInfo.fairUsePolicy.policySummary}
+          </div>
+        )}
       </Card>
 
       {/* Plan Cards */}
@@ -379,7 +432,7 @@ function SubscriptionsContent() {
         {plans.map((p) => {
           const isCurrent = currentPlanSlug === p.slug || (currentPlanSlug === "free" && p.slug.startsWith("free"));
           const isSelected = selectedSlug === p.slug;
-          const isFeatured = p.slug.includes("builder");
+          const isFeatured = p.slug === "pro-unlimited";
 
           return (
             <Card

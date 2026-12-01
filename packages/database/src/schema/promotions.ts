@@ -138,8 +138,7 @@ export const promotionalActivations = pgTable(
 
 /**
  * Permanent Daily Free-Token Entitlement (§Phase 5)
- * 1,000,000 free tokens per day for registered accounts.
- * Shared exclusively between DeepSeek V4.1 Flash & Qwen 27B (qwen3.8-27b).
+ * 1,000,000 free tokens per day PER ELIGIBLE MODEL for registered accounts.
  * Resets automatically each UTC day.
  */
 export const dailyFreeTokenUsage = pgTable(
@@ -149,13 +148,16 @@ export const dailyFreeTokenUsage = pgTable(
     userId: uuid("user_id")
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
+    modelSlug: text("model_slug").notNull().default("deepseek-v4.1-flash"),
     dayKey: text("day_key").notNull(),
+    inputTokens: integer("input_tokens").notNull().default(0),
+    outputTokens: integer("output_tokens").notNull().default(0),
     tokensConsumed: integer("tokens_consumed").notNull().default(0),
     tokensReserved: integer("tokens_reserved").notNull().default(0),
     updatedAt: timestamp("updated_at", { withTimezone: true, mode: "date" }).notNull().defaultNow(),
   },
   (t) => [
-    uniqueIndex("daily_free_token_usage_user_day_uq").on(t.userId, t.dayKey),
+    uniqueIndex("daily_free_token_usage_user_model_day_uq").on(t.userId, t.modelSlug, t.dayKey),
     index("daily_free_token_usage_user_idx").on(t.userId),
   ],
 );

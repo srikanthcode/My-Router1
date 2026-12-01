@@ -1,0 +1,48 @@
+services:
+  - type: web
+    name: prorouter-api
+    runtime: node
+    plan: starter
+    buildCommand: npm ci && npm run build
+    startCommand: npm run start:api
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: LOG_LEVEL
+        value: info
+      - key: PORT
+        value: 4000
+      - key: WEB_BASE_URL
+        value: https://www.prorouter.in
+      - key: PUBLIC_API_BASE_URL
+        value: https://www.prorouter.in/v1
+      - key: DAILY_FREE_TOKENS_ENTITLEMENT
+        value: 1000000
+      - key: PRO_UNLIMITED_PRICE_PAISE
+        value: 10000
+      - key: AUTH_SECRET
+        sync: false
+      - key: ENCRYPTION_KEY
+        sync: false
+      - key: DATABASE_URL
+        sync: false
+      - key: RAZORPAY_KEY_ID
+        sync: false
+      - key: RAZORPAY_KEY_SECRET
+        sync: false
+      - key: RAZORPAY_WEBHOOK_SECRET
+        sync: false
+      - key: PROVIDER_PROROUTER_GATEWAY_API_KEY
+        sync: false
+      - key: PROVIDER_REQUESTY_API_KEY
+        sync: false
+      - key: PROVIDER_NABH_API_KEY
+        sync: false
+      - key: GROQ_API_KEY
+        sync: false
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: ANTHROPIC_API_KEY
+        sync: false

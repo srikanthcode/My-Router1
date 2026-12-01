@@ -209,23 +209,28 @@ export class AnthropicAdapter implements ProviderAdapter {
       });
       if (!res.ok) await this.fail(res);
       const json = (await res.json()) as {
-        content?: Array<{ type: string; text?: string; id?: string; name?: string; input?: unknown }>;
+        content?: Array<{ type: string; text?: string; thinking?: string; id?: string; name?: string; input?: unknown }>;
         stop_reason?: string;
-        usage?: { input_tokens?: number; output_tokens?: number };
+        usage?: { input_tokens?: number; output_tokens?: number; cache_read_input_tokens?: number; cache_creation_input_tokens?: number };
       };
       const text = (json.content ?? []).filter((b) => b.type === "text").map((b) => b.text ?? "").join("");
       const toolCalls: ToolCall[] = (json.content ?? [])
         .filter((b) => b.type === "tool_use")
         .map((b, i) => ({
-          id: b.id ?? `tool_${i}`,
+          id: b.id ?? `toolu_${i}`,
           type: "function" as const,
-          function: { name: b.name ?? "", arguments: JSON.stringify(b.input ?? {}) },
+          function: {
+            name: b.name ?? "",
+            arguments: typeof b.input === "string" ? b.input : JSON.stringify(b.input ?? {}),
+          },
         }));
       const estimated = estimateUsage({ messages: params.messages, completion: text });
+      const cachedTokens = json.usage?.cache_read_input_tokens ?? 0;
       const usage: Usage = {
         prompt_tokens: json.usage?.input_tokens ?? estimated.prompt_tokens,
         completion_tokens: json.usage?.output_tokens ?? estimated.completion_tokens,
         total_tokens: 0,
+        ...(cachedTokens > 0 ? { prompt_tokens_details: { cached_tokens: cachedTokens } } : {}),
       };
       usage.total_tokens = usage.prompt_tokens + usage.completion_tokens;
       const usageSource: UsageSource = json.usage ? "upstream" : "estimated";
@@ -264,8 +269,14 @@ export class AnthropicAdapter implements ProviderAdapter {
       yield { type: "start" };
       let inputTokens = 0;
       let outputTokens = 0;
+      let cachedTokens = 0;
       let finishReason = "stop";
       let sawUsage = false;
+      let sawToolUse = false;
+      // Map Anthropic content_block index (which includes thinking/text blocks)
+      // to sequential OpenAI tool_calls index (0, 1, 2...).
+      const toolBlockIndexMap = new Map<number, number>();
+      let nextToolCallIndex = 0;
       for await (const data of parseSse(res.body)) {
         let event: Record<string, unknown>;
         try {
@@ -275,18 +286,25 @@ export class AnthropicAdapter implements ProviderAdapter {
         }
         const type = String(event.type ?? "");
         if (type === "message_start") {
-          const msg = event.message as { usage?: { input_tokens?: number } } | undefined;
+          const msg = event.message as { usage?: { input_tokens?: number; cache_read_input_tokens?: number } } | undefined;
           inputTokens = msg?.usage?.input_tokens ?? 0;
+          cachedTokens = msg?.usage?.cache_read_input_tokens ?? 0;
           if (typeof msg?.usage?.input_tokens === "number") sawUsage = true;
         } else if (type === "content_block_start") {
-          const block = event.content_block as { type?: string; id?: string; name?: string } | undefined;
+          const block = event.content_block as { type?: string; id?: string; name?: string; input?: unknown } | undefined;
           if (block?.type === "tool_use") {
+            sawToolUse = true;
+            const blockIdx = typeof event.index === "number" ? event.index : nextToolCallIndex;
+            const tcIdx = nextToolCallIndex++;
+            toolBlockIndexMap.set(blockIdx, tcIdx);
+            const hasInitialInput =
+              block.input && typeof block.input === "object" && Object.keys(block.input as Record<string, unknown>).length > 0;
             yield {
               type: "tool_call_delta",
-              index: typeof event.index === "number" ? event.index : 0,
-              id: block.id,
+              index: tcIdx,
+              id: block.id ?? `toolu_${tcIdx}`,
               name: block.name,
-              arguments: "",
+              arguments: hasInitialInput ? JSON.stringify(block.input) : "",
             };
           }
         } else if (type === "content_block_delta") {
@@ -294,9 +312,11 @@ export class AnthropicAdapter implements ProviderAdapter {
           if (delta?.type === "text_delta" && delta.text) yield { type: "delta", text: delta.text };
           if (delta?.type === "thinking_delta" && delta.thinking) yield { type: "reasoning_delta", text: delta.thinking };
           if (delta?.type === "input_json_delta" && typeof delta.partial_json === "string") {
+            const blockIdx = typeof event.index === "number" ? event.index : 0;
+            const tcIdx = toolBlockIndexMap.get(blockIdx) ?? 0;
             yield {
               type: "tool_call_delta",
-              index: typeof event.index === "number" ? event.index : 0,
+              index: tcIdx,
               arguments: delta.partial_json,
             };
           }
@@ -315,8 +335,19 @@ export class AnthropicAdapter implements ProviderAdapter {
           break;
         }
       }
-      if (sawUsage) yield { type: "usage", usage: { prompt_tokens: inputTokens, completion_tokens: outputTokens, total_tokens: inputTokens + outputTokens }, usageSource: "upstream" };
-      yield { type: "done", finishReason };
+      if (sawUsage) {
+        yield {
+          type: "usage",
+          usage: {
+            prompt_tokens: inputTokens,
+            completion_tokens: outputTokens,
+            total_tokens: inputTokens + outputTokens,
+            ...(cachedTokens > 0 ? { prompt_tokens_details: { cached_tokens: cachedTokens } } : {}),
+          },
+          usageSource: "upstream",
+        };
+      }
+      yield { type: "done", finishReason: sawToolUse && finishReason === "stop" ? "tool_calls" : finishReason };
     } catch (err) {
       if (err instanceof ProviderError) throw err;
       const aborted = err instanceof Error && err.name === "AbortError";

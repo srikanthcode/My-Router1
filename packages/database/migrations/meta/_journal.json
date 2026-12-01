@@ -36,6 +36,13 @@
       "when": 1795370000000,
       "tag": "0004_daily_free_token_entitlement",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796100000000,
+      "tag": "0005_production_upgrade",
+      "breakpoints": true
     }
   ]
 }

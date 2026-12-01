@@ -5,6 +5,8 @@ import { ApiError, formatMoney } from "@pro/shared";
 import { requireUser } from "../lib/auth.js";
 import { peekFreeQuota } from "../lib/freequota.js";
 import { getBalance } from "../lib/wallet.js";
+import { getDailyFreeQuota } from "../lib/daily-entitlement.js";
+import { getActiveSubscriptionState } from "../lib/subscription.js";
 import { queueSnapshot } from "../lib/queue.js";
 import { plans, subscriptions, astraEntitlements, incidents, providerHealth } from "@pro/database";
 import { and as and2, eq as eq2, gte as gte2 } from "drizzle-orm";
@@ -19,6 +21,10 @@ export async function dashboardRoutes(app: FastifyInstance) {
     const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
 
     const balance = await getBalance(user.id);
+    const [subscriptionState, dailyFreeQuota] = await Promise.all([
+      getActiveSubscriptionState(user.id),
+      getDailyFreeQuota(user.id),
+    ]);
     const [today] = await db.select({ n: sql<number>`count(*)::int`, tokens: sql<number>`coalesce(sum(${requests.totalTokens}),0)::int`, cost: sql<number>`coalesce(sum(${requests.costPaise}),0)::bigint` }).from(requests).where(and(eq(requests.userId, user.id), gte(requests.createdAt, startOfDay)));
     const [monthStats] = await db.select({
       n: sql<number>`count(*)::int`,
@@ -144,7 +150,9 @@ export async function dashboardRoutes(app: FastifyInstance) {
       activeDaysMap,
       activeKeys: keys?.n ?? 0,
       freeUsed: freeToday?.n ?? 0,
-      plan: plan ? { slug: plan.slug, name: plan.name, freeRpm: plan.freeRpm, queuePriority: plan.queuePriority } : null,
+      dailyFreeQuota,
+      subscription: subscriptionState,
+      plan: plan ? { slug: plan.slug, name: plan.name, freeRpm: plan.freeRpm, queuePriority: plan.queuePriority } : { slug: subscriptionState.planSlug, name: subscriptionState.planName, freeRpm: subscriptionState.freeRpm, queuePriority: subscriptionState.queuePriority },
       astra: astra ? { active: true, expiresAt: astra.expiresAt.toISOString(), daysLeft: Math.max(0, Math.ceil((astra.expiresAt.getTime() - now.getTime()) / 86400_000)) } : { active: false, expiresAt: null },
       queue: queueSnapshot(),
     };

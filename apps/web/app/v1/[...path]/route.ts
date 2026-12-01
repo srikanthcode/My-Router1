@@ -11,6 +11,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getUserDailyFreeTokensUsed, recordTelemetryRequest, type TelemetryUserScope } from "@/lib/telemetry-store";
 import { recordBuiltinKeyUsage, resolveBuiltinCaller } from "@/lib/builtin-gateway";
 import { CodingIntentDetector, isAgentOrStructuredRequest } from "@/lib/coding-intent";
+import { normalizeWebResponsesPayload, wrapChatSseAsResponsesSse } from "@/lib/responses-compat";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -2709,15 +2710,21 @@ export async function handleV1(req: NextRequest, rawPath: string[]) {
       description: `${requestedId} model endpoint`,
     };
 
+    const profile = MODEL_PROFILES_500.find(
+      (p) => p.slug.toLowerCase() === requestedId.toLowerCase() || p.id.toLowerCase() === requestedId.toLowerCase()
+    );
+    const supportsTools = profile ? Boolean(profile.capabilities?.toolCalls) : false;
+    const supportsVision = profile ? Boolean(profile.capabilities?.vision) : false;
+    const supportsReasoning = profile ? Boolean(profile.capabilities?.reasoning) : false;
+
     const model = {
       ...baseModel,
-      context_window: (baseModel as any).context_window || 128000,
-      context_length: (baseModel as any).context_window || 128000,
-      max_output_tokens: (baseModel as any).max_output_tokens || 16384,
-      max_completion_tokens: (baseModel as any).max_output_tokens || 16384,
+      context_window: profile?.contextWindow || (baseModel as any).context_window || 128000,
+      context_length: profile?.contextWindow || (baseModel as any).context_window || 128000,
+      max_output_tokens: profile?.maxOutputTokens || (baseModel as any).max_output_tokens || 16384,
+      max_completion_tokens: profile?.maxOutputTokens || (baseModel as any).max_output_tokens || 16384,
       supported_parameters: [
-        "tools",
-        "tool_choice",
+        ...(supportsTools ? ["tools", "tool_choice", "parallel_tool_calls"] : []),
         "temperature",
         "top_p",
         "max_tokens",
@@ -2726,10 +2733,11 @@ export async function handleV1(req: NextRequest, rawPath: string[]) {
         "response_format",
       ],
       capabilities: {
-        tool_calls: true,
+        tools: supportsTools,
+        tool_calls: supportsTools,
         streaming: true,
-        reasoning: true,
-        vision: true,
+        reasoning: supportsReasoning,
+        vision: supportsVision,
       },
     };
 
@@ -2749,31 +2757,35 @@ export async function handleV1(req: NextRequest, rawPath: string[]) {
     }
 
     if (subpath === "responses") {
-      if (!Array.isArray(payload.messages) && payload.input !== undefined) {
-        if (typeof payload.input === "string") {
-          payload.messages = [{ role: "user", content: payload.input }];
-        } else if (Array.isArray(payload.input)) {
-          payload.messages = (payload.input as any[]).map((item: any) => {
-            if (item && typeof item === "object") {
-              if (item.role && item.content) return item;
-              if (item.type === "message") return { role: item.role || "user", content: item.content };
-              if (typeof item.text === "string") return { role: "user", content: item.text };
-            }
-            return { role: "user", content: String(item) };
-          });
-        }
-      }
-      if (typeof payload.instructions === "string" && payload.instructions.trim().length > 0) {
-        if (Array.isArray(payload.messages)) {
-          (payload.messages as any[]).unshift({ role: "system", content: payload.instructions.trim() });
-        }
-      }
+      payload = normalizeWebResponsesPayload(payload);
     }
 
     const requestedRawModel = typeof payload.model === "string" && payload.model.trim()
       ? payload.model.trim()
       : "deepseek-v4.1-flash";
     const reqModelLower = requestedRawModel.toLowerCase();
+
+    // Strict tool capability validation in builtin/demo gateway
+    const requestHasTools =
+      (Array.isArray(payload.tools) && payload.tools.length > 0) ||
+      (Array.isArray(payload.functions) && payload.functions.length > 0);
+    if (requestHasTools) {
+      const requestedProfile = MODEL_PROFILES_500.find(
+        (p) => p.slug.toLowerCase() === reqModelLower || p.id.toLowerCase() === reqModelLower || `prorouter/${p.slug.toLowerCase()}` === reqModelLower
+      );
+      if (requestedProfile && !requestedProfile.capabilities?.toolCalls) {
+        return NextResponse.json(
+          {
+            error: {
+              code: "invalid_request",
+              type: "invalid_request_error",
+              message: `Model '${requestedProfile.name}' (${requestedRawModel}) does not support native tool/function calling. Select a tool-capable model such as 'deepseek-v4.1-flash' or 'qwen3.8-27b'.`,
+            },
+          },
+          { status: 400, headers: CORS_HEADERS }
+        );
+      }
+    }
 
     // Check Free Playground limit (10 requests per user/IP for free users; Pay-As-You-Go users unlimited)
     const authHeader = req.headers.get("authorization") || req.headers.get("x-api-key") || "";
@@ -2883,7 +2895,9 @@ export async function handleV1(req: NextRequest, rawPath: string[]) {
         },
       });
 
-      return new Response(stream, {
+      const finalStream = subpath === "responses" ? wrapChatSseAsResponsesSse(stream, requestedRawModel) : stream;
+
+      return new Response(finalStream, {
         status: 200,
         headers: {
           "Content-Type": "text/event-stream; charset=utf-8",

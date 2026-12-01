@@ -69,6 +69,13 @@ export async function seedDatabase(closeAtEnd = false): Promise<void> {
     { key: "PLATFORM_NAME", value: "ProRouter", description: "Platform display name" },
     { key: "PUBLIC_API_BASE_URL", value: env.publicApiBaseUrl, description: "Public API base URL shown in docs" },
     { key: "BILL_ESTIMATED_USAGE", value: false, description: "Bill requests whose token counts were estimated locally instead of reported upstream" },
+    { key: "DAILY_FREE_TOKENS_ENTITLEMENT", value: 1000000, description: "Free daily tokens per eligible model on the Free plan" },
+    { key: "DAILY_FREE_ELIGIBLE_MODELS", value: ["deepseek-v4.1-flash", "qwen3.8-27b"], description: "Configurable list of canonical models included in the Free 1M tokens/day per model allowance" },
+    { key: "PRO_UNLIMITED_PRICE_PAISE", value: 10000, description: "Pro Unlimited monthly subscription price in paise (₹100 = 10000)" },
+    { key: "PRO_UNLIMITED_ELIGIBLE_MODELS", value: ["*"], description: "Canonical models included in Pro Unlimited subscription (['*'] = all active non-restricted models)" },
+    { key: "PRO_FAIR_USE_RPM", value: 60, description: "Pro Unlimited fair-use requests per minute" },
+    { key: "PRO_FAIR_USE_CONCURRENCY", value: 8, description: "Pro Unlimited fair-use concurrent stream limit" },
+    { key: "PRO_FAIR_USE_DAILY_SOFT_TOKENS", value: 25000000, description: "Pro Unlimited fair-use daily anti-abuse soft token threshold" },
   ];
   for (const s of settings) await upsert(systemSettings, s, systemSettings.key);
 
@@ -93,32 +100,117 @@ export async function seedDatabase(closeAtEnd = false): Promise<void> {
   // ── Plans (§23) — all values admin-configurable ────────────────────────
   const planSeeds = [
     {
-      slug: "free", name: "Free", tagline: "Explore frontier AI models with zero upfront commitment.",
-      pricePaise: 0, freeRpm: 10, freeRph: 100, freeRpd: 1000, concurrency: 2, queuePriority: 10, sortOrder: 10,
-      features: ["Access to all curated frontier AI models", "1,000,000 free tokens/day (DeepSeek V4.1 & Qwen 27B)", "Standard queue priority", "Streaming SSE responses", "OpenAI SDK compatible endpoint"],
+      slug: "free",
+      name: "Free",
+      tagline: "1,000,000 free tokens/day per eligible model across 2 frontier models.",
+      pricePaise: 0,
+      freeRpm: 10,
+      freeRph: 200,
+      freeRpd: 2000,
+      concurrency: 2,
+      queuePriority: 10,
+      sortOrder: 10,
+      eligibleModels: ["deepseek-v4.1-flash", "qwen3.8-27b"],
+      fairUsePolicy: {
+        dailyTokensPerModel: 1_000_000,
+        rpmLimit: 10,
+        concurrencyLimit: 2,
+        policySummary: "1,000,000 free tokens/day per eligible model (resets 00:00 UTC), enforced at account level across all API keys.",
+      },
+      features: [
+        "₹0/month forever — zero credit card required",
+        "1,000,000 free tokens/day per eligible model",
+        "Covers DeepSeek V4.1 Flash & Qwen3.8-27B (admin configurable)",
+        "Native tool calling for Cline, Roo Code, Kilo Code & OpenAI SDK",
+        "Account-wide daily reset at 00:00 UTC",
+      ],
     },
     {
-      slug: "builder", name: "Builder", tagline: "For developers and early-stage products building with AI.",
-      pricePaise: 99900, freeRpm: 30, freeRph: 500, freeRpd: 5000, concurrency: 5, queuePriority: 20, sortOrder: 20,
-      features: ["Higher rate limits (30 req/min)", "High-priority queue routing", "Pay-as-you-go balance rollover", "Multiple API keys", "Detailed latency & usage breakdown"],
+      slug: "pro-unlimited",
+      name: "Pro Unlimited",
+      tagline: "Unlimited token access across eligible ProRouter models under transparent fair-use protection.",
+      pricePaise: 10000,
+      freeRpm: 60,
+      freeRph: 1500,
+      freeRpd: 20000,
+      concurrency: 8,
+      queuePriority: 1,
+      sortOrder: 20,
+      eligibleModels: ["*"],
+      fairUsePolicy: {
+        rpmLimit: 60,
+        concurrencyLimit: 8,
+        dailySoftTokenCap: 25_000_000,
+        maxContextTokens: 262_144,
+        policySummary: "Unlimited token access subject to transparent fair-use anti-abuse limits: 60 RPM, 8 concurrent streams, and 25M tokens/day automated abuse threshold.",
+      },
+      features: [
+        "₹100/month (~$1.00 USD) — cancel anytime",
+        "Unlimited token usage on all configured Pro Unlimited models",
+        "Full coding agent tool calling & Anthropic/Responses compatibility",
+        "VIP priority routing & up to 8 concurrent streams",
+        "Protected by transparent Fair-Use Guardrails (60 RPM / 25M soft daily cap)",
+      ],
     },
     {
-      slug: "pro", name: "Pro", tagline: "Maximum throughput, dedicated priority queue, and high concurrency.",
-      pricePaise: 249900, freeRpm: 60, freeRph: 1500, freeRpd: 15000, concurrency: 15, queuePriority: 30, sortOrder: 30,
-      features: ["Ultra-high rate limits (60 req/min)", "VIP priority queue routing", "Unlimited API keys", "Reasoning & thought token support", "Priority customer support"],
+      slug: "builder",
+      name: "Builder",
+      tagline: "Legacy pay-as-you-go boost tier.",
+      pricePaise: 99900,
+      freeRpm: 30,
+      freeRph: 500,
+      freeRpd: 5000,
+      concurrency: 5,
+      queuePriority: 20,
+      sortOrder: 30,
+      eligibleModels: ["*"],
+      fairUsePolicy: { rpmLimit: 30, concurrencyLimit: 5 },
+      features: ["Higher rate limits (30 req/min)", "High-priority queue routing", "Pay-as-you-go balance rollover", "Multiple API keys"],
     },
     {
-      slug: "boost", name: "Boost", tagline: "Faster free-model access",
-      pricePaise: 199900, freeRpm: 5, freeRph: 120, freeRpd: 1500, concurrency: 3, queuePriority: 3, sortOrder: 40,
-      features: ["5 free-model requests / minute", "Faster queue", "Higher concurrency", "Email support"],
-    },
-    {
-      slug: "ultra", name: "Ultra", tagline: "Priority routing for serious workloads",
-      pricePaise: 499900, freeRpm: 10, freeRph: 300, freeRpd: 5000, concurrency: 5, queuePriority: 1, sortOrder: 50,
-      features: ["10 free-model requests / minute", "Priority routing — no scheduled queue delay", "Highest concurrency", "Premium support"],
+      slug: "pro",
+      name: "Pro",
+      tagline: "Pro Unlimited & priority developer access.",
+      pricePaise: 10000,
+      freeRpm: 60,
+      freeRph: 1500,
+      freeRpd: 20000,
+      concurrency: 8,
+      queuePriority: 2,
+      sortOrder: 40,
+      eligibleModels: ["*"],
+      fairUsePolicy: {
+        rpmLimit: 60,
+        concurrencyLimit: 8,
+        dailySoftTokenCap: 25_000_000,
+        policySummary: "Unlimited token access subject to fair-use guardrails (60 RPM, 8 concurrent streams, 25M soft daily cap).",
+      },
+      features: ["₹100/month Pro Unlimited", "Ultra-high rate limits (60 req/min)", "Priority routing", "Reasoning & tool calling support"],
     },
   ];
-  for (const p of planSeeds) await upsert(plans, { ...p, currency: "INR", period: "month", active: true }, plans.slug);
+  for (const p of planSeeds) {
+    await db
+      .insert(plans)
+      .values({ ...p, currency: "INR", period: "month", active: true })
+      .onConflictDoUpdate({
+        target: plans.slug,
+        set: {
+          name: p.name,
+          tagline: p.tagline,
+          pricePaise: p.pricePaise,
+          freeRpm: p.freeRpm,
+          freeRph: p.freeRph,
+          freeRpd: p.freeRpd,
+          concurrency: p.concurrency,
+          queuePriority: p.queuePriority,
+          features: p.features,
+          eligibleModels: p.eligibleModels,
+          fairUsePolicy: p.fairUsePolicy,
+          sortOrder: p.sortOrder,
+          active: true,
+        },
+      });
+  }
 
   // ── Credit packages (§20) ──────────────────────────────────────────────
   const packageSeeds = [

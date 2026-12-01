@@ -140,14 +140,25 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
       const rawToolCalls = choice?.message?.tool_calls ?? [];
       const toolCalls = rawToolCalls
         .filter((tc) => !isChannelTokenToolCall(tc.function?.name))
-        .map((tc) => ({
-          ...tc,
-          function: {
-            ...tc.function,
-            name: tc.function?.name ? cleanSpecialTokens(tc.function.name) : tc.function?.name,
-            arguments: tc.function?.arguments ? cleanSpecialTokens(tc.function.arguments) : tc.function?.arguments,
-          },
-        }));
+        .map((tc, idx) => {
+          const rawArgs = tc.function?.arguments as unknown;
+          const normalizedArgs =
+            typeof rawArgs === "string"
+              ? cleanSpecialTokens(rawArgs)
+              : rawArgs !== undefined && rawArgs !== null
+                ? JSON.stringify(rawArgs)
+                : "{}";
+          return {
+            ...tc,
+            id: tc.id || `call_${idx}_${Date.now().toString(36)}`,
+            type: "function" as const,
+            function: {
+              ...tc.function,
+              name: tc.function?.name ? cleanSpecialTokens(tc.function.name) : tc.function?.name,
+              arguments: normalizedArgs,
+            },
+          };
+        });
       const usage = json.usage ?? estimateUsage({ messages: params.messages, completion: content });
       const usageSource: UsageSource = json.usage ? "upstream" : "estimated";
       return {
@@ -193,6 +204,8 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
       let usage: Usage | null = null;
       let finishReason = "stop";
       let sawToolCalls = false;
+      const seenToolIndices = new Map<number, string>();
+      let fallbackToolIndex = 0;
       for await (const data of parseSse(res.body)) {
         if (data === "[DONE]") break;
         let chunk: {
@@ -200,7 +213,7 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
             delta?: {
               content?: string | null;
               reasoning?: string;
-              tool_calls?: Array<{ index: number; id?: string; function?: { name?: string; arguments?: string } }>;
+              tool_calls?: Array<{ index?: number; id?: string; function?: { name?: string; arguments?: unknown } }>;
             };
             finish_reason?: string | null;
           }>;
@@ -223,16 +236,31 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
           if (cleanedContent) yield { type: "delta", text: cleanedContent };
         }
         for (const tc of delta?.tool_calls ?? []) {
-          sawToolCalls = true;
           const rawName = tc.function?.name;
           if (rawName && isChannelTokenToolCall(rawName)) {
             continue;
           }
+          sawToolCalls = true;
+          const tcIndex = typeof tc.index === "number" ? tc.index : fallbackToolIndex;
+          if (typeof tc.index !== "number" && tc.id) {
+            fallbackToolIndex++;
+          }
+          let emitId = tc.id;
+          if (!seenToolIndices.has(tcIndex)) {
+            const assigned = tc.id || `call_${tcIndex}_${Date.now().toString(36)}`;
+            seenToolIndices.set(tcIndex, assigned);
+            emitId = assigned;
+          }
           const cleanedName = rawName !== undefined ? cleanSpecialTokens(rawName) : undefined;
           const rawArgs = tc.function?.arguments;
-          const cleanedArgs = rawArgs !== undefined ? cleanSpecialTokens(rawArgs) : undefined;
-          // Forward function arguments cleaning only residual special tokens without altering JSON
-          yield { type: "tool_call_delta", index: tc.index, id: tc.id, name: cleanedName, arguments: cleanedArgs };
+          const argsStr =
+            typeof rawArgs === "string"
+              ? cleanSpecialTokens(rawArgs)
+              : rawArgs !== undefined && rawArgs !== null
+                ? JSON.stringify(rawArgs)
+                : undefined;
+          // Forward function arguments preserving incremental deltas cleanly without corrupting JSON
+          yield { type: "tool_call_delta", index: tcIndex, id: emitId, name: cleanedName, arguments: argsStr };
         }
       }
       if (usage) yield { type: "usage", usage, usageSource: "upstream" };

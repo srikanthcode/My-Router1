@@ -28,7 +28,8 @@ import {
 } from "@pro/routing";
 import { probeQueue, acquireSlot, type QueueStatus } from "../lib/queue.js";
 import { consumeFreeQuota } from "../lib/freequota.js";
-import { reserveDailyFreeTokens, settleDailyFreeTokens, releaseDailyFreeTokens } from "../lib/daily-entitlement.js";
+import { reserveDailyFreeTokens, settleDailyFreeTokens, releaseDailyFreeTokens, resolveConfiguredFreeModelSlug } from "../lib/daily-entitlement.js";
+import { getActiveSubscriptionState, isModelCoveredByProUnlimited, checkProFairUse } from "../lib/subscription.js";
 import {
   reserveBalance,
   settleReservation,
@@ -245,6 +246,13 @@ export const messagesRoutes: FastifyPluginAsync = async (app) => {
     }
 
     const requiresTools = Boolean(convertedTools && convertedTools.length > 0);
+    if (requiresTools && ctx.caps && !ctx.caps.toolCalls) {
+      throw new ApiError(
+        "invalid_request",
+        `Model '${ctx.model.name}' (${slug}) does not support native tool/function calling. Select a tool-capable model such as 'deepseek-v4.1-flash' or 'qwen3.8-27b'.`,
+      );
+    }
+
     const candidates = await hydrateCandidates(ctx.model.id, resolved.forcedProvider, {
       tools: requiresTools,
       reasoning: Boolean(ctx.caps?.reasoning),
@@ -258,25 +266,42 @@ export const messagesRoutes: FastifyPluginAsync = async (app) => {
     }
 
     const db = await getDb();
-    const rows = await db.select({ plan: plans }).from(subscriptions).innerJoin(plans, eq(subscriptions.planId, plans.id)).where(eq(subscriptions.userId, auth.user.id));
-    const sub = rows.find((r) => r.plan && r.plan.active);
-    const plan = sub ? { slug: sub.plan.slug, freeRpm: sub.plan.freeRpm, concurrency: sub.plan.concurrency, queuePriority: sub.plan.queuePriority } : { slug: "free", freeRpm: 1, concurrency: 1, queuePriority: 5 };
+    const subState = await getActiveSubscriptionState(auth.user.id);
+    const plan = {
+      slug: subState.planSlug,
+      freeRpm: subState.freeRpm,
+      concurrency: subState.concurrency,
+      queuePriority: subState.queuePriority,
+    };
 
     const fallbackEnabled = await getFlag("provider_fallback", true);
     const isAgentRequest = requiresTools || isAgentOrStructuredRequest(request, request.body as Record<string, unknown>);
-    const isDailyFree = isDailyFreeEligible(slug);
+    const configuredFreeModelSlug = await resolveConfiguredFreeModelSlug(slug);
+    const coveredByProUnlimited =
+      subState.isProUnlimited && isModelCoveredByProUnlimited(slug, subState.eligibleModels);
     let freeTokensReserved = 0;
     let isFree = Boolean(ctx.model.isFree);
     const stream = body.stream === true;
     let hasReservation = false;
+    let fairUseFlagged = false;
 
     const inputTokens = countMessageTokens(canonicalMessages);
     const maxOut = Math.min(body.max_tokens ?? 4096, ctx.model.maxOutputTokens);
     const estimatedTotalTokens = inputTokens + maxOut;
 
-    if (isDailyFree) {
+    if (coveredByProUnlimited) {
+      const fairUse = await checkProFairUse({
+        userId: auth.user.id,
+        fairUse: subState.fairUsePolicy,
+        estimatedInputTokens: inputTokens,
+        requestedMaxTokens: maxOut,
+      });
+      fairUseFlagged = fairUse.fairUseFlagged;
+      isFree = true;
+    } else if (configuredFreeModelSlug) {
       const freeRes = await reserveDailyFreeTokens({
         userId: auth.user.id,
+        modelSlug: configuredFreeModelSlug,
         estimatedTokens: estimatedTotalTokens,
       });
       freeTokensReserved = freeRes.reservedTokens;
@@ -295,7 +320,19 @@ export const messagesRoutes: FastifyPluginAsync = async (app) => {
           await reserveBalance({ userId: auth.user.id, requestId, amountPaise: spilloverCost });
           hasReservation = true;
         } catch (resErr) {
-          await releaseDailyFreeTokens({ userId: auth.user.id, reservedTokens: freeTokensReserved });
+          await releaseDailyFreeTokens({
+            userId: auth.user.id,
+            modelSlug: configuredFreeModelSlug,
+            reservedTokens: freeTokensReserved,
+          });
+          freeTokensReserved = 0;
+          if (resErr instanceof ApiError && resErr.code === "insufficient_balance") {
+            throw new ApiError(
+              "free_quota_exceeded",
+              `Daily free quota (${freeRes.dailyLimit.toLocaleString()} tokens/day for '${configuredFreeModelSlug}') exhausted across your account. Resets at 00:00 UTC. Upgrade to Pro Unlimited (₹100/month) or add wallet credits to continue.`,
+              { retryAfter: 3600 },
+            );
+          }
           throw resErr;
         }
         isFree = false;
@@ -346,6 +383,10 @@ export const messagesRoutes: FastifyPluginAsync = async (app) => {
       apiKeyId: auth.apiKey?.id ?? null,
       modelId: ctx.model.id,
       providerId: decision.primary.providerId,
+      requestedModel: body.model,
+      providerModel: decision.primary.upstreamModelId,
+      toolCount: convertedTools?.length ?? 0,
+      fairUseFlagged,
       status: "queued",
       route: "direct",
       streaming: stream,
@@ -354,7 +395,17 @@ export const messagesRoutes: FastifyPluginAsync = async (app) => {
       ip: request.ip,
     });
 
-    const finalize = async (params: { usage: Usage; usageSource?: UsageSource; providerId: string; providerSlug: string; ttftMs: number | null; errorCode?: string; errorMessage?: string }) => {
+    const finalize = async (params: {
+      usage: Usage;
+      usageSource?: UsageSource;
+      providerId: string;
+      providerSlug: string;
+      providerModelId?: string;
+      retryCount?: number;
+      ttftMs: number | null;
+      errorCode?: string;
+      errorMessage?: string;
+    }) => {
       const usage = params.usage;
       const usageSource = params.usageSource ?? "none";
       const totalActualTokens = usage.total_tokens || (usage.prompt_tokens + usage.completion_tokens);
@@ -362,7 +413,11 @@ export const messagesRoutes: FastifyPluginAsync = async (app) => {
 
       if (params.errorCode) {
         if (freeTokensReserved > 0) {
-          await releaseDailyFreeTokens({ userId: auth.user.id, reservedTokens: freeTokensReserved }).catch(() => { });
+          await releaseDailyFreeTokens({
+            userId: auth.user.id,
+            modelSlug: configuredFreeModelSlug ?? slug,
+            reservedTokens: freeTokensReserved,
+          }).catch(() => { });
           freeTokensReserved = 0;
         }
         if (hasReservation) {
@@ -370,12 +425,15 @@ export const messagesRoutes: FastifyPluginAsync = async (app) => {
           hasReservation = false;
         }
       } else {
-        let spilloverPaidTokens = totalActualTokens;
+        let spilloverPaidTokens = coveredByProUnlimited ? 0 : totalActualTokens;
         if (freeTokensReserved > 0) {
           const settlement = await settleDailyFreeTokens({
             userId: auth.user.id,
+            modelSlug: configuredFreeModelSlug ?? slug,
             reservedTokens: freeTokensReserved,
             actualTokens: totalActualTokens,
+            inputTokens: usage.prompt_tokens,
+            outputTokens: usage.completion_tokens,
           });
           spilloverPaidTokens = settlement.spilloverPaidTokens;
           if (spilloverPaidTokens === 0) isFree = true;
@@ -418,6 +476,10 @@ export const messagesRoutes: FastifyPluginAsync = async (app) => {
         inputTokens: usage.prompt_tokens,
         outputTokens: usage.completion_tokens,
         totalTokens: usage.total_tokens,
+        cachedTokens: usage.prompt_tokens_details?.cached_tokens ?? 0,
+        reasoningTokens: usage.completion_tokens_details?.reasoning_tokens ?? 0,
+        providerModel: params.providerModelId ?? decision.primary.upstreamModelId,
+        retryCount: params.retryCount ?? 0,
         costPaise: cost,
         usageSource,
         errorCode: params.errorCode ?? null,
@@ -478,7 +540,15 @@ export const messagesRoutes: FastifyPluginAsync = async (app) => {
         }).catch(() => { });
         throw err instanceof ApiError ? err : new ApiError("provider_unavailable", message);
       }
-      await finalize({ usage: result.usage, usageSource: result.usageSource, providerId: result.providerId, providerSlug: result.providerSlug, ttftMs: null });
+      await finalize({
+        usage: result.usage,
+        usageSource: result.usageSource,
+        providerId: result.providerId,
+        providerSlug: result.providerSlug,
+        providerModelId: result.providerModelId,
+        retryCount: Math.max(0, result.attempts.length - 1),
+        ttftMs: null,
+      });
 
       const contentBlocks: any[] = [];
       const sanitizedContent = isAgentRequest
@@ -579,6 +649,8 @@ export const messagesRoutes: FastifyPluginAsync = async (app) => {
     };
 
     try {
+      let outcomeProviderModelId: string | undefined;
+      let outcomeRetryCount = 0;
       const iterator = streamChat(decision, adapterParams, undefined, request.signal);
       while (true) {
         const step = await iterator.next();
@@ -586,6 +658,8 @@ export const messagesRoutes: FastifyPluginAsync = async (app) => {
           const outcome = step.value;
           providerSlug = outcome.providerSlug;
           outcomeProviderId = outcome.providerId;
+          outcomeProviderModelId = outcome.providerModelId;
+          outcomeRetryCount = Math.max(0, outcome.attempts.length - 1);
           if (outcome.usage) usage = outcome.usage;
           if (outcome.finishReason === "length") stopReason = "max_tokens";
           break;
@@ -692,7 +766,15 @@ export const messagesRoutes: FastifyPluginAsync = async (app) => {
       });
       sendEvent("message_stop", { type: "message_stop" });
 
-      await finalize({ usage, usageSource, providerId: outcomeProviderId ?? decision.primary.providerId, providerSlug, ttftMs });
+      await finalize({
+        usage,
+        usageSource,
+        providerId: outcomeProviderId ?? decision.primary.providerId,
+        providerSlug,
+        providerModelId: outcomeProviderModelId,
+        retryCount: outcomeRetryCount,
+        ttftMs,
+      });
       res.end();
     } catch (err) {
       const message = err instanceof Error ? err.message : "Upstream provider error.";

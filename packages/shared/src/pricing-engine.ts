@@ -200,6 +200,30 @@ export function calculateModelPricing(
 export const DAILY_FREE_ALLOWANCE_TOKENS = 1_000_000;
 export const DEFAULT_DAILY_FREE_TOKENS = DAILY_FREE_ALLOWANCE_TOKENS;
 
+/** New ₹100/month (~$1 USD) Pro Unlimited subscription defaults (overridable in system_settings / plans). */
+export const PRO_UNLIMITED_PRICE_PAISE = 10000; // ₹100.00
+export const PRO_UNLIMITED_PRICE_USD_CENTS = 100; // $1.00 USD
+export const PRO_UNLIMITED_DURATION_DAYS = 30;
+
+export interface ProFairUsePolicy {
+  rpmLimit: number;
+  concurrencyLimit: number;
+  dailySoftTokenCap: number;
+  maxContextTokens: number;
+  maxOutputTokens: number;
+  policySummary: string;
+}
+
+export const DEFAULT_PRO_FAIR_USE_POLICY: ProFairUsePolicy = {
+  rpmLimit: 60,
+  concurrencyLimit: 8,
+  dailySoftTokenCap: 25_000_000,
+  maxContextTokens: 262_144,
+  maxOutputTokens: 32_768,
+  policySummary:
+    "Unlimited token access on eligible models subject to anti-abuse fair-use guardrails: 60 req/min, 8 concurrent streams, and high-volume automated abuse protection (25M tokens/day soft threshold).",
+};
+
 export const DAILY_FREE_ELIGIBLE_MODELS = [
   "deepseek-v4.1-flash",
   "qwen3.8-27b",
@@ -221,11 +245,27 @@ export const PROMOTIONAL_48H_MODELS = new Set<string>([
 /**
  * Resolves whether an identifier belongs to one of the 2 eligible daily free models.
  */
-export function resolveDailyFreeEligibleId(identifier: string): DailyFreeEligibleModel | null {
+export function resolveDailyFreeEligibleId(
+  identifier: string,
+  configuredModels: readonly string[] = DAILY_FREE_ELIGIBLE_MODELS,
+): string | null {
   if (!identifier) return null;
   const clean = identifier.trim().toLowerCase();
 
-  // Explicit exclusions (never free-eligible)
+  // Check dynamically configured slugs first (when admin sets custom free slugs)
+  for (const m of configuredModels) {
+    const mc = m.trim().toLowerCase();
+    if (!mc) continue;
+    if (clean === mc || clean === `prorouter/${mc}` || clean === `uno/${mc}` || clean.endsWith(`/${mc}`)) {
+      // Never auto-allow explicitly excluded heavy paid variants unless explicitly configured verbatim
+      if (clean === mc || !clean.includes("deepseek-v4-pro")) {
+        // Still allow exact canonical matches; apply legacy alias mapping below for defaults
+        if (mc !== "deepseek-v4.1-flash" && mc !== "qwen3.8-27b") return mc;
+      }
+    }
+  }
+
+  // Explicit exclusions (never free-eligible unless explicitly configured verbatim)
   if (
     clean.includes("qwen-2.5-coder") ||
     clean.includes("qwen2.5-coder") ||
@@ -238,24 +278,30 @@ export function resolveDailyFreeEligibleId(identifier: string): DailyFreeEligibl
 
   // DeepSeek V4.1 Flash and genuine aliases
   if (
-    clean === "deepseek-v4.1-flash" ||
-    clean === "deepseek-v4.1-flash-1017" ||
-    clean === "deepseek-ai/deepseek-v4.1-flash-1017" ||
-    clean === "deepseek-ai/deepseek-v4.1-flash" ||
-    clean === "prorouter/deepseek-v4.1-flash"
+    (
+      clean === "deepseek-v4.1-flash" ||
+      clean === "deepseek-v4.1-flash-1017" ||
+      clean === "deepseek-ai/deepseek-v4.1-flash-1017" ||
+      clean === "deepseek-ai/deepseek-v4.1-flash" ||
+      clean === "prorouter/deepseek-v4.1-flash"
+    ) &&
+    configuredModels.some((m) => m.trim().toLowerCase() === "deepseek-v4.1-flash")
   ) {
     return "deepseek-v4.1-flash";
   }
 
   // Qwen 27B model (qwen3.8-27b) and genuine aliases (including qwen3.2-27b)
   if (
-    clean === "qwen3.8-27b" ||
-    clean === "qwen-3.8-27b" ||
-    clean === "qwen/qwen3.8-27b" ||
-    clean === "groq/qwen3.8-27b" ||
-    clean === "qwen3.2-27b" ||
-    clean === "qwen-3.2-27b" ||
-    clean === "qwen/qwen3.2-27b"
+    (
+      clean === "qwen3.8-27b" ||
+      clean === "qwen-3.8-27b" ||
+      clean === "qwen/qwen3.8-27b" ||
+      clean === "groq/qwen3.8-27b" ||
+      clean === "qwen3.2-27b" ||
+      clean === "qwen-3.2-27b" ||
+      clean === "qwen/qwen3.2-27b"
+    ) &&
+    configuredModels.some((m) => m.trim().toLowerCase() === "qwen3.8-27b")
   ) {
     return "qwen3.8-27b";
   }
@@ -267,7 +313,7 @@ export function isDailyFreeEligible(identifier: string): boolean {
   return resolveDailyFreeEligibleId(identifier) !== null;
 }
 
-export function resolvePromotionalCanonicalId(identifier: string): PromotionalCanonicalModel | null {
+export function resolvePromotionalCanonicalId(identifier: string): string | null {
   return resolveDailyFreeEligibleId(identifier);
 }
 

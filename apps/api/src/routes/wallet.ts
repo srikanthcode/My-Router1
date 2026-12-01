@@ -9,6 +9,7 @@ import { creditWallet, getBalance } from "../lib/wallet.js";
 import { getFlag } from "../lib/settings.js";
 import { checkRateLimit } from "../lib/ratelimit.js";
 import { eventHub } from "../lib/events.js";
+import { activateSubscriptionForPayment } from "../lib/subscription.js";
 
 export async function walletRoutes(app: FastifyInstance) {
   app.get("/wallet", async (request) => {
@@ -176,7 +177,44 @@ export async function walletRoutes(app: FastifyInstance) {
       return reply.send({ success: true, status: "already_credited" });
     }
 
-    const paymentMeta = (payment.metadata as { bonusPaise?: number; currency?: string; packageSlug?: string } | undefined);
+    const paymentMeta = (payment.metadata as { flow?: string; bonusPaise?: number; currency?: string; packageSlug?: string; planSlug?: string; durationDays?: number } | undefined);
+
+    if (paymentMeta?.flow === "subscription") {
+      await db.update(payments).set({
+        status: "captured",
+        gatewayPaymentId: body.razorpayPaymentId,
+        creditedAt: new Date(),
+        updatedAt: new Date(),
+      }).where(eq(payments.id, payment.id));
+
+      const activated = await activateSubscriptionForPayment({
+        userId: user.id,
+        planSlug: paymentMeta.planSlug || "pro-unlimited",
+        paymentId: payment.id,
+        gatewayOrderId: body.razorpayOrderId,
+        gatewayPaymentId: body.razorpayPaymentId,
+        durationDays: paymentMeta.durationDays,
+      });
+
+      eventHub.publish(user.id, "payment.completed", {
+        paymentId: payment.id,
+        invoice: payment.invoiceNumber,
+        amountPaise: payment.amountPaise,
+        amountFormatted: formatMoney(payment.amountPaise),
+        gateway: "razorpay",
+        planSlug: activated.planSlug,
+      });
+
+      return reply.send({
+        success: true,
+        status: "activated",
+        amountPaise: payment.amountPaise,
+        paymentId: payment.id,
+        planSlug: activated.planSlug,
+        expiresAt: activated.expiresAt.toISOString(),
+      });
+    }
+
     const bonus = Number(paymentMeta?.bonusPaise ?? 0);
     const isUSD = paymentMeta?.currency === "USD";
     // 1 USD cent = 97 INR paise (based on live exchange rate 97 INR/USD)
@@ -268,11 +306,13 @@ export async function walletRoutes(app: FastifyInstance) {
       payload?: {
         payment?: { entity?: { id?: string; order_id?: string; status?: string } };
         order?: { entity?: { id?: string; status?: string } };
+        subscription?: { entity?: { id?: string; status?: string; notes?: Record<string, string> } };
       };
     };
     const paymentEntity = event.payload?.payment?.entity;
+    const subscriptionEntity = event.payload?.subscription?.entity;
     const orderId = paymentEntity?.order_id || event.payload?.order?.entity?.id;
-    const eventId = `${event.event}:${paymentEntity?.id ?? "unknown"}:${orderId ?? ""}`;
+    const eventId = `${event.event}:${paymentEntity?.id ?? subscriptionEntity?.id ?? "unknown"}:${orderId ?? ""}`;
     const db = await getDb();
     const existingEvents = await db.select().from(paymentWebhooks).where(eq(paymentWebhooks.eventId, eventId));
     if (existingEvents.length > 0) return reply.send({ status: "duplicate_ignored" });
@@ -284,19 +324,74 @@ export async function walletRoutes(app: FastifyInstance) {
       signatureValid: true,
     });
 
-    if (event.event !== "payment.captured" && event.event !== "order.paid") {
+    if (event.event === "subscription.cancelled" && subscriptionEntity?.id) {
+      await db
+        .update(subscriptions)
+        .set({ status: "cancelled", cancelAtPeriodEnd: true, cancelledAt: new Date() })
+        .where(eq(subscriptions.gatewaySubscriptionId, subscriptionEntity.id));
+      return reply.send({ status: "subscription_cancelled" });
+    }
+
+    if (
+      event.event !== "payment.captured" &&
+      event.event !== "order.paid" &&
+      event.event !== "subscription.activated" &&
+      event.event !== "subscription.charged"
+    ) {
       return reply.send({ status: "ignored" });
     }
     const paymentRows = orderId ? await db.select().from(payments).where(eq(payments.gatewayOrderId, orderId)) : [];
     const payment = paymentRows[0];
-    if (!payment) throw new ApiError("not_found", "Payment not found for order.");
+    if (!payment) {
+      if ((event.event === "subscription.activated" || event.event === "subscription.charged") && subscriptionEntity?.notes?.user_id) {
+        const subPlan = subscriptionEntity.notes.plan_slug || "pro-unlimited";
+        await activateSubscriptionForPayment({
+          userId: subscriptionEntity.notes.user_id,
+          planSlug: subPlan,
+          paymentId: paymentEntity?.id || randomUUID(),
+          gatewaySubscriptionId: subscriptionEntity.id,
+          gatewayPaymentId: paymentEntity?.id ?? null,
+        });
+        return reply.send({ status: "subscription_activated" });
+      }
+      throw new ApiError("not_found", "Payment not found for order.");
+    }
     if (payment.creditedAt || payment.status === "captured") {
       return reply.send({ status: "already_credited" });
     }
 
-    const paymentMeta = (payment.metadata as { bonusPaise?: number; currency?: string; packageSlug?: string } | undefined);
-    const bonus = Number(paymentMeta?.bonusPaise ?? 0);
-    const isUSD = paymentMeta?.currency === "USD";
+    const webhookMeta = (payment.metadata as { flow?: string; bonusPaise?: number; currency?: string; packageSlug?: string; planSlug?: string; durationDays?: number } | undefined);
+    if (webhookMeta?.flow === "subscription") {
+      await db.update(payments).set({
+        status: "captured",
+        gatewayPaymentId: paymentEntity?.id ?? null,
+        creditedAt: new Date(),
+        updatedAt: new Date(),
+      }).where(eq(payments.id, payment.id));
+
+      await activateSubscriptionForPayment({
+        userId: payment.userId,
+        planSlug: webhookMeta.planSlug || "pro-unlimited",
+        paymentId: payment.id,
+        gatewayOrderId: orderId,
+        gatewayPaymentId: paymentEntity?.id ?? null,
+        durationDays: webhookMeta.durationDays,
+      });
+
+      eventHub.publish(payment.userId, "payment.completed", {
+        paymentId: payment.id,
+        invoice: payment.invoiceNumber,
+        amountPaise: payment.amountPaise,
+        amountFormatted: formatMoney(payment.amountPaise),
+        gateway: "razorpay",
+        planSlug: webhookMeta.planSlug || "pro-unlimited",
+      });
+
+      return reply.send({ status: "subscription_activated" });
+    }
+
+    const bonus = Number(webhookMeta?.bonusPaise ?? 0);
+    const isUSD = webhookMeta?.currency === "USD";
     const totalCredit = isUSD
       ? Math.round((payment.amountPaise + bonus) * 97)
       : payment.amountPaise + bonus;
@@ -316,8 +411,8 @@ export async function walletRoutes(app: FastifyInstance) {
       updatedAt: new Date(),
     }).where(eq(payments.id, payment.id));
 
-    // Activate subscription if this was a plan package
-    const planSlug = paymentMeta?.packageSlug;
+    // Activate legacy package-linked subscription if applicable
+    const planSlug = webhookMeta?.packageSlug;
     if (planSlug && (planSlug === "builder" || planSlug === "pro" || planSlug === "builder-usd" || planSlug === "pro-usd")) {
       const targetSlug = planSlug.replace("-usd", "");
       const planRows = await db.select().from(plans).where(eq(plans.slug, targetSlug));

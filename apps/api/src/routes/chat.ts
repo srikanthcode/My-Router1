@@ -8,7 +8,9 @@ import { routeRequest, ModelProfileRegistry, ModelBehaviorEngine, CodingIntentDe
 import { getActiveAstra } from "../lib/auth.js";
 import { authenticateRequest, enforceRateLimits } from "../lib/request-auth.js";
 import { consumeFreeQuota } from "../lib/freequota.js";
-import { reserveDailyFreeTokens, settleDailyFreeTokens, releaseDailyFreeTokens } from "../lib/daily-entitlement.js";
+import { reserveDailyFreeTokens, settleDailyFreeTokens, releaseDailyFreeTokens, resolveConfiguredFreeModelSlug } from "../lib/daily-entitlement.js";
+import { getActiveSubscriptionState, isModelCoveredByProUnlimited, checkProFairUse } from "../lib/subscription.js";
+import { convertResponsesPayloadToChat, convertChatSseBufferToResponsesSse, buildNonStreamingResponseObject } from "../lib/responses-translator.js";
 import { acquireSlot, probeQueue, releaseSlot, type QueueStatus } from "../lib/queue.js";
 import { assertAffordable, debitWallet, reserveBalance, settleReservation, releaseReservation } from "../lib/wallet.js";
 import { eventHub } from "../lib/events.js";
@@ -54,14 +56,6 @@ interface PlanInfo {
   queuePriority: number;
 }
 
-async function getUserPlan(userId: string): Promise<PlanInfo> {
-  const db = await getDb();
-  const rows = await db.select({ plan: plans }).from(subscriptions).innerJoin(plans, eq(subscriptions.planId, plans.id)).where(eq(subscriptions.userId, userId));
-  const sub = rows.find((r) => r.plan && r.plan.active);
-  if (sub) return { slug: sub.plan.slug, name: sub.plan.name, freeRpm: sub.plan.freeRpm, freeRph: sub.plan.freeRph, freeRpd: sub.plan.freeRpd, concurrency: sub.plan.concurrency, queuePriority: sub.plan.queuePriority };
-  return { slug: "free", name: "Free", freeRpm: 1, freeRph: 20, freeRpd: 100, concurrency: 1, queuePriority: 5 };
-}
-
 function countMessageTokens(messages: ChatMessage[]): number {
   let chars = 0;
   for (const m of messages) {
@@ -85,8 +79,17 @@ export async function chatRoutes(app: FastifyInstance) {
   app.get("/v1/models", async (_request, reply) => {
     const catalog = await listModels({ limit: 200, sort: "popularity" });
     const data = catalog.items.map((model) => {
-      const caps = model.capabilities as unknown as Record<string, unknown> | undefined;
-      const toolCalling = caps?.tool_calling !== false && caps?.tools !== false;
+      const caps = model.capabilities;
+      const toolCalling = Boolean(caps?.toolCalls);
+      const supportedParams = [
+        ...(toolCalling ? ["tools", "tool_choice", "parallel_tool_calls"] : []),
+        "temperature",
+        "top_p",
+        "max_tokens",
+        "max_completion_tokens",
+        "stream",
+        "response_format",
+      ];
       return {
         id: model.slug,
         object: "model" as const,
@@ -97,21 +100,14 @@ export async function chatRoutes(app: FastifyInstance) {
         context_length: model.contextWindow || 128000,
         max_output_tokens: model.maxOutputTokens || 16384,
         max_completion_tokens: model.maxOutputTokens || 16384,
-        supported_parameters: [
-          "tools",
-          "tool_choice",
-          "temperature",
-          "top_p",
-          "max_tokens",
-          "max_completion_tokens",
-          "stream",
-          "response_format",
-        ],
+        supported_parameters: supportedParams,
         capabilities: {
           tool_calls: toolCalling,
-          streaming: true,
+          function_calling: toolCalling,
+          streaming: Boolean(caps?.streaming ?? true),
           reasoning: Boolean(caps?.reasoning),
           vision: Boolean(caps?.vision),
+          structured_outputs: Boolean(caps?.structuredOutputs),
         },
       };
     });
@@ -262,6 +258,15 @@ export async function chatRoutes(app: FastifyInstance) {
       throw new ApiError("forbidden", "This API key is not permitted to use the requested model.");
     }
 
+    // Capability validation: reject requests requiring native tool calling on text-only models
+    // instead of silently stripping tools or downgrading to text-only completion.
+    if (requiresTools && ctx.caps && !ctx.caps.toolCalls) {
+      throw new ApiError(
+        "invalid_request",
+        `Model '${ctx.model.name}' (${slug}) does not support native tool/function calling. Select a tool-capable model such as 'deepseek-v4.1-flash' or 'qwen3.8-27b'.`,
+      );
+    }
+
     const candidates = await hydrateCandidates(ctx.model.id, resolved.forcedProvider, {
       tools: requiresTools,
       reasoning: Boolean(ctx.caps?.reasoning),
@@ -273,28 +278,50 @@ export async function chatRoutes(app: FastifyInstance) {
       throw new ApiError("provider_unavailable", `No providers are configured for '${ctx.model.name}'.`);
     }
 
-    const plan = await getUserPlan(auth.user.id);
+    const subState = await getActiveSubscriptionState(auth.user.id);
+    const plan: PlanInfo = {
+      slug: subState.planSlug,
+      name: subState.planName,
+      freeRpm: subState.freeRpm,
+      freeRph: subState.freeRph,
+      freeRpd: subState.freeRpd,
+      concurrency: subState.concurrency,
+      queuePriority: subState.queuePriority,
+    };
     const fallbackEnabled = await getFlag("provider_fallback", true);
 
-    // Permanent Daily Free-Token Entitlement: DeepSeek V4.1 Flash & Qwen 27B
-    const isDailyFree = isDailyFreeEligible(slug);
+    const configuredFreeModelSlug = await resolveConfiguredFreeModelSlug(slug);
+    const coveredByProUnlimited =
+      subState.isProUnlimited && isModelCoveredByProUnlimited(slug, subState.eligibleModels);
+
     let freeTokensReserved = 0;
     let hasReservation = false;
+    let fairUseFlagged = false;
     let isFree = Boolean(ctx.model.isFree);
 
     const inputTokens = countMessageTokens(messages);
     const maxOut = Math.min(body.max_tokens ?? body.max_completion_tokens ?? 4096, ctx.model.maxOutputTokens);
     const estimatedTotalTokens = inputTokens + maxOut;
 
-    if (isDailyFree) {
+    if (coveredByProUnlimited) {
+      const fairUse = await checkProFairUse({
+        userId: auth.user.id,
+        fairUse: subState.fairUsePolicy,
+        estimatedInputTokens: inputTokens,
+        requestedMaxTokens: maxOut,
+      });
+      fairUseFlagged = fairUse.fairUseFlagged;
+      isFree = true;
+    } else if (configuredFreeModelSlug) {
       const freeRes = await reserveDailyFreeTokens({
         userId: auth.user.id,
+        modelSlug: configuredFreeModelSlug,
         estimatedTokens: estimatedTotalTokens,
       });
       freeTokensReserved = freeRes.reservedTokens;
 
       if (freeRes.spilloverTokens > 0) {
-        // Exceeds daily free allowance; remainder is charged to wallet at model rates
+        // Daily per-model allowance exhausted; fall back to wallet balance only if affordable
         const spilloverRatio = freeRes.spilloverTokens / Math.max(1, estimatedTotalTokens);
         const feePercent = await getNumber("PLATFORM_FEE_PERCENT", 0);
         const totalEstimated = requestCost({
@@ -309,7 +336,19 @@ export async function chatRoutes(app: FastifyInstance) {
           await reserveBalance({ userId: auth.user.id, requestId, amountPaise: spilloverCost });
           hasReservation = true;
         } catch (resErr) {
-          await releaseDailyFreeTokens({ userId: auth.user.id, reservedTokens: freeTokensReserved });
+          await releaseDailyFreeTokens({
+            userId: auth.user.id,
+            modelSlug: configuredFreeModelSlug,
+            reservedTokens: freeTokensReserved,
+          });
+          freeTokensReserved = 0;
+          if (resErr instanceof ApiError && resErr.code === "insufficient_balance") {
+            throw new ApiError(
+              "free_quota_exceeded",
+              `Daily free quota (${freeRes.dailyLimit.toLocaleString()} tokens/day for '${configuredFreeModelSlug}') exhausted across your account. Resets at 00:00 UTC. Upgrade to Pro Unlimited (₹100/month) or add wallet credits to continue.`,
+              { retryAfter: 3600 },
+            );
+          }
           throw resErr;
         }
         isFree = false;
@@ -317,7 +356,7 @@ export async function chatRoutes(app: FastifyInstance) {
         isFree = true;
       }
     } else if (isFree) {
-      // Free model in catalog: standard rate limits
+      // Non-configured free catalog entry: standard RPM/RPH/RPD quota
       const modelLimitsRow = ctx.limits;
       const quota = await consumeFreeQuota(auth.user.id, {
         perMinute: plan.freeRpm,
@@ -325,7 +364,7 @@ export async function chatRoutes(app: FastifyInstance) {
         perDay: (modelLimitsRow?.perDay ?? 200) * plan.freeRpm,
       });
       if (!quota.allowed) {
-        throw new ApiError("free_quota_exceeded", `Free ${quota.window} quota reached (${quota.limit}). Upgrade your plan or try again later.`, { retryAfter: quota.retryAfterSec });
+        throw new ApiError("free_quota_exceeded", `Free ${quota.window} quota reached (${quota.limit}). Upgrade to Pro Unlimited (₹100/month) or try again later.`, { retryAfter: quota.retryAfterSec });
       }
     } else {
       // Standard paid model: full wallet reservation required
@@ -400,7 +439,7 @@ export async function chatRoutes(app: FastifyInstance) {
       raw: (request.body && typeof request.body === "object" ? request.body : body) as never,
     };
 
-    // Insert the request record up-front so attempts can reference it.
+    // Insert the request record up-front so attempts & diagnostics can reference it.
     const db = await getDb();
     await db.insert(requests).values({
       id: requestId,
@@ -408,6 +447,10 @@ export async function chatRoutes(app: FastifyInstance) {
       apiKeyId: auth.apiKey?.id ?? null,
       modelId: ctx.model.id,
       providerId: decision.primary.providerId,
+      requestedModel: body.model,
+      providerModel: decision.primary.upstreamModelId,
+      toolCount: effectiveTools?.length ?? 0,
+      fairUseFlagged,
       status: "queued",
       route: resolved.auto ? "auto" : resolved.forcedProvider ? "direct" : "direct",
       streaming: stream,
@@ -416,7 +459,19 @@ export async function chatRoutes(app: FastifyInstance) {
       ip: request.ip,
     });
 
-    const finalize = async (params: { usage: Usage; usageSource?: UsageSource; providerId: string; providerSlug: string; ttftMs: number | null; errorCode?: string; errorMessage?: string; httpStatus?: number; status?: "success" | "error" }) => {
+    const finalize = async (params: {
+      usage: Usage;
+      usageSource?: UsageSource;
+      providerId: string;
+      providerSlug: string;
+      providerModelId?: string;
+      retryCount?: number;
+      ttftMs: number | null;
+      errorCode?: string;
+      errorMessage?: string;
+      httpStatus?: number;
+      status?: "success" | "error";
+    }) => {
       const usage = params.usage;
       const usageSource = params.usageSource ?? "none";
       const billEstimated = usageSource === "estimated" ? await getFlag("BILL_ESTIMATED_USAGE", false) : false;
@@ -426,7 +481,11 @@ export async function chatRoutes(app: FastifyInstance) {
       if (params.errorCode) {
         // Failed request: release free tokens and wallet reservations
         if (freeTokensReserved > 0) {
-          await releaseDailyFreeTokens({ userId: auth.user.id, reservedTokens: freeTokensReserved }).catch(() => { });
+          await releaseDailyFreeTokens({
+            userId: auth.user.id,
+            modelSlug: configuredFreeModelSlug ?? slug,
+            reservedTokens: freeTokensReserved,
+          }).catch(() => { });
           freeTokensReserved = 0;
         }
         if (hasReservation) {
@@ -434,13 +493,16 @@ export async function chatRoutes(app: FastifyInstance) {
           hasReservation = false;
         }
       } else {
-        let spilloverPaidTokens = totalActualTokens;
+        let spilloverPaidTokens = coveredByProUnlimited ? 0 : totalActualTokens;
 
         if (freeTokensReserved > 0) {
           const settlement = await settleDailyFreeTokens({
             userId: auth.user.id,
+            modelSlug: configuredFreeModelSlug ?? slug,
             reservedTokens: freeTokensReserved,
             actualTokens: totalActualTokens,
+            inputTokens: usage.prompt_tokens,
+            outputTokens: usage.completion_tokens,
           });
           spilloverPaidTokens = settlement.spilloverPaidTokens;
           if (spilloverPaidTokens === 0) {
@@ -497,6 +559,10 @@ export async function chatRoutes(app: FastifyInstance) {
         inputTokens: usage.prompt_tokens,
         outputTokens: usage.completion_tokens,
         totalTokens: usage.total_tokens,
+        cachedTokens: usage.prompt_tokens_details?.cached_tokens ?? 0,
+        reasoningTokens: usage.completion_tokens_details?.reasoning_tokens ?? 0,
+        providerModel: params.providerModelId ?? decision.primary.upstreamModelId,
+        retryCount: params.retryCount ?? 0,
         costPaise: cost,
         usageSource,
         errorCode: params.errorCode ?? null,
@@ -544,7 +610,15 @@ export async function chatRoutes(app: FastifyInstance) {
         for (const [i, a] of result.attempts.entries()) {
           await db.insert(requestAttempts).values({ requestId, providerId: a.providerId, attempt: i + 1, status: a.status, httpStatus: a.httpStatus, latencyMs: a.latencyMs, error: a.error });
         }
-        const cost = await finalize({ usage: result.usage, usageSource: result.usageSource, providerId: result.providerId, providerSlug: result.providerSlug, ttftMs: null });
+        const cost = await finalize({
+          usage: result.usage,
+          usageSource: result.usageSource,
+          providerId: result.providerId,
+          providerSlug: result.providerSlug,
+          providerModelId: result.providerModelId,
+          retryCount: Math.max(0, result.attempts.length - 1),
+          ttftMs: null,
+        });
         reply.header("x-prorouter-usage-source", result.usageSource);
         const created = Math.floor(Date.now() / 1000);
         const hasToolCalls = result.toolCalls.length > 0;
@@ -655,10 +729,13 @@ export async function chatRoutes(app: FastifyInstance) {
       let usageSource: UsageSource = "none";
       let ttftMs: number | null = null;
       let contentSoFar = "";
+      let toolPayloadSoFar = "";
       let finishReason = "stop";
       let hasSeenToolCalls = false;
       let providerSlug = decision.primary.providerSlug;
       let outcomeProviderId: string | null = null;
+      let outcomeProviderModelId: string | undefined;
+      let outcomeRetryCount = 0;
       // Keep long reasoning/tool-planning streams alive while the provider is
       // thinking. SSE comments are protocol-safe and are ignored by clients.
       const heartbeatTimer = setInterval(() => {
@@ -698,8 +775,14 @@ export async function chatRoutes(app: FastifyInstance) {
               // Only include fields that are actually present so agents can
               // distinguish name-initialization chunks from argument chunks.
               const tcFunc: Record<string, string> = {};
-              if (ev.name !== undefined) tcFunc.name = cleanSpecialTokens(ev.name);
-              if (ev.arguments !== undefined) tcFunc.arguments = cleanSpecialTokens(ev.arguments);
+              if (ev.name !== undefined) {
+                tcFunc.name = cleanSpecialTokens(ev.name);
+                toolPayloadSoFar += tcFunc.name;
+              }
+              if (ev.arguments !== undefined) {
+                tcFunc.arguments = cleanSpecialTokens(ev.arguments);
+                toolPayloadSoFar += tcFunc.arguments;
+              }
               const tcEntry: Record<string, unknown> = { index: ev.index, function: tcFunc };
               if (ev.id !== undefined) {
                 tcEntry.id = ev.id;
@@ -722,6 +805,8 @@ export async function chatRoutes(app: FastifyInstance) {
         clearInterval(heartbeatTimer);
         providerSlug = outcome.providerSlug;
         outcomeProviderId = outcome.providerId;
+        outcomeProviderModelId = outcome.providerModelId;
+        outcomeRetryCount = Math.max(0, outcome.attempts.length - 1);
         usage = outcome.usage;
         usageSource = outcome.usageSource;
         // Final normalize: upstream may report "stop" even after tool calls
@@ -750,14 +835,24 @@ export async function chatRoutes(app: FastifyInstance) {
       ensureRoleAnnouncement();
       write(oaiChunk({}, finishReason));
       if (usage.total_tokens === 0) {
+        const completionEst = Math.max(1, estimateTokens(contentSoFar + toolPayloadSoFar));
+        const promptEst = countMessageTokens(messages);
         usage = {
-          prompt_tokens: countMessageTokens(messages),
-          completion_tokens: estimateTokens(contentSoFar),
-          total_tokens: countMessageTokens(messages) + estimateTokens(contentSoFar),
+          prompt_tokens: promptEst,
+          completion_tokens: completionEst,
+          total_tokens: promptEst + completionEst,
         };
         usageSource = "estimated";
       }
-      const cost = await finalize({ usage, usageSource, providerId: outcomeProviderId ?? decision.primary.providerId, providerSlug, ttftMs });
+      const cost = await finalize({
+        usage,
+        usageSource,
+        providerId: outcomeProviderId ?? decision.primary.providerId,
+        providerSlug,
+        providerModelId: outcomeProviderModelId,
+        retryCount: outcomeRetryCount,
+        ttftMs,
+      });
       app.log.info({
         tag: "coding_agent_telemetry",
         requestId,
@@ -832,34 +927,17 @@ export async function chatRoutes(app: FastifyInstance) {
 
   // ── OpenAI Responses API (/v1/responses & /responses) for Codex & SDKs ──
   const handleResponses = async (request: { headers: unknown; body: unknown }, reply: any) => {
-    const rawBody = (request.body && typeof request.body === "object" ? { ...(request.body as Record<string, unknown>) } : {}) as Record<string, unknown>;
-    if (!Array.isArray(rawBody.messages)) {
-      const converted: Array<{ role: string; content: unknown }> = [];
-      if (typeof rawBody.instructions === "string" && rawBody.instructions.trim()) {
-        converted.push({ role: "system", content: rawBody.instructions.trim() });
-      }
-      if (typeof rawBody.input === "string") {
-        converted.push({ role: "user", content: rawBody.input });
-      } else if (Array.isArray(rawBody.input)) {
-        for (const item of rawBody.input as any[]) {
-          if (item && typeof item === "object") {
-            if (item.role && item.content !== undefined) converted.push({ role: String(item.role), content: item.content });
-            else if (item.type === "message") converted.push({ role: String(item.role || "user"), content: item.content ?? "" });
-            else if (typeof item.text === "string") converted.push({ role: "user", content: item.text });
-            else converted.push({ role: "user", content: JSON.stringify(item) });
-          } else {
-            converted.push({ role: "user", content: String(item) });
-          }
-        }
-      }
-      rawBody.messages = converted;
-    }
+    const rawBody = (request.body && typeof request.body === "object"
+      ? { ...(request.body as Record<string, unknown>) }
+      : {}) as Record<string, unknown>;
+    const normalizedPayload = convertResponsesPayloadToChat(rawBody);
+    const requestedModel = String(normalizedPayload.model || "deepseek-v4.1-flash");
 
     const res = await app.inject({
       method: "POST",
       url: "/v1/chat/completions",
       headers: forwardableHeaders(request.headers),
-      payload: rawBody,
+      payload: normalizedPayload,
     });
     reply.code(res.statusCode);
     for (const [k, v] of Object.entries(res.headers)) {
@@ -868,51 +946,17 @@ export async function chatRoutes(app: FastifyInstance) {
         reply.header(k, v as string);
       }
     }
-    if (rawBody.stream === true || res.statusCode >= 400) {
+    if (res.statusCode >= 400) {
       return reply.send(res.rawPayload);
+    }
+    if (normalizedPayload.stream === true) {
+      reply.header("content-type", "text/event-stream; charset=utf-8");
+      const sseOut = convertChatSseBufferToResponsesSse(res.rawPayload.toString("utf8"), requestedModel);
+      return reply.send(sseOut);
     }
     try {
       const chatJson = JSON.parse(res.rawPayload.toString("utf8")) as Record<string, any>;
-      const msg = chatJson?.choices?.[0]?.message || {};
-      const outputText = typeof msg.content === "string" ? msg.content : "";
-      const outputItems: any[] = [];
-      if (outputText) {
-        outputItems.push({
-          id: "msg_" + String(chatJson.id || newRequestId()).replace(/^req_/, ""),
-          type: "message",
-          status: "completed",
-          role: msg.role || "assistant",
-          content: [{ type: "output_text", text: outputText }],
-        });
-      }
-      if (Array.isArray(msg.tool_calls)) {
-        for (const tc of msg.tool_calls) {
-          outputItems.push({
-            id: tc.id || `call_${randomBytes(4).toString("hex")}`,
-            call_id: tc.id || `call_${randomBytes(4).toString("hex")}`,
-            type: "function_call",
-            name: tc.function?.name || "tool",
-            arguments: tc.function?.arguments || "{}",
-            status: "completed",
-          });
-        }
-      }
-      const usage = chatJson.usage || {};
-      return reply.send({
-        ...chatJson,
-        id: "resp_" + String(chatJson.id || newRequestId()).replace(/^req_/, ""),
-        object: "response",
-        status: "completed",
-        output: outputItems,
-        output_text: outputText,
-        usage: {
-          total_tokens: usage.total_tokens || ((usage.prompt_tokens || 0) + (usage.completion_tokens || 0)),
-          input_tokens: usage.prompt_tokens || 0,
-          output_tokens: usage.completion_tokens || 0,
-          prompt_tokens: usage.prompt_tokens || 0,
-          completion_tokens: usage.completion_tokens || 0,
-        },
-      });
+      return reply.send(buildNonStreamingResponseObject(chatJson, newRequestId()));
     } catch {
       return reply.send(res.rawPayload);
     }
