@@ -259,7 +259,7 @@ export async function dashboardRoutes(app: FastifyInstance) {
 
     const [byModel, byProvider, [todayStats], [windowStats]] = await Promise.all([
       db.select({
-        model: models.slug,
+        model: sql<string>`coalesce(${models.slug}, ${requests.requestedModel}, 'unknown')`,
         n: sql<number>`count(*)::int`,
         inputTokens: sql<number>`coalesce(sum(${requests.inputTokens}),0)::bigint`,
         outputTokens: sql<number>`coalesce(sum(${requests.outputTokens}),0)::bigint`,
@@ -268,15 +268,17 @@ export async function dashboardRoutes(app: FastifyInstance) {
       }).from(requests)
         .leftJoin(models, eq2(models.id, requests.modelId))
         .where(and(eq2(requests.userId, user.id), gte2(requests.createdAt, since)))
-        .groupBy(models.slug).orderBy(desc(sql`count(*)`)),
+        .groupBy(sql`coalesce(${models.slug}, ${requests.requestedModel}, 'unknown')`)
+        .orderBy(desc(sql`count(*)`)),
       db.select({
-        provider: providers.slug,
+        provider: sql<string>`coalesce(${providers.slug}, 'prorouter')`,
         n: sql<number>`count(*)::int`,
         tokens: sql<number>`coalesce(sum(${requests.totalTokens}),0)::bigint`,
       }).from(requests)
         .leftJoin(providers, eq2(providers.id, requests.providerId))
         .where(and(eq2(requests.userId, user.id), gte2(requests.createdAt, since)))
-        .groupBy(providers.slug).orderBy(desc(sql`count(*)`)),
+        .groupBy(sql`coalesce(${providers.slug}, 'prorouter')`)
+        .orderBy(desc(sql`count(*)`)),
       db.select({
         requests: sql<number>`count(*)::int`,
         inputTokens: sql<number>`coalesce(sum(${requests.inputTokens}),0)::bigint`,

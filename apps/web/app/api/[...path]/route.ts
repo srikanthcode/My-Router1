@@ -7,8 +7,8 @@ export const runtime = "nodejs";
 const BACKEND_BASE = (process.env.API_BASE_URL || process.env.NEXT_PUBLIC_API_URL || "").replace(/\/+$/, "");
 
 let lastBackendFailureTime = 0;
-const BACKEND_FAILURE_COOLDOWN_MS = 45_000; // 45 seconds cooldown after backend down/timeout
-const PROXY_TIMEOUT_MS = 2500; // 2.5 seconds timeout
+const BACKEND_FAILURE_COOLDOWN_MS = 10_000; // 10 seconds cooldown after backend down/timeout
+const PROXY_TIMEOUT_MS = 15_000; // 15 seconds timeout to handle Render cold starts cleanly
 
 async function proxyRequest(req: NextRequest, path: string[]) {
   const isCooldownActive = Date.now() - lastBackendFailureTime < BACKEND_FAILURE_COOLDOWN_MS;
@@ -55,8 +55,8 @@ async function proxyRequest(req: NextRequest, path: string[]) {
 
       const contentType = backendRes.headers.get("content-type") || "";
 
-      // If backend responded with JSON or SSE stream, return it directly!
-      if (backendRes.ok && (contentType.includes("application/json") || contentType.includes("text/event-stream"))) {
+      // Forward authoritative 2xx and 4xx responses from backend directly (never hide auth/validation errors behind an empty fallback)
+      if (backendRes.status < 500 && (contentType.includes("application/json") || contentType.includes("text/event-stream") || backendRes.status === 204)) {
         lastBackendFailureTime = 0; // Backend is healthy
         const resHeaders = new Headers();
         backendRes.headers.forEach((val: string, key: string) => {

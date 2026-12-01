@@ -12364,18 +12364,18 @@ async function dashboardRoutes(app) {
     const since = new Date(now.getTime() - days * 864e5);
     const [byModel, byProvider, [todayStats], [windowStats]] = await Promise.all([
       db2.select({
-        model: models.slug,
+        model: sql13`coalesce(${models.slug}, ${requests.requestedModel}, 'unknown')`,
         n: sql13`count(*)::int`,
         inputTokens: sql13`coalesce(sum(${requests.inputTokens}),0)::bigint`,
         outputTokens: sql13`coalesce(sum(${requests.outputTokens}),0)::bigint`,
         tokens: sql13`coalesce(sum(${requests.totalTokens}),0)::bigint`,
         cost: sql13`coalesce(sum(${requests.costPaise}),0)::bigint`
-      }).from(requests).leftJoin(models, eq22(models.id, requests.modelId)).where(and14(eq22(requests.userId, user.id), gte22(requests.createdAt, since))).groupBy(models.slug).orderBy(desc10(sql13`count(*)`)),
+      }).from(requests).leftJoin(models, eq22(models.id, requests.modelId)).where(and14(eq22(requests.userId, user.id), gte22(requests.createdAt, since))).groupBy(sql13`coalesce(${models.slug}, ${requests.requestedModel}, 'unknown')`).orderBy(desc10(sql13`count(*)`)),
       db2.select({
-        provider: providers.slug,
+        provider: sql13`coalesce(${providers.slug}, 'prorouter')`,
         n: sql13`count(*)::int`,
         tokens: sql13`coalesce(sum(${requests.totalTokens}),0)::bigint`
-      }).from(requests).leftJoin(providers, eq22(providers.id, requests.providerId)).where(and14(eq22(requests.userId, user.id), gte22(requests.createdAt, since))).groupBy(providers.slug).orderBy(desc10(sql13`count(*)`)),
+      }).from(requests).leftJoin(providers, eq22(providers.id, requests.providerId)).where(and14(eq22(requests.userId, user.id), gte22(requests.createdAt, since))).groupBy(sql13`coalesce(${providers.slug}, 'prorouter')`).orderBy(desc10(sql13`count(*)`)),
       db2.select({
         requests: sql13`count(*)::int`,
         inputTokens: sql13`coalesce(sum(${requests.inputTokens}),0)::bigint`,
