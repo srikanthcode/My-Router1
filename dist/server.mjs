@@ -13097,6 +13097,12 @@ try {
       console.log("[prorouter] Catalog seeded successfully.");
     } catch (e) {
       console.warn("[prorouter] Seed notice:", e?.message || e);
+    } finally {
+      if (typeof globalThis.gc === "function") {
+        globalThis.gc();
+      }
+      const m = process.memoryUsage();
+      console.log(`[prorouter] Memory RSS=${Math.round(m.rss / 1048576)}MB heapUsed=${Math.round(m.heapUsed / 1048576)}MB ext=${Math.round(m.external / 1048576)}MB`);
     }
   }).catch((err) => {
     console.warn("[prorouter] Migrations non-fatal warning:", err?.message || err);
