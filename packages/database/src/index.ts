@@ -55,11 +55,13 @@ export async function getDb(): Promise<Database> {
   if (db) return db;
   if (env.databaseUrl) {
     console.log("[prorouter] Database engine: PostgreSQL");
+    const needsSsl = /\.render\.com|sslmode=require|neon\.tech|supabase/i.test(env.databaseUrl);
     pool = new Pool({
       connectionString: env.databaseUrl,
       max: 5,
       connectionTimeoutMillis: 10_000,
       idleTimeoutMillis: 30_000,
+      ...(needsSsl ? { ssl: { rejectUnauthorized: false } } : {}),
     });
     pool.on("error", (err) => {
       console.warn("[prorouter] PostgreSQL pool warning:", err?.message || err);
