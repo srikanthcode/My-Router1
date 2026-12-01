@@ -54,12 +54,22 @@ let pool: Pool | null = null;
 export async function getDb(): Promise<Database> {
   if (db) return db;
   if (env.databaseUrl) {
-    pool = new Pool({ connectionString: env.databaseUrl, max: 10 });
+    console.log("[prorouter] Database engine: PostgreSQL");
+    pool = new Pool({
+      connectionString: env.databaseUrl,
+      max: 5,
+      connectionTimeoutMillis: 10_000,
+      idleTimeoutMillis: 30_000,
+    });
+    pool.on("error", (err) => {
+      console.warn("[prorouter] PostgreSQL pool warning:", err?.message || err);
+    });
     db = drizzleNode(pool, { schema });
   } else {
     const dir = path.isAbsolute(env.databaseDir) ? env.databaseDir : path.join(repoRoot, env.databaseDir);
+    console.log(`[prorouter] Database engine: PGlite (${dir})`);
     fs.mkdirSync(dir, { recursive: true });
-    pglite = new PGlite(dir);
+    pglite = new PGlite(dir, { relaxedDurability: true });
     db = drizzlePglite(pglite, { schema });
   }
   return db;

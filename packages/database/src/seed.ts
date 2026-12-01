@@ -77,7 +77,7 @@ export async function seedDatabase(closeAtEnd = false): Promise<void> {
     { key: "PRO_FAIR_USE_CONCURRENCY", value: 8, description: "Pro Unlimited fair-use concurrent stream limit" },
     { key: "PRO_FAIR_USE_DAILY_SOFT_TOKENS", value: 25000000, description: "Pro Unlimited fair-use daily anti-abuse soft token threshold" },
   ];
-  for (const s of settings) await upsert(systemSettings, s, systemSettings.key);
+  await db.insert(systemSettings).values(settings).onConflictDoNothing({ target: systemSettings.key });
 
   // ── Exchange Rates (§7) ────────────────────────────────────────────────
   await db.insert(exchangeRates).values([
@@ -95,7 +95,7 @@ export async function seedDatabase(closeAtEnd = false): Promise<void> {
     { key: "referral_system", enabled: true, description: "Personal referral codes" },
     { key: "international_payments", enabled: false, description: "Stripe international payments" },
   ];
-  for (const f of flags) await upsert(featureFlags, f, featureFlags.key);
+  await db.insert(featureFlags).values(flags).onConflictDoNothing({ target: featureFlags.key });
 
   // ── Plans (§23) — all values admin-configurable ────────────────────────
   const planSeeds = [
@@ -973,14 +973,19 @@ export async function seedDatabase(closeAtEnd = false): Promise<void> {
     await db.update(models).set({ status: "archived" }).where(inArray(models.slug, proAliasSlugs));
   }
 
-  for (const alias of PRO_ALIASES) {
-    await db.insert(modelAliases).values({
-      alias: alias.slug,
-      canonicalModelId: "deepseek-v4.1-flash",
-      providerSlug: PRO_ALIAS_PROVIDER_SLUG,
-      description: alias.description,
-      active: true,
-    }).onConflictDoNothing();
+  if (PRO_ALIASES.length > 0) {
+    await db
+      .insert(modelAliases)
+      .values(
+        PRO_ALIASES.map((alias) => ({
+          alias: alias.slug,
+          canonicalModelId: "deepseek-v4.1-flash",
+          providerSlug: PRO_ALIAS_PROVIDER_SLUG,
+          description: alias.description,
+          active: true,
+        })),
+      )
+      .onConflictDoNothing();
   }
   console.log(`[prorouter] Pro alias lookup table ready: ${PRO_ALIASES.length} aliases (archived from public catalog).`);
 

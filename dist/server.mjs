@@ -1576,7 +1576,7 @@ async function seedDatabase(closeAtEnd = false) {
     { key: "PRO_FAIR_USE_CONCURRENCY", value: 8, description: "Pro Unlimited fair-use concurrent stream limit" },
     { key: "PRO_FAIR_USE_DAILY_SOFT_TOKENS", value: 25e6, description: "Pro Unlimited fair-use daily anti-abuse soft token threshold" }
   ];
-  for (const s of settings2) await upsert(systemSettings, s, systemSettings.key);
+  await db2.insert(systemSettings).values(settings2).onConflictDoNothing({ target: systemSettings.key });
   await db2.insert(exchangeRates).values([
     { baseCurrency: "USD", targetCurrency: "INR", rate: 8800, isDisplayPolicy: false, source: "market" },
     { baseCurrency: "USD", targetCurrency: "INR", rate: 8e3, isDisplayPolicy: true, source: "admin_display_policy" }
@@ -1590,7 +1590,7 @@ async function seedDatabase(closeAtEnd = false) {
     { key: "referral_system", enabled: true, description: "Personal referral codes" },
     { key: "international_payments", enabled: false, description: "Stripe international payments" }
   ];
-  for (const f of flags2) await upsert(featureFlags, f, featureFlags.key);
+  await db2.insert(featureFlags).values(flags2).onConflictDoNothing({ target: featureFlags.key });
   const planSeeds = [
     {
       slug: "free",
@@ -2389,14 +2389,16 @@ async function seedDatabase(closeAtEnd = false) {
   if (proAliasSlugs.length > 0) {
     await db2.update(models).set({ status: "archived" }).where(inArray(models.slug, proAliasSlugs));
   }
-  for (const alias of PRO_ALIASES) {
-    await db2.insert(modelAliases).values({
-      alias: alias.slug,
-      canonicalModelId: "deepseek-v4.1-flash",
-      providerSlug: PRO_ALIAS_PROVIDER_SLUG,
-      description: alias.description,
-      active: true
-    }).onConflictDoNothing();
+  if (PRO_ALIASES.length > 0) {
+    await db2.insert(modelAliases).values(
+      PRO_ALIASES.map((alias) => ({
+        alias: alias.slug,
+        canonicalModelId: "deepseek-v4.1-flash",
+        providerSlug: PRO_ALIAS_PROVIDER_SLUG,
+        description: alias.description,
+        active: true
+      }))
+    ).onConflictDoNothing();
   }
   console.log(`[prorouter] Pro alias lookup table ready: ${PRO_ALIASES.length} aliases (archived from public catalog).`);
   await db2.insert(astraCampaigns).values({
@@ -2453,12 +2455,22 @@ var pool = null;
 async function getDb() {
   if (db) return db;
   if (env.databaseUrl) {
-    pool = new Pool({ connectionString: env.databaseUrl, max: 10 });
+    console.log("[prorouter] Database engine: PostgreSQL");
+    pool = new Pool({
+      connectionString: env.databaseUrl,
+      max: 5,
+      connectionTimeoutMillis: 1e4,
+      idleTimeoutMillis: 3e4
+    });
+    pool.on("error", (err) => {
+      console.warn("[prorouter] PostgreSQL pool warning:", err?.message || err);
+    });
     db = drizzleNode(pool, { schema: schema_exports });
   } else {
     const dir = path2.isAbsolute(env.databaseDir) ? env.databaseDir : path2.join(repoRoot, env.databaseDir);
+    console.log(`[prorouter] Database engine: PGlite (${dir})`);
     fs2.mkdirSync(dir, { recursive: true });
-    pglite = new PGlite(dir);
+    pglite = new PGlite(dir, { relaxedDurability: true });
     db = drizzlePglite(pglite, { schema: schema_exports });
   }
   return db;
@@ -13090,6 +13102,7 @@ try {
   const app = await buildApp();
   await app.listen({ port: env.apiPort, host: "0.0.0.0" });
   console.log(`[prorouter] API listening on http://0.0.0.0:${env.apiPort}`);
+  console.log("[prorouter] Initializing database & migrations...");
   runMigrations().then(async () => {
     console.log("[prorouter] Migrations completed successfully.");
     try {

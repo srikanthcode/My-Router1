@@ -8,6 +8,7 @@ try {
   console.log(`[prorouter] API listening on http://0.0.0.0:${env.apiPort}`);
 
   // Run migrations and seed database in background without blocking port detection
+  console.log("[prorouter] Initializing database & migrations...");
   runMigrations().then(async () => {
     console.log("[prorouter] Migrations completed successfully.");
     try {
