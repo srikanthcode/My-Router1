@@ -62,10 +62,20 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
     body.messages = params.messages satisfies ChatMessage[];
     body.stream = params.stream;
 
-    // Preserve stream_options only when the client explicitly supplied it.
-    // Injecting include_usage by default is not universally supported by
-    // OpenAI-compatible gateways and makes a proxy request differ from the
-    // same request sent directly to the provider.
+    // Request upstream usage in streaming mode only when explicitly requested
+    // by the pipeline (and never when omitStreamOptions retry stripped it).
+    if (
+      params.includeUsage === true &&
+      params.stream === true &&
+      !params.omitStreamOptions &&
+      raw?.stream_options === undefined &&
+      this.providerSlug !== "ollama" &&
+      this.providerSlug !== "freemodels"
+    ) {
+      body.stream_options = { include_usage: true };
+    } else if (params.omitStreamOptions) {
+      delete body.stream_options;
+    }
     if (params.temperature !== undefined) body.temperature = params.temperature;
     if (params.topP !== undefined) body.top_p = params.topP;
     // Do not turn max_completion_tokens into max_tokens. Several current

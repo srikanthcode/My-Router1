@@ -403,29 +403,36 @@ export function getUserUsageSummary(userScope: TelemetryUserScope, days = 30) {
   const todayRecords = store.filter((r) => r.createdAt.startsWith(todayDateStr));
   const windowRecords = store.filter((r) => new Date(r.createdAt).getTime() >= sinceMs);
 
-  const modelMap = new Map<string, { n: number; inputTokens: number; outputTokens: number; tokens: number; cost: number }>();
+  const modelMap = new Map<string, { provider: string; n: number; inputTokens: number; outputTokens: number; tokens: number; cost: number }>();
   const providerMap = new Map<string, { n: number; tokens: number }>();
 
   let winInput = 0;
   let winOutput = 0;
   let winTotal = 0;
   let winCost = 0;
+  let winSuccess = 0;
+  let winFailed = 0;
+  let winLatencySum = 0;
 
   for (const r of windowRecords) {
     winInput += r.promptTokens || 0;
     winOutput += r.completionTokens || 0;
     winTotal += r.totalTokens || 0;
     winCost += r.costPaise || 0;
+    winLatencySum += r.latencyMs || 0;
+    if (r.status === "error") winFailed += 1;
+    else winSuccess += 1;
 
-    const mEntry = modelMap.get(r.model) || { n: 0, inputTokens: 0, outputTokens: 0, tokens: 0, cost: 0 };
+    const pKey = r.provider || "prorouter";
+    const mEntry = modelMap.get(r.model) || { provider: pKey, n: 0, inputTokens: 0, outputTokens: 0, tokens: 0, cost: 0 };
     mEntry.n += 1;
+    mEntry.provider = pKey;
     mEntry.inputTokens += r.promptTokens || 0;
     mEntry.outputTokens += r.completionTokens || 0;
     mEntry.tokens += r.totalTokens || 0;
     mEntry.cost += r.costPaise || 0;
     modelMap.set(r.model, mEntry);
 
-    const pKey = r.provider || "prorouter";
     const pEntry = providerMap.get(pKey) || { n: 0, tokens: 0 };
     pEntry.n += 1;
     pEntry.tokens += r.totalTokens || 0;
@@ -441,6 +448,8 @@ export function getUserUsageSummary(userScope: TelemetryUserScope, days = 30) {
       .sort((a, b) => b.n - a.n),
     today: {
       requests: todayRecords.length,
+      successCount: todayRecords.filter((r) => r.status !== "error").length,
+      failedCount: todayRecords.filter((r) => r.status === "error").length,
       inputTokens: todayRecords.reduce((a, r) => a + (r.promptTokens || 0), 0),
       outputTokens: todayRecords.reduce((a, r) => a + (r.completionTokens || 0), 0),
       totalTokens: todayRecords.reduce((a, r) => a + (r.totalTokens || 0), 0),
@@ -449,6 +458,10 @@ export function getUserUsageSummary(userScope: TelemetryUserScope, days = 30) {
     window: {
       days: safeDays,
       requests: windowRecords.length,
+      successCount: winSuccess,
+      failedCount: winFailed,
+      uniqueModels: modelMap.size,
+      avgLatencyMs: windowRecords.length > 0 ? Math.round(winLatencySum / windowRecords.length) : 0,
       inputTokens: winInput,
       outputTokens: winOutput,
       totalTokens: winTotal,

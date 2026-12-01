@@ -1055,6 +1055,7 @@ import {
   boolean as boolean4,
   index as index4,
   integer as integer4,
+  jsonb as jsonb4,
   pgEnum as pgEnum4,
   pgTable as pgTable4,
   text as text4,
@@ -1093,6 +1094,10 @@ var requests = pgTable4(
     toolCount: integer4("tool_count").notNull().default(0),
     retryCount: integer4("retry_count").notNull().default(0),
     fairUseFlagged: boolean4("fair_use_flagged").notNull().default(false),
+    endpoint: text4("endpoint"),
+    requestMethod: text4("request_method").default("POST"),
+    diagnosticTrace: jsonb4("diagnostic_trace").$type(),
+    completedAt: timestamp4("completed_at", { withTimezone: true, mode: "date" }),
     costPaise: bigint4("cost_paise", { mode: "number" }).notNull().default(0),
     streaming: boolean4("streaming").notNull().default(false),
     isFree: boolean4("is_free").notNull().default(false),
@@ -1116,10 +1121,15 @@ var requestAttempts = pgTable4(
     requestId: text4("request_id").notNull().references(() => requests.id, { onDelete: "cascade" }),
     providerId: uuid4("provider_id").references(() => providers.id, { onDelete: "set null" }),
     modelLinkId: uuid4("model_link_id").references(() => modelProviders.id, { onDelete: "set null" }),
+    providerModelId: text4("provider_model_id"),
     attempt: integer4("attempt").notNull().default(1),
     status: text4("status").notNull(),
     httpStatus: integer4("http_status"),
     latencyMs: integer4("latency_ms"),
+    inputTokens: integer4("input_tokens").notNull().default(0),
+    outputTokens: integer4("output_tokens").notNull().default(0),
+    totalTokens: integer4("total_tokens").notNull().default(0),
+    retryReason: text4("retry_reason"),
     error: text4("error"),
     createdAt: timestamp4("created_at", { withTimezone: true, mode: "date" }).notNull().defaultNow()
   },
@@ -1289,7 +1299,7 @@ var dailyFreeTokenUsage = pgTable5(
 import {
   boolean as boolean6,
   index as index6,
-  jsonb as jsonb4,
+  jsonb as jsonb5,
   pgTable as pgTable6,
   text as text6,
   timestamp as timestamp6,
@@ -1298,7 +1308,7 @@ import {
 } from "drizzle-orm/pg-core";
 var systemSettings = pgTable6("system_settings", {
   key: text6("key").primaryKey(),
-  value: jsonb4("value").$type().notNull(),
+  value: jsonb5("value").$type().notNull(),
   description: text6("description").notNull().default(""),
   updatedAt: timestamp6("updated_at", { withTimezone: true, mode: "date" }).notNull().defaultNow()
 });
@@ -1316,7 +1326,7 @@ var auditLogs = pgTable6(
     action: text6("action").notNull(),
     targetType: text6("target_type"),
     targetId: text6("target_id"),
-    metadata: jsonb4("metadata").$type().notNull().default({}),
+    metadata: jsonb5("metadata").$type().notNull().default({}),
     ip: text6("ip"),
     createdAt: timestamp6("created_at", { withTimezone: true, mode: "date" }).notNull().defaultNow()
   },
@@ -1374,7 +1384,7 @@ var emailLog = pgTable6(
     subject: text6("subject").notNull(),
     status: text6("status").notNull().default("sent"),
     error: text6("error"),
-    metadata: jsonb4("metadata").$type().notNull().default({}),
+    metadata: jsonb5("metadata").$type().notNull().default({}),
     sentAt: timestamp6("sent_at", { withTimezone: true, mode: "date" }).notNull().defaultNow()
   },
   (t) => [index6("email_log_user_idx").on(t.userId, t.sentAt)]
@@ -6847,6 +6857,11 @@ var OpenAICompatibleAdapter = class {
     body.model = params.model;
     body.messages = params.messages;
     body.stream = params.stream;
+    if (params.includeUsage === true && params.stream === true && !params.omitStreamOptions && raw?.stream_options === void 0 && this.providerSlug !== "ollama" && this.providerSlug !== "freemodels") {
+      body.stream_options = { include_usage: true };
+    } else if (params.omitStreamOptions) {
+      delete body.stream_options;
+    }
     if (params.temperature !== void 0) body.temperature = params.temperature;
     if (params.topP !== void 0) body.top_p = params.topP;
     if (raw?.max_completion_tokens === void 0 && raw?.max_tokens === void 0 && params.maxTokens !== void 0) {
@@ -8996,7 +9011,7 @@ async function executeChat(decision, params, signal) {
         const adapter = await getAdapter(candidate, currentApiKey);
         const result = await adapter.chat({ ...params, model: effectiveUpstreamModel }, signal);
         ProviderHealthMonitor.recordSuccess(candidate.providerSlug, Date.now() - startedAt);
-        attempts.push({ providerId: candidate.providerId, providerSlug: candidate.providerSlug, status: "success", httpStatus: 200, latencyMs: Date.now() - startedAt, error: null });
+        attempts.push({ providerId: candidate.providerId, providerSlug: candidate.providerSlug, providerModelId: effectiveUpstreamModel, status: "success", httpStatus: 200, latencyMs: Date.now() - startedAt, error: null });
         return { ...result, providerSlug: candidate.providerSlug, providerId: candidate.providerId, providerModelId: effectiveUpstreamModel, attempts };
       } catch (err) {
         if (signal?.aborted) {
@@ -9005,7 +9020,7 @@ async function executeChat(decision, params, signal) {
         const pErr = err instanceof ProviderError ? err : new ProviderError(candidate.providerSlug, "unknown", err.message, 500);
         lastError = pErr;
         ProviderHealthMonitor.recordFailure(candidate.providerSlug, pErr.code, Date.now() - startedAt);
-        attempts.push({ providerId: candidate.providerId, providerSlug: candidate.providerSlug, status: "failed", httpStatus: pErr.httpStatus || null, latencyMs: Date.now() - startedAt, error: pErr.message });
+        attempts.push({ providerId: candidate.providerId, providerSlug: candidate.providerSlug, providerModelId: effectiveUpstreamModel, status: "failed", httpStatus: pErr.httpStatus || null, latencyMs: Date.now() - startedAt, retryReason: pErr.code, error: pErr.message });
         if (isHostUnreachableError(pErr)) {
           markPipelineHostDown(candidate.providerSlug, 12e4);
           candidateFailed = true;
@@ -9056,13 +9071,17 @@ async function* streamChat(decision, params, onMeta, signal) {
     const keyPool = await getCandidateKeyPool(candidate);
     const keysToTry = keyPool.length > 0 ? keyPool.slice(0, 25) : [void 0];
     let effectiveUpstreamModel = candidate.upstreamModelId;
+    let omitStreamOptions = Boolean(params.omitStreamOptions);
     let candidateFailed = false;
     for (let kIdx = 0; kIdx < keysToTry.length; kIdx++) {
       const currentApiKey = keysToTry[kIdx];
       const startedAt = Date.now();
       try {
         const adapter = await getAdapter(candidate, currentApiKey);
-        const iterator = adapter.chatStream({ ...params, model: effectiveUpstreamModel }, signal)[Symbol.asyncIterator]();
+        const iterator = adapter.chatStream(
+          { ...params, model: effectiveUpstreamModel, includeUsage: !omitStreamOptions, omitStreamOptions },
+          signal
+        )[Symbol.asyncIterator]();
         while (true) {
           const { value, done } = await iterator.next();
           if (done) break;
@@ -9078,7 +9097,7 @@ async function* streamChat(decision, params, onMeta, signal) {
           yield value;
         }
         ProviderHealthMonitor.recordSuccess(candidate.providerSlug, Date.now() - startedAt);
-        attempts.push({ providerId: candidate.providerId, providerSlug: candidate.providerSlug, status: "success", httpStatus: 200, latencyMs: Date.now() - startedAt, error: null });
+        attempts.push({ providerId: candidate.providerId, providerSlug: candidate.providerSlug, providerModelId: effectiveUpstreamModel, status: "success", httpStatus: 200, latencyMs: Date.now() - startedAt, error: null });
         return { providerSlug: candidate.providerSlug, providerId: candidate.providerId, providerModelId: effectiveUpstreamModel, usage, usageSource, finishReason, attempts };
       } catch (err) {
         if (signal?.aborted) {
@@ -9087,7 +9106,7 @@ async function* streamChat(decision, params, onMeta, signal) {
         const pErr = err instanceof ProviderError ? err : new ProviderError(candidate.providerSlug, "unknown", err.message, 500);
         lastError = pErr;
         ProviderHealthMonitor.recordFailure(candidate.providerSlug, pErr.code, Date.now() - startedAt);
-        attempts.push({ providerId: candidate.providerId, providerSlug: candidate.providerSlug, status: "failed", httpStatus: pErr.httpStatus || null, latencyMs: Date.now() - startedAt, error: pErr.message });
+        attempts.push({ providerId: candidate.providerId, providerSlug: candidate.providerSlug, providerModelId: effectiveUpstreamModel, status: "failed", httpStatus: pErr.httpStatus || null, latencyMs: Date.now() - startedAt, retryReason: pErr.code, error: pErr.message });
         if (started) {
           yield { type: "done", finishReason: "error" };
           throw pErr;
@@ -9098,6 +9117,11 @@ async function* streamChat(decision, params, onMeta, signal) {
           break;
         }
         const lowerMsg = (pErr.message || "").toLowerCase();
+        if (!omitStreamOptions && pErr.httpStatus === 400 && (lowerMsg.includes("stream_options") || lowerMsg.includes("include_usage"))) {
+          omitStreamOptions = true;
+          kIdx -= 1;
+          continue;
+        }
         if (candidate.providerSlug === "nabh" && effectiveUpstreamModel !== "gpt-oss-20b" && (pErr.httpStatus === 404 || lowerMsg.includes("not available on the free plan"))) {
           effectiveUpstreamModel = "gpt-oss-20b";
           kIdx -= 1;
@@ -9152,6 +9176,38 @@ function extractHints(messages2) {
   return {
     wantsCoding: /\b(code|coding|function|bug|debug|implement|refactor|typescript|python|sql|react|jsx|tsx|html|css|javascript|component|script|app\.jsx|node|express|api|endpoint|database|repo|repository|create.*file)\b/i.test(text7),
     wantsReasoning: /\b(reason|think step|analy[sz]e|prove|logic|puzzle|strategy)\b/i.test(text7)
+  };
+}
+
+// apps/api/src/lib/diagnostics.ts
+function buildRequestDiagnosticTrace(input) {
+  const toolChoiceLabel = typeof input.toolChoice === "string" ? input.toolChoice : input.toolChoice && typeof input.toolChoice === "object" ? String(input.toolChoice.type || "object") : null;
+  return {
+    request_id: input.requestId,
+    endpoint: input.endpoint,
+    tools_received: input.toolsReceived,
+    tools_forwarded: input.toolsForwarded,
+    provider_returned_tool_calls: input.providerReturnedToolCalls,
+    tool_calls_preserved: input.toolCallsPreserved,
+    client_streaming: input.streaming,
+    usage_recorded: input.usageSource !== "none",
+    usage_source: input.usageSource,
+    tool_count: input.toolCount,
+    tool_choice: toolChoiceLabel,
+    resolved_provider: input.resolvedProvider,
+    provider_model: input.providerModel ?? null,
+    retry_count: input.retryCount,
+    stages: {
+      stage1_client_sent_tools: input.toolsReceived,
+      stage2_gateway_received_tools: input.toolsReceived,
+      stage3_backend_validated_tools: input.toolsReceived,
+      stage4_adapter_forwarded_tools: input.toolsForwarded,
+      stage5_upstream_accepted_tools: input.toolsForwarded && input.completed,
+      stage6_upstream_returned_tool_calls: input.providerReturnedToolCalls,
+      stage7_normalizer_preserved_tool_calls: input.toolCallsPreserved,
+      stage8_stream_preserved_tool_deltas: input.streaming ? input.toolCallsPreserved : null,
+      stage9_client_delivery_complete: input.completed
+    }
   };
 }
 
@@ -9520,6 +9576,7 @@ async function chatRoutes(app) {
       seed: body.seed,
       raw: request.body && typeof request.body === "object" ? request.body : body
     };
+    const endpointLabel = typeof request.headers["x-prorouter-endpoint"] === "string" ? request.headers["x-prorouter-endpoint"] : "/v1/chat/completions";
     const db2 = await getDb();
     await db2.insert(requests).values({
       id: requestId,
@@ -9529,8 +9586,26 @@ async function chatRoutes(app) {
       providerId: decision.primary.providerId,
       requestedModel: body.model,
       providerModel: decision.primary.upstreamModelId,
+      endpoint: endpointLabel,
+      requestMethod: request.method,
       toolCount: effectiveTools?.length ?? 0,
       fairUseFlagged,
+      diagnosticTrace: buildRequestDiagnosticTrace({
+        requestId,
+        endpoint: endpointLabel,
+        toolsReceived: requiresTools,
+        toolsForwarded: Boolean(adapterParams.tools && adapterParams.tools.length > 0),
+        providerReturnedToolCalls: false,
+        toolCallsPreserved: false,
+        streaming: stream,
+        usageSource: "none",
+        toolCount: effectiveTools?.length ?? 0,
+        toolChoice: effectiveToolChoice,
+        resolvedProvider: decision.primary.providerSlug,
+        providerModel: decision.primary.upstreamModelId,
+        retryCount: 0,
+        completed: false
+      }),
       status: "queued",
       route: resolved.auto ? "auto" : resolved.forcedProvider ? "direct" : "direct",
       streaming: stream,
@@ -9626,6 +9701,23 @@ async function chatRoutes(app) {
         reasoningTokens: usage.completion_tokens_details?.reasoning_tokens ?? 0,
         providerModel: params.providerModelId ?? decision.primary.upstreamModelId,
         retryCount: params.retryCount ?? 0,
+        completedAt: /* @__PURE__ */ new Date(),
+        diagnosticTrace: buildRequestDiagnosticTrace({
+          requestId,
+          endpoint: endpointLabel,
+          toolsReceived: requiresTools,
+          toolsForwarded: Boolean(adapterParams.tools && adapterParams.tools.length > 0),
+          providerReturnedToolCalls: Boolean(params.providerReturnedToolCalls),
+          toolCallsPreserved: Boolean(params.toolCallsPreserved),
+          streaming: stream,
+          usageSource,
+          toolCount: effectiveTools?.length ?? 0,
+          toolChoice: effectiveToolChoice,
+          resolvedProvider: params.providerSlug,
+          providerModel: params.providerModelId ?? decision.primary.upstreamModelId,
+          retryCount: params.retryCount ?? 0,
+          completed: !params.errorCode
+        }),
         costPaise: cost,
         usageSource,
         errorCode: params.errorCode ?? null,
@@ -9667,8 +9759,19 @@ async function chatRoutes(app) {
         }
         const result = await executeChat(decision, adapterParams, request.signal);
         for (const [i, a] of result.attempts.entries()) {
-          await db2.insert(requestAttempts).values({ requestId, providerId: a.providerId, attempt: i + 1, status: a.status, httpStatus: a.httpStatus, latencyMs: a.latencyMs, error: a.error });
+          await db2.insert(requestAttempts).values({
+            requestId,
+            providerId: a.providerId,
+            providerModelId: a.providerModelId ?? null,
+            attempt: i + 1,
+            status: a.status,
+            httpStatus: a.httpStatus,
+            latencyMs: a.latencyMs,
+            retryReason: a.retryReason ?? null,
+            error: a.error
+          });
         }
+        const hasToolCalls = result.toolCalls.length > 0;
         const cost2 = await finalize({
           usage: result.usage,
           usageSource: result.usageSource,
@@ -9676,11 +9779,12 @@ async function chatRoutes(app) {
           providerSlug: result.providerSlug,
           providerModelId: result.providerModelId,
           retryCount: Math.max(0, result.attempts.length - 1),
+          providerReturnedToolCalls: hasToolCalls,
+          toolCallsPreserved: hasToolCalls,
           ttftMs: null
         });
         reply.header("x-prorouter-usage-source", result.usageSource);
         const created2 = Math.floor(Date.now() / 1e3);
-        const hasToolCalls = result.toolCalls.length > 0;
         const normalizedFinishReason = result.finishReason === "stop" && hasToolCalls ? "tool_calls" : result.finishReason;
         const sanitizedContent = (() => {
           const profile = ModelProfileRegistry.get(slug2);
@@ -9852,7 +9956,17 @@ async function chatRoutes(app) {
         usageSource = outcome.usageSource;
         finishReason = outcome.finishReason === "stop" && hasSeenToolCalls ? "tool_calls" : outcome.finishReason;
         for (const [i, a] of outcome.attempts.entries()) {
-          await db2.insert(requestAttempts).values({ requestId, providerId: a.providerId, attempt: i + 1, status: a.status, httpStatus: a.httpStatus, latencyMs: a.latencyMs, error: a.error });
+          await db2.insert(requestAttempts).values({
+            requestId,
+            providerId: a.providerId,
+            providerModelId: a.providerModelId ?? null,
+            attempt: i + 1,
+            status: a.status,
+            httpStatus: a.httpStatus,
+            latencyMs: a.latencyMs,
+            retryReason: a.retryReason ?? null,
+            error: a.error
+          });
         }
       } catch (err) {
         clearInterval(heartbeatTimer);
@@ -9884,6 +9998,8 @@ async function chatRoutes(app) {
         providerSlug,
         providerModelId: outcomeProviderModelId,
         retryCount: outcomeRetryCount,
+        providerReturnedToolCalls: hasSeenToolCalls,
+        toolCallsPreserved: hasSeenToolCalls,
         ttftMs
       });
       app.log.info({
@@ -9961,7 +10077,10 @@ async function chatRoutes(app) {
     const res = await app.inject({
       method: "POST",
       url: "/v1/chat/completions",
-      headers: forwardableHeaders(request.headers),
+      headers: {
+        ...forwardableHeaders(request.headers),
+        "x-prorouter-endpoint": "/v1/responses"
+      },
       payload: normalizedPayload
     });
     reply.code(res.statusCode);
@@ -10284,8 +10403,26 @@ var messagesRoutes = async (app) => {
       providerId: decision.primary.providerId,
       requestedModel: body.model,
       providerModel: decision.primary.upstreamModelId,
+      endpoint: "/v1/messages",
+      requestMethod: request.method,
       toolCount: convertedTools?.length ?? 0,
       fairUseFlagged,
+      diagnosticTrace: buildRequestDiagnosticTrace({
+        requestId,
+        endpoint: "/v1/messages",
+        toolsReceived: requiresTools,
+        toolsForwarded: Boolean(convertedTools && convertedTools.length > 0),
+        providerReturnedToolCalls: false,
+        toolCallsPreserved: false,
+        streaming: stream,
+        usageSource: "none",
+        toolCount: convertedTools?.length ?? 0,
+        toolChoice: convertedToolChoice,
+        resolvedProvider: decision.primary.providerSlug,
+        providerModel: decision.primary.upstreamModelId,
+        retryCount: 0,
+        completed: false
+      }),
       status: "queued",
       route: "direct",
       streaming: stream,
@@ -10369,6 +10506,23 @@ var messagesRoutes = async (app) => {
         reasoningTokens: usage2.completion_tokens_details?.reasoning_tokens ?? 0,
         providerModel: params.providerModelId ?? decision.primary.upstreamModelId,
         retryCount: params.retryCount ?? 0,
+        completedAt: /* @__PURE__ */ new Date(),
+        diagnosticTrace: buildRequestDiagnosticTrace({
+          requestId,
+          endpoint: "/v1/messages",
+          toolsReceived: requiresTools,
+          toolsForwarded: Boolean(convertedTools && convertedTools.length > 0),
+          providerReturnedToolCalls: Boolean(params.providerReturnedToolCalls),
+          toolCallsPreserved: Boolean(params.toolCallsPreserved),
+          streaming: stream,
+          usageSource: usageSource2,
+          toolCount: convertedTools?.length ?? 0,
+          toolChoice: convertedToolChoice,
+          resolvedProvider: params.providerSlug,
+          providerModel: params.providerModelId ?? decision.primary.upstreamModelId,
+          retryCount: params.retryCount ?? 0,
+          completed: !params.errorCode
+        }),
         costPaise: cost,
         usageSource: usageSource2,
         errorCode: params.errorCode ?? null,
@@ -10421,6 +10575,7 @@ var messagesRoutes = async (app) => {
         });
         throw err instanceof ApiError ? err : new ApiError("provider_unavailable", message);
       }
+      const rawToolCalls = result.toolCalls || [];
       await finalize({
         usage: result.usage,
         usageSource: result.usageSource,
@@ -10428,6 +10583,8 @@ var messagesRoutes = async (app) => {
         providerSlug: result.providerSlug,
         providerModelId: result.providerModelId,
         retryCount: Math.max(0, result.attempts.length - 1),
+        providerReturnedToolCalls: rawToolCalls.length > 0,
+        toolCallsPreserved: rawToolCalls.length > 0,
         ttftMs: null
       });
       const contentBlocks = [];
@@ -10435,7 +10592,6 @@ var messagesRoutes = async (app) => {
       if (sanitizedContent) {
         contentBlocks.push({ type: "text", text: sanitizedContent });
       }
-      const rawToolCalls = result.toolCalls || [];
       for (const tc of rawToolCalls) {
         let parsedInput = {};
         try {
@@ -10638,6 +10794,8 @@ data: ${JSON.stringify(data)}
         providerSlug,
         providerModelId: outcomeProviderModelId,
         retryCount: outcomeRetryCount,
+        providerReturnedToolCalls: hasSeenTools,
+        toolCallsPreserved: hasSeenTools,
         ttftMs
       });
       res.end();
@@ -12032,6 +12190,8 @@ async function adminRoutes(app) {
         resolvedModel: modelSlug,
         resolvedProvider: providerSlug,
         providerModel: r.providerModel,
+        endpoint: r.endpoint ?? "/v1/chat/completions",
+        requestMethod: r.requestMethod ?? "POST",
         status: r.status,
         httpStatus: r.httpStatus,
         route: r.route,
@@ -12046,6 +12206,8 @@ async function adminRoutes(app) {
         toolCount: r.toolCount,
         retryCount: r.retryCount,
         fairUseFlagged: r.fairUseFlagged,
+        diagnosticTrace: r.diagnosticTrace ?? null,
+        completedAt: r.completedAt ? r.completedAt.toISOString() : null,
         streaming: r.streaming,
         isFree: r.isFree,
         usageSource: r.usageSource,
@@ -12283,29 +12445,44 @@ async function dashboardRoutes(app) {
     const q = request.query;
     const db2 = await getDb();
     const conditions = [eq17(requests.userId, user.id)];
-    if (q.status === "errors") conditions.push(eq17(requests.status, "error"));
+    if (q.status === "errors" || q.status === "error" || q.status === "failed") conditions.push(eq17(requests.status, "error"));
     if (q.status === "success") conditions.push(eq17(requests.status, "success"));
+    if (q.days) {
+      const days = Math.min(Math.max(Number(q.days) || 30, 1), 365);
+      conditions.push(gte4(requests.createdAt, new Date(Date.now() - days * 864e5)));
+    }
+    if (q.model && q.model !== "all") {
+      conditions.push(sql13`coalesce(${models.slug}, ${requests.requestedModel}, 'unknown') = ${q.model}`);
+    }
     const rows = await db2.select({ r: requests, m: models, p: providers }).from(requests).leftJoin(models, eq22(models.id, requests.modelId)).leftJoin(providers, eq22(providers.id, requests.providerId)).where(and14(...conditions)).orderBy(desc10(requests.createdAt)).limit(Math.min(Number(q.limit ?? 25), 100)).offset(Number(q.offset ?? 0));
-    const [total] = await db2.select({ n: sql13`count(*)::int` }).from(requests).where(and14(...conditions));
+    const [total] = await db2.select({ n: sql13`count(*)::int` }).from(requests).leftJoin(models, eq22(models.id, requests.modelId)).where(and14(...conditions));
     return {
       total: total?.n ?? 0,
       items: rows.map((x) => ({
         id: x.r.id,
         createdAt: x.r.createdAt.toISOString(),
-        model: x.m?.slug ?? null,
-        modelName: x.m?.name ?? null,
+        completedAt: x.r.completedAt ? x.r.completedAt.toISOString() : null,
+        model: x.m?.slug ?? x.r.requestedModel ?? null,
+        modelName: x.m?.name ?? x.r.requestedModel ?? null,
         provider: x.p?.slug ?? null,
+        providerModel: x.r.providerModel ?? null,
+        endpoint: x.r.endpoint ?? "/v1/chat/completions",
         status: x.r.status,
         httpStatus: x.r.httpStatus,
         inputTokens: x.r.inputTokens,
         outputTokens: x.r.outputTokens,
         totalTokens: x.r.totalTokens,
+        cachedTokens: x.r.cachedTokens,
+        reasoningTokens: x.r.reasoningTokens,
+        toolCount: x.r.toolCount,
         latencyMs: x.r.latencyMs,
         ttftMs: x.r.ttftMs,
         costPaise: x.r.costPaise,
         isFree: x.r.isFree,
         streaming: x.r.streaming,
+        usageSource: x.r.usageSource,
         errorCode: x.r.errorCode,
+        errorMessage: x.r.errorMessage,
         route: x.r.route,
         queueWaitMs: x.r.queueWaitMs
       }))
@@ -12323,8 +12500,11 @@ async function dashboardRoutes(app) {
       request: {
         id: row.r.id,
         createdAt: row.r.createdAt.toISOString(),
-        model: row.m?.slug ?? null,
+        completedAt: row.r.completedAt ? row.r.completedAt.toISOString() : null,
+        model: row.m?.slug ?? row.r.requestedModel ?? null,
         provider: row.p?.slug ?? null,
+        providerModel: row.r.providerModel ?? null,
+        endpoint: row.r.endpoint ?? "/v1/chat/completions",
         status: row.r.status,
         httpStatus: row.r.httpStatus,
         route: row.r.route,
@@ -12334,6 +12514,10 @@ async function dashboardRoutes(app) {
         inputTokens: row.r.inputTokens,
         outputTokens: row.r.outputTokens,
         totalTokens: row.r.totalTokens,
+        cachedTokens: row.r.cachedTokens,
+        reasoningTokens: row.r.reasoningTokens,
+        toolCount: row.r.toolCount,
+        diagnosticTrace: row.r.diagnosticTrace ?? null,
         costPaise: row.r.costPaise,
         streaming: row.r.streaming,
         isFree: row.r.isFree,
@@ -12341,7 +12525,17 @@ async function dashboardRoutes(app) {
         errorMessage: row.r.errorMessage,
         apiKey: row.k ? { name: row.k.name, prefix: row.k.prefix } : null
       },
-      attempts: attempts.map((a, i) => ({ step: a.attempt, provider: null, status: a.status, httpStatus: a.httpStatus, latencyMs: a.latencyMs, error: a.error, at: a.createdAt.toISOString() })),
+      attempts: attempts.map((a) => ({
+        step: a.attempt,
+        provider: null,
+        providerModelId: a.providerModelId ?? null,
+        status: a.status,
+        httpStatus: a.httpStatus,
+        latencyMs: a.latencyMs,
+        retryReason: a.retryReason ?? null,
+        error: a.error,
+        at: a.createdAt.toISOString()
+      })),
       timeline: [
         { step: "Request received", at: row.r.createdAt.toISOString() },
         { step: "Authentication", ok: true },
@@ -12365,12 +12559,13 @@ async function dashboardRoutes(app) {
     const [byModel, byProvider, [todayStats], [windowStats]] = await Promise.all([
       db2.select({
         model: sql13`coalesce(${models.slug}, ${requests.requestedModel}, 'unknown')`,
+        provider: sql13`coalesce(max(${providers.slug}), 'prorouter')`,
         n: sql13`count(*)::int`,
         inputTokens: sql13`coalesce(sum(${requests.inputTokens}),0)::bigint`,
         outputTokens: sql13`coalesce(sum(${requests.outputTokens}),0)::bigint`,
         tokens: sql13`coalesce(sum(${requests.totalTokens}),0)::bigint`,
         cost: sql13`coalesce(sum(${requests.costPaise}),0)::bigint`
-      }).from(requests).leftJoin(models, eq22(models.id, requests.modelId)).where(and14(eq22(requests.userId, user.id), gte22(requests.createdAt, since))).groupBy(sql13`coalesce(${models.slug}, ${requests.requestedModel}, 'unknown')`).orderBy(desc10(sql13`count(*)`)),
+      }).from(requests).leftJoin(models, eq22(models.id, requests.modelId)).leftJoin(providers, eq22(providers.id, requests.providerId)).where(and14(eq22(requests.userId, user.id), gte22(requests.createdAt, since))).groupBy(sql13`coalesce(${models.slug}, ${requests.requestedModel}, 'unknown')`).orderBy(desc10(sql13`count(*)`)),
       db2.select({
         provider: sql13`coalesce(${providers.slug}, 'prorouter')`,
         n: sql13`count(*)::int`,
@@ -12378,6 +12573,8 @@ async function dashboardRoutes(app) {
       }).from(requests).leftJoin(providers, eq22(providers.id, requests.providerId)).where(and14(eq22(requests.userId, user.id), gte22(requests.createdAt, since))).groupBy(sql13`coalesce(${providers.slug}, 'prorouter')`).orderBy(desc10(sql13`count(*)`)),
       db2.select({
         requests: sql13`count(*)::int`,
+        successCount: sql13`coalesce(sum(case when ${requests.status} = 'success' then 1 else 0 end),0)::int`,
+        failedCount: sql13`coalesce(sum(case when ${requests.status} <> 'success' then 1 else 0 end),0)::int`,
         inputTokens: sql13`coalesce(sum(${requests.inputTokens}),0)::bigint`,
         outputTokens: sql13`coalesce(sum(${requests.outputTokens}),0)::bigint`,
         totalTokens: sql13`coalesce(sum(${requests.totalTokens}),0)::bigint`,
@@ -12385,6 +12582,9 @@ async function dashboardRoutes(app) {
       }).from(requests).where(and14(eq22(requests.userId, user.id), gte22(requests.createdAt, startOfUtcDay))),
       db2.select({
         requests: sql13`count(*)::int`,
+        successCount: sql13`coalesce(sum(case when ${requests.status} = 'success' then 1 else 0 end),0)::int`,
+        failedCount: sql13`coalesce(sum(case when ${requests.status} <> 'success' then 1 else 0 end),0)::int`,
+        avgLatencyMs: sql13`coalesce(avg(${requests.latencyMs}),0)::float`,
         inputTokens: sql13`coalesce(sum(${requests.inputTokens}),0)::bigint`,
         outputTokens: sql13`coalesce(sum(${requests.outputTokens}),0)::bigint`,
         totalTokens: sql13`coalesce(sum(${requests.totalTokens}),0)::bigint`,
@@ -12394,6 +12594,7 @@ async function dashboardRoutes(app) {
     return {
       byModel: byModel.map((r) => ({
         model: r.model,
+        provider: r.provider,
         n: Number(r.n),
         inputTokens: Number(r.inputTokens),
         outputTokens: Number(r.outputTokens),
@@ -12407,6 +12608,8 @@ async function dashboardRoutes(app) {
       })),
       today: {
         requests: Number(todayStats?.requests ?? 0),
+        successCount: Number(todayStats?.successCount ?? 0),
+        failedCount: Number(todayStats?.failedCount ?? 0),
         inputTokens: Number(todayStats?.inputTokens ?? 0),
         outputTokens: Number(todayStats?.outputTokens ?? 0),
         totalTokens: Number(todayStats?.totalTokens ?? 0),
@@ -12415,6 +12618,10 @@ async function dashboardRoutes(app) {
       window: {
         days,
         requests: Number(windowStats?.requests ?? 0),
+        successCount: Number(windowStats?.successCount ?? 0),
+        failedCount: Number(windowStats?.failedCount ?? 0),
+        uniqueModels: byModel.length,
+        avgLatencyMs: Math.round(Number(windowStats?.avgLatencyMs ?? 0)),
         inputTokens: Number(windowStats?.inputTokens ?? 0),
         outputTokens: Number(windowStats?.outputTokens ?? 0),
         totalTokens: Number(windowStats?.totalTokens ?? 0),

@@ -18,6 +18,7 @@ import { extractHints, executeChat, hydrateCandidates, loadModelContext, resolve
 import { getFlag, getNumber } from "../lib/settings.js";
 import { getUsdToInrRate, resolveEffectivePricing } from "../lib/pricing.js";
 import { getModelDetail, listModels } from "../lib/catalog.js";
+import { buildRequestDiagnosticTrace } from "../lib/diagnostics.js";
 import { randomBytes } from "node:crypto";
 
 const bodySchema = z.looseObject({
@@ -439,6 +440,11 @@ export async function chatRoutes(app: FastifyInstance) {
       raw: (request.body && typeof request.body === "object" ? request.body : body) as never,
     };
 
+    const endpointLabel =
+      typeof request.headers["x-prorouter-endpoint"] === "string"
+        ? request.headers["x-prorouter-endpoint"]
+        : "/v1/chat/completions";
+
     // Insert the request record up-front so attempts & diagnostics can reference it.
     const db = await getDb();
     await db.insert(requests).values({
@@ -449,8 +455,26 @@ export async function chatRoutes(app: FastifyInstance) {
       providerId: decision.primary.providerId,
       requestedModel: body.model,
       providerModel: decision.primary.upstreamModelId,
+      endpoint: endpointLabel,
+      requestMethod: request.method,
       toolCount: effectiveTools?.length ?? 0,
       fairUseFlagged,
+      diagnosticTrace: buildRequestDiagnosticTrace({
+        requestId,
+        endpoint: endpointLabel,
+        toolsReceived: requiresTools,
+        toolsForwarded: Boolean(adapterParams.tools && adapterParams.tools.length > 0),
+        providerReturnedToolCalls: false,
+        toolCallsPreserved: false,
+        streaming: stream,
+        usageSource: "none",
+        toolCount: effectiveTools?.length ?? 0,
+        toolChoice: effectiveToolChoice,
+        resolvedProvider: decision.primary.providerSlug,
+        providerModel: decision.primary.upstreamModelId,
+        retryCount: 0,
+        completed: false,
+      }),
       status: "queued",
       route: resolved.auto ? "auto" : resolved.forcedProvider ? "direct" : "direct",
       streaming: stream,
@@ -466,6 +490,8 @@ export async function chatRoutes(app: FastifyInstance) {
       providerSlug: string;
       providerModelId?: string;
       retryCount?: number;
+      providerReturnedToolCalls?: boolean;
+      toolCallsPreserved?: boolean;
       ttftMs: number | null;
       errorCode?: string;
       errorMessage?: string;
@@ -563,6 +589,23 @@ export async function chatRoutes(app: FastifyInstance) {
         reasoningTokens: usage.completion_tokens_details?.reasoning_tokens ?? 0,
         providerModel: params.providerModelId ?? decision.primary.upstreamModelId,
         retryCount: params.retryCount ?? 0,
+        completedAt: new Date(),
+        diagnosticTrace: buildRequestDiagnosticTrace({
+          requestId,
+          endpoint: endpointLabel,
+          toolsReceived: requiresTools,
+          toolsForwarded: Boolean(adapterParams.tools && adapterParams.tools.length > 0),
+          providerReturnedToolCalls: Boolean(params.providerReturnedToolCalls),
+          toolCallsPreserved: Boolean(params.toolCallsPreserved),
+          streaming: stream,
+          usageSource,
+          toolCount: effectiveTools?.length ?? 0,
+          toolChoice: effectiveToolChoice,
+          resolvedProvider: params.providerSlug,
+          providerModel: params.providerModelId ?? decision.primary.upstreamModelId,
+          retryCount: params.retryCount ?? 0,
+          completed: !params.errorCode,
+        }),
         costPaise: cost,
         usageSource,
         errorCode: params.errorCode ?? null,
@@ -608,8 +651,19 @@ export async function chatRoutes(app: FastifyInstance) {
         }
         const result = await executeChat(decision, adapterParams, request.signal);
         for (const [i, a] of result.attempts.entries()) {
-          await db.insert(requestAttempts).values({ requestId, providerId: a.providerId, attempt: i + 1, status: a.status, httpStatus: a.httpStatus, latencyMs: a.latencyMs, error: a.error });
+          await db.insert(requestAttempts).values({
+            requestId,
+            providerId: a.providerId,
+            providerModelId: a.providerModelId ?? null,
+            attempt: i + 1,
+            status: a.status,
+            httpStatus: a.httpStatus,
+            latencyMs: a.latencyMs,
+            retryReason: a.retryReason ?? null,
+            error: a.error,
+          });
         }
+        const hasToolCalls = result.toolCalls.length > 0;
         const cost = await finalize({
           usage: result.usage,
           usageSource: result.usageSource,
@@ -617,11 +671,12 @@ export async function chatRoutes(app: FastifyInstance) {
           providerSlug: result.providerSlug,
           providerModelId: result.providerModelId,
           retryCount: Math.max(0, result.attempts.length - 1),
+          providerReturnedToolCalls: hasToolCalls,
+          toolCallsPreserved: hasToolCalls,
           ttftMs: null,
         });
         reply.header("x-prorouter-usage-source", result.usageSource);
         const created = Math.floor(Date.now() / 1000);
-        const hasToolCalls = result.toolCalls.length > 0;
         // Normalize finish_reason: if upstream said "stop" but tool calls present, correct it
         const normalizedFinishReason = (result.finishReason === "stop" && hasToolCalls)
           ? "tool_calls"
@@ -814,7 +869,17 @@ export async function chatRoutes(app: FastifyInstance) {
           ? "tool_calls"
           : outcome.finishReason;
         for (const [i, a] of outcome.attempts.entries()) {
-          await db.insert(requestAttempts).values({ requestId, providerId: a.providerId, attempt: i + 1, status: a.status, httpStatus: a.httpStatus, latencyMs: a.latencyMs, error: a.error });
+          await db.insert(requestAttempts).values({
+            requestId,
+            providerId: a.providerId,
+            providerModelId: a.providerModelId ?? null,
+            attempt: i + 1,
+            status: a.status,
+            httpStatus: a.httpStatus,
+            latencyMs: a.latencyMs,
+            retryReason: a.retryReason ?? null,
+            error: a.error,
+          });
         }
       } catch (err) {
         clearInterval(heartbeatTimer);
@@ -851,6 +916,8 @@ export async function chatRoutes(app: FastifyInstance) {
         providerSlug,
         providerModelId: outcomeProviderModelId,
         retryCount: outcomeRetryCount,
+        providerReturnedToolCalls: hasSeenToolCalls,
+        toolCallsPreserved: hasSeenToolCalls,
         ttftMs,
       });
       app.log.info({
@@ -936,7 +1003,10 @@ export async function chatRoutes(app: FastifyInstance) {
     const res = await app.inject({
       method: "POST",
       url: "/v1/chat/completions",
-      headers: forwardableHeaders(request.headers),
+      headers: {
+        ...forwardableHeaders(request.headers),
+        "x-prorouter-endpoint": "/v1/responses",
+      },
       payload: normalizedPayload,
     });
     reply.code(res.statusCode);

@@ -54,7 +54,9 @@ export default async function ModelDetailPage({ params }: { params: Promise<{ sl
   if (!detail) notFound();
 
   const { model: m, limits, routes } = detail;
-  const apiBase = process.env.PUBLIC_API_BASE_URL || "https://www.prorouter.in";
+  const apiBase = (process.env.PUBLIC_API_BASE_URL || "https://www.prorouter.in")
+    .replace(/\/v1\/?$/i, "")
+    .replace(/\/+$/, "");
   const inputUsd = m.customerPricingUsd?.inputPerMillion ?? (m.pricing.inputPerMillion / 8500);
   const outputUsd = m.customerPricingUsd?.outputPerMillion ?? (m.pricing.outputPerMillion / 8500);
   const cachedUsd = m.customerPricingUsd?.cachedInputPerMillion ?? (m.pricing.cachedInputPerMillion ? m.pricing.cachedInputPerMillion / 8500 : undefined);

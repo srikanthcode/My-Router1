@@ -704,7 +704,16 @@ export interface ExecutionResult {
   providerSlug: string;
   providerId: string;
   providerModelId: string;
-  attempts: Array<{ providerId: string; providerSlug: string; status: string; httpStatus: number | null; latencyMs: number; error: string | null }>;
+  attempts: Array<{
+    providerId: string;
+    providerSlug: string;
+    providerModelId?: string;
+    status: string;
+    httpStatus: number | null;
+    latencyMs: number;
+    retryReason?: string | null;
+    error: string | null;
+  }>;
 }
 
 /** Non-streaming execution with provider fallback (§54) and in-request key rotation. */
@@ -732,7 +741,7 @@ export async function executeChat(decision: RouteDecision, params: AdapterChatPa
         const adapter = await getAdapter(candidate, currentApiKey);
         const result = await adapter.chat({ ...params, model: effectiveUpstreamModel }, signal);
         ProviderHealthMonitor.recordSuccess(candidate.providerSlug, Date.now() - startedAt);
-        attempts.push({ providerId: candidate.providerId, providerSlug: candidate.providerSlug, status: "success", httpStatus: 200, latencyMs: Date.now() - startedAt, error: null });
+        attempts.push({ providerId: candidate.providerId, providerSlug: candidate.providerSlug, providerModelId: effectiveUpstreamModel, status: "success", httpStatus: 200, latencyMs: Date.now() - startedAt, error: null });
         return { ...result, providerSlug: candidate.providerSlug, providerId: candidate.providerId, providerModelId: effectiveUpstreamModel, attempts };
       } catch (err) {
         if (signal?.aborted) {
@@ -741,7 +750,7 @@ export async function executeChat(decision: RouteDecision, params: AdapterChatPa
         const pErr = err instanceof ProviderError ? err : new ProviderError(candidate.providerSlug, "unknown", (err as Error).message, 500);
         lastError = pErr;
         ProviderHealthMonitor.recordFailure(candidate.providerSlug, pErr.code, Date.now() - startedAt);
-        attempts.push({ providerId: candidate.providerId, providerSlug: candidate.providerSlug, status: "failed", httpStatus: pErr.httpStatus || null, latencyMs: Date.now() - startedAt, error: pErr.message });
+        attempts.push({ providerId: candidate.providerId, providerSlug: candidate.providerSlug, providerModelId: effectiveUpstreamModel, status: "failed", httpStatus: pErr.httpStatus || null, latencyMs: Date.now() - startedAt, retryReason: pErr.code, error: pErr.message });
 
         if (isHostUnreachableError(pErr)) {
           markPipelineHostDown(candidate.providerSlug, 120_000);
@@ -835,6 +844,7 @@ export async function* streamChat(
     const keyPool = await getCandidateKeyPool(candidate);
     const keysToTry = keyPool.length > 0 ? keyPool.slice(0, 25) : [undefined];
     let effectiveUpstreamModel = candidate.upstreamModelId;
+    let omitStreamOptions = Boolean(params.omitStreamOptions);
 
     let candidateFailed = false;
     for (let kIdx = 0; kIdx < keysToTry.length; kIdx++) {
@@ -842,7 +852,10 @@ export async function* streamChat(
       const startedAt = Date.now();
       try {
         const adapter = await getAdapter(candidate, currentApiKey);
-        const iterator = adapter.chatStream({ ...params, model: effectiveUpstreamModel }, signal)[Symbol.asyncIterator]();
+        const iterator = adapter.chatStream(
+          { ...params, model: effectiveUpstreamModel, includeUsage: !omitStreamOptions, omitStreamOptions },
+          signal,
+        )[Symbol.asyncIterator]();
         while (true) {
           const { value, done } = await iterator.next();
           if (done) break;
@@ -858,7 +871,7 @@ export async function* streamChat(
           yield value;
         }
         ProviderHealthMonitor.recordSuccess(candidate.providerSlug, Date.now() - startedAt);
-        attempts.push({ providerId: candidate.providerId, providerSlug: candidate.providerSlug, status: "success", httpStatus: 200, latencyMs: Date.now() - startedAt, error: null });
+        attempts.push({ providerId: candidate.providerId, providerSlug: candidate.providerSlug, providerModelId: effectiveUpstreamModel, status: "success", httpStatus: 200, latencyMs: Date.now() - startedAt, error: null });
         return { providerSlug: candidate.providerSlug, providerId: candidate.providerId, providerModelId: effectiveUpstreamModel, usage, usageSource, finishReason, attempts };
       } catch (err) {
         if (signal?.aborted) {
@@ -867,7 +880,7 @@ export async function* streamChat(
         const pErr = err instanceof ProviderError ? err : new ProviderError(candidate.providerSlug, "unknown", (err as Error).message, 500);
         lastError = pErr;
         ProviderHealthMonitor.recordFailure(candidate.providerSlug, pErr.code, Date.now() - startedAt);
-        attempts.push({ providerId: candidate.providerId, providerSlug: candidate.providerSlug, status: "failed", httpStatus: pErr.httpStatus || null, latencyMs: Date.now() - startedAt, error: pErr.message });
+        attempts.push({ providerId: candidate.providerId, providerSlug: candidate.providerSlug, providerModelId: effectiveUpstreamModel, status: "failed", httpStatus: pErr.httpStatus || null, latencyMs: Date.now() - startedAt, retryReason: pErr.code, error: pErr.message });
         if (started) {
           yield { type: "done", finishReason: "error" };
           throw pErr;
@@ -879,6 +892,11 @@ export async function* streamChat(
         }
 
         const lowerMsg = (pErr.message || "").toLowerCase();
+        if (!omitStreamOptions && pErr.httpStatus === 400 && (lowerMsg.includes("stream_options") || lowerMsg.includes("include_usage"))) {
+          omitStreamOptions = true;
+          kIdx -= 1;
+          continue;
+        }
         if (
           candidate.providerSlug === "nabh" &&
           effectiveUpstreamModel !== "gpt-oss-20b" &&

@@ -304,7 +304,9 @@ export async function fetchRequestyWithRetry(
 }
 
 // ── Upstream AI Gateway Configuration (All secrets read from private environment variables) ──
-const BACKEND_BASE = (process.env.API_BASE_URL || process.env.NEXT_PUBLIC_API_URL || "").replace(/\/+$/, "");
+const BACKEND_BASE = (process.env.API_BASE_URL || process.env.NEXT_PUBLIC_API_URL || "")
+  .replace(/\/v1\/?$/i, "")
+  .replace(/\/+$/, "");
 
 export function isExternalBackendAvailable(): boolean {
   if (!BACKEND_BASE) return false;

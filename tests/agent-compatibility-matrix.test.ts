@@ -281,16 +281,29 @@ describe("Coding Agent & Protocol Compatibility Matrix (Scenarios A-I)", () => {
     expect(round2.json().choices[0].message.content).toContain("Created calculator.ts");
   });
 
-  it("Scenario D: Streaming fragmented JSON tool arguments stay lossless with valid OpenAI chunk deltas", async () => {
-    requestScenario = () => ({
-      sse: [
-        `data: ${JSON.stringify({ choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: "call_frag", function: { name: "edit_file", arguments: "" } }] } }] })}\n\n`,
-        `data: ${JSON.stringify({ choices: [{ index: 0, delta: { tool_calls: [{ index: 0, function: { arguments: "{\"path\":\"calc.ts\"," } }] } }] })}\n\n`,
-        `data: ${JSON.stringify({ choices: [{ index: 0, delta: { tool_calls: [{ index: 0, function: { arguments: "\"line\":12}" } }] }, finish_reason: "stop" }] })}\n\n`,
-        `data: ${JSON.stringify({ choices: [], usage: { prompt_tokens: 55, completion_tokens: 22, total_tokens: 77 } })}\n\n`,
-        `data: [DONE]\n\n`,
-      ],
-    });
+  it("Scenario D: Streaming fragmented JSON tool arguments stay lossless with include_usage and 400 retry fallback", async () => {
+    let seenStreamBodies: any[] = [];
+    let attemptCount = 0;
+    requestScenario = (body) => {
+      seenStreamBodies.push(body);
+      attemptCount++;
+      // First attempt rejects stream_options with 400 — gateway retries seamlessly without stream_options
+      if (attemptCount === 1 && body.stream_options) {
+        return {
+          status: 400,
+          json: { error: { message: "Unsupported parameter: stream_options" } },
+        };
+      }
+      return {
+        sse: [
+          `data: ${JSON.stringify({ choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: "call_frag", function: { name: "edit_file", arguments: "" } }] } }] })}\n\n`,
+          `data: ${JSON.stringify({ choices: [{ index: 0, delta: { tool_calls: [{ index: 0, function: { arguments: "{\"path\":\"calc.ts\"," } }] } }] })}\n\n`,
+          `data: ${JSON.stringify({ choices: [{ index: 0, delta: { tool_calls: [{ index: 0, function: { arguments: "\"line\":12}" } }] }, finish_reason: "stop" }] })}\n\n`,
+          `data: ${JSON.stringify({ choices: [], usage: { prompt_tokens: 55, completion_tokens: 22, total_tokens: 77 } })}\n\n`,
+          `data: [DONE]\n\n`,
+        ],
+      };
+    };
 
     const res = await app.inject({
       method: "POST",
@@ -305,6 +318,8 @@ describe("Coding Agent & Protocol Compatibility Matrix (Scenarios A-I)", () => {
     });
 
     expect(res.statusCode).toBe(200);
+    expect(seenStreamBodies[0]?.stream_options?.include_usage).toBe(true);
+    expect(seenStreamBodies[1]?.stream_options).toBeUndefined();
     const bodyText = res.rawPayload.toString("utf8");
     const chunks = bodyText
       .split("\n\n")
@@ -384,7 +399,17 @@ describe("Coding Agent & Protocol Compatibility Matrix (Scenarios A-I)", () => {
     expect(sseText).toContain("event: response.completed");
   });
 
-  it("Scenario I: Admin request diagnostics captures full telemetry and blocks non-admin access", async () => {
+  it("Scenario I & J: Admin diagnostics exposes Stage 1-9 trace and /dashboard/usage + /dashboard/activity track real DB metrics including failures", async () => {
+    // Trigger one intentional provider error on a single-provider mock model so failedCount is verified in real DB usage
+    requestScenario = () => ({ status: 503, json: { error: { message: "Upstream busy" } } });
+    const failRes = await app.inject({
+      method: "POST",
+      url: "/v1/chat/completions",
+      headers: { authorization: `Bearer ${apiKeySecret}` },
+      payload: { model: "text-only-legacy", messages: [{ role: "user", content: "fail test" }] },
+    });
+    expect(failRes.statusCode).toBe(502);
+
     const denied = await app.inject({
       method: "GET",
       url: "/admin/diagnostics",
@@ -399,11 +424,39 @@ describe("Coding Agent & Protocol Compatibility Matrix (Scenarios A-I)", () => {
     });
     expect(adminRes.statusCode).toBe(200);
     const items = adminRes.json().items as Array<any>;
-    expect(items.length).toBeGreaterThanOrEqual(3);
-    const withTools = items.find((i) => i.toolCount > 0);
+    expect(items.length).toBeGreaterThanOrEqual(4);
+    const withTools = items.find((i) => i.toolCount > 0 && i.diagnosticTrace?.provider_returned_tool_calls);
     expect(withTools).toBeDefined();
     expect(withTools.requestedModel).toBeTruthy();
     expect(withTools.resolvedProvider).toBe("prorouter-gateway");
     expect(withTools.providerModel).toBeTruthy();
+    expect(withTools.diagnosticTrace.stages.stage1_client_sent_tools).toBe(true);
+    expect(withTools.diagnosticTrace.stages.stage7_normalizer_preserved_tool_calls).toBe(true);
+    expect(withTools.diagnosticTrace.stages.stage9_client_delivery_complete).toBe(true);
+
+    // Check real /dashboard/usage and /dashboard/activity scoped to the user
+    const usageRes = await app.inject({
+      method: "GET",
+      url: "/dashboard/usage?days=30",
+      headers: { cookie: userCookie },
+    });
+    expect(usageRes.statusCode).toBe(200);
+    const usageJson = usageRes.json();
+    expect(usageJson.window.requests).toBeGreaterThanOrEqual(5);
+    expect(usageJson.window.successCount).toBeGreaterThanOrEqual(4);
+    expect(usageJson.window.failedCount).toBeGreaterThanOrEqual(1);
+    expect(usageJson.window.inputTokens).toBeGreaterThan(0);
+    expect(usageJson.window.outputTokens).toBeGreaterThan(0);
+    expect(usageJson.window.uniqueModels).toBeGreaterThanOrEqual(1);
+    expect(usageJson.byModel[0].provider).toBe("prorouter-gateway");
+
+    const actRes = await app.inject({
+      method: "GET",
+      url: "/dashboard/activity?limit=10&status=errors",
+      headers: { cookie: userCookie },
+    });
+    expect(actRes.statusCode).toBe(200);
+    expect(actRes.json().items.length).toBeGreaterThanOrEqual(1);
+    expect(actRes.json().items[0].status).toBe("error");
   });
 });

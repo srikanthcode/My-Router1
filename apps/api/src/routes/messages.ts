@@ -42,6 +42,7 @@ import { eq, sql, and, gt } from "drizzle-orm";
 import { eventHub } from "../lib/events.js";
 import { getFlag, getNumber } from "../lib/settings.js";
 import { getUsdToInrRate, resolveEffectivePricing } from "../lib/pricing.js";
+import { buildRequestDiagnosticTrace } from "../lib/diagnostics.js";
 import { randomBytes } from "node:crypto";
 
 const anthropicBodySchema = z.looseObject({
@@ -385,8 +386,26 @@ export const messagesRoutes: FastifyPluginAsync = async (app) => {
       providerId: decision.primary.providerId,
       requestedModel: body.model,
       providerModel: decision.primary.upstreamModelId,
+      endpoint: "/v1/messages",
+      requestMethod: request.method,
       toolCount: convertedTools?.length ?? 0,
       fairUseFlagged,
+      diagnosticTrace: buildRequestDiagnosticTrace({
+        requestId,
+        endpoint: "/v1/messages",
+        toolsReceived: requiresTools,
+        toolsForwarded: Boolean(convertedTools && convertedTools.length > 0),
+        providerReturnedToolCalls: false,
+        toolCallsPreserved: false,
+        streaming: stream,
+        usageSource: "none",
+        toolCount: convertedTools?.length ?? 0,
+        toolChoice: convertedToolChoice,
+        resolvedProvider: decision.primary.providerSlug,
+        providerModel: decision.primary.upstreamModelId,
+        retryCount: 0,
+        completed: false,
+      }),
       status: "queued",
       route: "direct",
       streaming: stream,
@@ -402,6 +421,8 @@ export const messagesRoutes: FastifyPluginAsync = async (app) => {
       providerSlug: string;
       providerModelId?: string;
       retryCount?: number;
+      providerReturnedToolCalls?: boolean;
+      toolCallsPreserved?: boolean;
       ttftMs: number | null;
       errorCode?: string;
       errorMessage?: string;
@@ -480,6 +501,23 @@ export const messagesRoutes: FastifyPluginAsync = async (app) => {
         reasoningTokens: usage.completion_tokens_details?.reasoning_tokens ?? 0,
         providerModel: params.providerModelId ?? decision.primary.upstreamModelId,
         retryCount: params.retryCount ?? 0,
+        completedAt: new Date(),
+        diagnosticTrace: buildRequestDiagnosticTrace({
+          requestId,
+          endpoint: "/v1/messages",
+          toolsReceived: requiresTools,
+          toolsForwarded: Boolean(convertedTools && convertedTools.length > 0),
+          providerReturnedToolCalls: Boolean(params.providerReturnedToolCalls),
+          toolCallsPreserved: Boolean(params.toolCallsPreserved),
+          streaming: stream,
+          usageSource,
+          toolCount: convertedTools?.length ?? 0,
+          toolChoice: convertedToolChoice,
+          resolvedProvider: params.providerSlug,
+          providerModel: params.providerModelId ?? decision.primary.upstreamModelId,
+          retryCount: params.retryCount ?? 0,
+          completed: !params.errorCode,
+        }),
         costPaise: cost,
         usageSource,
         errorCode: params.errorCode ?? null,
@@ -540,6 +578,7 @@ export const messagesRoutes: FastifyPluginAsync = async (app) => {
         }).catch(() => { });
         throw err instanceof ApiError ? err : new ApiError("provider_unavailable", message);
       }
+      const rawToolCalls = (result.toolCalls || []) as any[];
       await finalize({
         usage: result.usage,
         usageSource: result.usageSource,
@@ -547,6 +586,8 @@ export const messagesRoutes: FastifyPluginAsync = async (app) => {
         providerSlug: result.providerSlug,
         providerModelId: result.providerModelId,
         retryCount: Math.max(0, result.attempts.length - 1),
+        providerReturnedToolCalls: rawToolCalls.length > 0,
+        toolCallsPreserved: rawToolCalls.length > 0,
         ttftMs: null,
       });
 
@@ -557,8 +598,6 @@ export const messagesRoutes: FastifyPluginAsync = async (app) => {
       if (sanitizedContent) {
         contentBlocks.push({ type: "text", text: sanitizedContent });
       }
-
-      const rawToolCalls = (result.toolCalls || []) as any[];
       for (const tc of rawToolCalls) {
         let parsedInput = {};
         try {
@@ -773,6 +812,8 @@ export const messagesRoutes: FastifyPluginAsync = async (app) => {
         providerSlug,
         providerModelId: outcomeProviderModelId,
         retryCount: outcomeRetryCount,
+        providerReturnedToolCalls: hasSeenTools,
+        toolCallsPreserved: hasSeenTools,
         ttftMs,
       });
       res.end();

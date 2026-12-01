@@ -4,7 +4,9 @@ import { handleFallback } from "@/lib/builtin-gateway";
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
-const BACKEND_BASE = (process.env.API_BASE_URL || process.env.NEXT_PUBLIC_API_URL || "").replace(/\/+$/, "");
+const BACKEND_BASE = (process.env.API_BASE_URL || process.env.NEXT_PUBLIC_API_URL || "")
+  .replace(/\/v1\/?$/i, "")
+  .replace(/\/+$/, "");
 
 let lastBackendFailureTime = 0;
 const BACKEND_FAILURE_COOLDOWN_MS = 10_000; // 10 seconds cooldown after backend down/timeout

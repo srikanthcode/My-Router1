@@ -5,7 +5,9 @@ import { getPlatformStats } from "@/lib/telemetry-store";
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
-const BACKEND_BASE = (process.env.API_BASE_URL || process.env.NEXT_PUBLIC_API_URL || "").replace(/\/+$/, "");
+const BACKEND_BASE = (process.env.API_BASE_URL || process.env.NEXT_PUBLIC_API_URL || "")
+  .replace(/\/v1\/?$/i, "")
+  .replace(/\/+$/, "");
 
 export async function GET(_req: NextRequest) {
   if (
@@ -15,7 +17,7 @@ export async function GET(_req: NextRequest) {
   ) {
     try {
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 2000);
+      const timeoutId = setTimeout(() => controller.abort(), 8000);
       const res = await fetch(`${BACKEND_BASE}/public/stats`, {
         cache: "no-store",
         signal: controller.signal,

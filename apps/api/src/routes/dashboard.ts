@@ -187,11 +187,18 @@ export async function dashboardRoutes(app: FastifyInstance) {
   // Activity / request log (§17)
   app.get("/dashboard/activity", async (request) => {
     const user = await requireUser(request);
-    const q = request.query as { limit?: string; offset?: string; status?: string };
+    const q = request.query as { limit?: string; offset?: string; status?: string; model?: string; days?: string };
     const db = await getDb();
     const conditions = [eq(requests.userId, user.id)];
-    if (q.status === "errors") conditions.push(eq(requests.status, "error"));
+    if (q.status === "errors" || q.status === "error" || q.status === "failed") conditions.push(eq(requests.status, "error"));
     if (q.status === "success") conditions.push(eq(requests.status, "success"));
+    if (q.days) {
+      const days = Math.min(Math.max(Number(q.days) || 30, 1), 365);
+      conditions.push(gte(requests.createdAt, new Date(Date.now() - days * 86400_000)));
+    }
+    if (q.model && q.model !== "all") {
+      conditions.push(sql`coalesce(${models.slug}, ${requests.requestedModel}, 'unknown') = ${q.model}`);
+    }
     const rows = await db.select({ r: requests, m: models, p: providers }).from(requests)
       .leftJoin(models, eq2(models.id, requests.modelId))
       .leftJoin(providers, eq2(providers.id, requests.providerId))
@@ -199,15 +206,40 @@ export async function dashboardRoutes(app: FastifyInstance) {
       .orderBy(desc(requests.createdAt))
       .limit(Math.min(Number(q.limit ?? 25), 100))
       .offset(Number(q.offset ?? 0));
-    const [total] = await db.select({ n: sql<number>`count(*)::int` }).from(requests).where(and(...conditions));
+    const [total] = await db
+      .select({ n: sql<number>`count(*)::int` })
+      .from(requests)
+      .leftJoin(models, eq2(models.id, requests.modelId))
+      .where(and(...conditions));
     return {
       total: total?.n ?? 0,
       items: rows.map((x) => ({
-        id: x.r.id, createdAt: x.r.createdAt.toISOString(), model: x.m?.slug ?? null, modelName: x.m?.name ?? null,
-        provider: x.p?.slug ?? null, status: x.r.status, httpStatus: x.r.httpStatus, inputTokens: x.r.inputTokens,
-        outputTokens: x.r.outputTokens, totalTokens: x.r.totalTokens, latencyMs: x.r.latencyMs, ttftMs: x.r.ttftMs,
-        costPaise: x.r.costPaise, isFree: x.r.isFree, streaming: x.r.streaming, errorCode: x.r.errorCode,
-        route: x.r.route, queueWaitMs: x.r.queueWaitMs,
+        id: x.r.id,
+        createdAt: x.r.createdAt.toISOString(),
+        completedAt: x.r.completedAt ? x.r.completedAt.toISOString() : null,
+        model: x.m?.slug ?? x.r.requestedModel ?? null,
+        modelName: x.m?.name ?? x.r.requestedModel ?? null,
+        provider: x.p?.slug ?? null,
+        providerModel: x.r.providerModel ?? null,
+        endpoint: x.r.endpoint ?? "/v1/chat/completions",
+        status: x.r.status,
+        httpStatus: x.r.httpStatus,
+        inputTokens: x.r.inputTokens,
+        outputTokens: x.r.outputTokens,
+        totalTokens: x.r.totalTokens,
+        cachedTokens: x.r.cachedTokens,
+        reasoningTokens: x.r.reasoningTokens,
+        toolCount: x.r.toolCount,
+        latencyMs: x.r.latencyMs,
+        ttftMs: x.r.ttftMs,
+        costPaise: x.r.costPaise,
+        isFree: x.r.isFree,
+        streaming: x.r.streaming,
+        usageSource: x.r.usageSource,
+        errorCode: x.r.errorCode,
+        errorMessage: x.r.errorMessage,
+        route: x.r.route,
+        queueWaitMs: x.r.queueWaitMs,
       })),
     };
   });
@@ -227,13 +259,44 @@ export async function dashboardRoutes(app: FastifyInstance) {
     const attempts = await db.select().from(requestAttempts).where(eq2(requestAttempts.requestId, id)).orderBy(requestAttempts.attempt);
     return {
       request: {
-        id: row.r.id, createdAt: row.r.createdAt.toISOString(), model: row.m?.slug ?? null, provider: row.p?.slug ?? null,
-        status: row.r.status, httpStatus: row.r.httpStatus, route: row.r.route, latencyMs: row.r.latencyMs, ttftMs: row.r.ttftMs,
-        queueWaitMs: row.r.queueWaitMs, inputTokens: row.r.inputTokens, outputTokens: row.r.outputTokens,
-        totalTokens: row.r.totalTokens, costPaise: row.r.costPaise, streaming: row.r.streaming, isFree: row.r.isFree,
-        errorCode: row.r.errorCode, errorMessage: row.r.errorMessage, apiKey: row.k ? { name: row.k.name, prefix: row.k.prefix } : null,
+        id: row.r.id,
+        createdAt: row.r.createdAt.toISOString(),
+        completedAt: row.r.completedAt ? row.r.completedAt.toISOString() : null,
+        model: row.m?.slug ?? row.r.requestedModel ?? null,
+        provider: row.p?.slug ?? null,
+        providerModel: row.r.providerModel ?? null,
+        endpoint: row.r.endpoint ?? "/v1/chat/completions",
+        status: row.r.status,
+        httpStatus: row.r.httpStatus,
+        route: row.r.route,
+        latencyMs: row.r.latencyMs,
+        ttftMs: row.r.ttftMs,
+        queueWaitMs: row.r.queueWaitMs,
+        inputTokens: row.r.inputTokens,
+        outputTokens: row.r.outputTokens,
+        totalTokens: row.r.totalTokens,
+        cachedTokens: row.r.cachedTokens,
+        reasoningTokens: row.r.reasoningTokens,
+        toolCount: row.r.toolCount,
+        diagnosticTrace: row.r.diagnosticTrace ?? null,
+        costPaise: row.r.costPaise,
+        streaming: row.r.streaming,
+        isFree: row.r.isFree,
+        errorCode: row.r.errorCode,
+        errorMessage: row.r.errorMessage,
+        apiKey: row.k ? { name: row.k.name, prefix: row.k.prefix } : null,
       },
-      attempts: attempts.map((a, i) => ({ step: a.attempt, provider: null, status: a.status, httpStatus: a.httpStatus, latencyMs: a.latencyMs, error: a.error, at: a.createdAt.toISOString() })),
+      attempts: attempts.map((a) => ({
+        step: a.attempt,
+        provider: null,
+        providerModelId: a.providerModelId ?? null,
+        status: a.status,
+        httpStatus: a.httpStatus,
+        latencyMs: a.latencyMs,
+        retryReason: a.retryReason ?? null,
+        error: a.error,
+        at: a.createdAt.toISOString(),
+      })),
       timeline: [
         { step: "Request received", at: row.r.createdAt.toISOString() },
         { step: "Authentication", ok: true },
@@ -260,6 +323,7 @@ export async function dashboardRoutes(app: FastifyInstance) {
     const [byModel, byProvider, [todayStats], [windowStats]] = await Promise.all([
       db.select({
         model: sql<string>`coalesce(${models.slug}, ${requests.requestedModel}, 'unknown')`,
+        provider: sql<string>`coalesce(max(${providers.slug}), 'prorouter')`,
         n: sql<number>`count(*)::int`,
         inputTokens: sql<number>`coalesce(sum(${requests.inputTokens}),0)::bigint`,
         outputTokens: sql<number>`coalesce(sum(${requests.outputTokens}),0)::bigint`,
@@ -267,6 +331,7 @@ export async function dashboardRoutes(app: FastifyInstance) {
         cost: sql<number>`coalesce(sum(${requests.costPaise}),0)::bigint`,
       }).from(requests)
         .leftJoin(models, eq2(models.id, requests.modelId))
+        .leftJoin(providers, eq2(providers.id, requests.providerId))
         .where(and(eq2(requests.userId, user.id), gte2(requests.createdAt, since)))
         .groupBy(sql`coalesce(${models.slug}, ${requests.requestedModel}, 'unknown')`)
         .orderBy(desc(sql`count(*)`)),
@@ -281,6 +346,8 @@ export async function dashboardRoutes(app: FastifyInstance) {
         .orderBy(desc(sql`count(*)`)),
       db.select({
         requests: sql<number>`count(*)::int`,
+        successCount: sql<number>`coalesce(sum(case when ${requests.status} = 'success' then 1 else 0 end),0)::int`,
+        failedCount: sql<number>`coalesce(sum(case when ${requests.status} <> 'success' then 1 else 0 end),0)::int`,
         inputTokens: sql<number>`coalesce(sum(${requests.inputTokens}),0)::bigint`,
         outputTokens: sql<number>`coalesce(sum(${requests.outputTokens}),0)::bigint`,
         totalTokens: sql<number>`coalesce(sum(${requests.totalTokens}),0)::bigint`,
@@ -289,6 +356,9 @@ export async function dashboardRoutes(app: FastifyInstance) {
         .where(and(eq2(requests.userId, user.id), gte2(requests.createdAt, startOfUtcDay))),
       db.select({
         requests: sql<number>`count(*)::int`,
+        successCount: sql<number>`coalesce(sum(case when ${requests.status} = 'success' then 1 else 0 end),0)::int`,
+        failedCount: sql<number>`coalesce(sum(case when ${requests.status} <> 'success' then 1 else 0 end),0)::int`,
+        avgLatencyMs: sql<number>`coalesce(avg(${requests.latencyMs}),0)::float`,
         inputTokens: sql<number>`coalesce(sum(${requests.inputTokens}),0)::bigint`,
         outputTokens: sql<number>`coalesce(sum(${requests.outputTokens}),0)::bigint`,
         totalTokens: sql<number>`coalesce(sum(${requests.totalTokens}),0)::bigint`,
@@ -300,6 +370,7 @@ export async function dashboardRoutes(app: FastifyInstance) {
     return {
       byModel: byModel.map((r) => ({
         model: r.model,
+        provider: r.provider,
         n: Number(r.n),
         inputTokens: Number(r.inputTokens),
         outputTokens: Number(r.outputTokens),
@@ -313,6 +384,8 @@ export async function dashboardRoutes(app: FastifyInstance) {
       })),
       today: {
         requests: Number(todayStats?.requests ?? 0),
+        successCount: Number(todayStats?.successCount ?? 0),
+        failedCount: Number(todayStats?.failedCount ?? 0),
         inputTokens: Number(todayStats?.inputTokens ?? 0),
         outputTokens: Number(todayStats?.outputTokens ?? 0),
         totalTokens: Number(todayStats?.totalTokens ?? 0),
@@ -321,6 +394,10 @@ export async function dashboardRoutes(app: FastifyInstance) {
       window: {
         days,
         requests: Number(windowStats?.requests ?? 0),
+        successCount: Number(windowStats?.successCount ?? 0),
+        failedCount: Number(windowStats?.failedCount ?? 0),
+        uniqueModels: byModel.length,
+        avgLatencyMs: Math.round(Number(windowStats?.avgLatencyMs ?? 0)),
         inputTokens: Number(windowStats?.inputTokens ?? 0),
         outputTokens: Number(windowStats?.outputTokens ?? 0),
         totalTokens: Number(windowStats?.totalTokens ?? 0),

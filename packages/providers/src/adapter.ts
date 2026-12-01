@@ -65,6 +65,8 @@ export interface AdapterChatParams {
   parallelToolCalls?: boolean;
   responseFormat?: unknown;
   seed?: number;
+  includeUsage?: boolean;
+  omitStreamOptions?: boolean;
   raw?: ChatCompletionRequest;
 }
 
