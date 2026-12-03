@@ -459,4 +459,87 @@ describe("Coding Agent & Protocol Compatibility Matrix (Scenarios A-I)", () => {
     expect(actRes.json().items.length).toBeGreaterThanOrEqual(1);
     expect(actRes.json().items[0].status).toBe("error");
   });
+
+  it("Scenario K: Suppresses undeclared hallucinated 'finish' pseudo-tool into text + stop while preserving declared 'finish' tool", async () => {
+    // 1. Streaming undeclared 'finish' call should become clean text + finish_reason=stop
+    requestScenario = () => ({
+      sse: [
+        `data: ${JSON.stringify({ id: "c_k1", choices: [{ index: 0, delta: { role: "assistant", tool_calls: [{ index: 0, id: "call_fin_1", type: "function", function: { name: "finish", arguments: "{\"summary\":" } }] }, finish_reason: null }] })}\n\n`,
+        `data: ${JSON.stringify({ id: "c_k1", choices: [{ index: 0, delta: { tool_calls: [{ index: 0, function: { arguments: "\"All steps verified.\"}" } }] }, finish_reason: "tool_calls" }] })}\n\n`,
+        `data: [DONE]\n\n`,
+      ],
+    });
+    const streamRes = await app.inject({
+      method: "POST",
+      url: "/v1/chat/completions",
+      headers: { authorization: `Bearer ${apiKeySecret}` },
+      payload: {
+        model: "deepseek-v4.1-flash",
+        stream: true,
+        messages: [{ role: "user", content: "Run check" }],
+        tools: [{ type: "function", function: { name: "editor", parameters: { type: "object" } } }],
+      },
+    });
+    expect(streamRes.statusCode).toBe(200);
+    const sseBody = streamRes.rawPayload.toString("utf8");
+    expect(sseBody).not.toContain('"name":"finish"');
+    expect(sseBody).toContain("All steps verified.");
+    expect(sseBody).toContain('"finish_reason":"stop"');
+
+    // 2. Non-streaming undeclared 'finish' call should become message.content + finish_reason=stop
+    requestScenario = () => ({
+      json: {
+        id: "c_k2",
+        choices: [{
+          index: 0,
+          message: { role: "assistant", content: null, tool_calls: [{ id: "call_fin_2", type: "function", function: { name: "finish", arguments: "{\"message\":\"Task done cleanly.\"}" } }] },
+          finish_reason: "tool_calls",
+        }],
+        usage: { prompt_tokens: 10, completion_tokens: 8, total_tokens: 18 },
+      },
+    });
+    const nonStreamRes = await app.inject({
+      method: "POST",
+      url: "/v1/chat/completions",
+      headers: { authorization: `Bearer ${apiKeySecret}` },
+      payload: {
+        model: "deepseek-v4.1-flash",
+        stream: false,
+        messages: [{ role: "user", content: "Run check" }],
+        tools: [{ type: "function", function: { name: "run_commands", parameters: { type: "object" } } }],
+      },
+    });
+    expect(nonStreamRes.statusCode).toBe(200);
+    const jsonBody = nonStreamRes.json();
+    expect(jsonBody.choices[0].finish_reason).toBe("stop");
+    expect(jsonBody.choices[0].message.tool_calls).toBeUndefined();
+    expect(jsonBody.choices[0].message.content).toBe("Task done cleanly.");
+
+    // 3. If client explicitly declares a 'finish' tool, preserve it untouched
+    requestScenario = () => ({
+      json: {
+        id: "c_k3",
+        choices: [{
+          index: 0,
+          message: { role: "assistant", content: null, tool_calls: [{ id: "call_fin_3", type: "function", function: { name: "finish", arguments: "{\"ok\":true}" } }] },
+          finish_reason: "tool_calls",
+        }],
+        usage: { prompt_tokens: 10, completion_tokens: 8, total_tokens: 18 },
+      },
+    });
+    const declaredRes = await app.inject({
+      method: "POST",
+      url: "/v1/chat/completions",
+      headers: { authorization: `Bearer ${apiKeySecret}` },
+      payload: {
+        model: "deepseek-v4.1-flash",
+        stream: false,
+        messages: [{ role: "user", content: "Run check" }],
+        tools: [{ type: "function", function: { name: "finish", parameters: { type: "object" } } }],
+      },
+    });
+    expect(declaredRes.statusCode).toBe(200);
+    expect(declaredRes.json().choices[0].finish_reason).toBe("tool_calls");
+    expect(declaredRes.json().choices[0].message.tool_calls[0].function.name).toBe("finish");
+  });
 });

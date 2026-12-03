@@ -9303,6 +9303,83 @@ function buildRequestDiagnosticTrace(input) {
   };
 }
 
+// apps/api/src/lib/tool-guard.ts
+var HALLUCINATED_STOP_TOOLS = /* @__PURE__ */ new Set([
+  "finish",
+  "final",
+  "complete",
+  "completed",
+  "task_complete",
+  "attempt_completion",
+  "done",
+  "reply",
+  "commentary",
+  "analysis"
+]);
+function extractDeclaredToolNames(tools) {
+  const names = /* @__PURE__ */ new Set();
+  if (!Array.isArray(tools)) return names;
+  for (const t of tools) {
+    if (!t || typeof t !== "object") continue;
+    const obj = t;
+    const fn = obj.function;
+    const rawName = typeof fn?.name === "string" ? fn.name : typeof obj.name === "string" ? obj.name : void 0;
+    if (rawName && rawName.trim()) {
+      names.add(rawName.trim());
+    }
+  }
+  return names;
+}
+function isUndeclaredPseudoTool(name, declaredToolNames) {
+  if (!name || declaredToolNames.size === 0) return false;
+  const trimmed = name.trim();
+  if (!trimmed || declaredToolNames.has(trimmed)) return false;
+  return HALLUCINATED_STOP_TOOLS.has(trimmed.toLowerCase());
+}
+function extractTextFromSuppressedToolArgs(argsRaw) {
+  if (!argsRaw) return "";
+  let parsed = null;
+  if (typeof argsRaw === "string") {
+    const trimmed = argsRaw.trim();
+    if (!trimmed) return "";
+    try {
+      const val = JSON.parse(trimmed);
+      if (val && typeof val === "object" && !Array.isArray(val)) {
+        parsed = val;
+      }
+    } catch {
+      return "";
+    }
+  } else if (typeof argsRaw === "object" && !Array.isArray(argsRaw)) {
+    parsed = argsRaw;
+  }
+  if (!parsed) return "";
+  for (const key of ["summary", "message", "result", "response", "answer", "output", "text", "content", "reason"]) {
+    const v = parsed[key];
+    if (typeof v === "string" && v.trim()) {
+      return v.trim();
+    }
+  }
+  return "";
+}
+function filterNonStreamingToolCalls(toolCalls, declaredToolNames) {
+  if (declaredToolNames.size === 0 || toolCalls.length === 0) {
+    return { kept: toolCalls, extractedText: "" };
+  }
+  const kept = [];
+  const texts = [];
+  for (const tc of toolCalls) {
+    const name = tc.function?.name;
+    if (isUndeclaredPseudoTool(name, declaredToolNames)) {
+      const txt = extractTextFromSuppressedToolArgs(tc.function?.arguments);
+      if (txt) texts.push(txt);
+      continue;
+    }
+    kept.push(tc);
+  }
+  return { kept, extractedText: texts.join("\n\n") };
+}
+
 // apps/api/src/routes/chat.ts
 import { randomBytes as randomBytes4 } from "node:crypto";
 var bodySchema = z3.looseObject({
@@ -9475,6 +9552,7 @@ async function chatRoutes(app) {
     })) : void 0);
     const effectiveToolChoice = body.tool_choice || (body.function_call ? typeof body.function_call === "string" ? body.function_call : { type: "function", function: body.function_call } : void 0);
     const requiresTools = Boolean(effectiveTools && effectiveTools.length > 0);
+    const declaredToolNames = extractDeclaredToolNames(effectiveTools);
     const resolved = await resolveModelInput(body.model);
     let slug2 = resolved.slug;
     if (resolved.auto) {
@@ -9880,7 +9958,11 @@ async function chatRoutes(app) {
             error: a.error
           });
         }
-        const hasToolCalls = result.toolCalls.length > 0;
+        const { kept: guardedToolCalls, extractedText } = filterNonStreamingToolCalls(
+          result.toolCalls || [],
+          declaredToolNames
+        );
+        const hasToolCalls = guardedToolCalls.length > 0;
         const cost2 = await finalize({
           usage: result.usage,
           usageSource: result.usageSource,
@@ -9888,16 +9970,17 @@ async function chatRoutes(app) {
           providerSlug: result.providerSlug,
           providerModelId: result.providerModelId,
           retryCount: Math.max(0, result.attempts.length - 1),
-          providerReturnedToolCalls: hasToolCalls,
+          providerReturnedToolCalls: result.toolCalls.length > 0,
           toolCallsPreserved: hasToolCalls,
           ttftMs: null
         });
         reply.header("x-prorouter-usage-source", result.usageSource);
         const created2 = Math.floor(Date.now() / 1e3);
-        const normalizedFinishReason = result.finishReason === "stop" && hasToolCalls ? "tool_calls" : result.finishReason;
+        const normalizedFinishReason = result.finishReason === "stop" && hasToolCalls ? "tool_calls" : result.finishReason === "tool_calls" && !hasToolCalls ? "stop" : result.finishReason;
         const sanitizedContent = (() => {
           const profile = ModelProfileRegistry.get(slug2);
           let base = isAgentRequest ? result.content : sanitizeModelOutput(result.content, ctx.model.name);
+          if (!base && extractedText) base = extractedText;
           if (profile) base = ModelBehaviorEngine.sanitizeOutput(base, profile);
           return base;
         })();
@@ -9925,7 +10008,7 @@ async function chatRoutes(app) {
               // When tool calls are present and content is empty, set content to null
               // (not "") to match OpenAI spec — agents check for null to detect pure tool responses
               content: hasToolCalls && !sanitizedContent ? null : sanitizedContent || null,
-              tool_calls: hasToolCalls ? result.toolCalls : void 0
+              tool_calls: hasToolCalls ? guardedToolCalls : void 0
             },
             finish_reason: normalizedFinishReason
           }],
@@ -9997,6 +10080,8 @@ async function chatRoutes(app) {
       let toolPayloadSoFar = "";
       let finishReason = "stop";
       let hasSeenToolCalls = false;
+      let hasUpstreamToolCalls = false;
+      const blockedToolIndices = /* @__PURE__ */ new Map();
       let providerSlug = decision.primary.providerSlug;
       let outcomeProviderId = null;
       let outcomeProviderModelId;
@@ -10030,6 +10115,17 @@ async function chatRoutes(app) {
               if (ev.name !== void 0 && isChannelTokenToolCall(ev.name)) {
                 continue;
               }
+              hasUpstreamToolCalls = true;
+              const tcIdx = typeof ev.index === "number" ? ev.index : 0;
+              if (ev.name !== void 0 && isUndeclaredPseudoTool(cleanSpecialTokens(ev.name), declaredToolNames)) {
+                blockedToolIndices.set(tcIdx, { name: cleanSpecialTokens(ev.name), args: ev.arguments ? cleanSpecialTokens(ev.arguments) : "" });
+                continue;
+              }
+              const blocked = blockedToolIndices.get(tcIdx);
+              if (blocked) {
+                if (ev.arguments !== void 0) blocked.args += cleanSpecialTokens(ev.arguments);
+                continue;
+              }
               if (ttftMs === null) ttftMs = Date.now() - startedAt;
               ensureRoleAnnouncement();
               const tcFunc = {};
@@ -10052,7 +10148,7 @@ async function chatRoutes(app) {
               usage = ev.usage;
               usageSource = ev.usageSource;
             } else if (ev.type === "done") {
-              finishReason = ev.finishReason === "stop" && hasSeenToolCalls ? "tool_calls" : ev.finishReason;
+              finishReason = ev.finishReason === "stop" && hasSeenToolCalls ? "tool_calls" : ev.finishReason === "tool_calls" && !hasSeenToolCalls ? "stop" : ev.finishReason;
             }
           }
         })();
@@ -10063,7 +10159,7 @@ async function chatRoutes(app) {
         outcomeRetryCount = Math.max(0, outcome.attempts.length - 1);
         usage = outcome.usage;
         usageSource = outcome.usageSource;
-        finishReason = outcome.finishReason === "stop" && hasSeenToolCalls ? "tool_calls" : outcome.finishReason;
+        finishReason = outcome.finishReason === "stop" && hasSeenToolCalls ? "tool_calls" : outcome.finishReason === "tool_calls" && !hasSeenToolCalls ? "stop" : outcome.finishReason;
         for (const [i, a] of outcome.attempts.entries()) {
           await db2.insert(requestAttempts).values({
             requestId,
@@ -10090,6 +10186,17 @@ async function chatRoutes(app) {
         return;
       }
       ensureRoleAnnouncement();
+      if (!contentSoFar && blockedToolIndices.size > 0) {
+        for (const blocked of blockedToolIndices.values()) {
+          const extracted = extractTextFromSuppressedToolArgs(blocked.args);
+          if (extracted) {
+            if (ttftMs === null) ttftMs = Date.now() - startedAt;
+            contentSoFar += extracted;
+            write(oaiChunk({ content: extracted }));
+            break;
+          }
+        }
+      }
       write(oaiChunk({}, finishReason));
       if (usage.total_tokens === 0) {
         const completionEst = Math.max(1, estimateTokens(contentSoFar + toolPayloadSoFar));
@@ -10108,7 +10215,7 @@ async function chatRoutes(app) {
         providerSlug,
         providerModelId: outcomeProviderModelId,
         retryCount: outcomeRetryCount,
-        providerReturnedToolCalls: hasSeenToolCalls,
+        providerReturnedToolCalls: hasUpstreamToolCalls,
         toolCallsPreserved: hasSeenToolCalls,
         ttftMs
       });
@@ -10443,6 +10550,7 @@ var messagesRoutes = async (app) => {
       throw new ApiError("forbidden", "This API key is not permitted to use the requested model.");
     }
     const requiresTools = Boolean(convertedTools && convertedTools.length > 0);
+    const declaredToolNames = extractDeclaredToolNames(convertedTools);
     if (requiresTools && ctx.caps && !ctx.caps.toolCalls) {
       throw new ApiError(
         "invalid_request",
@@ -10747,6 +10855,7 @@ var messagesRoutes = async (app) => {
         throw err instanceof ApiError ? err : new ApiError("provider_unavailable", message);
       }
       const rawToolCalls = result.toolCalls || [];
+      const { kept: guardedToolCalls, extractedText } = filterNonStreamingToolCalls(rawToolCalls, declaredToolNames);
       await finalize({
         usage: result.usage,
         usageSource: result.usageSource,
@@ -10755,15 +10864,16 @@ var messagesRoutes = async (app) => {
         providerModelId: result.providerModelId,
         retryCount: Math.max(0, result.attempts.length - 1),
         providerReturnedToolCalls: rawToolCalls.length > 0,
-        toolCallsPreserved: rawToolCalls.length > 0,
+        toolCallsPreserved: guardedToolCalls.length > 0,
         ttftMs: null
       });
       const contentBlocks = [];
-      const sanitizedContent = isAgentRequest ? result.content : sanitizeModelOutput(result.content, ctx.model.name);
+      let sanitizedContent = isAgentRequest ? result.content : sanitizeModelOutput(result.content, ctx.model.name);
+      if (!sanitizedContent && extractedText) sanitizedContent = extractedText;
       if (sanitizedContent) {
         contentBlocks.push({ type: "text", text: sanitizedContent });
       }
-      for (const tc of rawToolCalls) {
+      for (const tc of guardedToolCalls) {
         let parsedInput = {};
         try {
           parsedInput = typeof tc.function?.arguments === "string" ? JSON.parse(tc.function.arguments) : tc.function?.arguments || {};
@@ -10822,7 +10932,10 @@ data: ${JSON.stringify(data)}
     let textBlockIndex = null;
     let textBlockStopped = false;
     const toolBlocks = /* @__PURE__ */ new Map();
+    const blockedToolIndices = /* @__PURE__ */ new Map();
     let hasSeenTools = false;
+    let hasUpstreamTools = false;
+    let hasStreamedText = false;
     let stopReason = "end_turn";
     sendEvent("message_start", {
       type: "message_start",
@@ -10895,6 +11008,7 @@ data: ${JSON.stringify(data)}
           }
           const deltaText = isAgentRequest ? ev.text : sanitizeModelOutput(ev.text, ctx.model.name);
           if (deltaText) {
+            hasStreamedText = true;
             sendEvent("content_block_delta", {
               type: "content_block_delta",
               index: textBlockIndex,
@@ -10905,11 +11019,21 @@ data: ${JSON.stringify(data)}
           if (ev.name !== void 0 && isChannelTokenToolCall(ev.name)) {
             continue;
           }
+          hasUpstreamTools = true;
+          const tcIndex = typeof ev.index === "number" ? ev.index : 0;
+          if (ev.name !== void 0 && isUndeclaredPseudoTool(cleanSpecialTokens(ev.name), declaredToolNames)) {
+            blockedToolIndices.set(tcIndex, { name: cleanSpecialTokens(ev.name), args: ev.arguments ? cleanSpecialTokens(ev.arguments) : "" });
+            continue;
+          }
+          const blocked = blockedToolIndices.get(tcIndex);
+          if (blocked) {
+            if (ev.arguments !== void 0) blocked.args += cleanSpecialTokens(ev.arguments);
+            continue;
+          }
           if (ttftMs === null) ttftMs = Date.now() - startedAt;
           hasSeenTools = true;
           stopReason = "tool_use";
           closeOpenTextAndThinking();
-          const tcIndex = typeof ev.index === "number" ? ev.index : 0;
           let toolBlock = toolBlocks.get(tcIndex);
           if (!toolBlock) {
             const blockIndex = nextBlockIndex++;
@@ -10945,12 +11069,36 @@ data: ${JSON.stringify(data)}
           usageSource = ev.usageSource;
         }
       }
+      if (!hasStreamedText && blockedToolIndices.size > 0) {
+        for (const blocked of blockedToolIndices.values()) {
+          const extracted = extractTextFromSuppressedToolArgs(blocked.args);
+          if (extracted) {
+            if (textBlockIndex === null) {
+              textBlockIndex = nextBlockIndex++;
+              sendEvent("content_block_start", {
+                type: "content_block_start",
+                index: textBlockIndex,
+                content_block: { type: "text", text: "" }
+              });
+            }
+            hasStreamedText = true;
+            sendEvent("content_block_delta", {
+              type: "content_block_delta",
+              index: textBlockIndex,
+              delta: { type: "text_delta", text: extracted }
+            });
+            break;
+          }
+        }
+      }
       closeOpenTextAndThinking();
       for (const tb of toolBlocks.values()) {
         sendEvent("content_block_stop", { type: "content_block_stop", index: tb.blockIndex });
       }
       if (hasSeenTools) {
         stopReason = "tool_use";
+      } else if (stopReason === "tool_use") {
+        stopReason = "end_turn";
       }
       sendEvent("message_delta", {
         type: "message_delta",
@@ -10965,7 +11113,7 @@ data: ${JSON.stringify(data)}
         providerSlug,
         providerModelId: outcomeProviderModelId,
         retryCount: outcomeRetryCount,
-        providerReturnedToolCalls: hasSeenTools,
+        providerReturnedToolCalls: hasUpstreamTools,
         toolCallsPreserved: hasSeenTools,
         ttftMs
       });

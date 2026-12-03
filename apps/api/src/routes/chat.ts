@@ -19,6 +19,7 @@ import { getFlag, getNumber } from "../lib/settings.js";
 import { getUsdToInrRate, resolveEffectivePricing } from "../lib/pricing.js";
 import { getModelDetail, listModels } from "../lib/catalog.js";
 import { buildRequestDiagnosticTrace } from "../lib/diagnostics.js";
+import { extractDeclaredToolNames, extractTextFromSuppressedToolArgs, filterNonStreamingToolCalls, isUndeclaredPseudoTool } from "../lib/tool-guard.js";
 import { randomBytes } from "node:crypto";
 
 const bodySchema = z.looseObject({
@@ -215,6 +216,7 @@ export async function chatRoutes(app: FastifyInstance) {
       typeof body.function_call === "string" ? body.function_call : { type: "function", function: body.function_call }
     ) : undefined);
     const requiresTools = Boolean(effectiveTools && effectiveTools.length > 0);
+    const declaredToolNames = extractDeclaredToolNames(effectiveTools as unknown[] | undefined);
 
     // Resolve model (direct, provider-forced, or uno/auto)
     const resolved = await resolveModelInput(body.model);
@@ -681,7 +683,11 @@ export async function chatRoutes(app: FastifyInstance) {
             error: a.error,
           });
         }
-        const hasToolCalls = result.toolCalls.length > 0;
+        const { kept: guardedToolCalls, extractedText } = filterNonStreamingToolCalls(
+          (result.toolCalls || []) as Array<{ function?: { name?: string; arguments?: unknown } }>,
+          declaredToolNames,
+        );
+        const hasToolCalls = guardedToolCalls.length > 0;
         const cost = await finalize({
           usage: result.usage,
           usageSource: result.usageSource,
@@ -689,21 +695,25 @@ export async function chatRoutes(app: FastifyInstance) {
           providerSlug: result.providerSlug,
           providerModelId: result.providerModelId,
           retryCount: Math.max(0, result.attempts.length - 1),
-          providerReturnedToolCalls: hasToolCalls,
+          providerReturnedToolCalls: result.toolCalls.length > 0,
           toolCallsPreserved: hasToolCalls,
           ttftMs: null,
         });
         reply.header("x-prorouter-usage-source", result.usageSource);
         const created = Math.floor(Date.now() / 1000);
-        // Normalize finish_reason: if upstream said "stop" but tool calls present, correct it
+        // Normalize finish_reason: if upstream said "stop" but tool calls present, correct it;
+        // if an undeclared pseudo-tool like "finish" was suppressed leaving 0 calls, report "stop".
         const normalizedFinishReason = (result.finishReason === "stop" && hasToolCalls)
           ? "tool_calls"
-          : result.finishReason;
+          : (result.finishReason === "tool_calls" && !hasToolCalls)
+            ? "stop"
+            : result.finishReason;
         const sanitizedContent = (() => {
           const profile = ModelProfileRegistry.get(slug);
           let base = isAgentRequest
             ? result.content
             : sanitizeModelOutput(result.content, ctx.model.name);
+          if (!base && extractedText) base = extractedText;
           if (profile) base = ModelBehaviorEngine.sanitizeOutput(base, profile);
           return base;
         })();
@@ -730,7 +740,7 @@ export async function chatRoutes(app: FastifyInstance) {
               // When tool calls are present and content is empty, set content to null
               // (not "") to match OpenAI spec — agents check for null to detect pure tool responses
               content: hasToolCalls && !sanitizedContent ? null : (sanitizedContent || null),
-              tool_calls: hasToolCalls ? result.toolCalls : undefined,
+              tool_calls: hasToolCalls ? guardedToolCalls : undefined,
             }, finish_reason: normalizedFinishReason
           }],
           usage: result.usage,
@@ -805,6 +815,8 @@ export async function chatRoutes(app: FastifyInstance) {
       let toolPayloadSoFar = "";
       let finishReason = "stop";
       let hasSeenToolCalls = false;
+      let hasUpstreamToolCalls = false;
+      const blockedToolIndices = new Map<number, { name: string; args: string }>();
       let providerSlug = decision.primary.providerSlug;
       let outcomeProviderId: string | null = null;
       let outcomeProviderModelId: string | undefined;
@@ -842,6 +854,17 @@ export async function chatRoutes(app: FastifyInstance) {
               if (ev.name !== undefined && isChannelTokenToolCall(ev.name)) {
                 continue;
               }
+              hasUpstreamToolCalls = true;
+              const tcIdx = typeof ev.index === "number" ? ev.index : 0;
+              if (ev.name !== undefined && isUndeclaredPseudoTool(cleanSpecialTokens(ev.name), declaredToolNames)) {
+                blockedToolIndices.set(tcIdx, { name: cleanSpecialTokens(ev.name), args: ev.arguments ? cleanSpecialTokens(ev.arguments) : "" });
+                continue;
+              }
+              const blocked = blockedToolIndices.get(tcIdx);
+              if (blocked) {
+                if (ev.arguments !== undefined) blocked.args += cleanSpecialTokens(ev.arguments);
+                continue;
+              }
               if (ttftMs === null) ttftMs = Date.now() - startedAt;
               ensureRoleAnnouncement();
               // Build tool_call delta preserving exact OpenAI SSE schema.
@@ -868,10 +891,13 @@ export async function chatRoutes(app: FastifyInstance) {
               usageSource = ev.usageSource;
             } else if (ev.type === "done") {
               // Normalize finish_reason: if the upstream model said "stop" but
-              // tool call deltas were streamed, the actual reason is "tool_calls".
+              // tool call deltas were streamed, the actual reason is "tool_calls";
+              // if only suppressed pseudo-tools appeared, normalize to "stop".
               finishReason = (ev.finishReason === "stop" && hasSeenToolCalls)
                 ? "tool_calls"
-                : ev.finishReason;
+                : (ev.finishReason === "tool_calls" && !hasSeenToolCalls)
+                  ? "stop"
+                  : ev.finishReason;
             }
           }
         })();
@@ -882,10 +908,13 @@ export async function chatRoutes(app: FastifyInstance) {
         outcomeRetryCount = Math.max(0, outcome.attempts.length - 1);
         usage = outcome.usage;
         usageSource = outcome.usageSource;
-        // Final normalize: upstream may report "stop" even after tool calls
+        // Final normalize: upstream may report "stop" even after tool calls,
+        // or "tool_calls" when all calls were suppressed pseudo-tools.
         finishReason = (outcome.finishReason === "stop" && hasSeenToolCalls)
           ? "tool_calls"
-          : outcome.finishReason;
+          : (outcome.finishReason === "tool_calls" && !hasSeenToolCalls)
+            ? "stop"
+            : outcome.finishReason;
         for (const [i, a] of outcome.attempts.entries()) {
           await db.insert(requestAttempts).values({
             requestId,
@@ -917,6 +946,17 @@ export async function chatRoutes(app: FastifyInstance) {
       }
 
       ensureRoleAnnouncement();
+      if (!contentSoFar && blockedToolIndices.size > 0) {
+        for (const blocked of blockedToolIndices.values()) {
+          const extracted = extractTextFromSuppressedToolArgs(blocked.args);
+          if (extracted) {
+            if (ttftMs === null) ttftMs = Date.now() - startedAt;
+            contentSoFar += extracted;
+            write(oaiChunk({ content: extracted }));
+            break;
+          }
+        }
+      }
       write(oaiChunk({}, finishReason));
       if (usage.total_tokens === 0) {
         const completionEst = Math.max(1, estimateTokens(contentSoFar + toolPayloadSoFar));
@@ -935,7 +975,7 @@ export async function chatRoutes(app: FastifyInstance) {
         providerSlug,
         providerModelId: outcomeProviderModelId,
         retryCount: outcomeRetryCount,
-        providerReturnedToolCalls: hasSeenToolCalls,
+        providerReturnedToolCalls: hasUpstreamToolCalls,
         toolCallsPreserved: hasSeenToolCalls,
         ttftMs,
       });

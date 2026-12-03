@@ -43,6 +43,7 @@ import { eventHub } from "../lib/events.js";
 import { getFlag, getNumber } from "../lib/settings.js";
 import { getUsdToInrRate, resolveEffectivePricing } from "../lib/pricing.js";
 import { buildRequestDiagnosticTrace } from "../lib/diagnostics.js";
+import { extractDeclaredToolNames, extractTextFromSuppressedToolArgs, filterNonStreamingToolCalls, isUndeclaredPseudoTool } from "../lib/tool-guard.js";
 import { randomBytes } from "node:crypto";
 
 const anthropicBodySchema = z.looseObject({
@@ -247,6 +248,7 @@ export const messagesRoutes: FastifyPluginAsync = async (app) => {
     }
 
     const requiresTools = Boolean(convertedTools && convertedTools.length > 0);
+    const declaredToolNames = extractDeclaredToolNames(convertedTools as unknown[] | undefined);
     if (requiresTools && ctx.caps && !ctx.caps.toolCalls) {
       throw new ApiError(
         "invalid_request",
@@ -579,6 +581,7 @@ export const messagesRoutes: FastifyPluginAsync = async (app) => {
         throw err instanceof ApiError ? err : new ApiError("provider_unavailable", message);
       }
       const rawToolCalls = (result.toolCalls || []) as any[];
+      const { kept: guardedToolCalls, extractedText } = filterNonStreamingToolCalls(rawToolCalls, declaredToolNames);
       await finalize({
         usage: result.usage,
         usageSource: result.usageSource,
@@ -587,18 +590,19 @@ export const messagesRoutes: FastifyPluginAsync = async (app) => {
         providerModelId: result.providerModelId,
         retryCount: Math.max(0, result.attempts.length - 1),
         providerReturnedToolCalls: rawToolCalls.length > 0,
-        toolCallsPreserved: rawToolCalls.length > 0,
+        toolCallsPreserved: guardedToolCalls.length > 0,
         ttftMs: null,
       });
 
       const contentBlocks: any[] = [];
-      const sanitizedContent = isAgentRequest
+      let sanitizedContent = isAgentRequest
         ? result.content
         : sanitizeModelOutput(result.content, ctx.model.name);
+      if (!sanitizedContent && extractedText) sanitizedContent = extractedText;
       if (sanitizedContent) {
         contentBlocks.push({ type: "text", text: sanitizedContent });
       }
-      for (const tc of rawToolCalls) {
+      for (const tc of guardedToolCalls) {
         let parsedInput = {};
         try {
           parsedInput = typeof tc.function?.arguments === "string" ? JSON.parse(tc.function.arguments) : (tc.function?.arguments || {});
@@ -659,7 +663,10 @@ export const messagesRoutes: FastifyPluginAsync = async (app) => {
     let textBlockIndex: number | null = null;
     let textBlockStopped = false;
     const toolBlocks = new Map<number, { blockIndex: number; id: string; name: string }>();
+    const blockedToolIndices = new Map<number, { name: string; args: string }>();
     let hasSeenTools = false;
+    let hasUpstreamTools = false;
+    let hasStreamedText = false;
     let stopReason = "end_turn";
 
     sendEvent("message_start", {
@@ -736,6 +743,7 @@ export const messagesRoutes: FastifyPluginAsync = async (app) => {
           }
           const deltaText = isAgentRequest ? ev.text : sanitizeModelOutput(ev.text, ctx.model.name);
           if (deltaText) {
+            hasStreamedText = true;
             sendEvent("content_block_delta", {
               type: "content_block_delta",
               index: textBlockIndex,
@@ -746,12 +754,22 @@ export const messagesRoutes: FastifyPluginAsync = async (app) => {
           if (ev.name !== undefined && isChannelTokenToolCall(ev.name)) {
             continue;
           }
+          hasUpstreamTools = true;
+          const tcIndex = typeof ev.index === "number" ? ev.index : 0;
+          if (ev.name !== undefined && isUndeclaredPseudoTool(cleanSpecialTokens(ev.name), declaredToolNames)) {
+            blockedToolIndices.set(tcIndex, { name: cleanSpecialTokens(ev.name), args: ev.arguments ? cleanSpecialTokens(ev.arguments) : "" });
+            continue;
+          }
+          const blocked = blockedToolIndices.get(tcIndex);
+          if (blocked) {
+            if (ev.arguments !== undefined) blocked.args += cleanSpecialTokens(ev.arguments);
+            continue;
+          }
           if (ttftMs === null) ttftMs = Date.now() - startedAt;
           hasSeenTools = true;
           stopReason = "tool_use";
           closeOpenTextAndThinking();
 
-          const tcIndex = typeof ev.index === "number" ? ev.index : 0;
           let toolBlock = toolBlocks.get(tcIndex);
           if (!toolBlock) {
             const blockIndex = nextBlockIndex++;
@@ -789,6 +807,29 @@ export const messagesRoutes: FastifyPluginAsync = async (app) => {
         }
       }
 
+      if (!hasStreamedText && blockedToolIndices.size > 0) {
+        for (const blocked of blockedToolIndices.values()) {
+          const extracted = extractTextFromSuppressedToolArgs(blocked.args);
+          if (extracted) {
+            if (textBlockIndex === null) {
+              textBlockIndex = nextBlockIndex++;
+              sendEvent("content_block_start", {
+                type: "content_block_start",
+                index: textBlockIndex,
+                content_block: { type: "text", text: "" },
+              });
+            }
+            hasStreamedText = true;
+            sendEvent("content_block_delta", {
+              type: "content_block_delta",
+              index: textBlockIndex,
+              delta: { type: "text_delta", text: extracted },
+            });
+            break;
+          }
+        }
+      }
+
       closeOpenTextAndThinking();
       for (const tb of toolBlocks.values()) {
         sendEvent("content_block_stop", { type: "content_block_stop", index: tb.blockIndex });
@@ -796,6 +837,8 @@ export const messagesRoutes: FastifyPluginAsync = async (app) => {
 
       if (hasSeenTools) {
         stopReason = "tool_use";
+      } else if (stopReason === "tool_use") {
+        stopReason = "end_turn";
       }
 
       sendEvent("message_delta", {
@@ -812,7 +855,7 @@ export const messagesRoutes: FastifyPluginAsync = async (app) => {
         providerSlug,
         providerModelId: outcomeProviderModelId,
         retryCount: outcomeRetryCount,
-        providerReturnedToolCalls: hasSeenTools,
+        providerReturnedToolCalls: hasUpstreamTools,
         toolCallsPreserved: hasSeenTools,
         ttftMs,
       });
