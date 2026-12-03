@@ -1,6 +1,6 @@
 import { buildApp } from "./app.js";
 import { env } from "@pro/shared";
-import { runMigrations, seedDatabase } from "@pro/database";
+import { runMigrations, seedDatabase, setDbMigrationStatus } from "@pro/database";
 
 try {
   const app = await buildApp();
@@ -10,12 +10,14 @@ try {
   // Run migrations and seed database in background without blocking port detection
   console.log("[prorouter] Initializing database & migrations...");
   runMigrations().then(async () => {
+    setDbMigrationStatus("ok", null);
     console.log("[prorouter] Migrations completed successfully.");
     try {
       await seedDatabase(false);
       console.log("[prorouter] Catalog seeded successfully.");
     } catch (e: any) {
-      console.warn("[prorouter] Seed notice:", e?.message || e);
+      const msg = e?.cause?.message || e?.message || String(e);
+      console.warn("[prorouter] Seed notice:", msg);
     } finally {
       if (typeof (globalThis as { gc?: () => void }).gc === "function") {
         (globalThis as { gc: () => void }).gc();
@@ -23,8 +25,11 @@ try {
       const m = process.memoryUsage();
       console.log(`[prorouter] Memory RSS=${Math.round(m.rss / 1048576)}MB heapUsed=${Math.round(m.heapUsed / 1048576)}MB ext=${Math.round(m.external / 1048576)}MB`);
     }
-  }).catch((err) => {
-    console.warn("[prorouter] Migrations non-fatal warning:", err?.message || err);
+  }).catch((err: any) => {
+    const causeMsg = err?.cause?.message || err?.message || String(err);
+    const causeCode = err?.cause?.code || err?.code || "unknown";
+    setDbMigrationStatus("error", `${causeCode}: ${causeMsg}`.slice(0, 300));
+    console.warn(`[prorouter] Migrations non-fatal warning (${causeCode}):`, causeMsg);
   });
 } catch (err) {
   console.error("[prorouter] Failed to start API:", err);

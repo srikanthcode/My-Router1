@@ -45,6 +45,21 @@ export type Database = PgliteDatabase<typeof schema> | NodePgDatabase<typeof sch
 let db: Database | null = null;
 let pglite: PGlite | null = null;
 let pool: Pool | null = null;
+let dbMeta: { engine: "postgres" | "pglite"; target: string; migrationsStatus: "pending" | "ok" | "error"; lastError: string | null } = {
+  engine: env.databaseUrl ? "postgres" : "pglite",
+  target: env.databaseUrl ? (() => { try { return new URL(env.databaseUrl).hostname; } catch { return "invalid-url"; } })() : env.databaseDir,
+  migrationsStatus: "pending",
+  lastError: null,
+};
+
+export function getDbDiagnostics() {
+  return { ...dbMeta };
+}
+
+export function setDbMigrationStatus(status: "pending" | "ok" | "error", errorMessage?: string | null) {
+  dbMeta.migrationsStatus = status;
+  dbMeta.lastError = errorMessage ?? null;
+}
 
 /**
  * Returns the singleton database handle.
@@ -54,8 +69,13 @@ let pool: Pool | null = null;
 export async function getDb(): Promise<Database> {
   if (db) return db;
   if (env.databaseUrl) {
-    console.log("[prorouter] Database engine: PostgreSQL");
-    const needsSsl = /\.render\.com|sslmode=require|neon\.tech|supabase/i.test(env.databaseUrl);
+    let host = "unknown";
+    try { host = new URL(env.databaseUrl).hostname; } catch { /* ignore */ }
+    dbMeta.engine = "postgres";
+    dbMeta.target = host;
+    console.log(`[prorouter] Database engine: PostgreSQL (host=${host})`);
+    const disableSsl = /sslmode=disable/i.test(env.databaseUrl);
+    const needsSsl = !disableSsl && /\.render\.com|sslmode=require|neon\.tech|supabase/i.test(env.databaseUrl);
     pool = new Pool({
       connectionString: env.databaseUrl,
       max: 5,
@@ -64,11 +84,14 @@ export async function getDb(): Promise<Database> {
       ...(needsSsl ? { ssl: { rejectUnauthorized: false } } : {}),
     });
     pool.on("error", (err) => {
+      dbMeta.lastError = err?.message || String(err);
       console.warn("[prorouter] PostgreSQL pool warning:", err?.message || err);
     });
     db = drizzleNode(pool, { schema });
   } else {
     const dir = path.isAbsolute(env.databaseDir) ? env.databaseDir : path.join(repoRoot, env.databaseDir);
+    dbMeta.engine = "pglite";
+    dbMeta.target = dir;
     console.log(`[prorouter] Database engine: PGlite (${dir})`);
     fs.mkdirSync(dir, { recursive: true });
     pglite = new PGlite(dir, { relaxedDurability: true });

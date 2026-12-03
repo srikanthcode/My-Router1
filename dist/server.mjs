@@ -449,10 +449,6 @@ function getNextUtcResetTime(d = /* @__PURE__ */ new Date()) {
 }
 var PROMO_DURATION_MS = 24 * 60 * 60 * 1e3;
 
-// apps/api/src/routes/auth.ts
-import { z } from "zod";
-import { eq as eq4 } from "drizzle-orm";
-
 // packages/database/src/index.ts
 import { PGlite } from "@electric-sql/pglite";
 import { drizzle as drizzlePglite } from "drizzle-orm/pglite";
@@ -2452,11 +2448,38 @@ var repoRoot = (() => {
 var db = null;
 var pglite = null;
 var pool = null;
+var dbMeta = {
+  engine: env.databaseUrl ? "postgres" : "pglite",
+  target: env.databaseUrl ? (() => {
+    try {
+      return new URL(env.databaseUrl).hostname;
+    } catch {
+      return "invalid-url";
+    }
+  })() : env.databaseDir,
+  migrationsStatus: "pending",
+  lastError: null
+};
+function getDbDiagnostics() {
+  return { ...dbMeta };
+}
+function setDbMigrationStatus(status, errorMessage) {
+  dbMeta.migrationsStatus = status;
+  dbMeta.lastError = errorMessage ?? null;
+}
 async function getDb() {
   if (db) return db;
   if (env.databaseUrl) {
-    console.log("[prorouter] Database engine: PostgreSQL");
-    const needsSsl = /\.render\.com|sslmode=require|neon\.tech|supabase/i.test(env.databaseUrl);
+    let host = "unknown";
+    try {
+      host = new URL(env.databaseUrl).hostname;
+    } catch {
+    }
+    dbMeta.engine = "postgres";
+    dbMeta.target = host;
+    console.log(`[prorouter] Database engine: PostgreSQL (host=${host})`);
+    const disableSsl = /sslmode=disable/i.test(env.databaseUrl);
+    const needsSsl = !disableSsl && /\.render\.com|sslmode=require|neon\.tech|supabase/i.test(env.databaseUrl);
     pool = new Pool({
       connectionString: env.databaseUrl,
       max: 5,
@@ -2465,11 +2488,14 @@ async function getDb() {
       ...needsSsl ? { ssl: { rejectUnauthorized: false } } : {}
     });
     pool.on("error", (err) => {
+      dbMeta.lastError = err?.message || String(err);
       console.warn("[prorouter] PostgreSQL pool warning:", err?.message || err);
     });
     db = drizzleNode(pool, { schema: schema_exports });
   } else {
     const dir = path2.isAbsolute(env.databaseDir) ? env.databaseDir : path2.join(repoRoot, env.databaseDir);
+    dbMeta.engine = "pglite";
+    dbMeta.target = dir;
     console.log(`[prorouter] Database engine: PGlite (${dir})`);
     fs2.mkdirSync(dir, { recursive: true });
     pglite = new PGlite(dir, { relaxedDurability: true });
@@ -2495,6 +2521,10 @@ async function runMigrations() {
     await migrate(database, { migrationsFolder });
   }
 }
+
+// apps/api/src/routes/auth.ts
+import { z } from "zod";
+import { eq as eq4 } from "drizzle-orm";
 
 // apps/api/src/lib/auth.ts
 import { and as and2, eq as eq2, gt } from "drizzle-orm";
@@ -13081,9 +13111,9 @@ async function buildApp() {
     const rid = request.requestId ?? "unknown";
     return reply.status(404).send({ error: { code: "not_found", message: `Route ${request.method} ${request.url} not found.`, request_id: rid } });
   });
-  app.get("/health", async () => ({ status: "ok", time: (/* @__PURE__ */ new Date()).toISOString() }));
+  app.get("/health", async () => ({ status: "ok", time: (/* @__PURE__ */ new Date()).toISOString(), db: getDbDiagnostics() }));
   app.get("/", async () => ({ status: "ok", service: "prorouter-backend", time: (/* @__PURE__ */ new Date()).toISOString() }));
-  app.get("/api/health", async () => ({ status: "ok", time: (/* @__PURE__ */ new Date()).toISOString() }));
+  app.get("/api/health", async () => ({ status: "ok", time: (/* @__PURE__ */ new Date()).toISOString(), db: getDbDiagnostics() }));
   await app.register(authRoutes);
   await app.register(keyRoutes);
   await app.register(catalogRoutes);
@@ -13106,12 +13136,14 @@ try {
   console.log(`[prorouter] API listening on http://0.0.0.0:${env.apiPort}`);
   console.log("[prorouter] Initializing database & migrations...");
   runMigrations().then(async () => {
+    setDbMigrationStatus("ok", null);
     console.log("[prorouter] Migrations completed successfully.");
     try {
       await seedDatabase(false);
       console.log("[prorouter] Catalog seeded successfully.");
     } catch (e) {
-      console.warn("[prorouter] Seed notice:", e?.message || e);
+      const msg = e?.cause?.message || e?.message || String(e);
+      console.warn("[prorouter] Seed notice:", msg);
     } finally {
       if (typeof globalThis.gc === "function") {
         globalThis.gc();
@@ -13120,7 +13152,10 @@ try {
       console.log(`[prorouter] Memory RSS=${Math.round(m.rss / 1048576)}MB heapUsed=${Math.round(m.heapUsed / 1048576)}MB ext=${Math.round(m.external / 1048576)}MB`);
     }
   }).catch((err) => {
-    console.warn("[prorouter] Migrations non-fatal warning:", err?.message || err);
+    const causeMsg = err?.cause?.message || err?.message || String(err);
+    const causeCode = err?.cause?.code || err?.code || "unknown";
+    setDbMigrationStatus("error", `${causeCode}: ${causeMsg}`.slice(0, 300));
+    console.warn(`[prorouter] Migrations non-fatal warning (${causeCode}):`, causeMsg);
   });
 } catch (err) {
   console.error("[prorouter] Failed to start API:", err);

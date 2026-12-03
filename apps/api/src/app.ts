@@ -3,6 +3,7 @@ import cors from "@fastify/cors";
 import cookie from "@fastify/cookie";
 import { ZodError } from "zod";
 import { ApiError, env, isApiError } from "@pro/shared";
+import { getDbDiagnostics } from "@pro/database";
 import { authRoutes } from "./routes/auth.js";
 import { keyRoutes } from "./routes/keys.js";
 import { catalogRoutes } from "./routes/catalog.js";
@@ -116,9 +117,9 @@ export async function buildApp(): Promise<FastifyInstance> {
   });
 
   // ── Health / status ───────────────────────────────────────────────
-  app.get("/health", async () => ({ status: "ok", time: new Date().toISOString() }));
+  app.get("/health", async () => ({ status: "ok", time: new Date().toISOString(), db: getDbDiagnostics() }));
   app.get("/", async () => ({ status: "ok", service: "prorouter-backend", time: new Date().toISOString() }));
-  app.get("/api/health", async () => ({ status: "ok", time: new Date().toISOString() }));
+  app.get("/api/health", async () => ({ status: "ok", time: new Date().toISOString(), db: getDbDiagnostics() }));
 
   // ── API routes ────────────────────────────────────────────────────
   await app.register(authRoutes);
