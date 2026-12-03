@@ -818,9 +818,23 @@ export const messagesRoutes: FastifyPluginAsync = async (app) => {
       });
       res.end();
     } catch (err) {
+      const failedAttempts = (err as { attempts?: Array<{ providerId: string; providerModelId?: string; status: string; httpStatus: number | null; latencyMs: number; retryReason?: string | null; error: string | null }> })?.attempts ?? [];
+      for (const [i, a] of failedAttempts.entries()) {
+        await db.insert(requestAttempts).values({
+          requestId,
+          providerId: a.providerId,
+          providerModelId: a.providerModelId ?? null,
+          attempt: i + 1,
+          status: a.status,
+          httpStatus: a.httpStatus,
+          latencyMs: a.latencyMs,
+          retryReason: a.retryReason ?? null,
+          error: a.error,
+        }).catch(() => undefined);
+      }
       const message = err instanceof Error ? err.message : "Upstream provider error.";
       sendEvent("error", { type: "error", error: { type: "api_error", message } });
-      await finalize({ usage, usageSource, providerId: decision.primary.providerId, providerSlug, ttftMs, errorCode: "provider_error", errorMessage: message }).catch(() => { });
+      await finalize({ usage, usageSource, providerId: decision.primary.providerId, providerSlug, retryCount: Math.max(0, failedAttempts.length - 1), ttftMs, errorCode: "provider_error", errorMessage: message }).catch(() => { });
       res.end();
     }
   };

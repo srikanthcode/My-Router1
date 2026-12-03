@@ -801,7 +801,9 @@ export async function executeChat(decision: RouteDecision, params: AdapterChatPa
       break;
     }
   }
-  throw lastError ?? new ProviderError("unknown", "no_provider", "No provider available", 503);
+  const finalErr = lastError ?? new ProviderError("unknown", "no_provider", "No provider available", 503);
+  (finalErr as ProviderError & { attempts?: ExecutionResult["attempts"] }).attempts = attempts;
+  throw finalErr;
 }
 
 export interface StreamOutcome {
@@ -939,7 +941,9 @@ export async function* streamChat(
       break;
     }
   }
-  throw lastError ?? new ProviderError("unknown", "no_provider", "No provider available", 503);
+  const finalErr = lastError ?? new ProviderError("unknown", "no_provider", "No provider available", 503);
+  (finalErr as ProviderError & { attempts?: ExecutionResult["attempts"] }).attempts = attempts;
+  throw finalErr;
 }
 
 export interface AutoHints {

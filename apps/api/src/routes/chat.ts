@@ -638,6 +638,24 @@ export async function chatRoutes(app: FastifyInstance) {
       return cost;
     };
 
+    const recordFailedAttempts = async (err: unknown): Promise<number> => {
+      const failedAttempts = (err as { attempts?: Array<{ providerId: string; providerModelId?: string; status: string; httpStatus: number | null; latencyMs: number; retryReason?: string | null; error: string | null }> })?.attempts ?? [];
+      for (const [i, a] of failedAttempts.entries()) {
+        await db.insert(requestAttempts).values({
+          requestId,
+          providerId: a.providerId,
+          providerModelId: a.providerModelId ?? null,
+          attempt: i + 1,
+          status: a.status,
+          httpStatus: a.httpStatus,
+          latencyMs: a.latencyMs,
+          retryReason: a.retryReason ?? null,
+          error: a.error,
+        }).catch(() => undefined);
+      }
+      return Math.max(0, failedAttempts.length - 1);
+    };
+
     try {
       if (!stream) {
         // Queue for free models
@@ -883,6 +901,7 @@ export async function chatRoutes(app: FastifyInstance) {
         }
       } catch (err) {
         clearInterval(heartbeatTimer);
+        const retryCount = await recordFailedAttempts(err);
         const aborted = request.signal.aborted;
         const message = aborted
           ? "Client disconnected"
@@ -892,7 +911,7 @@ export async function chatRoutes(app: FastifyInstance) {
         if (!aborted) {
           write({ error: { code: "provider_error", message, request_id: requestId } });
         }
-        await finalize({ usage, usageSource, providerId: decision.primary.providerId, providerSlug, ttftMs, errorCode: aborted ? "client_aborted" : err instanceof ApiError ? err.code : "provider_error", errorMessage: message, httpStatus: aborted ? 499 : 502, status: "error" }).catch(() => undefined);
+        await finalize({ usage, usageSource, providerId: decision.primary.providerId, providerSlug, retryCount, ttftMs, errorCode: aborted ? "client_aborted" : err instanceof ApiError ? err.code : "provider_error", errorMessage: message, httpStatus: aborted ? 499 : 502, status: "error" }).catch(() => undefined);
         res.end();
         return;
       }
@@ -937,6 +956,7 @@ export async function chatRoutes(app: FastifyInstance) {
       res.end();
       return;
     } catch (err) {
+      const retryCount = await recordFailedAttempts(err);
       const aborted = request.signal.aborted;
       const apiErr = err instanceof ApiError
         ? err
@@ -949,10 +969,10 @@ export async function chatRoutes(app: FastifyInstance) {
         } catch {
           /* connection already gone */
         }
-        await finalize({ usage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 }, providerId: decision.primary.providerId, providerSlug: decision.primary.providerSlug, ttftMs: null, errorCode: apiErr.code, errorMessage: apiErr.message, httpStatus: apiErr.status, status: "error" }).catch(() => undefined);
+        await finalize({ usage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 }, providerId: decision.primary.providerId, providerSlug: decision.primary.providerSlug, retryCount, ttftMs: null, errorCode: apiErr.code, errorMessage: apiErr.message, httpStatus: apiErr.status, status: "error" }).catch(() => undefined);
         return;
       }
-      await finalize({ usage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 }, providerId: decision.primary.providerId, providerSlug: decision.primary.providerSlug, ttftMs: null, errorCode: apiErr.code, errorMessage: apiErr.message, httpStatus: apiErr.status, status: "error" }).catch(() => undefined);
+      await finalize({ usage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 }, providerId: decision.primary.providerId, providerSlug: decision.primary.providerSlug, retryCount, ttftMs: null, errorCode: apiErr.code, errorMessage: apiErr.message, httpStatus: apiErr.status, status: "error" }).catch(() => undefined);
       throw apiErr;
     } finally {
       if (hasReservation) {

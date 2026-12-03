@@ -9138,7 +9138,9 @@ async function executeChat(decision, params, signal) {
       break;
     }
   }
-  throw lastError ?? new ProviderError("unknown", "no_provider", "No provider available", 503);
+  const finalErr = lastError ?? new ProviderError("unknown", "no_provider", "No provider available", 503);
+  finalErr.attempts = attempts;
+  throw finalErr;
 }
 async function* streamChat(decision, params, onMeta, signal) {
   const chain = [decision.primary, ...decision.fallbackChain];
@@ -9233,7 +9235,9 @@ async function* streamChat(decision, params, onMeta, signal) {
       break;
     }
   }
-  throw lastError ?? new ProviderError("unknown", "no_provider", "No provider available", 503);
+  const finalErr = lastError ?? new ProviderError("unknown", "no_provider", "No provider available", 503);
+  finalErr.attempts = attempts;
+  throw finalErr;
 }
 async function resolveAutoModel(hints) {
   const db2 = await getDb();
@@ -9835,6 +9839,23 @@ async function chatRoutes(app) {
       }
       return cost;
     };
+    const recordFailedAttempts = async (err) => {
+      const failedAttempts = err?.attempts ?? [];
+      for (const [i, a] of failedAttempts.entries()) {
+        await db2.insert(requestAttempts).values({
+          requestId,
+          providerId: a.providerId,
+          providerModelId: a.providerModelId ?? null,
+          attempt: i + 1,
+          status: a.status,
+          httpStatus: a.httpStatus,
+          latencyMs: a.latencyMs,
+          retryReason: a.retryReason ?? null,
+          error: a.error
+        }).catch(() => void 0);
+      }
+      return Math.max(0, failedAttempts.length - 1);
+    };
     try {
       if (!stream) {
         if (isFree) {
@@ -10058,12 +10079,13 @@ async function chatRoutes(app) {
         }
       } catch (err) {
         clearInterval(heartbeatTimer);
+        const retryCount = await recordFailedAttempts(err);
         const aborted = request.signal.aborted;
         const message = aborted ? "Client disconnected" : err instanceof ApiError ? err.message : "Upstream provider error.";
         if (!aborted) {
           write({ error: { code: "provider_error", message, request_id: requestId } });
         }
-        await finalize({ usage, usageSource, providerId: decision.primary.providerId, providerSlug, ttftMs, errorCode: aborted ? "client_aborted" : err instanceof ApiError ? err.code : "provider_error", errorMessage: message, httpStatus: aborted ? 499 : 502, status: "error" }).catch(() => void 0);
+        await finalize({ usage, usageSource, providerId: decision.primary.providerId, providerSlug, retryCount, ttftMs, errorCode: aborted ? "client_aborted" : err instanceof ApiError ? err.code : "provider_error", errorMessage: message, httpStatus: aborted ? 499 : 502, status: "error" }).catch(() => void 0);
         res.end();
         return;
       }
@@ -10107,6 +10129,7 @@ async function chatRoutes(app) {
       res.end();
       return;
     } catch (err) {
+      const retryCount = await recordFailedAttempts(err);
       const aborted = request.signal.aborted;
       const apiErr = err instanceof ApiError ? err : new ApiError("provider_error", aborted ? "Client disconnected" : "Upstream provider error.");
       if (sseStarted) {
@@ -10118,10 +10141,10 @@ async function chatRoutes(app) {
           reply.raw.end();
         } catch {
         }
-        await finalize({ usage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 }, providerId: decision.primary.providerId, providerSlug: decision.primary.providerSlug, ttftMs: null, errorCode: apiErr.code, errorMessage: apiErr.message, httpStatus: apiErr.status, status: "error" }).catch(() => void 0);
+        await finalize({ usage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 }, providerId: decision.primary.providerId, providerSlug: decision.primary.providerSlug, retryCount, ttftMs: null, errorCode: apiErr.code, errorMessage: apiErr.message, httpStatus: apiErr.status, status: "error" }).catch(() => void 0);
         return;
       }
-      await finalize({ usage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 }, providerId: decision.primary.providerId, providerSlug: decision.primary.providerSlug, ttftMs: null, errorCode: apiErr.code, errorMessage: apiErr.message, httpStatus: apiErr.status, status: "error" }).catch(() => void 0);
+      await finalize({ usage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 }, providerId: decision.primary.providerId, providerSlug: decision.primary.providerSlug, retryCount, ttftMs: null, errorCode: apiErr.code, errorMessage: apiErr.message, httpStatus: apiErr.status, status: "error" }).catch(() => void 0);
       throw apiErr;
     } finally {
       if (hasReservation) {
@@ -10948,9 +10971,23 @@ data: ${JSON.stringify(data)}
       });
       res.end();
     } catch (err) {
+      const failedAttempts = err?.attempts ?? [];
+      for (const [i, a] of failedAttempts.entries()) {
+        await db2.insert(requestAttempts).values({
+          requestId,
+          providerId: a.providerId,
+          providerModelId: a.providerModelId ?? null,
+          attempt: i + 1,
+          status: a.status,
+          httpStatus: a.httpStatus,
+          latencyMs: a.latencyMs,
+          retryReason: a.retryReason ?? null,
+          error: a.error
+        }).catch(() => void 0);
+      }
       const message = err instanceof Error ? err.message : "Upstream provider error.";
       sendEvent("error", { type: "error", error: { type: "api_error", message } });
-      await finalize({ usage, usageSource, providerId: decision.primary.providerId, providerSlug, ttftMs, errorCode: "provider_error", errorMessage: message }).catch(() => {
+      await finalize({ usage, usageSource, providerId: decision.primary.providerId, providerSlug, retryCount: Math.max(0, failedAttempts.length - 1), ttftMs, errorCode: "provider_error", errorMessage: message }).catch(() => {
       });
       res.end();
     }
