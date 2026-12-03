@@ -166,6 +166,9 @@ var env = {
   adminEmail: str("ADMIN_EMAIL"),
   adminPassword: str("ADMIN_PASSWORD")
 };
+if (env.isProd && (env.authSecret === "dev-secret-change-me" || env.authSecret.length < 32)) {
+  throw new Error("AUTH_SECRET must be set to a unique value of at least 32 characters in production.");
+}
 
 // packages/shared/src/password.ts
 import { randomBytes, scrypt, timingSafeEqual } from "node:crypto";
@@ -248,6 +251,12 @@ import {
 function hashToken(token) {
   return createHash("sha256").update(token).digest("hex");
 }
+function safeEqual(a, b) {
+  const ba = Buffer.from(a);
+  const bb = Buffer.from(b);
+  if (ba.length !== bb.length) return false;
+  return timingSafeEqual2(ba, bb);
+}
 function generateApiKey() {
   const raw = randomBytes2(24).toString("base64url");
   const key = `pro_sk_live_${raw}`;
@@ -282,9 +291,15 @@ function decryptSecret(ciphertext, iv, authTag) {
 }
 function randomCode(length = 6) {
   const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-  const bytes = randomBytes2(length);
+  const limit = Math.floor(256 / alphabet.length) * alphabet.length;
   let out = "";
-  for (let i = 0; i < length; i++) out += alphabet[bytes[i] % alphabet.length];
+  while (out.length < length) {
+    for (const byte of randomBytes2(length * 2)) {
+      if (byte >= limit) continue;
+      out += alphabet[byte % alphabet.length];
+      if (out.length === length) break;
+    }
+  }
   return out;
 }
 function generateDeterministicAccountNumber(identifier) {
@@ -2602,11 +2617,10 @@ async function resolveApiKey(request) {
     };
   }
   const adminCredentials = [
-    process.env.PROVIDER_PROROUTER_GATEWAY_API_KEY,
     process.env.PROROUTER_MASTER_KEY,
-    "tj_QKaFlDpyNV5VeSsuwpGeaNvM58POZ1lOe7ZBHjZpW5k"
-  ].filter(Boolean);
-  const isMatchedAdmin = adminCredentials.some((k) => k === raw || k.includes(raw) && raw.length > 20);
+    process.env.PROVIDER_PROROUTER_GATEWAY_API_KEY
+  ].map((value) => value?.trim()).filter((value) => Boolean(value && value.length >= 20));
+  const isMatchedAdmin = adminCredentials.some((candidate) => safeEqual(candidate, raw));
   if (isMatchedAdmin) {
     const adminUserRows = await db2.select().from(users).where(eq2(users.role, "admin")).limit(1);
     const adminUser = adminUserRows[0] || (await db2.select().from(users).limit(1))[0];
@@ -2642,7 +2656,7 @@ async function resolveApiKey(request) {
   throw new ApiError("invalid_api_key", "Invalid API key provided.");
 }
 async function requireUser(request) {
-  const fromKey = await resolveApiKey(request).catch(() => null);
+  const fromKey = await resolveApiKey(request);
   if (fromKey) return fromKey.user;
   const user = await resolveSessionUser(request);
   if (!user) throw new ApiError("unauthenticated", "You must be signed in.");
@@ -3074,6 +3088,7 @@ var registerSchema = z.object({
   password: z.string().min(8).max(128),
   name: z.string().max(80).optional()
 });
+var DUMMY_PASSWORD_HASH = `scrypt$${"0".repeat(32)}$${"0".repeat(128)}`;
 function publicUser(u) {
   const accountNumber = generateDeterministicAccountNumber(u.email || u.id);
   return { id: u.id, email: u.email, name: u.name, role: u.role, status: u.status, accountNumber };
@@ -3123,9 +3138,10 @@ async function authRoutes(app) {
     const db2 = await getDb();
     const inputEmail = body.email.toLowerCase().trim();
     const canonical = canonicalizeEmail(inputEmail);
-    const allUsers = await db2.select().from(users);
-    const user = allUsers.find((u) => u.email === inputEmail || canonicalizeEmail(u.email) === canonical);
-    const ok = user ? await verifyPassword(body.password, user.passwordHash) : false;
+    const candidates = await db2.select({ id: users.id, email: users.email }).from(users);
+    const match = candidates.find((u) => u.email === inputEmail || canonicalizeEmail(u.email) === canonical);
+    const user = match ? (await db2.select().from(users).where(eq4(users.id, match.id)))[0] : void 0;
+    const ok = await verifyPassword(body.password, user?.passwordHash ?? DUMMY_PASSWORD_HASH);
     if (!user || !ok) throw new ApiError("unauthenticated", "Invalid email or password.");
     if (user.status === "suspended") throw new ApiError("forbidden", "This account has been suspended. Contact support.");
     const authed = { id: user.id, email: user.email, name: user.name, role: user.role, status: user.status };
@@ -8160,80 +8176,99 @@ function convertResponsesPayloadToChat(rawBody) {
   }
   return out;
 }
-function convertChatSseBufferToResponsesSse(chatSseText, requestedModel) {
-  const responseId = `resp_${randomBytes3(10).toString("hex")}`;
-  const msgItemId = `msg_${randomBytes3(8).toString("hex")}`;
-  const createdAt = Math.floor(Date.now() / 1e3);
-  const lines = [];
-  const emit = (event, data) => {
-    lines.push(`event: ${event}
+var ChatSseToResponsesTranslator = class {
+  constructor(write, requestedModel) {
+    this.write = write;
+    this.requestedModel = requestedModel;
+    this.baseResponse = {
+      id: this.responseId,
+      object: "response",
+      created_at: this.createdAt,
+      model: requestedModel,
+      status: "in_progress",
+      output: []
+    };
+    this.emit("response.created", { response: this.baseResponse });
+    this.emit("response.in_progress", { response: this.baseResponse });
+  }
+  write;
+  requestedModel;
+  responseId = `resp_${randomBytes3(10).toString("hex")}`;
+  msgItemId = `msg_${randomBytes3(8).toString("hex")}`;
+  createdAt = Math.floor(Date.now() / 1e3);
+  baseResponse;
+  buffer = "";
+  messageAdded = false;
+  messageOutputIndex = 0;
+  fullText = "";
+  nextOutputIndex = 0;
+  toolItems = /* @__PURE__ */ new Map();
+  finalUsage = null;
+  streamError = null;
+  finished = false;
+  emit(event, data) {
+    this.write(`event: ${event}
 data: ${JSON.stringify({ type: event, ...data })}
 
 `);
-  };
-  const baseResponse = {
-    id: responseId,
-    object: "response",
-    created_at: createdAt,
-    model: requestedModel,
-    status: "in_progress",
-    output: []
-  };
-  emit("response.created", { response: baseResponse });
-  emit("response.in_progress", { response: baseResponse });
-  let messageAdded = false;
-  let messageOutputIndex = 0;
-  let fullText = "";
-  let nextOutputIndex = 0;
-  const toolItems = /* @__PURE__ */ new Map();
-  let finalUsage = null;
-  let streamError = null;
-  for (const rawLine of chatSseText.split(/\r?\n/)) {
+  }
+  /** Feed raw SSE text; partial lines are buffered across calls. */
+  push(text7) {
+    if (this.finished) return;
+    this.buffer += text7;
+    let newlineIndex;
+    while ((newlineIndex = this.buffer.indexOf("\n")) >= 0) {
+      const line = this.buffer.slice(0, newlineIndex);
+      this.buffer = this.buffer.slice(newlineIndex + 1);
+      this.processLine(line);
+    }
+  }
+  processLine(rawLine) {
     const trimmed = rawLine.trim();
-    if (!trimmed.startsWith("data:")) continue;
+    if (!trimmed.startsWith("data:")) return;
     const payload = trimmed.slice(5).trim();
-    if (!payload || payload === "[DONE]") continue;
+    if (!payload || payload === "[DONE]") return;
     let chunk;
     try {
       chunk = JSON.parse(payload);
     } catch {
-      continue;
+      return;
     }
     if (chunk.error) {
-      streamError = chunk.error;
-      continue;
+      this.streamError = chunk.error;
+      return;
     }
     if (chunk.usage) {
-      finalUsage = chunk.usage;
+      this.finalUsage = chunk.usage;
     }
     const choice = chunk.choices?.[0];
     const delta = choice?.delta;
-    if (!delta) continue;
+    if (!delta) return;
     if (typeof delta.content === "string" && delta.content.length > 0) {
-      if (!messageAdded) {
-        messageAdded = true;
-        messageOutputIndex = nextOutputIndex++;
-        emit("response.output_item.added", {
-          output_index: messageOutputIndex,
+      if (!this.messageAdded) {
+        this.messageAdded = true;
+        this.messageOutputIndex = this.nextOutputIndex++;
+        this.emit("response.output_item.added", {
+          output_index: this.messageOutputIndex,
           item: {
-            id: msgItemId,
+            id: this.msgItemId,
             type: "message",
             status: "in_progress",
             role: "assistant",
             content: []
           }
         });
-        emit("response.content_part.added", {
-          item_id: msgItemId,
-          output_index: messageOutputIndex,
+        this.emit("response.content_part.added", {
+          item_id: this.msgItemId,
+          output_index: this.messageOutputIndex,
           content_index: 0,
           part: { type: "output_text", text: "", annotations: [] }
         });
       }
-      fullText += delta.content;
-      emit("response.output_text.delta", {
-        item_id: msgItemId,
-        output_index: messageOutputIndex,
+      this.fullText += delta.content;
+      this.emit("response.output_text.delta", {
+        item_id: this.msgItemId,
+        output_index: this.messageOutputIndex,
         content_index: 0,
         delta: delta.content
       });
@@ -8241,12 +8276,12 @@ data: ${JSON.stringify({ type: event, ...data })}
     if (Array.isArray(delta.tool_calls)) {
       for (const tc of delta.tool_calls) {
         const tcIdx = typeof tc.index === "number" ? tc.index : 0;
-        let state2 = toolItems.get(tcIdx);
+        let state2 = this.toolItems.get(tcIdx);
         if (!state2) {
           const itemId = `fc_${randomBytes3(8).toString("hex")}`;
           const callId = tc.id || `call_${tcIdx}_${randomBytes3(4).toString("hex")}`;
           const fnName = tc.function?.name || "tool";
-          const outIdx = nextOutputIndex++;
+          const outIdx = this.nextOutputIndex++;
           state2 = {
             outputIndex: outIdx,
             itemId,
@@ -8255,8 +8290,8 @@ data: ${JSON.stringify({ type: event, ...data })}
             arguments: "",
             done: false
           };
-          toolItems.set(tcIdx, state2);
-          emit("response.output_item.added", {
+          this.toolItems.set(tcIdx, state2);
+          this.emit("response.output_item.added", {
             output_index: outIdx,
             item: {
               id: itemId,
@@ -8272,7 +8307,7 @@ data: ${JSON.stringify({ type: event, ...data })}
         }
         if (typeof tc.function?.arguments === "string" && tc.function.arguments.length > 0) {
           state2.arguments += tc.function.arguments;
-          emit("response.function_call_arguments.delta", {
+          this.emit("response.function_call_arguments.delta", {
             item_id: state2.itemId,
             output_index: state2.outputIndex,
             delta: tc.function.arguments
@@ -8281,87 +8316,96 @@ data: ${JSON.stringify({ type: event, ...data })}
       }
     }
   }
-  if (streamError) {
-    emit("response.failed", {
-      response: {
-        ...baseResponse,
-        status: "failed",
-        error: streamError
-      }
-    });
-    return lines.join("");
-  }
-  const finalOutput = [];
-  if (messageAdded) {
-    emit("response.output_text.done", {
-      item_id: msgItemId,
-      output_index: messageOutputIndex,
-      content_index: 0,
-      text: fullText
-    });
-    emit("response.content_part.done", {
-      item_id: msgItemId,
-      output_index: messageOutputIndex,
-      content_index: 0,
-      part: { type: "output_text", text: fullText, annotations: [] }
-    });
-    const completedMsg = {
-      id: msgItemId,
-      type: "message",
-      status: "completed",
-      role: "assistant",
-      content: [{ type: "output_text", text: fullText, annotations: [] }]
-    };
-    emit("response.output_item.done", {
-      output_index: messageOutputIndex,
-      item: completedMsg
-    });
-    finalOutput.push(completedMsg);
-  }
-  for (const state2 of toolItems.values()) {
-    const argsFinal = state2.arguments || "{}";
-    emit("response.function_call_arguments.done", {
-      item_id: state2.itemId,
-      output_index: state2.outputIndex,
-      arguments: argsFinal
-    });
-    const completedCall = {
-      id: state2.itemId,
-      call_id: state2.callId,
-      type: "function_call",
-      name: state2.name,
-      arguments: argsFinal,
-      status: "completed"
-    };
-    emit("response.output_item.done", {
-      output_index: state2.outputIndex,
-      item: completedCall
-    });
-    finalOutput.push(completedCall);
-  }
-  const promptTokens = Number(finalUsage?.prompt_tokens ?? 0);
-  const completionTokens = Number(finalUsage?.completion_tokens ?? 0);
-  const totalTokens = Number(finalUsage?.total_tokens ?? promptTokens + completionTokens);
-  emit("response.completed", {
-    response: {
-      id: responseId,
-      object: "response",
-      created_at: createdAt,
-      model: requestedModel,
-      status: "completed",
-      output: finalOutput,
-      output_text: fullText,
-      usage: {
-        input_tokens: promptTokens,
-        output_tokens: completionTokens,
-        total_tokens: totalTokens,
-        prompt_tokens: promptTokens,
-        completion_tokens: completionTokens
-      }
+  /** Flush any partial line and emit the terminal Responses events. */
+  finish() {
+    if (this.finished) return;
+    this.finished = true;
+    if (this.buffer) {
+      const line = this.buffer;
+      this.buffer = "";
+      this.processLine(line);
     }
-  });
-  return lines.join("");
-}
+    if (this.streamError) {
+      this.emit("response.failed", {
+        response: {
+          ...this.baseResponse,
+          status: "failed",
+          error: this.streamError
+        }
+      });
+      return;
+    }
+    const finalOutput = [];
+    if (this.messageAdded) {
+      this.emit("response.output_text.done", {
+        item_id: this.msgItemId,
+        output_index: this.messageOutputIndex,
+        content_index: 0,
+        text: this.fullText
+      });
+      this.emit("response.content_part.done", {
+        item_id: this.msgItemId,
+        output_index: this.messageOutputIndex,
+        content_index: 0,
+        part: { type: "output_text", text: this.fullText, annotations: [] }
+      });
+      const completedMsg = {
+        id: this.msgItemId,
+        type: "message",
+        status: "completed",
+        role: "assistant",
+        content: [{ type: "output_text", text: this.fullText, annotations: [] }]
+      };
+      this.emit("response.output_item.done", {
+        output_index: this.messageOutputIndex,
+        item: completedMsg
+      });
+      finalOutput.push(completedMsg);
+    }
+    for (const state2 of this.toolItems.values()) {
+      const argsFinal = state2.arguments || "{}";
+      this.emit("response.function_call_arguments.done", {
+        item_id: state2.itemId,
+        output_index: state2.outputIndex,
+        arguments: argsFinal
+      });
+      const completedCall = {
+        id: state2.itemId,
+        call_id: state2.callId,
+        type: "function_call",
+        name: state2.name,
+        arguments: argsFinal,
+        status: "completed"
+      };
+      this.emit("response.output_item.done", {
+        output_index: state2.outputIndex,
+        item: completedCall
+      });
+      finalOutput.push(completedCall);
+    }
+    const promptTokens = Number(this.finalUsage?.prompt_tokens ?? 0);
+    const completionTokens = Number(this.finalUsage?.completion_tokens ?? 0);
+    const totalTokens = Number(this.finalUsage?.total_tokens ?? promptTokens + completionTokens);
+    this.emit("response.completed", {
+      response: {
+        id: this.responseId,
+        object: "response",
+        created_at: this.createdAt,
+        model: this.requestedModel,
+        status: "completed",
+        output: finalOutput,
+        output_text: this.fullText,
+        usage: {
+          input_tokens: promptTokens,
+          output_tokens: completionTokens,
+          total_tokens: totalTokens,
+          prompt_tokens: promptTokens,
+          completion_tokens: completionTokens
+        }
+      }
+    });
+  }
+};
 function buildNonStreamingResponseObject(chatJson, fallbackId) {
   const msg = chatJson?.choices?.[0]?.message || {};
   const outputText = typeof msg.content === "string" ? msg.content : "";
@@ -9413,7 +9457,7 @@ async function chatRoutes(app) {
       }
     });
   });
-  app.post("/v1/chat/completions", async (request, reply) => {
+  const handleChatCompletions = async (request, reply) => {
     const requestId = request.requestId || newRequestId();
     reply.header("x-request-id", requestId);
     const startedAt = Date.now();
@@ -10086,7 +10130,9 @@ async function chatRoutes(app) {
       }
       if (acquired) releaseSlot(acquiredKey, slotServiceStart ? Date.now() - slotServiceStart : 0);
     }
-  });
+  };
+  app.post("/v1/chat/completions", handleChatCompletions);
+  app.post("/chat/completions", handleChatCompletions);
   const forwardableHeaders = (raw) => {
     const out = {};
     if (!raw || typeof raw !== "object") return out;
@@ -10097,13 +10143,20 @@ async function chatRoutes(app) {
     }
     return out;
   };
-  app.post("/chat/completions", async (request, reply) => {
-    return app.inject({
-      method: "POST",
-      url: "/v1/chat/completions",
-      headers: forwardableHeaders(request.headers),
-      payload: request.body
-    }).then((res) => {
+  const handleResponses = async (request, reply) => {
+    const rawBody = request.body && typeof request.body === "object" ? { ...request.body } : {};
+    const normalizedPayload = convertResponsesPayloadToChat(rawBody);
+    const requestedModel = String(normalizedPayload.model || "deepseek-v4.1-flash");
+    if (normalizedPayload.stream !== true) {
+      const res = await app.inject({
+        method: "POST",
+        url: "/v1/chat/completions",
+        headers: {
+          ...forwardableHeaders(request.headers),
+          "x-prorouter-endpoint": "/v1/responses"
+        },
+        payload: normalizedPayload
+      });
       reply.code(res.statusCode);
       for (const [k, v] of Object.entries(res.headers)) {
         const lk = k.toLowerCase();
@@ -10111,42 +10164,93 @@ async function chatRoutes(app) {
           reply.header(k, v);
         }
       }
-      return reply.send(res.rawPayload);
-    });
-  });
-  const handleResponses = async (request, reply) => {
-    const rawBody = request.body && typeof request.body === "object" ? { ...request.body } : {};
-    const normalizedPayload = convertResponsesPayloadToChat(rawBody);
-    const requestedModel = String(normalizedPayload.model || "deepseek-v4.1-flash");
-    const res = await app.inject({
-      method: "POST",
-      url: "/v1/chat/completions",
-      headers: {
-        ...forwardableHeaders(request.headers),
-        "x-prorouter-endpoint": "/v1/responses"
-      },
-      payload: normalizedPayload
-    });
-    reply.code(res.statusCode);
-    for (const [k, v] of Object.entries(res.headers)) {
-      const lk = k.toLowerCase();
-      if (v !== void 0 && lk !== "content-length" && lk !== "transfer-encoding") {
-        reply.header(k, v);
+      if (res.statusCode >= 400) {
+        return reply.send(res.rawPayload);
+      }
+      try {
+        const chatJson = JSON.parse(res.rawPayload.toString("utf8"));
+        return reply.send(buildNonStreamingResponseObject(chatJson, newRequestId()));
+      } catch {
+        return reply.send(res.rawPayload);
       }
     }
-    if (res.statusCode >= 400) {
-      return reply.send(res.rawPayload);
-    }
-    if (normalizedPayload.stream === true) {
-      reply.header("content-type", "text/event-stream; charset=utf-8");
-      const sseOut = convertChatSseBufferToResponsesSse(res.rawPayload.toString("utf8"), requestedModel);
-      return reply.send(sseOut);
-    }
+    const syntheticRequest = Object.create(request);
+    syntheticRequest.body = normalizedPayload;
+    Object.defineProperty(syntheticRequest, "method", { value: "POST", configurable: true });
+    syntheticRequest.headers = {
+      ...request.headers,
+      "x-prorouter-endpoint": "/v1/responses"
+    };
+    const recordedHeaders = {};
+    let translator = null;
+    let started = false;
+    const start = (headers) => {
+      if (started) return;
+      started = true;
+      reply.hijack();
+      for (const [k, v] of Object.entries(recordedHeaders)) reply.raw.setHeader(k, v);
+      reply.raw.writeHead(200, headers);
+      translator = new ChatSseToResponsesTranslator((chunk) => reply.raw.write(chunk), requestedModel);
+    };
+    const sink = {
+      destroyed: false,
+      writableEnded: false,
+      writeHead(_status, headers) {
+        start(headers);
+        return sink;
+      },
+      write(chunk) {
+        if (!started) start({ "content-type": "text/event-stream; charset=utf-8" });
+        translator?.push(typeof chunk === "string" ? chunk : chunk.toString("utf8"));
+        return true;
+      },
+      end() {
+        if (!started) start({ "content-type": "text/event-stream; charset=utf-8" });
+        if (!sink.writableEnded) {
+          sink.writableEnded = true;
+          translator?.finish();
+          reply.raw.end();
+        }
+        return sink;
+      },
+      on() {
+        return sink;
+      },
+      once() {
+        return sink;
+      },
+      emit() {
+        return false;
+      }
+    };
+    const fakeReply = {
+      header(name, value) {
+        recordedHeaders[name] = String(value);
+        return fakeReply;
+      },
+      hijack() {
+      },
+      raw: sink,
+      code() {
+        return fakeReply;
+      },
+      send() {
+        return fakeReply;
+      }
+    };
     try {
-      const chatJson = JSON.parse(res.rawPayload.toString("utf8"));
-      return reply.send(buildNonStreamingResponseObject(chatJson, newRequestId()));
-    } catch {
-      return reply.send(res.rawPayload);
+      await handleChatCompletions(syntheticRequest, fakeReply);
+    } catch (err) {
+      if (!started) throw err;
+      try {
+        sink.end();
+      } catch {
+      }
+      return;
+    }
+    if (!started) {
+      start({ "content-type": "text/event-stream; charset=utf-8" });
+      sink.end();
     }
   };
   app.post("/v1/responses", handleResponses);
@@ -10276,7 +10380,7 @@ function convertAnthropicMessagesToCanonical(messages2, system) {
   return result;
 }
 var messagesRoutes = async (app) => {
-  app.post("/v1/messages/count_tokens", async (request, reply) => {
+  const handleCountTokens = async (request, reply) => {
     const auth = await authenticateRequest(request);
     enforceRateLimits(request, auth);
     const body = anthropicBodySchema.parse(request.body);
@@ -10284,8 +10388,8 @@ var messagesRoutes = async (app) => {
     const inputTokens = countMessageTokens2(canonical);
     reply.header("Access-Control-Allow-Origin", "*");
     return reply.send({ input_tokens: inputTokens });
-  });
-  app.post("/v1/messages", async (request, reply) => {
+  };
+  const handleMessages = async (request, reply) => {
     const requestId = request.requestId || newRequestId2();
     reply.header("x-request-id", requestId);
     reply.header("Access-Control-Allow-Origin", "*");
@@ -10850,35 +10954,11 @@ data: ${JSON.stringify(data)}
       });
       res.end();
     }
-  });
-  app.post("/messages", async (request, reply) => {
-    return app.inject({
-      method: "POST",
-      url: "/v1/messages",
-      headers: request.headers,
-      payload: request.body
-    }).then((res) => {
-      reply.code(res.statusCode);
-      for (const [k, v] of Object.entries(res.headers)) {
-        if (v !== void 0) reply.header(k, v);
-      }
-      return reply.send(res.rawPayload);
-    });
-  });
-  app.post("/messages/count_tokens", async (request, reply) => {
-    return app.inject({
-      method: "POST",
-      url: "/v1/messages/count_tokens",
-      headers: request.headers,
-      payload: request.body
-    }).then((res) => {
-      reply.code(res.statusCode);
-      for (const [k, v] of Object.entries(res.headers)) {
-        if (v !== void 0) reply.header(k, v);
-      }
-      return reply.send(res.rawPayload);
-    });
-  });
+  };
+  app.post("/v1/messages", handleMessages);
+  app.post("/messages", handleMessages);
+  app.post("/v1/messages/count_tokens", handleCountTokens);
+  app.post("/messages/count_tokens", handleCountTokens);
 };
 
 // apps/api/src/routes/wallet.ts
@@ -13025,8 +13105,17 @@ data: ${JSON.stringify({
 
 // apps/api/src/app.ts
 import { randomBytes as randomBytes6 } from "node:crypto";
+var ALLOWED_HOST_SUFFIXES = ["prorouter.in", "vercel.app", "onrender.com"];
 function isAllowedOrigin(origin) {
   if (!origin) return true;
+  let parsed;
+  try {
+    parsed = new URL(origin);
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return false;
+  if (parsed.username || parsed.password) return false;
   const allowed = [
     env.webBaseUrl,
     env.apiBaseUrl,
@@ -13041,8 +13130,15 @@ function isAllowedOrigin(origin) {
     "http://localhost:4100",
     "http://127.0.0.1:4100"
   ];
-  if (origin.includes("vercel.app") || origin.includes("onrender.com")) return true;
-  return allowed.includes(origin);
+  for (const candidate of allowed) {
+    try {
+      const url = new URL(candidate);
+      if (url.protocol === parsed.protocol && url.host === parsed.host) return true;
+    } catch {
+    }
+  }
+  const host = parsed.hostname.toLowerCase();
+  return ALLOWED_HOST_SUFFIXES.some((suffix) => host === suffix || host.endsWith(`.${suffix}`));
 }
 async function buildApp() {
   const app = Fastify({
@@ -13111,9 +13207,17 @@ async function buildApp() {
     const rid = request.requestId ?? "unknown";
     return reply.status(404).send({ error: { code: "not_found", message: `Route ${request.method} ${request.url} not found.`, request_id: rid } });
   });
-  app.get("/health", async () => ({ status: "ok", time: (/* @__PURE__ */ new Date()).toISOString(), db: getDbDiagnostics() }));
+  const health = () => {
+    const db2 = getDbDiagnostics();
+    return {
+      status: db2.migrationsStatus === "error" ? "degraded" : "ok",
+      time: (/* @__PURE__ */ new Date()).toISOString(),
+      db: { engine: db2.engine, migrationsStatus: db2.migrationsStatus }
+    };
+  };
+  app.get("/health", async () => health());
   app.get("/", async () => ({ status: "ok", service: "prorouter-backend", time: (/* @__PURE__ */ new Date()).toISOString() }));
-  app.get("/api/health", async () => ({ status: "ok", time: (/* @__PURE__ */ new Date()).toISOString(), db: getDbDiagnostics() }));
+  app.get("/api/health", async () => health());
   await app.register(authRoutes);
   await app.register(keyRoutes);
   await app.register(catalogRoutes);

@@ -1,11 +1,14 @@
 import { defineConfig } from "vitest/config";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const root = fileURLToPath(new URL(".", import.meta.url));
 
 export default defineConfig({
   resolve: {
     alias: {
-      "@": path.resolve(__dirname, "./apps/web"),
-      "next/server": path.resolve(__dirname, "./apps/web/node_modules/next/server.js"),
+      "@": path.resolve(root, "./apps/web"),
+      "next/server": path.resolve(root, "./apps/web/node_modules/next/server.js"),
     },
   },
   test: {

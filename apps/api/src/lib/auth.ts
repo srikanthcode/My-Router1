@@ -1,7 +1,7 @@
 import type { FastifyReply, FastifyRequest } from "fastify";
 import { and, eq, gt } from "drizzle-orm";
 import { apiKeys, getDb, sessions, users, astraEntitlements } from "@pro/database";
-import { generateSessionToken, hashToken, ApiError, env } from "@pro/shared";
+import { generateSessionToken, hashToken, ApiError, env, safeEqual } from "@pro/shared";
 
 const SESSION_COOKIE = "uno_session";
 
@@ -105,14 +105,16 @@ export async function resolveApiKey(request: FastifyRequest): Promise<ApiKeyAuth
     };
   }
 
-  // Fallback: Check if the provided key matches a master key, gateway API key, or TokenJuice master key
+  // Optional operator master key. Only exact, constant-time matches of an
+  // explicitly configured environment secret are accepted — never substrings.
   const adminCredentials = [
-    process.env.PROVIDER_PROROUTER_GATEWAY_API_KEY,
     process.env.PROROUTER_MASTER_KEY,
-    "tj_QKaFlDpyNV5VeSsuwpGeaNvM58POZ1lOe7ZBHjZpW5k",
-  ].filter(Boolean) as string[];
+    process.env.PROVIDER_PROROUTER_GATEWAY_API_KEY,
+  ]
+    .map((value) => value?.trim())
+    .filter((value): value is string => Boolean(value && value.length >= 20));
 
-  const isMatchedAdmin = adminCredentials.some((k) => k === raw || (k.includes(raw) && raw.length > 20));
+  const isMatchedAdmin = adminCredentials.some((candidate) => safeEqual(candidate, raw));
   if (isMatchedAdmin) {
     const adminUserRows = await db.select().from(users).where(eq(users.role, "admin")).limit(1);
     const adminUser = adminUserRows[0] || (await db.select().from(users).limit(1))[0];
@@ -151,7 +153,7 @@ export async function resolveApiKey(request: FastifyRequest): Promise<ApiKeyAuth
 
 /** Require a signed-in user (session cookie or API key). */
 export async function requireUser(request: FastifyRequest): Promise<AuthedUser> {
-  const fromKey = await resolveApiKey(request).catch(() => null);
+  const fromKey = await resolveApiKey(request);
   if (fromKey) return fromKey.user;
   const user = await resolveSessionUser(request);
   if (!user) throw new ApiError("unauthenticated", "You must be signed in.");

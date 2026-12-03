@@ -1,4 +1,4 @@
-import type { FastifyPluginAsync } from "fastify";
+import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import {
   ApiError,
@@ -197,7 +197,7 @@ export function convertAnthropicMessagesToCanonical(
 
 export const messagesRoutes: FastifyPluginAsync = async (app) => {
   // ── Anthropic Token Counting ─────────────────────────────────────────
-  app.post("/v1/messages/count_tokens", async (request, reply) => {
+  const handleCountTokens = async (request: FastifyRequest, reply: FastifyReply) => {
     const auth = await authenticateRequest(request);
     enforceRateLimits(request, auth);
     const body = anthropicBodySchema.parse(request.body);
@@ -205,10 +205,10 @@ export const messagesRoutes: FastifyPluginAsync = async (app) => {
     const inputTokens = countMessageTokens(canonical);
     reply.header("Access-Control-Allow-Origin", "*");
     return reply.send({ input_tokens: inputTokens });
-  });
+  };
 
   // ── Anthropic Messages Endpoint ──────────────────────────────────────
-  app.post("/v1/messages", async (request, reply) => {
+  const handleMessages = async (request: FastifyRequest, reply: FastifyReply) => {
     const requestId = (request as { requestId?: string }).requestId || newRequestId();
     reply.header("x-request-id", requestId);
     reply.header("Access-Control-Allow-Origin", "*");
@@ -823,36 +823,13 @@ export const messagesRoutes: FastifyPluginAsync = async (app) => {
       await finalize({ usage, usageSource, providerId: decision.primary.providerId, providerSlug, ttftMs, errorCode: "provider_error", errorMessage: message }).catch(() => { });
       res.end();
     }
-  });
+  };
 
-  // Bare /messages & /messages/count_tokens aliases for Claude Code / SDK compatibility
-  app.post("/messages", async (request, reply) => {
-    return app.inject({
-      method: "POST",
-      url: "/v1/messages",
-      headers: request.headers as Record<string, string>,
-      payload: request.body as Record<string, unknown>,
-    }).then((res) => {
-      reply.code(res.statusCode);
-      for (const [k, v] of Object.entries(res.headers)) {
-        if (v !== undefined) reply.header(k, v as string);
-      }
-      return reply.send(res.rawPayload);
-    });
-  });
+  app.post("/v1/messages", handleMessages);
+  // Bare /messages alias for Claude Code / SDK compatibility. Registered
+  // directly (not via app.inject) so SSE streams incrementally.
+  app.post("/messages", handleMessages);
 
-  app.post("/messages/count_tokens", async (request, reply) => {
-    return app.inject({
-      method: "POST",
-      url: "/v1/messages/count_tokens",
-      headers: request.headers as Record<string, string>,
-      payload: request.body as Record<string, unknown>,
-    }).then((res) => {
-      reply.code(res.statusCode);
-      for (const [k, v] of Object.entries(res.headers)) {
-        if (v !== undefined) reply.header(k, v as string);
-      }
-      return reply.send(res.rawPayload);
-    });
-  });
+  app.post("/v1/messages/count_tokens", handleCountTokens);
+  app.post("/messages/count_tokens", handleCountTokens);
 };

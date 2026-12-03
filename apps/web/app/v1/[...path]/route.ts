@@ -2088,6 +2088,30 @@ async function anthropicErrorFromUpstream(upstream: Response): Promise<Response>
   return anthropicErrorResponse(upstream.status, message);
 }
 
+async function fetchBackendWithWakeRetry(
+  target: string,
+  method: string,
+  headers: Headers,
+  body: BodyInit | undefined,
+  signal?: AbortSignal
+): Promise<Response> {
+  const attempt = async () =>
+    fetch(target, {
+      method,
+      headers,
+      body,
+      cache: "no-store",
+      redirect: "manual",
+      signal,
+    });
+  let upstream = await attempt();
+  if ((upstream.status === 502 || upstream.status === 503) && !signal?.aborted) {
+    await new Promise((r) => setTimeout(r, 1500));
+    upstream = await attempt();
+  }
+  return upstream;
+}
+
 async function proxyToBackend(req: NextRequest, subpath: string): Promise<Response> {
   const target = backendEndpoint(subpath, req.nextUrl.search);
   if (!target) {
@@ -2096,14 +2120,8 @@ async function proxyToBackend(req: NextRequest, subpath: string): Promise<Respon
   let upstream: Response;
   try {
     const method = req.method;
-    upstream = await fetch(target, {
-      method,
-      headers: backendProxyHeaders(req),
-      body: method === "GET" || method === "HEAD" ? undefined : await req.arrayBuffer(),
-      cache: "no-store",
-      redirect: "manual",
-      signal: req.signal,
-    });
+    const bodyBuffer = method === "GET" || method === "HEAD" ? undefined : await req.arrayBuffer();
+    upstream = await fetchBackendWithWakeRetry(target, method, backendProxyHeaders(req), bodyBuffer, req.signal);
   } catch {
     return openAiGatewayError(503, "Backend API is unavailable. Please retry shortly.", "provider_unavailable");
   }
@@ -2498,13 +2516,13 @@ async function proxyAnthropicMessages(req: NextRequest): Promise<Response> {
 
   let upstream: Response;
   try {
-    upstream = await fetch(target, {
-      method: "POST",
-      headers: backendProxyHeaders(req),
-      body: JSON.stringify(conversion.openAiPayload),
-      cache: "no-store",
-      signal: req.signal,
-    });
+    upstream = await fetchBackendWithWakeRetry(
+      target,
+      "POST",
+      backendProxyHeaders(req),
+      JSON.stringify(conversion.openAiPayload),
+      req.signal
+    );
   } catch {
     return anthropicErrorResponse(503, "Backend API is unavailable. Please retry shortly.", "api_error");
   }

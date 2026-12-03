@@ -67,9 +67,15 @@ export function decryptSecret(ciphertext: string, iv: string, authTag: string): 
 /** URL-safe random code, e.g. A7K9X2. */
 export function randomCode(length = 6): string {
   const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-  const bytes = randomBytes(length);
+  const limit = Math.floor(256 / alphabet.length) * alphabet.length;
   let out = "";
-  for (let i = 0; i < length; i++) out += alphabet[bytes[i] % alphabet.length];
+  while (out.length < length) {
+    for (const byte of randomBytes(length * 2)) {
+      if (byte >= limit) continue;
+      out += alphabet[byte % alphabet.length];
+      if (out.length === length) break;
+    }
+  }
   return out;
 }
 

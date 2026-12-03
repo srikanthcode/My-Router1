@@ -91,3 +91,7 @@ export const env = {
   adminEmail: str("ADMIN_EMAIL"),
   adminPassword: str("ADMIN_PASSWORD"),
 } as const;
+
+if (env.isProd && (env.authSecret === "dev-secret-change-me" || env.authSecret.length < 32)) {
+  throw new Error("AUTH_SECRET must be set to a unique value of at least 32 characters in production.");
+}

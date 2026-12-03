@@ -10,7 +10,7 @@ const BACKEND_BASE = (process.env.API_BASE_URL || process.env.NEXT_PUBLIC_API_UR
 
 let lastBackendFailureTime = 0;
 const BACKEND_FAILURE_COOLDOWN_MS = 10_000; // 10 seconds cooldown after backend down/timeout
-const PROXY_TIMEOUT_MS = 15_000; // 15 seconds timeout to handle Render cold starts cleanly
+const PROXY_TIMEOUT_MS = 30_000; // 30 seconds timeout to handle Render cold starts cleanly
 
 async function proxyRequest(req: NextRequest, path: string[]) {
   const isCooldownActive = Date.now() - lastBackendFailureTime < BACKEND_FAILURE_COOLDOWN_MS;

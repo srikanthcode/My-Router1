@@ -1,4 +1,4 @@
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { and, desc, eq, gt, sql } from "drizzle-orm";
 import { apiKeys, getDb, modelProviders, models, plans, promotionalActivations, providers, requestAttempts, requests, subscriptions } from "@pro/database";
@@ -10,7 +10,7 @@ import { authenticateRequest, enforceRateLimits } from "../lib/request-auth.js";
 import { consumeFreeQuota } from "../lib/freequota.js";
 import { reserveDailyFreeTokens, settleDailyFreeTokens, releaseDailyFreeTokens, resolveConfiguredFreeModelSlug } from "../lib/daily-entitlement.js";
 import { getActiveSubscriptionState, isModelCoveredByProUnlimited, checkProFairUse } from "../lib/subscription.js";
-import { convertResponsesPayloadToChat, convertChatSseBufferToResponsesSse, buildNonStreamingResponseObject } from "../lib/responses-translator.js";
+import { convertResponsesPayloadToChat, ChatSseToResponsesTranslator, buildNonStreamingResponseObject } from "../lib/responses-translator.js";
 import { acquireSlot, probeQueue, releaseSlot, type QueueStatus } from "../lib/queue.js";
 import { assertAffordable, debitWallet, reserveBalance, settleReservation, releaseReservation } from "../lib/wallet.js";
 import { eventHub } from "../lib/events.js";
@@ -196,7 +196,7 @@ export async function chatRoutes(app: FastifyInstance) {
   });
 
   // ── Chat completions (§13) ──────────────────────────────────────────
-  app.post("/v1/chat/completions", async (request, reply) => {
+  const handleChatCompletions = async (request: FastifyRequest, reply: FastifyReply) => {
     const requestId = (request as { requestId?: string }).requestId || newRequestId();
     reply.header("x-request-id", requestId);
     const startedAt = Date.now();
@@ -960,7 +960,12 @@ export async function chatRoutes(app: FastifyInstance) {
       }
       if (acquired) releaseSlot(acquiredKey, slotServiceStart ? Date.now() - slotServiceStart : 0);
     }
-  });
+  };
+
+  app.post("/v1/chat/completions", handleChatCompletions);
+  // Bare /chat/completions (without /v1 prefix) for Claude Code and Cursor compatibility.
+  // Registered directly (not via app.inject) so SSE streams incrementally.
+  app.post("/chat/completions", handleChatCompletions);
 
   const forwardableHeaders = (raw: unknown): Record<string, string> => {
     const out: Record<string, string> = {};
@@ -973,14 +978,24 @@ export async function chatRoutes(app: FastifyInstance) {
     return out;
   };
 
-  // ── Bare /chat/completions (without /v1 prefix) for Claude Code and Cursor compatibility ──
-  app.post("/chat/completions", async (request, reply) => {
-    return app.inject({
-      method: "POST",
-      url: "/v1/chat/completions",
-      headers: forwardableHeaders(request.headers),
-      payload: request.body as Record<string, unknown>,
-    }).then((res) => {
+  // ── OpenAI Responses API (/v1/responses & /responses) for Codex & SDKs ──
+  const handleResponses = async (request: FastifyRequest, reply: FastifyReply) => {
+    const rawBody = (request.body && typeof request.body === "object"
+      ? { ...(request.body as Record<string, unknown>) }
+      : {}) as Record<string, unknown>;
+    const normalizedPayload = convertResponsesPayloadToChat(rawBody);
+    const requestedModel = String(normalizedPayload.model || "deepseek-v4.1-flash");
+
+    if (normalizedPayload.stream !== true) {
+      const res = await app.inject({
+        method: "POST",
+        url: "/v1/chat/completions",
+        headers: {
+          ...forwardableHeaders(request.headers),
+          "x-prorouter-endpoint": "/v1/responses",
+        },
+        payload: normalizedPayload,
+      });
       reply.code(res.statusCode);
       for (const [k, v] of Object.entries(res.headers)) {
         const lk = k.toLowerCase();
@@ -988,47 +1003,92 @@ export async function chatRoutes(app: FastifyInstance) {
           reply.header(k, v as string);
         }
       }
-      return reply.send(res.rawPayload);
-    });
-  });
-
-  // ── OpenAI Responses API (/v1/responses & /responses) for Codex & SDKs ──
-  const handleResponses = async (request: { headers: unknown; body: unknown }, reply: any) => {
-    const rawBody = (request.body && typeof request.body === "object"
-      ? { ...(request.body as Record<string, unknown>) }
-      : {}) as Record<string, unknown>;
-    const normalizedPayload = convertResponsesPayloadToChat(rawBody);
-    const requestedModel = String(normalizedPayload.model || "deepseek-v4.1-flash");
-
-    const res = await app.inject({
-      method: "POST",
-      url: "/v1/chat/completions",
-      headers: {
-        ...forwardableHeaders(request.headers),
-        "x-prorouter-endpoint": "/v1/responses",
-      },
-      payload: normalizedPayload,
-    });
-    reply.code(res.statusCode);
-    for (const [k, v] of Object.entries(res.headers)) {
-      const lk = k.toLowerCase();
-      if (v !== undefined && lk !== "content-length" && lk !== "transfer-encoding") {
-        reply.header(k, v as string);
+      if (res.statusCode >= 400) {
+        return reply.send(res.rawPayload);
+      }
+      try {
+        const chatJson = JSON.parse(res.rawPayload.toString("utf8")) as Record<string, any>;
+        return reply.send(buildNonStreamingResponseObject(chatJson, newRequestId()));
+      } catch {
+        return reply.send(res.rawPayload);
       }
     }
-    if (res.statusCode >= 400) {
-      return reply.send(res.rawPayload);
-    }
-    if (normalizedPayload.stream === true) {
-      reply.header("content-type", "text/event-stream; charset=utf-8");
-      const sseOut = convertChatSseBufferToResponsesSse(res.rawPayload.toString("utf8"), requestedModel);
-      return reply.send(sseOut);
-    }
+
+    // Streaming: run the canonical chat handler in-process with a translating
+    // sink so Responses clients receive deltas token-by-token instead of a
+    // buffered blob at the end.
+    const syntheticRequest = Object.create(request) as FastifyRequest;
+    syntheticRequest.body = normalizedPayload;
+    Object.defineProperty(syntheticRequest, "method", { value: "POST", configurable: true });
+    syntheticRequest.headers = {
+      ...request.headers,
+      "x-prorouter-endpoint": "/v1/responses",
+    };
+
+    const recordedHeaders: Record<string, string> = {};
+    let translator: ChatSseToResponsesTranslator | null = null;
+    let started = false;
+
+    const start = (headers: Record<string, string | number>) => {
+      if (started) return;
+      started = true;
+      reply.hijack();
+      for (const [k, v] of Object.entries(recordedHeaders)) reply.raw.setHeader(k, v);
+      reply.raw.writeHead(200, headers);
+      translator = new ChatSseToResponsesTranslator((chunk) => reply.raw.write(chunk), requestedModel);
+    };
+
+    const sink = {
+      destroyed: false,
+      writableEnded: false,
+      writeHead(_status: number, headers: Record<string, string | number>) {
+        start(headers);
+        return sink;
+      },
+      write(chunk: string | Buffer) {
+        if (!started) start({ "content-type": "text/event-stream; charset=utf-8" });
+        translator?.push(typeof chunk === "string" ? chunk : chunk.toString("utf8"));
+        return true;
+      },
+      end() {
+        if (!started) start({ "content-type": "text/event-stream; charset=utf-8" });
+        if (!sink.writableEnded) {
+          sink.writableEnded = true;
+          translator?.finish();
+          reply.raw.end();
+        }
+        return sink;
+      },
+      on() { return sink; },
+      once() { return sink; },
+      emit() { return false; },
+    };
+
+    const fakeReply = {
+      header(name: string, value: unknown) {
+        recordedHeaders[name] = String(value);
+        return fakeReply;
+      },
+      hijack() { /* real hijack happens in start() */ },
+      raw: sink,
+      code() { return fakeReply; },
+      send() { return fakeReply; },
+    };
+
     try {
-      const chatJson = JSON.parse(res.rawPayload.toString("utf8")) as Record<string, any>;
-      return reply.send(buildNonStreamingResponseObject(chatJson, newRequestId()));
-    } catch {
-      return reply.send(res.rawPayload);
+      await handleChatCompletions(syntheticRequest, fakeReply as unknown as FastifyReply);
+    } catch (err) {
+      if (!started) throw err;
+      try {
+        sink.end();
+      } catch {
+        /* connection already gone */
+      }
+      return;
+    }
+    if (!started) {
+      start({ "content-type": "text/event-stream; charset=utf-8" });
+      sink.end();
     }
   };
   app.post("/v1/responses", handleResponses);

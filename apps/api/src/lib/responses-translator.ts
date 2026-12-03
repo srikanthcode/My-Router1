@@ -131,41 +131,22 @@ export function convertResponsesPayloadToChat(rawBody: Record<string, unknown>):
 }
 
 /**
- * Convert buffered Chat Completions SSE payload into full OpenAI Responses SSE event stream.
- * Ensures clients consuming /v1/responses with stream: true receive protocol-compliant
- * response.created, response.output_item.added, response.output_text.delta,
- * response.function_call_arguments.delta, and response.completed events.
+ * Incrementally converts a Chat Completions SSE byte stream into a
+ * protocol-compliant OpenAI Responses SSE event stream. Emits
+ * response.created/in_progress on construction, deltas as chunks arrive,
+ * and the completion (or failure) sequence on finish().
  */
-export function convertChatSseBufferToResponsesSse(
-  chatSseText: string,
-  requestedModel: string,
-): string {
-  const responseId = `resp_${randomBytes(10).toString("hex")}`;
-  const msgItemId = `msg_${randomBytes(8).toString("hex")}`;
-  const createdAt = Math.floor(Date.now() / 1000);
-  const lines: string[] = [];
-
-  const emit = (event: string, data: Record<string, unknown>) => {
-    lines.push(`event: ${event}\ndata: ${JSON.stringify({ type: event, ...data })}\n\n`);
-  };
-
-  const baseResponse = {
-    id: responseId,
-    object: "response",
-    created_at: createdAt,
-    model: requestedModel,
-    status: "in_progress",
-    output: [] as Array<Record<string, unknown>>,
-  };
-
-  emit("response.created", { response: baseResponse });
-  emit("response.in_progress", { response: baseResponse });
-
-  let messageAdded = false;
-  let messageOutputIndex = 0;
-  let fullText = "";
-  let nextOutputIndex = 0;
-  const toolItems = new Map<
+export class ChatSseToResponsesTranslator {
+  private readonly responseId = `resp_${randomBytes(10).toString("hex")}`;
+  private readonly msgItemId = `msg_${randomBytes(8).toString("hex")}`;
+  private readonly createdAt = Math.floor(Date.now() / 1000);
+  private readonly baseResponse: Record<string, unknown>;
+  private buffer = "";
+  private messageAdded = false;
+  private messageOutputIndex = 0;
+  private fullText = "";
+  private nextOutputIndex = 0;
+  private readonly toolItems = new Map<
     number,
     {
       outputIndex: number;
@@ -176,60 +157,93 @@ export function convertChatSseBufferToResponsesSse(
       done: boolean;
     }
   >();
-  let finalUsage: Record<string, unknown> | null = null;
-  let streamError: Record<string, unknown> | null = null;
+  private finalUsage: Record<string, unknown> | null = null;
+  private streamError: Record<string, unknown> | null = null;
+  private finished = false;
 
-  for (const rawLine of chatSseText.split(/\r?\n/)) {
+  constructor(
+    private readonly write: (chunk: string) => void,
+    private readonly requestedModel: string,
+  ) {
+    this.baseResponse = {
+      id: this.responseId,
+      object: "response",
+      created_at: this.createdAt,
+      model: requestedModel,
+      status: "in_progress",
+      output: [] as Array<Record<string, unknown>>,
+    };
+    this.emit("response.created", { response: this.baseResponse });
+    this.emit("response.in_progress", { response: this.baseResponse });
+  }
+
+  private emit(event: string, data: Record<string, unknown>) {
+    this.write(`event: ${event}\ndata: ${JSON.stringify({ type: event, ...data })}\n\n`);
+  }
+
+  /** Feed raw SSE text; partial lines are buffered across calls. */
+  push(text: string) {
+    if (this.finished) return;
+    this.buffer += text;
+    let newlineIndex: number;
+    while ((newlineIndex = this.buffer.indexOf("\n")) >= 0) {
+      const line = this.buffer.slice(0, newlineIndex);
+      this.buffer = this.buffer.slice(newlineIndex + 1);
+      this.processLine(line);
+    }
+  }
+
+  private processLine(rawLine: string) {
     const trimmed = rawLine.trim();
-    if (!trimmed.startsWith("data:")) continue;
+    if (!trimmed.startsWith("data:")) return;
     const payload = trimmed.slice(5).trim();
-    if (!payload || payload === "[DONE]") continue;
+    if (!payload || payload === "[DONE]") return;
 
     let chunk: Record<string, any>;
     try {
       chunk = JSON.parse(payload);
     } catch {
-      continue;
+      return;
     }
 
     if (chunk.error) {
-      streamError = chunk.error;
-      continue;
+      this.streamError = chunk.error;
+      return;
     }
 
     if (chunk.usage) {
-      finalUsage = chunk.usage;
+      this.finalUsage = chunk.usage;
     }
 
     const choice = chunk.choices?.[0];
     const delta = choice?.delta;
-    if (!delta) continue;
+    if (!delta) return;
 
     if (typeof delta.content === "string" && delta.content.length > 0) {
-      if (!messageAdded) {
-        messageAdded = true;
-        messageOutputIndex = nextOutputIndex++;
-        emit("response.output_item.added", {
-          output_index: messageOutputIndex,
+      if (!this.messageAdded) {
+        this.messageAdded = true;
+        this.messageOutputIndex = this.nextOutputIndex++;
+        this.emit("response.output_item.added", {
+          output_index: this.messageOutputIndex,
           item: {
-            id: msgItemId,
+            id: this.msgItemId,
             type: "message",
             status: "in_progress",
             role: "assistant",
             content: [],
           },
         });
-        emit("response.content_part.added", {
-          item_id: msgItemId,
-          output_index: messageOutputIndex,
+        this.emit("response.content_part.added", {
+          item_id: this.msgItemId,
+          output_index: this.messageOutputIndex,
           content_index: 0,
           part: { type: "output_text", text: "", annotations: [] },
         });
       }
-      fullText += delta.content;
-      emit("response.output_text.delta", {
-        item_id: msgItemId,
-        output_index: messageOutputIndex,
+      this.fullText += delta.content;
+      this.emit("response.output_text.delta", {
+        item_id: this.msgItemId,
+        output_index: this.messageOutputIndex,
         content_index: 0,
         delta: delta.content,
       });
@@ -238,12 +252,12 @@ export function convertChatSseBufferToResponsesSse(
     if (Array.isArray(delta.tool_calls)) {
       for (const tc of delta.tool_calls) {
         const tcIdx = typeof tc.index === "number" ? tc.index : 0;
-        let state = toolItems.get(tcIdx);
+        let state = this.toolItems.get(tcIdx);
         if (!state) {
           const itemId = `fc_${randomBytes(8).toString("hex")}`;
           const callId = tc.id || `call_${tcIdx}_${randomBytes(4).toString("hex")}`;
           const fnName = tc.function?.name || "tool";
-          const outIdx = nextOutputIndex++;
+          const outIdx = this.nextOutputIndex++;
           state = {
             outputIndex: outIdx,
             itemId,
@@ -252,8 +266,8 @@ export function convertChatSseBufferToResponsesSse(
             arguments: "",
             done: false,
           };
-          toolItems.set(tcIdx, state);
-          emit("response.output_item.added", {
+          this.toolItems.set(tcIdx, state);
+          this.emit("response.output_item.added", {
             output_index: outIdx,
             item: {
               id: itemId,
@@ -270,7 +284,7 @@ export function convertChatSseBufferToResponsesSse(
 
         if (typeof tc.function?.arguments === "string" && tc.function.arguments.length > 0) {
           state.arguments += tc.function.arguments;
-          emit("response.function_call_arguments.delta", {
+          this.emit("response.function_call_arguments.delta", {
             item_id: state.itemId,
             output_index: state.outputIndex,
             delta: tc.function.arguments,
@@ -280,92 +294,118 @@ export function convertChatSseBufferToResponsesSse(
     }
   }
 
-  if (streamError) {
-    emit("response.failed", {
+  /** Flush any partial line and emit the terminal Responses events. */
+  finish() {
+    if (this.finished) return;
+    this.finished = true;
+    if (this.buffer) {
+      const line = this.buffer;
+      this.buffer = "";
+      this.processLine(line);
+    }
+
+    if (this.streamError) {
+      this.emit("response.failed", {
+        response: {
+          ...this.baseResponse,
+          status: "failed",
+          error: this.streamError,
+        },
+      });
+      return;
+    }
+
+    const finalOutput: Array<Record<string, unknown>> = [];
+
+    if (this.messageAdded) {
+      this.emit("response.output_text.done", {
+        item_id: this.msgItemId,
+        output_index: this.messageOutputIndex,
+        content_index: 0,
+        text: this.fullText,
+      });
+      this.emit("response.content_part.done", {
+        item_id: this.msgItemId,
+        output_index: this.messageOutputIndex,
+        content_index: 0,
+        part: { type: "output_text", text: this.fullText, annotations: [] },
+      });
+      const completedMsg = {
+        id: this.msgItemId,
+        type: "message",
+        status: "completed",
+        role: "assistant",
+        content: [{ type: "output_text", text: this.fullText, annotations: [] }],
+      };
+      this.emit("response.output_item.done", {
+        output_index: this.messageOutputIndex,
+        item: completedMsg,
+      });
+      finalOutput.push(completedMsg);
+    }
+
+    for (const state of this.toolItems.values()) {
+      const argsFinal = state.arguments || "{}";
+      this.emit("response.function_call_arguments.done", {
+        item_id: state.itemId,
+        output_index: state.outputIndex,
+        arguments: argsFinal,
+      });
+      const completedCall = {
+        id: state.itemId,
+        call_id: state.callId,
+        type: "function_call",
+        name: state.name,
+        arguments: argsFinal,
+        status: "completed",
+      };
+      this.emit("response.output_item.done", {
+        output_index: state.outputIndex,
+        item: completedCall,
+      });
+      finalOutput.push(completedCall);
+    }
+
+    const promptTokens = Number(this.finalUsage?.prompt_tokens ?? 0);
+    const completionTokens = Number(this.finalUsage?.completion_tokens ?? 0);
+    const totalTokens = Number(this.finalUsage?.total_tokens ?? promptTokens + completionTokens);
+
+    this.emit("response.completed", {
       response: {
-        ...baseResponse,
-        status: "failed",
-        error: streamError,
+        id: this.responseId,
+        object: "response",
+        created_at: this.createdAt,
+        model: this.requestedModel,
+        status: "completed",
+        output: finalOutput,
+        output_text: this.fullText,
+        usage: {
+          input_tokens: promptTokens,
+          output_tokens: completionTokens,
+          total_tokens: totalTokens,
+          prompt_tokens: promptTokens,
+          completion_tokens: completionTokens,
+        },
       },
     });
-    return lines.join("");
   }
+}
 
-  const finalOutput: Array<Record<string, unknown>> = [];
-
-  if (messageAdded) {
-    emit("response.output_text.done", {
-      item_id: msgItemId,
-      output_index: messageOutputIndex,
-      content_index: 0,
-      text: fullText,
-    });
-    emit("response.content_part.done", {
-      item_id: msgItemId,
-      output_index: messageOutputIndex,
-      content_index: 0,
-      part: { type: "output_text", text: fullText, annotations: [] },
-    });
-    const completedMsg = {
-      id: msgItemId,
-      type: "message",
-      status: "completed",
-      role: "assistant",
-      content: [{ type: "output_text", text: fullText, annotations: [] }],
-    };
-    emit("response.output_item.done", {
-      output_index: messageOutputIndex,
-      item: completedMsg,
-    });
-    finalOutput.push(completedMsg);
-  }
-
-  for (const state of toolItems.values()) {
-    const argsFinal = state.arguments || "{}";
-    emit("response.function_call_arguments.done", {
-      item_id: state.itemId,
-      output_index: state.outputIndex,
-      arguments: argsFinal,
-    });
-    const completedCall = {
-      id: state.itemId,
-      call_id: state.callId,
-      type: "function_call",
-      name: state.name,
-      arguments: argsFinal,
-      status: "completed",
-    };
-    emit("response.output_item.done", {
-      output_index: state.outputIndex,
-      item: completedCall,
-    });
-    finalOutput.push(completedCall);
-  }
-
-  const promptTokens = Number(finalUsage?.prompt_tokens ?? 0);
-  const completionTokens = Number(finalUsage?.completion_tokens ?? 0);
-  const totalTokens = Number(finalUsage?.total_tokens ?? promptTokens + completionTokens);
-
-  emit("response.completed", {
-    response: {
-      id: responseId,
-      object: "response",
-      created_at: createdAt,
-      model: requestedModel,
-      status: "completed",
-      output: finalOutput,
-      output_text: fullText,
-      usage: {
-        input_tokens: promptTokens,
-        output_tokens: completionTokens,
-        total_tokens: totalTokens,
-        prompt_tokens: promptTokens,
-        completion_tokens: completionTokens,
-      },
-    },
-  });
-
-  return lines.join("");
+/**
+ * Convert buffered Chat Completions SSE payload into full OpenAI Responses SSE event stream.
+ * Kept for callers that already hold a complete buffer.
+ */
+export function convertChatSseBufferToResponsesSse(
+  chatSseText: string,
+  requestedModel: string,
+): string {
+  let out = "";
+  const translator = new ChatSseToResponsesTranslator((chunk) => {
+    out += chunk;
+  }, requestedModel);
+  translator.push(chatSseText);
+  translator.finish();
+  return out;
 }
 
 export function buildNonStreamingResponseObject(

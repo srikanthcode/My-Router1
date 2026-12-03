@@ -13,6 +13,8 @@ const registerSchema = z.object({
   name: z.string().max(80).optional(),
 });
 
+const DUMMY_PASSWORD_HASH = `scrypt$${"0".repeat(32)}$${"0".repeat(128)}`;
+
 function publicUser(u: { id: string; email: string; name: string; role: string; status: string }) {
   const accountNumber = generateDeterministicAccountNumber(u.email || u.id);
   return { id: u.id, email: u.email, name: u.name, role: u.role, status: u.status, accountNumber };
@@ -67,9 +69,10 @@ export async function authRoutes(app: FastifyInstance) {
     const db = await getDb();
     const inputEmail = body.email.toLowerCase().trim();
     const canonical = canonicalizeEmail(inputEmail);
-    const allUsers = await db.select().from(users);
-    const user = allUsers.find((u) => u.email === inputEmail || canonicalizeEmail(u.email) === canonical);
-    const ok = user ? await verifyPassword(body.password, user.passwordHash) : false;
+    const candidates = await db.select({ id: users.id, email: users.email }).from(users);
+    const match = candidates.find((u) => u.email === inputEmail || canonicalizeEmail(u.email) === canonical);
+    const user = match ? (await db.select().from(users).where(eq(users.id, match.id)))[0] : undefined;
+    const ok = await verifyPassword(body.password, user?.passwordHash ?? DUMMY_PASSWORD_HASH);
     if (!user || !ok) throw new ApiError("unauthenticated", "Invalid email or password.");
     if (user.status === "suspended") throw new ApiError("forbidden", "This account has been suspended. Contact support.");
     const authed = { id: user.id, email: user.email, name: user.name, role: user.role, status: user.status };

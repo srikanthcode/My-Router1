@@ -18,8 +18,19 @@ import { usageRoutes } from "./routes/usage.js";
 import { eventRoutes } from "./routes/events.js";
 import { randomBytes } from "node:crypto";
 
+const ALLOWED_HOST_SUFFIXES = ["prorouter.in", "vercel.app", "onrender.com"];
+
 function isAllowedOrigin(origin: string | undefined): boolean {
   if (!origin) return true;
+  let parsed: URL;
+  try {
+    parsed = new URL(origin);
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return false;
+  if (parsed.username || parsed.password) return false;
+
   const allowed = [
     env.webBaseUrl,
     env.apiBaseUrl,
@@ -34,8 +45,17 @@ function isAllowedOrigin(origin: string | undefined): boolean {
     "http://localhost:4100",
     "http://127.0.0.1:4100",
   ];
-  if (origin.includes("vercel.app") || origin.includes("onrender.com")) return true;
-  return allowed.includes(origin);
+  for (const candidate of allowed) {
+    try {
+      const url = new URL(candidate);
+      if (url.protocol === parsed.protocol && url.host === parsed.host) return true;
+    } catch {
+      /* ignore malformed configured origins */
+    }
+  }
+
+  const host = parsed.hostname.toLowerCase();
+  return ALLOWED_HOST_SUFFIXES.some((suffix) => host === suffix || host.endsWith(`.${suffix}`));
 }
 
 export async function buildApp(): Promise<FastifyInstance> {
@@ -117,9 +137,17 @@ export async function buildApp(): Promise<FastifyInstance> {
   });
 
   // ── Health / status ───────────────────────────────────────────────
-  app.get("/health", async () => ({ status: "ok", time: new Date().toISOString(), db: getDbDiagnostics() }));
+  const health = () => {
+    const db = getDbDiagnostics();
+    return {
+      status: db.migrationsStatus === "error" ? "degraded" : "ok",
+      time: new Date().toISOString(),
+      db: { engine: db.engine, migrationsStatus: db.migrationsStatus },
+    };
+  };
+  app.get("/health", async () => health());
   app.get("/", async () => ({ status: "ok", service: "prorouter-backend", time: new Date().toISOString() }));
-  app.get("/api/health", async () => ({ status: "ok", time: new Date().toISOString(), db: getDbDiagnostics() }));
+  app.get("/api/health", async () => health());
 
   // ── API routes ────────────────────────────────────────────────────
   await app.register(authRoutes);
