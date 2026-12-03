@@ -199,11 +199,12 @@ export function calculateModelPricing(
  */
 export const DAILY_FREE_ALLOWANCE_TOKENS = 1_000_000;
 export const DEFAULT_DAILY_FREE_TOKENS = DAILY_FREE_ALLOWANCE_TOKENS;
+export const DAILY_QUOTA_TIMEZONE = "Asia/Kolkata";
 
-/** New ₹100/month (~$1 USD) Pro Unlimited subscription defaults (overridable in system_settings / plans). */
-export const PRO_UNLIMITED_PRICE_PAISE = 10000; // ₹100.00
+/** 15-Day Unlimited AI Model Pass defaults (overridable in system_settings / plans). */
+export const PRO_UNLIMITED_PRICE_PAISE = 10000; // ₹100.00 INR
 export const PRO_UNLIMITED_PRICE_USD_CENTS = 100; // $1.00 USD
-export const PRO_UNLIMITED_DURATION_DAYS = 30;
+export const PRO_UNLIMITED_DURATION_DAYS = 15; // 15-day one-time pass (non-recurring)
 
 export interface ProFairUsePolicy {
   rpmLimit: number;
@@ -221,7 +222,7 @@ export const DEFAULT_PRO_FAIR_USE_POLICY: ProFairUsePolicy = {
   maxContextTokens: 262_144,
   maxOutputTokens: 32_768,
   policySummary:
-    "Unlimited token access on eligible models subject to anti-abuse fair-use guardrails: 60 req/min, 8 concurrent streams, and high-volume automated abuse protection (25M tokens/day soft threshold).",
+    "Unlimited eligible usage on the 2 designated AI models for 15 days under fair-use safeguards: 60 req/min, 8 concurrent streams, upstream rate limits, and automated anti-abuse protection (25M tokens/day soft threshold).",
 };
 
 export const DAILY_FREE_ELIGIBLE_MODELS = [
@@ -321,6 +322,103 @@ export function isStrictlyPromotionalEligible(identifier: string): boolean {
   return resolveDailyFreeEligibleId(identifier) !== null;
 }
 
+const IST_OFFSET_MS = (5 * 60 + 30) * 60 * 1000;
+
+function getTzDateParts(timeZone: string, d = new Date()): { year: number; month: number; day: number; hour: number; minute: number; second: number } {
+  const tz = (timeZone || DAILY_QUOTA_TIMEZONE).trim();
+  if (tz === "Asia/Kolkata" || tz === "Asia/Calcutta" || tz === "IST") {
+    const shifted = new Date(d.getTime() + IST_OFFSET_MS);
+    return {
+      year: shifted.getUTCFullYear(),
+      month: shifted.getUTCMonth() + 1,
+      day: shifted.getUTCDate(),
+      hour: shifted.getUTCHours(),
+      minute: shifted.getUTCMinutes(),
+      second: shifted.getUTCSeconds(),
+    };
+  }
+  try {
+    const parts = new Intl.DateTimeFormat("en-CA", {
+      timeZone: tz,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hour12: false,
+    }).formatToParts(d);
+    const val = (type: string) => Number(parts.find((p) => p.type === type)?.value ?? 0);
+    return {
+      year: val("year"),
+      month: val("month"),
+      day: val("day"),
+      hour: val("hour") % 24,
+      minute: val("minute"),
+      second: val("second"),
+    };
+  } catch {
+    const shifted = new Date(d.getTime() + IST_OFFSET_MS);
+    return {
+      year: shifted.getUTCFullYear(),
+      month: shifted.getUTCMonth() + 1,
+      day: shifted.getUTCDate(),
+      hour: shifted.getUTCHours(),
+      minute: shifted.getUTCMinutes(),
+      second: shifted.getUTCSeconds(),
+    };
+  }
+}
+
+export function getTodayKeyForTimezone(timeZone = DAILY_QUOTA_TIMEZONE, d = new Date()): string {
+  const { year, month, day } = getTzDateParts(timeZone, d);
+  return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+}
+
+export function getNextResetTimeForTimezone(timeZone = DAILY_QUOTA_TIMEZONE, d = new Date()): Date {
+  const tz = (timeZone || DAILY_QUOTA_TIMEZONE).trim();
+  if (tz === "UTC") {
+    return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1, 0, 0, 0, 0));
+  }
+  if (tz === "Asia/Kolkata" || tz === "Asia/Calcutta" || tz === "IST") {
+    const shifted = new Date(d.getTime() + IST_OFFSET_MS);
+    const nextShiftedMidnight = Date.UTC(
+      shifted.getUTCFullYear(),
+      shifted.getUTCMonth(),
+      shifted.getUTCDate() + 1,
+      0,
+      0,
+      0,
+      0,
+    );
+    return new Date(nextShiftedMidnight - IST_OFFSET_MS);
+  }
+  // General IANA timezone midnight lookup in 1-minute resolution fallback
+  const todayKey = getTodayKeyForTimezone(tz, d);
+  let probe = d.getTime() + 60_000;
+  for (let i = 0; i < 60 * 30; i++) {
+    const candidate = new Date(probe);
+    if (getTodayKeyForTimezone(tz, candidate) !== todayKey) {
+      return new Date(Math.floor(probe / 60_000) * 60_000);
+    }
+    probe += 60_000;
+  }
+  return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1, 0, 0, 0, 0));
+}
+
+export function getStartOfDayForTimezone(timeZone = DAILY_QUOTA_TIMEZONE, d = new Date()): Date {
+  const next = getNextResetTimeForTimezone(timeZone, d);
+  return new Date(next.getTime() - 24 * 60 * 60 * 1000);
+}
+
+export function getTodayIstKey(d = new Date()): string {
+  return getTodayKeyForTimezone(DAILY_QUOTA_TIMEZONE, d);
+}
+
+export function getNextIstResetTime(d = new Date()): Date {
+  return getNextResetTimeForTimezone(DAILY_QUOTA_TIMEZONE, d);
+}
+
 export function getTodayUtcKey(d = new Date()): string {
   const y = d.getUTCFullYear();
   const m = String(d.getUTCMonth() + 1).padStart(2, "0");
@@ -329,8 +427,7 @@ export function getTodayUtcKey(d = new Date()): string {
 }
 
 export function getNextUtcResetTime(d = new Date()): Date {
-  const next = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1, 0, 0, 0, 0));
-  return next;
+  return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1, 0, 0, 0, 0));
 }
 
 export const PROMO_DURATION_MS = 24 * 60 * 60 * 1000;
@@ -346,9 +443,9 @@ export interface PromotionStatusResult {
   tokensRemainingToday: number;
 }
 
-export function checkPromotionStatus(activatedAt?: Date | string | null): PromotionStatusResult {
+export function checkPromotionStatus(_activatedAt?: Date | string | null): PromotionStatusResult {
   const now = new Date();
-  const nextReset = getNextUtcResetTime(now);
+  const nextReset = getNextIstResetTime(now);
   const remainingMs = Math.max(0, nextReset.getTime() - now.getTime());
   const hours = Math.floor(remainingMs / (1000 * 60 * 60));
   const minutes = Math.floor((remainingMs % (1000 * 60 * 60)) / (1000 * 60));
@@ -356,7 +453,7 @@ export function checkPromotionStatus(activatedAt?: Date | string | null): Promot
   return {
     active: true,
     remainingMs,
-    remainingFormatted: `Resets in ${hours}h ${minutes}m (00:00 UTC)`,
+    remainingFormatted: `Resets in ${hours}h ${minutes}m (00:00 IST)`,
     expiresAt: nextReset,
     eligibleCanonicalModels: DAILY_FREE_ELIGIBLE_MODELS,
     dailyAllowanceTokens: DAILY_FREE_ALLOWANCE_TOKENS,

@@ -25,9 +25,15 @@ export function PublicNav() {
 
   useEffect(() => {
     fetch("/api/auth/me", { credentials: "include" })
-      .then((r) => (r.ok ? r.json() : null))
-      .then(setMe)
-      .catch(() => setMe(null));
+      .then((r) => {
+        if (r.ok) return r.json();
+        if (r.status === 401) return null;
+        return undefined;
+      })
+      .then((data) => {
+        if (data !== undefined) setMe(data);
+      })
+      .catch(() => { });
   }, [pathname]);
 
   useEffect(() => setOpen(false), [pathname]);
@@ -37,7 +43,7 @@ export function PublicNav() {
       <div className="mx-auto flex h-14 max-w-7xl items-center justify-between gap-6 px-4 sm:px-6">
         <div className="flex items-center gap-8">
           <Logo />
-          <nav className="hidden items-center gap-0.5 md:flex" aria-label="Primary">
+          <nav className="hidden items-center gap-0.5 lg:flex" aria-label="Primary">
             {links.map((l) => {
               const active = pathname.startsWith(l.href);
               return (
@@ -56,7 +62,7 @@ export function PublicNav() {
             })}
           </nav>
         </div>
-        <div className="hidden items-center gap-2 md:flex">
+        <div className="hidden items-center gap-2 lg:flex">
           <ThemeToggle />
           <Link href="/status" className="flex items-center gap-2 rounded-md px-2.5 py-1.5 text-[13px] text-mut transition-colors duration-200 hover:text-fg">
             <span className="size-1.5 rounded-full bg-good" aria-hidden="true" /> Status
@@ -77,7 +83,7 @@ export function PublicNav() {
           )}
         </div>
         <button
-          className="rounded-md p-2 text-mut transition-colors duration-200 hover:text-fg md:hidden"
+          className="rounded-md p-2 text-mut transition-colors duration-200 hover:text-fg lg:hidden"
           onClick={() => setOpen((o) => !o)}
           aria-label={open ? "Close menu" : "Open menu"}
           aria-expanded={open}
@@ -86,7 +92,7 @@ export function PublicNav() {
         </button>
       </div>
       {open && (
-        <div className="border-t border-line bg-ink2 px-4 py-3 md:hidden">
+        <div className="border-t border-line bg-ink2 px-4 py-3 lg:hidden">
           <nav className="flex flex-col gap-1" aria-label="Mobile">
             {links.map((l) => {
               const active = pathname.startsWith(l.href);

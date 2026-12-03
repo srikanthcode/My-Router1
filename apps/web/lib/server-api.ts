@@ -82,6 +82,7 @@ export interface PlanSummary {
   freeRpd: number;
   concurrency: number;
   queuePriority: number;
+  eligibleModels?: string[];
   features: string[];
   sortOrder: number;
 }
@@ -295,75 +296,87 @@ export const DEFAULT_PACKAGES_USD: PackageSummary[] = [
 
 export const DEFAULT_PACKAGES = DEFAULT_PACKAGES_INR;
 
+export interface PlanModelDetail {
+  slug: string;
+  name: string;
+  status: string;
+}
+
+export interface PlansConfigSummary {
+  dailyAllowanceTokens: number;
+  dailyQuotaTimezone: string;
+  freeEligibleModels: string[];
+  freeEligibleModelDetails: PlanModelDetail[];
+  passPricePaise: number;
+  passPriceUsdCents: number;
+  passDurationDays: number;
+  passEligibleModels: string[];
+  passEligibleModelDetails: PlanModelDetail[];
+  fairUsePolicy?: {
+    rpmLimit: number;
+    concurrencyLimit: number;
+    dailySoftTokenCap: number;
+    maxContextTokens?: number;
+    maxOutputTokens?: number;
+    policySummary: string;
+  };
+}
+
+export interface PlansApiResponse {
+  config?: PlansConfigSummary;
+  items: PlanSummary[];
+}
+
 export const DEFAULT_PLANS_USD: PlanSummary[] = [
   {
     id: "plan-free",
     slug: "free",
     name: "Free",
-    tagline: "1,000,000 free tokens/day per eligible model across 2 frontier models.",
+    tagline: "1 Million Free Tokens Every Day",
     pricePaise: 0,
     priceFormatted: "$0",
     currency: "USD",
-    period: "forever",
+    period: "day",
     freeRpm: 10,
     freeRph: 200,
     freeRpd: 2000,
     concurrency: 2,
     queuePriority: 10,
+    eligibleModels: ["deepseek-v4.1-flash", "qwen3.8-27b"],
     features: [
-      "$0/month forever — zero card required",
-      "1,000,000 free tokens/day per model (DeepSeek V4.1 Flash & Qwen3.8-27B)",
-      "Full native tool calling (Cline, Roo Code, Kilo Code)",
-      "Account-wide daily reset at 00:00 UTC",
-      "OpenAI & Anthropic compatible API endpoints",
+      "1,000,000 free tokens per day",
+      "Access to two selected AI models",
+      "OpenAI-compatible API access & streaming",
+      "Chat Playground & Usage analytics",
+      "Automatic daily reset (Asia/Kolkata IST)",
+      "No payment or recurring subscription required",
     ],
     sortOrder: 10,
   },
   {
     id: "plan-pro-unlimited-usd",
     slug: "pro-unlimited",
-    name: "Pro Unlimited",
-    tagline: "Unlimited token access across eligible ProRouter models under transparent fair-use protection.",
+    name: "15-Day Unlimited Pass",
+    tagline: "15 Days. Two Premium AI Models. Unlimited Usage.",
     pricePaise: 100,
     priceFormatted: "$1",
     currency: "USD",
-    period: "month",
+    period: "15 days",
     freeRpm: 60,
     freeRph: 1500,
     freeRpd: 20000,
     concurrency: 8,
     queuePriority: 1,
+    eligibleModels: ["deepseek-v4.1-flash", "qwen3.8-27b"],
     features: [
-      "$1.00 USD / month (~₹100 INR) — cancel anytime",
-      "Unlimited tokens across configured eligible models",
-      "VIP priority routing & up to 8 concurrent streams",
-      "Fair-Use Protection: 60 RPM & anti-abuse guardrails",
-      "Full coding agent & reasoning telemetry",
+      "15-day access from payment confirmation",
+      "Unlimited eligible requests & responses on the 2 selected models",
+      "Removes the standard 1,000,000 daily token cap on eligible models",
+      "OpenAI-compatible API, streaming & Chat Playground",
+      "Usage analytics & priority routing",
+      "One-time $1 payment — no recurring subscription",
     ],
     sortOrder: 20,
-  },
-  {
-    id: "plan-builder-usd",
-    slug: "builder-usd",
-    name: "Builder",
-    tagline: "For teams wanting prepaid balance rollover and custom throughput.",
-    pricePaise: 1200,
-    priceFormatted: "$12",
-    currency: "USD",
-    period: "monthly",
-    freeRpm: 30,
-    freeRph: 500,
-    freeRpd: 5000,
-    concurrency: 5,
-    queuePriority: 20,
-    features: [
-      "Higher rate limits (30 req/min)",
-      "High-priority queue routing",
-      "Pay-as-you-go balance rollover",
-      "Multiple API keys",
-      "Detailed latency & usage breakdown",
-    ],
-    sortOrder: 30,
   },
 ];
 
@@ -372,45 +385,49 @@ export const DEFAULT_PLANS: PlanSummary[] = [
     id: "plan-free",
     slug: "free",
     name: "Free",
-    tagline: "1,000,000 free tokens/day per eligible model across 2 frontier models.",
+    tagline: "1 Million Free Tokens Every Day",
     pricePaise: 0,
     priceFormatted: "₹0",
     currency: "INR",
-    period: "forever",
+    period: "day",
     freeRpm: 10,
     freeRph: 200,
     freeRpd: 2000,
     concurrency: 2,
     queuePriority: 10,
+    eligibleModels: ["deepseek-v4.1-flash", "qwen3.8-27b"],
     features: [
-      "₹0/month forever — zero credit card required",
-      "1,000,000 free tokens/day per model (DeepSeek V4.1 Flash & Qwen3.8-27B)",
-      "Full native tool calling (Cline, Roo Code, Kilo Code)",
-      "Account-wide daily reset at 00:00 UTC",
-      "OpenAI & Anthropic compatible API endpoints",
+      "1,000,000 free tokens per day",
+      "Access to two selected AI models",
+      "OpenAI-compatible API access & streaming",
+      "Chat Playground & Usage analytics",
+      "Automatic daily reset (Asia/Kolkata IST)",
+      "No payment or recurring subscription required",
     ],
     sortOrder: 10,
   },
   {
     id: "plan-pro-unlimited",
     slug: "pro-unlimited",
-    name: "Pro Unlimited",
-    tagline: "Unlimited token access across eligible ProRouter models under transparent fair-use protection.",
+    name: "15-Day Unlimited Pass",
+    tagline: "15 Days. Two Premium AI Models. Unlimited Usage.",
     pricePaise: 10000,
     priceFormatted: "₹100",
     currency: "INR",
-    period: "month",
+    period: "15 days",
     freeRpm: 60,
     freeRph: 1500,
     freeRpd: 20000,
     concurrency: 8,
     queuePriority: 1,
+    eligibleModels: ["deepseek-v4.1-flash", "qwen3.8-27b"],
     features: [
-      "₹100/month (~$1.00 USD) via UPI, RuPay & Cards",
-      "Unlimited tokens across configured eligible models",
-      "VIP priority routing & up to 8 concurrent streams",
-      "Fair-Use Protection: 60 RPM & anti-abuse guardrails",
-      "Full coding agent & reasoning telemetry",
+      "15-day access from payment confirmation",
+      "Unlimited eligible requests & responses on the 2 selected models",
+      "Removes the standard 1,000,000 daily token cap on eligible models",
+      "OpenAI-compatible API, streaming & Chat Playground",
+      "Usage analytics & priority routing",
+      "One-time ₹100 payment — no recurring subscription",
     ],
     sortOrder: 20,
   },

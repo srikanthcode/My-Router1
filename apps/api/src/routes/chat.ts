@@ -348,7 +348,7 @@ export async function chatRoutes(app: FastifyInstance) {
           if (resErr instanceof ApiError && resErr.code === "insufficient_balance") {
             throw new ApiError(
               "free_quota_exceeded",
-              `Daily free quota (${freeRes.dailyLimit.toLocaleString()} tokens/day for '${configuredFreeModelSlug}') exhausted across your account. Resets at 00:00 UTC. Upgrade to Pro Unlimited (₹100/month) or add wallet credits to continue.`,
+              `Daily free quota (${freeRes.dailyLimit.toLocaleString()} tokens/day across your selected free models, currently '${configuredFreeModelSlug}') exhausted for this account. Resets daily at 00:00 IST (${freeRes.timezone}). Unlock the 15-Day Unlimited Pass (₹100 / $1) or add wallet credits to continue.`,
               { retryAfter: 3600 },
             );
           }
@@ -367,7 +367,7 @@ export async function chatRoutes(app: FastifyInstance) {
         perDay: (modelLimitsRow?.perDay ?? 200) * plan.freeRpm,
       });
       if (!quota.allowed) {
-        throw new ApiError("free_quota_exceeded", `Free ${quota.window} quota reached (${quota.limit}). Upgrade to Pro Unlimited (₹100/month) or try again later.`, { retryAfter: quota.retryAfterSec });
+        throw new ApiError("free_quota_exceeded", `Free ${quota.window} quota reached (${quota.limit}). Unlock the 15-Day Unlimited Pass (₹100 / $1) or add wallet credits to continue.`, { retryAfter: quota.retryAfterSec });
       }
     } else {
       // Standard paid model: full wallet reservation required

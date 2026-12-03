@@ -12,6 +12,7 @@ import {
   getFilteredDefaultModels,
   DEFAULT_PROVIDERS,
   type ModelSummary,
+  type PlansApiResponse,
   type ProviderSummary,
 } from "@/lib/server-api";
 
@@ -70,9 +71,10 @@ export default async function ModelsPage({ searchParams }: { searchParams: Searc
   if (sort) params.set("sort", sort);
   params.set("limit", "600");
 
-  const [modelsRes, providersRes] = await Promise.all([
+  const [modelsRes, providersRes, plansRes] = await Promise.all([
     fetchJson<{ items: ModelSummary[]; total: number }>(`/models?${params.toString()}`),
     fetchJson<ProviderSummary[]>("/providers"),
+    fetchJson<PlansApiResponse>("/plans"),
   ]);
 
   const rawModels = modelsRes?.items && modelsRes.items.length > 0 ? modelsRes.items : getFilteredDefaultModels({ q, provider, free, category, sort });
@@ -86,6 +88,15 @@ export default async function ModelsPage({ searchParams }: { searchParams: Searc
 
   const providers = providersRes && providersRes.length > 0 ? providersRes : DEFAULT_PROVIDERS;
 
+  const freeDetails = plansRes?.config?.freeEligibleModelDetails ?? [
+    { slug: "deepseek-v4.1-flash", name: "DeepSeek V4.1 Flash", status: "active" },
+    { slug: "qwen3.8-27b", name: "Qwen3.8-27B", status: "active" },
+  ];
+  const freeModelNames = freeDetails.map((m) => m.name || m.slug).join(" & ");
+  const dailyFreeAllowance = plansRes?.config?.dailyAllowanceTokens ?? 1_000_000;
+  const passInr = Math.round((plansRes?.config?.passPricePaise ?? 10000) / 100);
+  const passDays = plansRes?.config?.passDurationDays ?? 15;
+
   return (
     <PublicShell>
       <PageHeader
@@ -96,56 +107,55 @@ export default async function ModelsPage({ searchParams }: { searchParams: Searc
 
       <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6">
         {/* ── India Developer Advantage Banner ── */}
-        <div className="mb-6 relative overflow-hidden rounded-2xl border border-accent/30 bg-gradient-to-br from-accent/15 via-panel/80 to-panel p-5 shadow-lg shadow-accent/5 backdrop-blur-xs transition-all duration-300">
+        <div className="mb-6 rounded-2xl border border-line bg-panel p-5 transition-colors duration-200">
           <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-5">
             <div className="space-y-1.5 max-w-3xl">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/20 border border-emerald-500/40 px-3 py-0.5 text-xs font-semibold text-emerald-400">
-                  <span className="size-2 rounded-full bg-emerald-400 animate-pulse" />
-                  🇮🇳 India Developer Advantage (~10% Localized Discount)
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-good/15 border border-good/30 px-3 py-0.5 text-xs font-semibold text-good">
+                  🇮🇳 India Developer Advantage
                 </span>
                 <span className="text-[12px] font-mono text-accent">₹85.00 INR = $1.00 USD Policy Rate</span>
               </div>
-              <p className="text-[13.5px] leading-relaxed text-fg/90">
-                Models charging <strong>$1.00 USD / 1M tokens</strong> globally are billed at only <strong>₹85.00 INR / 1M tokens</strong> in India. You save on raw token pricing, completely avoid 3.5% foreign exchange credit card markups, and pay instantly via <strong>UPI (Google Pay, PhonePe, Paytm, BHIM)</strong> or RuPay cards.
+              <p className="text-[13.5px] leading-relaxed text-mut">
+                Models charging <strong className="text-fg">$1.00 USD / 1M tokens</strong> globally are billed at localized INR rates in India with instant <strong className="text-fg">UPI (Google Pay, PhonePe, Paytm, BHIM)</strong> and RuPay checkout via Razorpay.
               </p>
             </div>
           </div>
         </div>
 
-        {/* ── 48-Hour Promotional Launch Special (§Phase 4) ── */}
-        <div className="mb-6 relative overflow-hidden rounded-2xl border border-accent/40 bg-gradient-to-r from-accent/20 via-panel to-panel2 p-6 shadow-xl shadow-accent/10">
+        {/* ── 1M Free Daily Allowance + 15-Day Pass Banner ── */}
+        <div className="mb-6 rounded-2xl border border-accent/40 bg-panel p-6">
           <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-5">
             <div className="space-y-2 max-w-2xl">
-              <div className="flex items-center gap-2">
-                <span className="inline-flex items-center gap-1.5 rounded-full bg-accent/20 border border-accent/40 px-3 py-1 text-xs font-bold text-accent uppercase tracking-wider">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-accent/15 border border-accent/35 px-3 py-1 text-xs font-semibold text-accent uppercase tracking-wider">
                   <Sparkles className="size-3.5" />
-                  LAUNCH SPECIAL · 48 HOURS FREE
+                  Free Daily Tier · {(dailyFreeAllowance / 1_000_000).toFixed(0)}M Tokens / Day
                 </span>
-                <span className="rounded-full bg-emerald-500/20 border border-emerald-500/40 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-400">
-                  Strictly 2 Canonical Models
+                <span className="rounded-full border border-line2 bg-panel2 px-2.5 py-0.5 text-[11px] font-medium text-fg">
+                  2 Designated Models
                 </span>
               </div>
-              <h2 className="text-xl font-bold tracking-tight text-fg sm:text-2xl">
-                48 Hours Free: DeepSeek V4.1 Flash & Qwen3.8-27B
+              <h2 className="text-xl font-semibold tracking-tight text-fg sm:text-2xl">
+                {(dailyFreeAllowance / 1_000_000).toFixed(0)} Million Free Tokens Daily: {freeModelNames}
               </h2>
               <p className="text-xs text-mut leading-relaxed">
-                Exclusively DeepSeek V4.1 Flash and Qwen3.8-27B receive 48 hours of free promotional access upon user activation up to daily promotional quota. All other {Math.max(models.length - 2, 0)} paid models feature transparent, low-margin developer pricing with no hidden markups.
+                Start free with {dailyFreeAllowance.toLocaleString()} tokens/day across {freeModelNames} (resets daily at midnight Asia/Kolkata IST), or unlock unlimited eligible usage on those two models for {passDays} days for ₹{passInr} / $1. All other {Math.max(models.length - freeDetails.length, 0)} paid models bill per token from your prepaid wallet.
               </p>
             </div>
 
             <div className="flex flex-col sm:flex-row items-center gap-2.5 shrink-0">
               <Link
-                href="/chat?model=deepseek-v4.1-flash"
-                className="w-full sm:w-auto inline-flex items-center justify-center gap-2 rounded-xl bg-accent px-5 py-2.5 text-xs font-bold text-ink shadow-md hover:opacity-95 transition-all duration-200"
+                href={`/chat?model=${freeDetails[0]?.slug || "deepseek-v4.1-flash"}`}
+                className="w-full sm:w-auto inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-accent px-5 text-xs font-medium text-accent-ink hover:bg-accent2 transition-colors"
               >
-                <span>🚀 Activate Free Access</span>
+                <span>Open Playground</span>
               </Link>
               <Link
-                href="/chat?model=qwen3.8-27b"
-                className="w-full sm:w-auto inline-flex items-center justify-center gap-2 rounded-xl border border-line bg-panel2/80 px-4 py-2.5 text-xs font-semibold text-fg hover:bg-panel2 transition-colors"
+                href="/pricing"
+                className="w-full sm:w-auto inline-flex h-10 items-center justify-center gap-2 rounded-lg border border-line2 bg-panel2 px-4 text-xs font-medium text-fg hover:border-accent/40 hover:text-accent transition-colors"
               >
-                <span>Test Qwen 3.8</span>
+                <span>View ₹{passInr} {passDays}-Day Pass</span>
               </Link>
             </div>
           </div>

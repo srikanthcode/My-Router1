@@ -447,7 +447,7 @@ function parseSessionCookie(req: NextRequest): SessionUser | null {
     if (!parsed || typeof parsed.email !== "string") return null;
     if (typeof parsed.iat !== "number" || Date.now() - parsed.iat > SESSION_MAX_AGE_MS) return null;
     const email = parsed.email.toLowerCase();
-    if (!isValidGmail(email)) return null;
+    if (!email.includes("@")) return null;
     return {
       id: parsed.id && typeof parsed.id === "string" && parsed.id.startsWith("usr_pr_") ? parsed.id : generateDeterministicUserId(email),
       email,

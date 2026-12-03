@@ -7,10 +7,14 @@
  */
 @theme {
   /* ── Surfaces ─────────────────────────────────────────────── */
-  --color-ink: #020617;        /* page background */
-  --color-ink2: #060b1a;       /* sidebar / alternating sections */
-  --color-panel: #0e1223;      /* cards */
-  --color-panel2: #141a30;     /* popovers, elevated surfaces */
+  --color-ink: #020617;
+  /* page background */
+  --color-ink2: #060b1a;
+  /* sidebar / alternating sections */
+  --color-panel: #0e1223;
+  /* cards */
+  --color-panel2: #141a30;
+  /* popovers, elevated surfaces */
 
   --color-line: rgba(148, 163, 184, 0.14);
   --color-line2: rgba(148, 163, 184, 0.26);
@@ -98,23 +102,35 @@ html.light {
 }
 
 /* Dark assumes white-alpha tints; light needs ink-alpha so fills stay visible. */
+html.light :is(.bg-white\/\[0\.02\], .bg-white\/\[0\.025\]) {
+  background-color: rgba(15, 23, 42, 0.025);
+}
+
 html.light .bg-white\/\[0\.03\] {
   background-color: rgba(15, 23, 42, 0.035);
 }
+
 html.light .bg-white\/\[0\.04\] {
   background-color: rgba(15, 23, 42, 0.045);
 }
+
 html.light :is(.bg-white\/\[0\.05\], .bg-white\/\[0\.06\]) {
   background-color: rgba(15, 23, 42, 0.065);
 }
+
 html.light .bg-white\/\[0\.08\] {
   background-color: rgba(15, 23, 42, 0.09);
+}
+
+html.light :is(.hover\:bg-white\/\[0\.02\]:hover, .hover\:bg-white\/\[0\.03\]:hover) {
+  background-color: rgba(15, 23, 42, 0.04) !important;
 }
 
 html.light :is(.hover\:bg-white\/\[0\.04\]:hover, .hover\:bg-white\/\[0\.05\]:hover, .hover\:bg-white\/\[0\.06\]:hover) {
   background-color: rgba(15, 23, 42, 0.06) !important;
 }
-html.light .hover\:bg-white\/\[0\.08\]:hover {
+
+html.light :is(.hover\:bg-white\/\[0\.07\]:hover, .hover\:bg-white\/\[0\.08\]:hover) {
   background-color: rgba(15, 23, 42, 0.09) !important;
 }
 
@@ -128,6 +144,7 @@ html.light ::-webkit-scrollbar-thumb {
   background: rgba(100, 116, 139, 0.3);
   border-color: var(--color-ink);
 }
+
 html.light ::-webkit-scrollbar-thumb:hover {
   background: rgba(100, 116, 139, 0.5);
 }
@@ -157,14 +174,17 @@ select {
   width: 10px;
   height: 10px;
 }
+
 ::-webkit-scrollbar-thumb {
   background: rgba(148, 163, 184, 0.16);
   border-radius: 8px;
   border: 2px solid var(--color-ink);
 }
+
 ::-webkit-scrollbar-thumb:hover {
   background: rgba(148, 163, 184, 0.3);
 }
+
 ::-webkit-scrollbar-track {
   background: transparent;
 }
@@ -201,11 +221,13 @@ html.light .grid-backdrop {
 .fade-up {
   animation: fadeUp 0.4s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
+
 @keyframes fadeUp {
   from {
     opacity: 0;
     transform: translateY(8px);
   }
+
   to {
     opacity: 1;
     transform: none;
@@ -213,6 +235,7 @@ html.light .grid-backdrop {
 }
 
 @media (prefers-reduced-motion: reduce) {
+
   *,
   *::before,
   *::after {
@@ -223,28 +246,52 @@ html.light .grid-backdrop {
 }
 
 @keyframes pulseGlow {
-  0%, 100% {
+
+  0%,
+  100% {
     box-shadow: 0 0 15px -3px rgba(34, 197, 94, 0.2), 0 0 6px -2px rgba(34, 197, 94, 0.3);
   }
+
   50% {
     box-shadow: 0 0 25px 2px rgba(34, 197, 94, 0.4), 0 0 10px 0px rgba(74, 222, 128, 0.5);
   }
 }
 
 @keyframes radarScan {
-  0% { transform: translateX(-100%); }
-  100% { transform: translateX(100%); }
+  0% {
+    transform: translateX(-100%);
+  }
+
+  100% {
+    transform: translateX(100%);
+  }
 }
 
 @keyframes livePulse {
-  0% { transform: scale(0.95); opacity: 0.8; }
-  50% { transform: scale(1.05); opacity: 1; }
-  100% { transform: scale(0.95); opacity: 0.8; }
+  0% {
+    transform: scale(0.95);
+    opacity: 0.8;
+  }
+
+  50% {
+    transform: scale(1.05);
+    opacity: 1;
+  }
+
+  100% {
+    transform: scale(0.95);
+    opacity: 0.8;
+  }
 }
 
 @keyframes shimmerWave {
-  0% { background-position: -200% 0; }
-  100% { background-position: 200% 0; }
+  0% {
+    background-position: -200% 0;
+  }
+
+  100% {
+    background-position: 200% 0;
+  }
 }
 
 .animate-pulse-glow {
@@ -268,6 +315,7 @@ html.light .grid-backdrop {
 .card-hover-lift {
   transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.2s ease, box-shadow 0.2s ease;
 }
+
 .card-hover-lift:hover {
   transform: translateY(-2px);
   border-color: rgba(34, 197, 94, 0.35);

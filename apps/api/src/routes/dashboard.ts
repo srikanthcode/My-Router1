@@ -152,7 +152,14 @@ export async function dashboardRoutes(app: FastifyInstance) {
       freeUsed: freeToday?.n ?? 0,
       dailyFreeQuota,
       subscription: subscriptionState,
-      plan: plan ? { slug: plan.slug, name: plan.name, freeRpm: plan.freeRpm, queuePriority: plan.queuePriority } : { slug: subscriptionState.planSlug, name: subscriptionState.planName, freeRpm: subscriptionState.freeRpm, queuePriority: subscriptionState.queuePriority },
+      plan: {
+        slug: subscriptionState.planSlug,
+        name: subscriptionState.planName,
+        freeRpm: subscriptionState.freeRpm,
+        queuePriority: subscriptionState.queuePriority,
+        isProUnlimited: subscriptionState.isProUnlimited,
+        expiresAt: subscriptionState.expiresAt,
+      },
       astra: astra ? { active: true, expiresAt: astra.expiresAt.toISOString(), daysLeft: Math.max(0, Math.ceil((astra.expiresAt.getTime() - now.getTime()) / 86400_000)) } : { active: false, expiresAt: null },
       queue: queueSnapshot(),
     };

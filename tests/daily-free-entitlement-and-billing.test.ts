@@ -4,8 +4,11 @@ import path from "node:path";
 import {
   DAILY_FREE_ALLOWANCE_TOKENS,
   DAILY_FREE_ELIGIBLE_MODELS,
+  DAILY_QUOTA_TIMEZONE,
   isDailyFreeEligible,
   resolveDailyFreeEligibleId,
+  getTodayIstKey,
+  getNextIstResetTime,
   getTodayUtcKey,
   getNextUtcResetTime,
   calculateTokenPrice,
@@ -75,15 +78,21 @@ describe("Daily Free Token Entitlement Engine", () => {
     expect(isDailyFreeEligible("minimax-m3.1-flash")).toBe(false);
   });
 
-  it("calculates accurate UTC day key and rollover time", () => {
-    const today = getTodayUtcKey();
-    expect(today).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+  it("calculates accurate Asia/Kolkata IST day key and rollover time", () => {
+    expect(DAILY_QUOTA_TIMEZONE).toBe("Asia/Kolkata");
+    const todayIst = getTodayIstKey();
+    expect(todayIst).toMatch(/^\d{4}-\d{2}-\d{2}$/);
 
-    const resetTime = getNextUtcResetTime();
+    const resetTime = getNextIstResetTime();
     expect(resetTime.getTime()).toBeGreaterThan(Date.now());
-    expect(resetTime.getUTCHours()).toBe(0);
-    expect(resetTime.getUTCMinutes()).toBe(0);
+    // Midnight IST (00:00:00 UTC+05:30) corresponds to 18:30:00 UTC
+    expect(resetTime.getUTCHours()).toBe(18);
+    expect(resetTime.getUTCMinutes()).toBe(30);
     expect(resetTime.getUTCSeconds()).toBe(0);
+
+    const todayUtc = getTodayUtcKey();
+    expect(todayUtc).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(getNextUtcResetTime().getUTCHours()).toBe(0);
   });
 
   it("initializes fresh 1,000,000 tokens for new registered account", async () => {
@@ -91,7 +100,8 @@ describe("Daily Free Token Entitlement Engine", () => {
     expect(quota.dailyLimit).toBe(1_000_000);
     expect(quota.tokensConsumed).toBe(0);
     expect(quota.tokensRemaining).toBe(1_000_000);
-    expect(quota.dayKey).toBe(getTodayUtcKey());
+    expect(quota.timezone).toBe("Asia/Kolkata");
+    expect(quota.dayKey).toBe(getTodayIstKey());
   });
 
   it("reserves and settles free tokens atomically", async () => {

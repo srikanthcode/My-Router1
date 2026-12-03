@@ -3,8 +3,9 @@ import { dailyFreeTokenUsage, getDb } from "@pro/database";
 import {
   DAILY_FREE_ALLOWANCE_TOKENS,
   DAILY_FREE_ELIGIBLE_MODELS,
-  getNextUtcResetTime,
-  getTodayUtcKey,
+  DAILY_QUOTA_TIMEZONE,
+  getNextResetTimeForTimezone,
+  getTodayKeyForTimezone,
   resolveDailyFreeEligibleId,
 } from "@pro/shared";
 import { getNumber, getSetting } from "./settings.js";
@@ -13,15 +14,21 @@ export async function getDailyAllowanceLimit(): Promise<number> {
   return await getNumber("DAILY_FREE_TOKENS_ENTITLEMENT", DAILY_FREE_ALLOWANCE_TOKENS);
 }
 
+export async function getDailyQuotaTimezone(): Promise<string> {
+  const tz = await getSetting<unknown>("DAILY_QUOTA_TIMEZONE", DAILY_QUOTA_TIMEZONE);
+  const cleaned = typeof tz === "string" ? tz.trim() : "";
+  return cleaned || DAILY_QUOTA_TIMEZONE;
+}
+
 export async function getConfiguredFreeModels(): Promise<string[]> {
   const raw = await getSetting<unknown>("DAILY_FREE_ELIGIBLE_MODELS", [...DAILY_FREE_ELIGIBLE_MODELS]);
   if (Array.isArray(raw)) {
     const cleaned = raw.map((s) => String(s).trim().toLowerCase()).filter(Boolean);
-    if (cleaned.length > 0) return cleaned;
+    if (cleaned.length > 0) return cleaned.slice(0, 2);
   }
   if (typeof raw === "string") {
     const cleaned = raw.split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
-    if (cleaned.length > 0) return cleaned;
+    if (cleaned.length > 0) return cleaned.slice(0, 2);
   }
   return [...DAILY_FREE_ELIGIBLE_MODELS];
 }
@@ -48,20 +55,25 @@ export interface DailyQuotaStatus {
   tokensConsumed: number;
   tokensReserved: number;
   tokensRemaining: number;
+  quotaExceeded: boolean;
+  timezone: string;
   dayKey: string;
   nextResetAt: string;
+  eligibleModels: string[];
   perModel: DailyModelQuotaStatus[];
 }
 
 /**
- * Reads current daily quota status for the user (overall + per-model breakdown)
- * across all user API keys without making reservations.
+ * Reads current daily quota status for the registered account across the 2 selected free models
+ * and across all user API keys without making reservations.
  */
 export async function getDailyFreeQuota(userId: string, modelSlug?: string): Promise<DailyQuotaStatus> {
   const db = await getDb();
-  const dayKey = getTodayUtcKey();
+  const timezone = await getDailyQuotaTimezone();
+  const dayKey = getTodayKeyForTimezone(timezone);
   const dailyLimit = await getDailyAllowanceLimit();
-  const configuredModels = modelSlug ? [modelSlug] : await getConfiguredFreeModels();
+  const configuredModels = await getConfiguredFreeModels();
+  const targetModels = modelSlug ? [modelSlug] : configuredModels;
 
   const rows = await db
     .select()
@@ -69,43 +81,46 @@ export async function getDailyFreeQuota(userId: string, modelSlug?: string): Pro
     .where(and(eq(dailyFreeTokenUsage.userId, userId), eq(dailyFreeTokenUsage.dayKey, dayKey)));
 
   const rowMap = new Map(rows.map((r) => [r.modelSlug.toLowerCase(), r]));
-  const nextResetAt = getNextUtcResetTime().toISOString();
+  const nextResetAt = getNextResetTimeForTimezone(timezone).toISOString();
 
-  const perModel: DailyModelQuotaStatus[] = configuredModels.map((slug) => {
+  // Shared 1M/day account pool across the selected models
+  const totalConsumed = rows.reduce((sum, r) => sum + Math.max(0, r.tokensConsumed ?? 0), 0);
+  const totalReserved = rows.reduce((sum, r) => sum + Math.max(0, r.tokensReserved ?? 0), 0);
+  const tokensRemaining = Math.max(0, dailyLimit - totalConsumed - totalReserved);
+
+  const perModel: DailyModelQuotaStatus[] = targetModels.map((slug) => {
     const row = rowMap.get(slug.toLowerCase());
-    const consumed = row?.tokensConsumed ?? 0;
-    const reserved = row?.tokensReserved ?? 0;
     return {
       modelSlug: slug,
       dailyLimit,
       inputTokens: row?.inputTokens ?? 0,
       outputTokens: row?.outputTokens ?? 0,
-      tokensConsumed: consumed,
-      tokensReserved: reserved,
-      tokensRemaining: Math.max(0, dailyLimit - consumed - reserved),
+      tokensConsumed: row?.tokensConsumed ?? 0,
+      tokensReserved: row?.tokensReserved ?? 0,
+      tokensRemaining,
       dayKey,
       nextResetAt,
     };
   });
 
-  const primarySlug = (modelSlug || configuredModels[0] || "deepseek-v4.1-flash").toLowerCase();
-  const primary = perModel.find((m) => m.modelSlug.toLowerCase() === primarySlug) ?? perModel[0]!;
-
   return {
-    dailyLimit: primary.dailyLimit,
-    tokensConsumed: primary.tokensConsumed,
-    tokensReserved: primary.tokensReserved,
-    tokensRemaining: primary.tokensRemaining,
+    dailyLimit,
+    tokensConsumed: totalConsumed,
+    tokensReserved: totalReserved,
+    tokensRemaining,
+    quotaExceeded: tokensRemaining <= 0,
+    timezone,
     dayKey,
     nextResetAt,
+    eligibleModels: configuredModels,
     perModel,
   };
 }
 
 /**
- * Atomically reserve free tokens from the user's per-model daily quota pool.
- * Uses a DB transaction with row lock (FOR UPDATE) so concurrent requests and
- * multiple API keys belonging to the same user cannot race past the daily cap.
+ * Atomically reserve free tokens from the user's shared daily account pool (1M tokens/day
+ * across the 2 selected models in Asia/Kolkata IST). Uses FOR UPDATE row locks inside a DB
+ * transaction so parallel requests or multiple API keys cannot bypass the daily cap.
  */
 export async function reserveDailyFreeTokens(params: {
   userId: string;
@@ -117,9 +132,12 @@ export async function reserveDailyFreeTokens(params: {
   spilloverTokens: number;
   tokensRemaining: number;
   dailyLimit: number;
+  timezone: string;
+  dayKey: string;
 }> {
   const db = await getDb();
-  const dayKey = getTodayUtcKey();
+  const timezone = await getDailyQuotaTimezone();
+  const dayKey = getTodayKeyForTimezone(timezone);
   const dailyLimit = await getDailyAllowanceLimit();
   const modelSlug = (params.modelSlug || "deepseek-v4.1-flash").trim().toLowerCase();
 
@@ -132,6 +150,7 @@ export async function reserveDailyFreeTokens(params: {
 
     const lockedRows = await tx
       .select({
+        modelSlug: dailyFreeTokenUsage.modelSlug,
         consumed: dailyFreeTokenUsage.tokensConsumed,
         reserved: dailyFreeTokenUsage.tokensReserved,
       })
@@ -139,14 +158,13 @@ export async function reserveDailyFreeTokens(params: {
       .where(
         and(
           eq(dailyFreeTokenUsage.userId, params.userId),
-          eq(dailyFreeTokenUsage.modelSlug, modelSlug),
           eq(dailyFreeTokenUsage.dayKey, dayKey),
         ),
       )
       .for("update");
 
-    const consumedBefore = lockedRows[0]?.consumed ?? 0;
-    const reservedBefore = lockedRows[0]?.reserved ?? 0;
+    const consumedBefore = lockedRows.reduce((sum: number, r: any) => sum + Math.max(0, Number(r.consumed ?? 0)), 0);
+    const reservedBefore = lockedRows.reduce((sum: number, r: any) => sum + Math.max(0, Number(r.reserved ?? 0)), 0);
     const remainingBefore = Math.max(0, dailyLimit - consumedBefore - reservedBefore);
     const actualToReserve = Math.min(remainingBefore, Math.max(0, params.estimatedTokens));
 
@@ -168,6 +186,8 @@ export async function reserveDailyFreeTokens(params: {
       spilloverTokens: Math.max(0, params.estimatedTokens - actualToReserve),
       tokensRemaining: Math.max(0, remainingBefore - actualToReserve),
       dailyLimit,
+      timezone,
+      dayKey,
     };
   });
 }
@@ -188,7 +208,8 @@ export async function settleDailyFreeTokens(params: {
   spilloverPaidTokens: number;
 }> {
   const db = await getDb();
-  const dayKey = getTodayUtcKey();
+  const timezone = await getDailyQuotaTimezone();
+  const dayKey = getTodayKeyForTimezone(timezone);
   const modelSlug = (params.modelSlug || "deepseek-v4.1-flash").trim().toLowerCase();
 
   const freeTokensSettled = Math.min(params.reservedTokens, Math.max(0, params.actualTokens));
@@ -226,7 +247,8 @@ export async function releaseDailyFreeTokens(params: {
 }): Promise<void> {
   if (params.reservedTokens <= 0) return;
   const db = await getDb();
-  const dayKey = getTodayUtcKey();
+  const timezone = await getDailyQuotaTimezone();
+  const dayKey = getTodayKeyForTimezone(timezone);
   const modelSlug = (params.modelSlug || "deepseek-v4.1-flash").trim().toLowerCase();
 
   await db.execute(sql`

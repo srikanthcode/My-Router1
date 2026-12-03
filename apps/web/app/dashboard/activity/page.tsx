@@ -303,9 +303,9 @@ export default function ActivityPage() {
                       <td className="whitespace-nowrap px-3 py-3.5 font-mono tabular-nums">
                         <span className="font-semibold text-fg">{a.totalTokens.toLocaleString("en-IN")}</span>
                         <span className="ml-1.5 inline-flex items-center gap-0.5 text-[11px] tabular-nums text-mut2">
-                          <ArrowUp className="size-3 text-emerald-400" aria-hidden="true" />
+                          <ArrowUp className="size-3 text-good" aria-hidden="true" />
                           {a.inputTokens}
-                          <ArrowDown className="ml-1 size-3 text-sky-400" aria-hidden="true" />
+                          <ArrowDown className="ml-1 size-3 text-accent" aria-hidden="true" />
                           {a.outputTokens}
                         </span>
                       </td>

@@ -1,14 +1,15 @@
 import type { FastifyInstance } from "fastify";
-import { desc, eq } from "drizzle-orm";
+import { desc, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
-import { getDb, payments, plans, subscriptions } from "@pro/database";
+import { getDb, models, payments, plans, subscriptions } from "@pro/database";
 import { ApiError, env, formatMoney } from "@pro/shared";
 import { requireUser } from "../lib/auth.js";
-import { getDailyFreeQuota } from "../lib/daily-entitlement.js";
+import { getDailyAllowanceLimit, getDailyFreeQuota, getDailyQuotaTimezone, getConfiguredFreeModels } from "../lib/daily-entitlement.js";
 import {
   activateSubscriptionForPayment,
   createProCheckoutOrder,
   getActiveSubscriptionState,
+  getProFairUseConfig,
   verifyRazorpaySignature,
 } from "../lib/subscription.js";
 import { eventHub } from "../lib/events.js";
@@ -19,39 +20,95 @@ import { eventHub } from "../lib/events.js";
 export async function planRoutes(app: FastifyInstance) {
   app.get("/plans", async () => {
     const db = await getDb();
-    const rows = await db.select().from(plans).where(eq(plans.active, true)).orderBy(plans.sortOrder);
+    const [rows, proCfg, dailyAllowanceTokens, dailyQuotaTimezone, configuredFreeModels] = await Promise.all([
+      db.select().from(plans).where(eq(plans.active, true)).orderBy(plans.sortOrder),
+      getProFairUseConfig(),
+      getDailyAllowanceLimit(),
+      getDailyQuotaTimezone(),
+      getConfiguredFreeModels(),
+    ]);
+
+    const allSlugs = Array.from(new Set([...configuredFreeModels, ...proCfg.eligibleModels]));
+    const catalogRows = allSlugs.length > 0
+      ? await db.select({ slug: models.slug, name: models.name, status: models.status, description: models.description }).from(models).where(inArray(models.slug, allSlugs))
+      : [];
+    const modelDetailsMap = new Map(catalogRows.map((m) => [m.slug.toLowerCase(), m]));
+
+    const resolveModels = (slugs: string[]) =>
+      slugs.map((slug) => {
+        const hit = modelDetailsMap.get(slug.toLowerCase());
+        return {
+          slug,
+          name: hit?.name ?? slug,
+          status: hit?.status ?? "active",
+        };
+      });
+
     return {
-      items: rows.map((p) => ({
-        id: p.id,
-        slug: p.slug,
-        name: p.name,
-        tagline: p.tagline,
-        pricePaise: p.pricePaise,
-        priceFormatted: formatMoney(p.pricePaise),
-        currency: p.currency,
-        period: p.period,
-        freeRpm: p.freeRpm,
-        freeRph: p.freeRph,
-        freeRpd: p.freeRpd,
-        concurrency: p.concurrency,
-        queuePriority: p.queuePriority,
-        features: p.features,
-        eligibleModels: p.eligibleModels ?? [],
-        fairUsePolicy: p.fairUsePolicy ?? {},
-        sortOrder: p.sortOrder,
-      })),
+      config: {
+        dailyAllowanceTokens,
+        dailyQuotaTimezone,
+        freeEligibleModels: configuredFreeModels,
+        freeEligibleModelDetails: resolveModels(configuredFreeModels),
+        passPricePaise: proCfg.pricePaise,
+        passPriceUsdCents: proCfg.priceUsdCents,
+        passDurationDays: proCfg.durationDays,
+        passEligibleModels: proCfg.eligibleModels,
+        passEligibleModelDetails: resolveModels(proCfg.eligibleModels),
+        fairUsePolicy: proCfg.fairUse,
+      },
+      items: rows.map((p) => {
+        const isPass = p.slug === "pro-unlimited";
+        const isFree = p.slug === "free";
+        const effectivePricePaise = isPass ? proCfg.pricePaise : p.pricePaise;
+        const effectiveEligible = isPass ? proCfg.eligibleModels : isFree ? configuredFreeModels : (p.eligibleModels ?? []);
+        return {
+          id: p.id,
+          slug: p.slug,
+          name: isPass ? "15-Day Unlimited Pass" : p.name,
+          tagline: isPass
+            ? `${proCfg.durationDays} Days. Two Premium AI Models. Unlimited Usage.`
+            : p.tagline,
+          pricePaise: effectivePricePaise,
+          priceFormatted: formatMoney(effectivePricePaise),
+          priceUsdCents: isPass ? proCfg.priceUsdCents : Math.round(effectivePricePaise / 100),
+          currency: p.currency,
+          period: isPass ? `${proCfg.durationDays} days` : p.period,
+          durationDays: isPass ? proCfg.durationDays : isFree ? 1 : 30,
+          isRecurring: false,
+          freeRpm: p.freeRpm,
+          freeRph: p.freeRph,
+          freeRpd: p.freeRpd,
+          concurrency: isPass ? proCfg.fairUse.concurrencyLimit : p.concurrency,
+          queuePriority: p.queuePriority,
+          features: p.features,
+          eligibleModels: effectiveEligible,
+          eligibleModelDetails: resolveModels(effectiveEligible),
+          fairUsePolicy: isPass ? proCfg.fairUse : (p.fairUsePolicy ?? {}),
+          sortOrder: p.sortOrder,
+        };
+      }),
     };
   });
 
   app.get("/subscriptions/me", async (request) => {
     const user = await requireUser(request);
-    const [subState, dailyFree] = await Promise.all([
+    const [subState, dailyFree, proCfg] = await Promise.all([
       getActiveSubscriptionState(user.id),
       getDailyFreeQuota(user.id),
+      getProFairUseConfig(),
     ]);
     return {
       subscription: subState,
       dailyFreeQuota: dailyFree,
+      passConfig: {
+        pricePaise: proCfg.pricePaise,
+        priceUsdCents: proCfg.priceUsdCents,
+        durationDays: proCfg.durationDays,
+        eligibleModels: proCfg.eligibleModels,
+        isRecurring: false,
+        fairUsePolicy: proCfg.fairUse,
+      },
     };
   });
 

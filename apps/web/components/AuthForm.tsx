@@ -49,10 +49,12 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
     e.preventDefault();
     setError(null);
 
-    const gmailError = validateGmail(email);
-    if (gmailError) {
-      setError(gmailError);
-      return;
+    if (mode === "signup") {
+      const gmailError = validateGmail(email);
+      if (gmailError) {
+        setError(gmailError);
+        return;
+      }
     }
 
     setLoading(true);
@@ -64,6 +66,11 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
       } else {
         await api("/auth/login", { method: "POST", body: { email: cleanEmail, password } });
         toast.push("Signed in successfully.", "success");
+      }
+      try {
+        window.localStorage.setItem("prorouter_auth_event", JSON.stringify({ type: "login", ts: Date.now() }));
+      } catch {
+        /* ignore */
       }
       router.push("/dashboard");
       router.refresh();
@@ -84,15 +91,17 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
           <h1 className="text-lg font-semibold tracking-tight">{mode === "signup" ? "Create your account" : "Welcome back"}</h1>
           <p className="mt-1 text-[13px] text-mut">{mode === "signup" ? "One API. Every Model. Free to start." : "Sign in to your ProRouter dashboard."}</p>
 
-          <div className="mt-4 flex items-center gap-2 rounded-lg border border-accent/20 bg-accent/5 px-3 py-2 text-xs text-mut">
-            <ShieldCheck className="size-4 shrink-0 text-accent" />
-            <span>Strict Security: Only verified Google Gmail accounts allowed. No temp mails or aliases.</span>
-          </div>
+          {mode === "signup" && (
+            <div className="mt-4 flex items-center gap-2 rounded-lg border border-accent/20 bg-accent/5 px-3 py-2 text-xs text-mut">
+              <ShieldCheck className="size-4 shrink-0 text-accent" />
+              <span>Strict Security: Only verified Google Gmail accounts allowed. No temp mails or aliases.</span>
+            </div>
+          )}
 
           <form onSubmit={submit} className="mt-5 space-y-4">
             {mode === "signup" && <Input label="Name" placeholder="Your Name" value={name} onChange={(e) => setName(e.target.value)} autoComplete="name" />}
             <Input
-              label="Google Gmail ID"
+              label={mode === "signup" ? "Google Gmail ID" : "Email"}
               type="email"
               placeholder="example@gmail.com"
               value={email}
@@ -102,7 +111,7 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
               }}
               required
               autoComplete="email"
-              hint="Only official @gmail.com accounts permitted."
+              hint={mode === "signup" ? "Only official @gmail.com accounts permitted." : undefined}
             />
             <Input
               label="Password"

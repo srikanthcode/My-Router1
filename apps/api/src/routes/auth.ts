@@ -2,10 +2,11 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { eq } from "drizzle-orm";
 import { getDb, users, wallets, notifications, auditLogs, plans, subscriptions } from "@pro/database";
-import { ApiError, hashPassword, isStrongPassword, verifyPassword, isValidGmail, canonicalizeEmail, generateDeterministicAccountNumber } from "@pro/shared";
+import { ApiError, env, hashPassword, isStrongPassword, verifyPassword, isValidGmail, canonicalizeEmail, generateDeterministicAccountNumber } from "@pro/shared";
 import { createSession, destroySession, getActiveAstra, requireUser, resolveSessionUser } from "../lib/auth.js";
 import { checkRateLimit } from "../lib/ratelimit.js";
 import { getBalance } from "../lib/wallet.js";
+import { getActiveSubscriptionState } from "../lib/subscription.js";
 
 const registerSchema = z.object({
   email: z.string().email().max(254),
@@ -86,21 +87,36 @@ export async function authRoutes(app: FastifyInstance) {
     return reply.send({ ok: true });
   });
 
+  app.post("/auth/refresh", async (request, reply) => {
+    const user = await resolveSessionUser(request, reply, { forceExtend: true });
+    if (!user) {
+      await destroySession(request, reply);
+      return reply.status(401).send({ user: null, error: { code: "unauthenticated", message: "Session expired or invalid." } });
+    }
+    const expiresAt = new Date(Date.now() + env.sessionTtlHours * 3600_000).toISOString();
+    return reply.send({ ok: true, user: publicUser(user), expiresAt });
+  });
+
   app.get("/auth/me", async (request, reply) => {
-    const user = await resolveSessionUser(request);
+    const user = await resolveSessionUser(request, reply);
     if (!user) return reply.status(401).send({ user: null });
-    const db = await getDb();
-    const sub = await db
-      .select({ plan: plans })
-      .from(subscriptions)
-      .innerJoin(plans, eq(subscriptions.planId, plans.id))
-      .where(eq(subscriptions.userId, user.id));
-    const activeSub = sub.find((s) => s.plan) ?? null;
-    const astra = await getActiveAstra(user.id);
+    const [balancePaise, subState, astra] = await Promise.all([
+      getBalance(user.id),
+      getActiveSubscriptionState(user.id),
+      getActiveAstra(user.id),
+    ]);
     return reply.send({
       user: publicUser(user),
-      balancePaise: await getBalance(user.id),
-      plan: activeSub ? { slug: activeSub.plan.slug, name: activeSub.plan.name, pricePaise: activeSub.plan.pricePaise, freeRpm: activeSub.plan.freeRpm, queuePriority: activeSub.plan.queuePriority } : null,
+      balancePaise,
+      plan: {
+        slug: subState.planSlug,
+        name: subState.planName,
+        freeRpm: subState.freeRpm,
+        queuePriority: subState.queuePriority,
+        isProUnlimited: subState.isProUnlimited,
+        expiresAt: subState.expiresAt,
+      },
+      subscription: subState,
       astra: astra ? { active: true, expiresAt: astra.expiresAt.toISOString() } : { active: false, expiresAt: null },
     });
   });

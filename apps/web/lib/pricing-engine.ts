@@ -229,7 +229,23 @@ export function getNextUtcResetTime(d = new Date()): Date {
 
 export const PROMO_DURATION_MS = 24 * 60 * 60 * 1000;
 
-export function isPromotionActive(activatedAt: Date | string | null): {
+const IST_OFFSET_MS = (5 * 60 + 30) * 60 * 1000;
+
+export function getNextIstResetTime(d = new Date()): Date {
+  const shifted = new Date(d.getTime() + IST_OFFSET_MS);
+  const nextMidnight = Date.UTC(
+    shifted.getUTCFullYear(),
+    shifted.getUTCMonth(),
+    shifted.getUTCDate() + 1,
+    0,
+    0,
+    0,
+    0,
+  );
+  return new Date(nextMidnight - IST_OFFSET_MS);
+}
+
+export function isPromotionActive(_activatedAt: Date | string | null): {
   active: boolean;
   remainingMs: number;
   remainingFormatted: string;
@@ -237,7 +253,7 @@ export function isPromotionActive(activatedAt: Date | string | null): {
   eligibleCanonicalModels: readonly string[];
 } {
   const now = new Date();
-  const nextReset = getNextUtcResetTime(now);
+  const nextReset = getNextIstResetTime(now);
   const remainingMs = Math.max(0, nextReset.getTime() - now.getTime());
   const hours = Math.floor(remainingMs / (1000 * 60 * 60));
   const minutes = Math.floor((remainingMs % (1000 * 60 * 60)) / (1000 * 60));
@@ -245,7 +261,7 @@ export function isPromotionActive(activatedAt: Date | string | null): {
   return {
     active: true,
     remainingMs,
-    remainingFormatted: `${hours}h ${minutes}m left (resets at 00:00 UTC)`,
+    remainingFormatted: `${hours}h ${minutes}m left (resets 00:00 IST)`,
     expiresAt: nextReset,
     eligibleCanonicalModels: DAILY_FREE_ELIGIBLE_MODELS,
   };

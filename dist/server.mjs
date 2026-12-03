@@ -405,16 +405,17 @@ function calculateModelPricing(costs, options = {}, usdToInrRate = DEFAULT_USD_T
   };
 }
 var DAILY_FREE_ALLOWANCE_TOKENS = 1e6;
+var DAILY_QUOTA_TIMEZONE = "Asia/Kolkata";
 var PRO_UNLIMITED_PRICE_PAISE = 1e4;
 var PRO_UNLIMITED_PRICE_USD_CENTS = 100;
-var PRO_UNLIMITED_DURATION_DAYS = 30;
+var PRO_UNLIMITED_DURATION_DAYS = 15;
 var DEFAULT_PRO_FAIR_USE_POLICY = {
   rpmLimit: 60,
   concurrencyLimit: 8,
   dailySoftTokenCap: 25e6,
   maxContextTokens: 262144,
   maxOutputTokens: 32768,
-  policySummary: "Unlimited token access on eligible models subject to anti-abuse fair-use guardrails: 60 req/min, 8 concurrent streams, and high-volume automated abuse protection (25M tokens/day soft threshold)."
+  policySummary: "Unlimited eligible usage on the 2 designated AI models for 15 days under fair-use safeguards: 60 req/min, 8 concurrent streams, upstream rate limits, and automated anti-abuse protection (25M tokens/day soft threshold)."
 };
 var DAILY_FREE_ELIGIBLE_MODELS = [
   "deepseek-v4.1-flash",
@@ -452,15 +453,88 @@ function resolvePromotionalCanonicalId(identifier) {
 function isStrictlyPromotionalEligible(identifier) {
   return resolveDailyFreeEligibleId(identifier) !== null;
 }
-function getTodayUtcKey(d = /* @__PURE__ */ new Date()) {
-  const y = d.getUTCFullYear();
-  const m = String(d.getUTCMonth() + 1).padStart(2, "0");
-  const day = String(d.getUTCDate()).padStart(2, "0");
-  return `${y}-${m}-${day}`;
+var IST_OFFSET_MS = (5 * 60 + 30) * 60 * 1e3;
+function getTzDateParts(timeZone, d = /* @__PURE__ */ new Date()) {
+  const tz = (timeZone || DAILY_QUOTA_TIMEZONE).trim();
+  if (tz === "Asia/Kolkata" || tz === "Asia/Calcutta" || tz === "IST") {
+    const shifted = new Date(d.getTime() + IST_OFFSET_MS);
+    return {
+      year: shifted.getUTCFullYear(),
+      month: shifted.getUTCMonth() + 1,
+      day: shifted.getUTCDate(),
+      hour: shifted.getUTCHours(),
+      minute: shifted.getUTCMinutes(),
+      second: shifted.getUTCSeconds()
+    };
+  }
+  try {
+    const parts = new Intl.DateTimeFormat("en-CA", {
+      timeZone: tz,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hour12: false
+    }).formatToParts(d);
+    const val = (type) => Number(parts.find((p) => p.type === type)?.value ?? 0);
+    return {
+      year: val("year"),
+      month: val("month"),
+      day: val("day"),
+      hour: val("hour") % 24,
+      minute: val("minute"),
+      second: val("second")
+    };
+  } catch {
+    const shifted = new Date(d.getTime() + IST_OFFSET_MS);
+    return {
+      year: shifted.getUTCFullYear(),
+      month: shifted.getUTCMonth() + 1,
+      day: shifted.getUTCDate(),
+      hour: shifted.getUTCHours(),
+      minute: shifted.getUTCMinutes(),
+      second: shifted.getUTCSeconds()
+    };
+  }
 }
-function getNextUtcResetTime(d = /* @__PURE__ */ new Date()) {
-  const next = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1, 0, 0, 0, 0));
-  return next;
+function getTodayKeyForTimezone(timeZone = DAILY_QUOTA_TIMEZONE, d = /* @__PURE__ */ new Date()) {
+  const { year, month, day } = getTzDateParts(timeZone, d);
+  return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+}
+function getNextResetTimeForTimezone(timeZone = DAILY_QUOTA_TIMEZONE, d = /* @__PURE__ */ new Date()) {
+  const tz = (timeZone || DAILY_QUOTA_TIMEZONE).trim();
+  if (tz === "UTC") {
+    return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1, 0, 0, 0, 0));
+  }
+  if (tz === "Asia/Kolkata" || tz === "Asia/Calcutta" || tz === "IST") {
+    const shifted = new Date(d.getTime() + IST_OFFSET_MS);
+    const nextShiftedMidnight = Date.UTC(
+      shifted.getUTCFullYear(),
+      shifted.getUTCMonth(),
+      shifted.getUTCDate() + 1,
+      0,
+      0,
+      0,
+      0
+    );
+    return new Date(nextShiftedMidnight - IST_OFFSET_MS);
+  }
+  const todayKey = getTodayKeyForTimezone(tz, d);
+  let probe = d.getTime() + 6e4;
+  for (let i = 0; i < 60 * 30; i++) {
+    const candidate = new Date(probe);
+    if (getTodayKeyForTimezone(tz, candidate) !== todayKey) {
+      return new Date(Math.floor(probe / 6e4) * 6e4);
+    }
+    probe += 6e4;
+  }
+  return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1, 0, 0, 0, 0));
+}
+function getStartOfDayForTimezone(timeZone = DAILY_QUOTA_TIMEZONE, d = /* @__PURE__ */ new Date()) {
+  const next = getNextResetTimeForTimezone(timeZone, d);
+  return new Date(next.getTime() - 24 * 60 * 60 * 1e3);
 }
 var PROMO_DURATION_MS = 24 * 60 * 60 * 1e3;
 
@@ -1579,13 +1653,16 @@ async function seedDatabase(closeAtEnd = false) {
     { key: "PLATFORM_NAME", value: "ProRouter", description: "Platform display name" },
     { key: "PUBLIC_API_BASE_URL", value: env.publicApiBaseUrl, description: "Public API base URL shown in docs" },
     { key: "BILL_ESTIMATED_USAGE", value: false, description: "Bill requests whose token counts were estimated locally instead of reported upstream" },
-    { key: "DAILY_FREE_TOKENS_ENTITLEMENT", value: 1e6, description: "Free daily tokens per eligible model on the Free plan" },
-    { key: "DAILY_FREE_ELIGIBLE_MODELS", value: ["deepseek-v4.1-flash", "qwen3.8-27b"], description: "Configurable list of canonical models included in the Free 1M tokens/day per model allowance" },
-    { key: "PRO_UNLIMITED_PRICE_PAISE", value: 1e4, description: "Pro Unlimited monthly subscription price in paise (\u20B9100 = 10000)" },
-    { key: "PRO_UNLIMITED_ELIGIBLE_MODELS", value: ["*"], description: "Canonical models included in Pro Unlimited subscription (['*'] = all active non-restricted models)" },
-    { key: "PRO_FAIR_USE_RPM", value: 60, description: "Pro Unlimited fair-use requests per minute" },
-    { key: "PRO_FAIR_USE_CONCURRENCY", value: 8, description: "Pro Unlimited fair-use concurrent stream limit" },
-    { key: "PRO_FAIR_USE_DAILY_SOFT_TOKENS", value: 25e6, description: "Pro Unlimited fair-use daily anti-abuse soft token threshold" }
+    { key: "DAILY_FREE_TOKENS_ENTITLEMENT", value: 1e6, description: "Free daily tokens per registered account across the 2 eligible models" },
+    { key: "DAILY_FREE_ELIGIBLE_MODELS", value: ["deepseek-v4.1-flash", "qwen3.8-27b"], description: "Two configurable canonical models included in the Free 1M tokens/day allowance" },
+    { key: "DAILY_QUOTA_TIMEZONE", value: "Asia/Kolkata", description: "Default daily quota reset timezone (Asia/Kolkata IST)" },
+    { key: "PRO_UNLIMITED_PRICE_PAISE", value: 1e4, description: "15-Day Unlimited Pass price in INR paise (\u20B9100 = 10000)" },
+    { key: "PRO_UNLIMITED_PRICE_USD_CENTS", value: 100, description: "15-Day Unlimited Pass price in USD cents ($1.00 = 100)" },
+    { key: "PRO_UNLIMITED_DURATION_DAYS", value: 15, description: "15-Day Unlimited Pass active duration in days (one-time, non-recurring)" },
+    { key: "PRO_UNLIMITED_ELIGIBLE_MODELS", value: ["deepseek-v4.1-flash", "qwen3.8-27b"], description: "Two designated canonical models eligible for the 15-Day Unlimited Pass" },
+    { key: "PRO_FAIR_USE_RPM", value: 60, description: "15-Day Unlimited Pass fair-use requests per minute" },
+    { key: "PRO_FAIR_USE_CONCURRENCY", value: 8, description: "15-Day Unlimited Pass fair-use concurrent stream limit" },
+    { key: "PRO_FAIR_USE_DAILY_SOFT_TOKENS", value: 25e6, description: "15-Day Unlimited Pass fair-use daily anti-abuse soft token threshold" }
   ];
   await db2.insert(systemSettings).values(settings2).onConflictDoNothing({ target: systemSettings.key });
   await db2.insert(exchangeRates).values([
@@ -1606,8 +1683,9 @@ async function seedDatabase(closeAtEnd = false) {
     {
       slug: "free",
       name: "Free",
-      tagline: "1,000,000 free tokens/day per eligible model across 2 frontier models.",
+      tagline: "1,000,000 free tokens every day across 2 selected AI models.",
       pricePaise: 0,
+      period: "day",
       freeRpm: 10,
       freeRph: 200,
       freeRpd: 2e3,
@@ -1616,44 +1694,49 @@ async function seedDatabase(closeAtEnd = false) {
       sortOrder: 10,
       eligibleModels: ["deepseek-v4.1-flash", "qwen3.8-27b"],
       fairUsePolicy: {
-        dailyTokensPerModel: 1e6,
+        dailyAllowanceTokens: 1e6,
+        timezone: "Asia/Kolkata",
         rpmLimit: 10,
         concurrencyLimit: 2,
-        policySummary: "1,000,000 free tokens/day per eligible model (resets 00:00 UTC), enforced at account level across all API keys."
+        policySummary: "1,000,000 free tokens/day across two selected AI models (resets 00:00 IST Asia/Kolkata), enforced at account level across all API keys."
       },
       features: [
-        "\u20B90/month forever \u2014 zero credit card required",
-        "1,000,000 free tokens/day per eligible model",
-        "Covers DeepSeek V4.1 Flash & Qwen3.8-27B (admin configurable)",
-        "Native tool calling for Cline, Roo Code, Kilo Code & OpenAI SDK",
-        "Account-wide daily reset at 00:00 UTC"
+        "1,000,000 free tokens per day",
+        "Access to two selected AI models",
+        "OpenAI-compatible API access & streaming",
+        "Chat Playground & Usage analytics",
+        "Automatic daily reset (Asia/Kolkata IST)",
+        "No payment or recurring subscription required"
       ]
     },
     {
       slug: "pro-unlimited",
-      name: "Pro Unlimited",
-      tagline: "Unlimited token access across eligible ProRouter models under transparent fair-use protection.",
+      name: "15-Day Unlimited Pass",
+      tagline: "15 Days. Two Premium AI Models. Unlimited Usage.",
       pricePaise: 1e4,
+      period: "15 days",
       freeRpm: 60,
       freeRph: 1500,
       freeRpd: 2e4,
       concurrency: 8,
       queuePriority: 1,
       sortOrder: 20,
-      eligibleModels: ["*"],
+      eligibleModels: ["deepseek-v4.1-flash", "qwen3.8-27b"],
       fairUsePolicy: {
         rpmLimit: 60,
         concurrencyLimit: 8,
         dailySoftTokenCap: 25e6,
         maxContextTokens: 262144,
-        policySummary: "Unlimited token access subject to transparent fair-use anti-abuse limits: 60 RPM, 8 concurrent streams, and 25M tokens/day automated abuse threshold."
+        maxOutputTokens: 32768,
+        policySummary: "Unlimited eligible usage on the 2 designated AI models for 15 days under fair-use safeguards (60 RPM, 8 concurrent streams, upstream rate limits, and automated anti-abuse prevention)."
       },
       features: [
-        "\u20B9100/month (~$1.00 USD) \u2014 cancel anytime",
-        "Unlimited token usage on all configured Pro Unlimited models",
-        "Full coding agent tool calling & Anthropic/Responses compatibility",
-        "VIP priority routing & up to 8 concurrent streams",
-        "Protected by transparent Fair-Use Guardrails (60 RPM / 25M soft daily cap)"
+        "15-day access from payment confirmation",
+        "\u20B9100 (India) or $1 (International) one-time payment",
+        "Unlimited eligible requests & responses on the 2 selected models",
+        "Removes the 1,000,000 daily token cap on eligible models",
+        "OpenAI-compatible API, streaming & Chat Playground",
+        "No automatic recurring subscription"
       ]
     },
     {
@@ -2539,7 +2622,7 @@ async function runMigrations() {
 
 // apps/api/src/routes/auth.ts
 import { z } from "zod";
-import { eq as eq4 } from "drizzle-orm";
+import { eq as eq6 } from "drizzle-orm";
 
 // apps/api/src/lib/auth.ts
 import { and as and2, eq as eq2, gt } from "drizzle-orm";
@@ -2564,18 +2647,40 @@ async function destroySession(request, reply) {
     const db2 = await getDb();
     await db2.delete(sessions).where(eq2(sessions.tokenHash, hashToken(token)));
   }
-  reply.clearCookie(SESSION_COOKIE, { path: "/" });
+  reply.clearCookie(SESSION_COOKIE, {
+    path: "/",
+    httpOnly: true,
+    sameSite: "lax",
+    secure: env.isProd
+  });
 }
-async function resolveSessionUser(request) {
+async function resolveSessionUser(request, reply, opts) {
   const token = request.cookies[SESSION_COOKIE];
   if (!token) return null;
   const db2 = await getDb();
-  const rows = await db2.select({ session: sessions, user: users }).from(sessions).innerJoin(users, eq2(sessions.userId, users.id)).where(and2(eq2(sessions.tokenHash, hashToken(token)), gt(sessions.expiresAt, /* @__PURE__ */ new Date())));
+  const now = /* @__PURE__ */ new Date();
+  const rows = await db2.select({ session: sessions, user: users }).from(sessions).innerJoin(users, eq2(sessions.userId, users.id)).where(and2(eq2(sessions.tokenHash, hashToken(token)), gt(sessions.expiresAt, now)));
   const row = rows[0];
   if (!row) return null;
   if (row.user.status === "suspended") return null;
-  if (Date.now() - row.session.lastSeenAt.getTime() > 6e4) {
-    void db2.update(sessions).set({ lastSeenAt: /* @__PURE__ */ new Date() }).where(eq2(sessions.id, row.session.id));
+  const sessionTtlMs = env.sessionTtlHours * 36e5;
+  const remainingMs = row.session.expiresAt.getTime() - now.getTime();
+  const shouldExtend = Boolean(opts?.forceExtend) || remainingMs < sessionTtlMs * 0.5;
+  if (shouldExtend) {
+    const newExpiresAt = new Date(now.getTime() + sessionTtlMs);
+    await db2.update(sessions).set({ expiresAt: newExpiresAt, lastSeenAt: now }).where(eq2(sessions.id, row.session.id)).catch(() => {
+    });
+    if (reply) {
+      reply.setCookie(SESSION_COOKIE, token, {
+        httpOnly: true,
+        sameSite: "lax",
+        secure: env.isProd,
+        path: "/",
+        expires: newExpiresAt
+      });
+    }
+  } else if (now.getTime() - row.session.lastSeenAt.getTime() > 6e4) {
+    void db2.update(sessions).set({ lastSeenAt: now }).where(eq2(sessions.id, row.session.id));
   }
   return {
     id: row.user.id,
@@ -3082,6 +3187,507 @@ async function releaseReservation(params) {
   });
 }
 
+// apps/api/src/lib/subscription.ts
+import { createHmac, randomUUID, timingSafeEqual as timingSafeEqual3 } from "node:crypto";
+import { and as and5, desc as desc2, eq as eq5, sql as sql4 } from "drizzle-orm";
+
+// apps/api/src/lib/settings.ts
+var settings = null;
+var flags = null;
+var loadedAt = 0;
+var TTL_MS = 15e3;
+async function loadSettings(force = false) {
+  if (!force && settings && Date.now() - loadedAt < TTL_MS) return settings;
+  const db2 = await getDb();
+  const rows = await db2.select().from(systemSettings);
+  settings = new Map(rows.map((r) => [r.key, r.value]));
+  const flagRows = await db2.select().from(featureFlags);
+  flags = new Map(flagRows.map((r) => [r.key, r.enabled]));
+  loadedAt = Date.now();
+  return settings;
+}
+async function getSetting(key, fallback) {
+  const s = await loadSettings();
+  return s.has(key) ? s.get(key) : fallback;
+}
+async function getNumber(key, fallback) {
+  const v = await getSetting(key, fallback);
+  const n = typeof v === "string" ? Number(v) : v;
+  return typeof n === "number" && Number.isFinite(n) ? n : fallback;
+}
+async function getFlag(key, fallback = false) {
+  await loadSettings();
+  return flags?.has(key) ? flags.get(key) : fallback;
+}
+
+// apps/api/src/lib/daily-entitlement.ts
+import { and as and4, eq as eq4, sql as sql3 } from "drizzle-orm";
+async function getDailyAllowanceLimit() {
+  return await getNumber("DAILY_FREE_TOKENS_ENTITLEMENT", DAILY_FREE_ALLOWANCE_TOKENS);
+}
+async function getDailyQuotaTimezone() {
+  const tz = await getSetting("DAILY_QUOTA_TIMEZONE", DAILY_QUOTA_TIMEZONE);
+  const cleaned = typeof tz === "string" ? tz.trim() : "";
+  return cleaned || DAILY_QUOTA_TIMEZONE;
+}
+async function getConfiguredFreeModels() {
+  const raw = await getSetting("DAILY_FREE_ELIGIBLE_MODELS", [...DAILY_FREE_ELIGIBLE_MODELS]);
+  if (Array.isArray(raw)) {
+    const cleaned = raw.map((s) => String(s).trim().toLowerCase()).filter(Boolean);
+    if (cleaned.length > 0) return cleaned.slice(0, 2);
+  }
+  if (typeof raw === "string") {
+    const cleaned = raw.split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
+    if (cleaned.length > 0) return cleaned.slice(0, 2);
+  }
+  return [...DAILY_FREE_ELIGIBLE_MODELS];
+}
+async function resolveConfiguredFreeModelSlug(identifier) {
+  const configured = await getConfiguredFreeModels();
+  return resolveDailyFreeEligibleId(identifier, configured);
+}
+async function getDailyFreeQuota(userId, modelSlug) {
+  const db2 = await getDb();
+  const timezone = await getDailyQuotaTimezone();
+  const dayKey = getTodayKeyForTimezone(timezone);
+  const dailyLimit = await getDailyAllowanceLimit();
+  const configuredModels = await getConfiguredFreeModels();
+  const targetModels = modelSlug ? [modelSlug] : configuredModels;
+  const rows = await db2.select().from(dailyFreeTokenUsage).where(and4(eq4(dailyFreeTokenUsage.userId, userId), eq4(dailyFreeTokenUsage.dayKey, dayKey)));
+  const rowMap = new Map(rows.map((r) => [r.modelSlug.toLowerCase(), r]));
+  const nextResetAt = getNextResetTimeForTimezone(timezone).toISOString();
+  const totalConsumed = rows.reduce((sum, r) => sum + Math.max(0, r.tokensConsumed ?? 0), 0);
+  const totalReserved = rows.reduce((sum, r) => sum + Math.max(0, r.tokensReserved ?? 0), 0);
+  const tokensRemaining = Math.max(0, dailyLimit - totalConsumed - totalReserved);
+  const perModel = targetModels.map((slug2) => {
+    const row = rowMap.get(slug2.toLowerCase());
+    return {
+      modelSlug: slug2,
+      dailyLimit,
+      inputTokens: row?.inputTokens ?? 0,
+      outputTokens: row?.outputTokens ?? 0,
+      tokensConsumed: row?.tokensConsumed ?? 0,
+      tokensReserved: row?.tokensReserved ?? 0,
+      tokensRemaining,
+      dayKey,
+      nextResetAt
+    };
+  });
+  return {
+    dailyLimit,
+    tokensConsumed: totalConsumed,
+    tokensReserved: totalReserved,
+    tokensRemaining,
+    quotaExceeded: tokensRemaining <= 0,
+    timezone,
+    dayKey,
+    nextResetAt,
+    eligibleModels: configuredModels,
+    perModel
+  };
+}
+async function reserveDailyFreeTokens(params) {
+  const db2 = await getDb();
+  const timezone = await getDailyQuotaTimezone();
+  const dayKey = getTodayKeyForTimezone(timezone);
+  const dailyLimit = await getDailyAllowanceLimit();
+  const modelSlug = (params.modelSlug || "deepseek-v4.1-flash").trim().toLowerCase();
+  return await db2.transaction(async (tx) => {
+    await tx.execute(sql3`
+      INSERT INTO daily_free_token_usage (user_id, model_slug, day_key, input_tokens, output_tokens, tokens_consumed, tokens_reserved, updated_at)
+      VALUES (${params.userId}, ${modelSlug}, ${dayKey}, 0, 0, 0, 0, now())
+      ON CONFLICT (user_id, model_slug, day_key) DO NOTHING
+    `);
+    const lockedRows = await tx.select({
+      modelSlug: dailyFreeTokenUsage.modelSlug,
+      consumed: dailyFreeTokenUsage.tokensConsumed,
+      reserved: dailyFreeTokenUsage.tokensReserved
+    }).from(dailyFreeTokenUsage).where(
+      and4(
+        eq4(dailyFreeTokenUsage.userId, params.userId),
+        eq4(dailyFreeTokenUsage.dayKey, dayKey)
+      )
+    ).for("update");
+    const consumedBefore = lockedRows.reduce((sum, r) => sum + Math.max(0, Number(r.consumed ?? 0)), 0);
+    const reservedBefore = lockedRows.reduce((sum, r) => sum + Math.max(0, Number(r.reserved ?? 0)), 0);
+    const remainingBefore = Math.max(0, dailyLimit - consumedBefore - reservedBefore);
+    const actualToReserve = Math.min(remainingBefore, Math.max(0, params.estimatedTokens));
+    if (actualToReserve > 0) {
+      await tx.execute(sql3`
+        UPDATE daily_free_token_usage
+        SET
+          tokens_reserved = tokens_reserved + ${actualToReserve},
+          updated_at = now()
+        WHERE user_id = ${params.userId}
+          AND model_slug = ${modelSlug}
+          AND day_key = ${dayKey}
+      `);
+    }
+    return {
+      modelSlug,
+      reservedTokens: actualToReserve,
+      spilloverTokens: Math.max(0, params.estimatedTokens - actualToReserve),
+      tokensRemaining: Math.max(0, remainingBefore - actualToReserve),
+      dailyLimit,
+      timezone,
+      dayKey
+    };
+  });
+}
+async function settleDailyFreeTokens(params) {
+  const db2 = await getDb();
+  const timezone = await getDailyQuotaTimezone();
+  const dayKey = getTodayKeyForTimezone(timezone);
+  const modelSlug = (params.modelSlug || "deepseek-v4.1-flash").trim().toLowerCase();
+  const freeTokensSettled = Math.min(params.reservedTokens, Math.max(0, params.actualTokens));
+  const spilloverPaidTokens = Math.max(0, params.actualTokens - freeTokensSettled);
+  const ratio = params.actualTokens > 0 ? freeTokensSettled / params.actualTokens : 0;
+  const freeInput = Math.round((params.inputTokens ?? 0) * ratio);
+  const freeOutput = Math.round((params.outputTokens ?? 0) * ratio);
+  await db2.execute(sql3`
+    UPDATE daily_free_token_usage
+    SET
+      input_tokens = input_tokens + ${freeInput},
+      output_tokens = output_tokens + ${freeOutput},
+      tokens_consumed = tokens_consumed + ${freeTokensSettled},
+      tokens_reserved = GREATEST(tokens_reserved - ${params.reservedTokens}, 0),
+      updated_at = now()
+    WHERE user_id = ${params.userId}
+      AND model_slug = ${modelSlug}
+      AND day_key = ${dayKey}
+  `);
+  return {
+    freeTokensSettled,
+    spilloverPaidTokens
+  };
+}
+async function releaseDailyFreeTokens(params) {
+  if (params.reservedTokens <= 0) return;
+  const db2 = await getDb();
+  const timezone = await getDailyQuotaTimezone();
+  const dayKey = getTodayKeyForTimezone(timezone);
+  const modelSlug = (params.modelSlug || "deepseek-v4.1-flash").trim().toLowerCase();
+  await db2.execute(sql3`
+    UPDATE daily_free_token_usage
+    SET
+      tokens_reserved = GREATEST(tokens_reserved - ${params.reservedTokens}, 0),
+      updated_at = now()
+    WHERE user_id = ${params.userId}
+      AND model_slug = ${modelSlug}
+      AND day_key = ${dayKey}
+  `).catch(() => {
+  });
+}
+
+// apps/api/src/lib/subscription.ts
+var PRO_PLAN_SLUGS = /* @__PURE__ */ new Set(["pro-unlimited", "pro", "ultra"]);
+async function getProFairUseConfig() {
+  const pricePaise = await getNumber("PRO_UNLIMITED_PRICE_PAISE", PRO_UNLIMITED_PRICE_PAISE);
+  const priceUsdCents = await getNumber("PRO_UNLIMITED_PRICE_USD_CENTS", PRO_UNLIMITED_PRICE_USD_CENTS);
+  const durationDays = await getNumber("PRO_UNLIMITED_DURATION_DAYS", PRO_UNLIMITED_DURATION_DAYS);
+  const defaultFree = await getSetting("DAILY_FREE_ELIGIBLE_MODELS", [...DAILY_FREE_ELIGIBLE_MODELS]);
+  const fallbackTwo = Array.isArray(defaultFree) ? defaultFree.map((m) => String(m).trim().toLowerCase()).filter(Boolean).slice(0, 2) : [...DAILY_FREE_ELIGIBLE_MODELS];
+  const rawEligible = await getSetting("PRO_UNLIMITED_ELIGIBLE_MODELS", fallbackTwo);
+  let eligibleModels = Array.isArray(rawEligible) ? rawEligible.map((m) => String(m).trim().toLowerCase()).filter(Boolean) : typeof rawEligible === "string" ? rawEligible.split(",").map((m) => m.trim().toLowerCase()).filter(Boolean) : fallbackTwo;
+  if (eligibleModels.length === 0 || eligibleModels.length === 1 && eligibleModels[0] === "*") {
+    eligibleModels = fallbackTwo.length > 0 ? fallbackTwo : [...DAILY_FREE_ELIGIBLE_MODELS];
+  }
+  const rpmLimit = await getNumber("PRO_FAIR_USE_RPM", DEFAULT_PRO_FAIR_USE_POLICY.rpmLimit);
+  const concurrencyLimit = await getNumber("PRO_FAIR_USE_CONCURRENCY", DEFAULT_PRO_FAIR_USE_POLICY.concurrencyLimit);
+  const dailySoftTokenCap = await getNumber(
+    "PRO_FAIR_USE_DAILY_SOFT_TOKENS",
+    DEFAULT_PRO_FAIR_USE_POLICY.dailySoftTokenCap
+  );
+  return {
+    pricePaise,
+    priceUsdCents,
+    durationDays,
+    eligibleModels: eligibleModels.slice(0, 2),
+    fairUse: {
+      rpmLimit,
+      concurrencyLimit,
+      dailySoftTokenCap,
+      maxContextTokens: DEFAULT_PRO_FAIR_USE_POLICY.maxContextTokens,
+      maxOutputTokens: DEFAULT_PRO_FAIR_USE_POLICY.maxOutputTokens,
+      policySummary: `Unlimited eligible usage on the 2 designated AI models for ${durationDays} days under fair-use safeguards: ${rpmLimit} req/min, ${concurrencyLimit} concurrent streams, upstream rate limits, and automated anti-abuse protection.`
+    }
+  };
+}
+async function getActiveSubscriptionState(userId) {
+  const db2 = await getDb();
+  const proCfg = await getProFairUseConfig();
+  const rows = await db2.select({ sub: subscriptions, plan: plans }).from(subscriptions).innerJoin(plans, eq5(subscriptions.planId, plans.id)).where(eq5(subscriptions.userId, userId)).orderBy(desc2(subscriptions.createdAt));
+  const now = /* @__PURE__ */ new Date();
+  let matched;
+  for (const row of rows) {
+    if (row.sub.status === "expired" || row.sub.status === "cancelled") continue;
+    if (row.sub.expiresAt && row.sub.expiresAt <= now) {
+      await db2.update(subscriptions).set({ status: "expired" }).where(eq5(subscriptions.id, row.sub.id)).catch(() => {
+      });
+      continue;
+    }
+    if (row.plan.active && (row.sub.status === "active" || row.sub.status === "trialing")) {
+      matched = row;
+      break;
+    }
+  }
+  if (!matched) {
+    const freePlanRows = await db2.select().from(plans).where(eq5(plans.slug, "free"));
+    const freePlan = freePlanRows[0];
+    return {
+      hasSubscription: false,
+      planSlug: "free",
+      planName: freePlan?.name ?? "Free",
+      isProUnlimited: false,
+      isRecurring: false,
+      durationDays: 1,
+      status: "free",
+      expiresAt: null,
+      startedAt: null,
+      cancelAtPeriodEnd: false,
+      freeRpm: freePlan?.freeRpm ?? 10,
+      freeRph: freePlan?.freeRph ?? 200,
+      freeRpd: freePlan?.freeRpd ?? 2e3,
+      concurrency: freePlan?.concurrency ?? 2,
+      queuePriority: freePlan?.queuePriority ?? 10,
+      eligibleModels: Array.isArray(freePlan?.eligibleModels) && freePlan.eligibleModels.length > 0 ? freePlan.eligibleModels : [...DAILY_FREE_ELIGIBLE_MODELS],
+      fairUsePolicy: proCfg.fairUse
+    };
+  }
+  const isProUnlimited = PRO_PLAN_SLUGS.has(matched.plan.slug);
+  const rawPlanEligible = Array.isArray(matched.plan.eligibleModels) && matched.plan.eligibleModels.length > 0 ? matched.plan.eligibleModels : proCfg.eligibleModels;
+  const planEligible = rawPlanEligible.length === 1 && rawPlanEligible[0] === "*" ? proCfg.eligibleModels : rawPlanEligible;
+  const planFairUse = matched.plan.fairUsePolicy;
+  const mergedFairUse = {
+    rpmLimit: Number(planFairUse?.rpmLimit ?? proCfg.fairUse.rpmLimit),
+    concurrencyLimit: Number(planFairUse?.concurrencyLimit ?? proCfg.fairUse.concurrencyLimit),
+    dailySoftTokenCap: Number(planFairUse?.dailySoftTokenCap ?? proCfg.fairUse.dailySoftTokenCap),
+    maxContextTokens: Number(planFairUse?.maxContextTokens ?? proCfg.fairUse.maxContextTokens),
+    maxOutputTokens: Number(planFairUse?.maxOutputTokens ?? proCfg.fairUse.maxOutputTokens),
+    policySummary: String(planFairUse?.policySummary ?? proCfg.fairUse.policySummary)
+  };
+  return {
+    hasSubscription: true,
+    planSlug: matched.plan.slug,
+    planName: matched.plan.slug === "pro-unlimited" ? "15-Day Unlimited Pass" : matched.plan.name,
+    isProUnlimited,
+    isRecurring: false,
+    durationDays: proCfg.durationDays,
+    status: matched.sub.status,
+    expiresAt: matched.sub.expiresAt ? matched.sub.expiresAt.toISOString() : null,
+    startedAt: matched.sub.startedAt.toISOString(),
+    cancelAtPeriodEnd: matched.sub.cancelAtPeriodEnd,
+    freeRpm: matched.plan.freeRpm,
+    freeRph: matched.plan.freeRph,
+    freeRpd: matched.plan.freeRpd,
+    concurrency: mergedFairUse.concurrencyLimit,
+    queuePriority: matched.plan.queuePriority,
+    eligibleModels: planEligible,
+    fairUsePolicy: mergedFairUse
+  };
+}
+function isModelCoveredByProUnlimited(modelSlug, eligibleModels) {
+  if (!eligibleModels || eligibleModels.length === 0) return false;
+  const cleanEligible = eligibleModels.map((m) => m.trim().toLowerCase()).filter(Boolean);
+  if (cleanEligible.length === 0 || cleanEligible.length === 1 && cleanEligible[0] === "*") {
+    return resolveDailyFreeEligibleId(modelSlug, DAILY_FREE_ELIGIBLE_MODELS) !== null;
+  }
+  if (resolveDailyFreeEligibleId(modelSlug, cleanEligible) !== null) {
+    return true;
+  }
+  const normalized = modelSlug.trim().toLowerCase();
+  return cleanEligible.some((entry) => {
+    return entry === normalized || entry === `prorouter/${normalized}` || `prorouter/${entry}` === normalized;
+  });
+}
+async function checkProFairUse(params) {
+  const rpm = checkRateLimit(`pro_fair:${params.userId}`, params.fairUse.rpmLimit, 60);
+  if (!rpm.allowed) {
+    throw new ApiError(
+      "rate_limit_exceeded",
+      `Pro Unlimited fair-use RPM limit reached (${params.fairUse.rpmLimit} requests/min). Retry in ${rpm.retryAfterSec}s.`,
+      { retryAfter: rpm.retryAfterSec }
+    );
+  }
+  if (params.estimatedInputTokens > params.fairUse.maxContextTokens) {
+    throw new ApiError(
+      "invalid_request",
+      `Request context (${params.estimatedInputTokens} tokens) exceeds Pro Unlimited fair-use context guardrail (${params.fairUse.maxContextTokens} tokens).`
+    );
+  }
+  const db2 = await getDb();
+  const timezone = await getDailyQuotaTimezone().catch(() => DAILY_QUOTA_TIMEZONE);
+  const startOfTzDay = getStartOfDayForTimezone(timezone);
+  const agg = await db2.select({
+    tokens: sql4`coalesce(sum(${requests.totalTokens}), 0)::int`
+  }).from(requests).where(and5(eq5(requests.userId, params.userId), sql4`${requests.createdAt} >= ${startOfTzDay}`));
+  const dailyTokensUsed = Number(agg[0]?.tokens ?? 0);
+  const softCap = params.fairUse.dailySoftTokenCap;
+  const hardAntiAbuseCap = softCap * 2;
+  if (dailyTokensUsed >= hardAntiAbuseCap) {
+    throw new ApiError(
+      "free_quota_exceeded",
+      `15-Day Unlimited Pass daily fair-use anti-abuse threshold reached (${(dailyTokensUsed / 1e6).toFixed(1)}M tokens used today). Resets daily at midnight ${timezone}.`,
+      { retryAfter: 3600 }
+    );
+  }
+  return {
+    fairUseFlagged: dailyTokensUsed >= softCap,
+    dailyTokensUsed
+  };
+}
+function verifyRazorpaySignature(params) {
+  const expected = createHmac("sha256", params.secret).update(`${params.orderId}|${params.paymentId}`).digest("hex");
+  const expectedBuf = Buffer.from(expected, "utf8");
+  const receivedBuf = Buffer.from(params.signature, "utf8");
+  return expectedBuf.length === receivedBuf.length && timingSafeEqual3(expectedBuf, receivedBuf);
+}
+async function activateSubscriptionForPayment(params) {
+  const db2 = await getDb();
+  const targetSlug = params.planSlug.replace("-usd", "");
+  const planRows = await db2.select().from(plans).where(eq5(plans.slug, targetSlug));
+  const planRow = planRows[0];
+  if (!planRow) {
+    throw new ApiError("not_found", `Subscription plan '${targetSlug}' not found.`);
+  }
+  const configDuration = await getNumber("PRO_UNLIMITED_DURATION_DAYS", PRO_UNLIMITED_DURATION_DAYS);
+  const durationDays = params.durationDays ?? configDuration;
+  const now = /* @__PURE__ */ new Date();
+  const existing = await db2.select().from(subscriptions).where(eq5(subscriptions.userId, params.userId)).orderBy(desc2(subscriptions.createdAt));
+  const current = existing[0];
+  const baseStart = current && current.status === "active" && current.expiresAt && current.expiresAt > now && current.planId === planRow.id ? current.expiresAt : now;
+  const expiresAt = new Date(baseStart.getTime() + durationDays * 24 * 60 * 60 * 1e3);
+  let subId;
+  if (current) {
+    await db2.update(subscriptions).set({
+      planId: planRow.id,
+      status: "active",
+      gateway: "razorpay",
+      gatewayOrderId: params.gatewayOrderId ?? current.gatewayOrderId,
+      gatewaySubscriptionId: params.gatewaySubscriptionId ?? current.gatewaySubscriptionId,
+      lastPaymentId: params.paymentId,
+      cancelAtPeriodEnd: false,
+      cancelledAt: null,
+      renewedAt: now,
+      startedAt: current.status === "active" ? current.startedAt : now,
+      expiresAt
+    }).where(eq5(subscriptions.id, current.id));
+    subId = current.id;
+  } else {
+    const [inserted] = await db2.insert(subscriptions).values({
+      userId: params.userId,
+      planId: planRow.id,
+      status: "active",
+      gateway: "razorpay",
+      gatewayOrderId: params.gatewayOrderId ?? null,
+      gatewaySubscriptionId: params.gatewaySubscriptionId ?? null,
+      lastPaymentId: params.paymentId,
+      cancelAtPeriodEnd: false,
+      startedAt: now,
+      expiresAt
+    }).returning();
+    subId = inserted.id;
+  }
+  eventHub.publish(params.userId, "subscription.activated", {
+    subscriptionId: subId,
+    planSlug: planRow.slug,
+    planName: planRow.name,
+    expiresAt: expiresAt.toISOString()
+  });
+  return { subscriptionId: subId, planSlug: planRow.slug, expiresAt };
+}
+async function createProCheckoutOrder(params) {
+  const db2 = await getDb();
+  const requestedSlug = (params.planSlug || "pro-unlimited").trim().toLowerCase();
+  const planRows = await db2.select().from(plans).where(eq5(plans.slug, requestedSlug));
+  const plan = planRows[0];
+  if (!plan || !plan.active) {
+    throw new ApiError("not_found", `Subscription plan '${requestedSlug}' not found.`);
+  }
+  if (plan.pricePaise <= 0) {
+    throw new ApiError("invalid_request", "The Free plan requires no payment checkout.");
+  }
+  const currency = params.currency ?? "INR";
+  const proCfg = await getProFairUseConfig();
+  const effectiveInrPaise = requestedSlug === "pro-unlimited" ? proCfg.pricePaise : plan.pricePaise;
+  const effectiveUsdCents = requestedSlug === "pro-unlimited" ? proCfg.priceUsdCents : Math.max(100, Math.round(plan.pricePaise / 100));
+  const amountMinor = currency === "USD" ? effectiveUsdCents : effectiveInrPaise;
+  if (params.idempotencyKey) {
+    const existing = await db2.select().from(payments).where(eq5(payments.idempotencyKey, params.idempotencyKey));
+    if (existing[0]) {
+      return {
+        paymentId: existing[0].id,
+        invoice: existing[0].invoiceNumber,
+        amountPaise: existing[0].amountPaise,
+        currency,
+        gateway: "razorpay",
+        gatewayOrderId: existing[0].gatewayOrderId,
+        keyId: env.razorpayKeyId,
+        planSlug: plan.slug
+      };
+    }
+  }
+  if (!env.razorpayKeyId || !env.razorpayKeySecret) {
+    throw new ApiError(
+      "provider_unavailable",
+      "Razorpay checkout is not configured on this server. Set RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET."
+    );
+  }
+  const invoice = `SUB-${Date.now().toString(36).toUpperCase()}-${randomUUID().slice(0, 4).toUpperCase()}`;
+  const [payment] = await db2.insert(payments).values({
+    userId: params.userId,
+    packageId: null,
+    gateway: "razorpay",
+    amountPaise: amountMinor,
+    status: "created",
+    idempotencyKey: params.idempotencyKey ?? null,
+    invoiceNumber: invoice,
+    metadata: {
+      flow: "subscription",
+      planSlug: plan.slug,
+      planId: plan.id,
+      currency,
+      durationDays: proCfg.durationDays,
+      nonRecurring: true,
+      eligibleModels: proCfg.eligibleModels
+    }
+  }).returning();
+  const auth = Buffer.from(`${env.razorpayKeyId}:${env.razorpayKeySecret}`).toString("base64");
+  const fetcher = params.fetchImpl ?? fetch;
+  const res = await fetcher("https://api.razorpay.com/v1/orders", {
+    method: "POST",
+    headers: { authorization: `Basic ${auth}`, "content-type": "application/json" },
+    body: JSON.stringify({
+      amount: amountMinor,
+      currency,
+      receipt: invoice,
+      notes: {
+        prorouter_payment_id: payment.id,
+        prorouter_flow: "subscription",
+        plan_slug: plan.slug,
+        user_id: params.userId
+      }
+    })
+  });
+  if (!res.ok) {
+    const detail = await res.text().catch(() => "");
+    throw new ApiError("provider_error", `Payment gateway error: ${detail.slice(0, 200)}`);
+  }
+  const order = await res.json();
+  await db2.update(payments).set({ gatewayOrderId: order.id, updatedAt: /* @__PURE__ */ new Date() }).where(eq5(payments.id, payment.id));
+  return {
+    paymentId: payment.id,
+    invoice,
+    amountPaise: amountMinor,
+    amountFormatted: currency === "USD" ? `$${(amountMinor / 100).toFixed(2)}` : formatMoney(amountMinor),
+    currency,
+    gateway: "razorpay",
+    gatewayOrderId: order.id,
+    keyId: env.razorpayKeyId,
+    planSlug: plan.slug
+  };
+}
+
 // apps/api/src/routes/auth.ts
 var registerSchema = z.object({
   email: z.string().email().max(254),
@@ -3114,7 +3720,7 @@ async function authRoutes(app) {
     const inserted = await db2.insert(users).values({ email: email2, passwordHash: await hashPassword(body.password), name: body.name ?? "", emailVerified: false }).returning();
     const user = inserted[0];
     await db2.insert(wallets).values({ userId: user.id, balancePaise: 0 }).onConflictDoNothing({ target: wallets.userId });
-    const freePlan = (await db2.select().from(plans).where(eq4(plans.slug, "free")))[0];
+    const freePlan = (await db2.select().from(plans).where(eq6(plans.slug, "free")))[0];
     if (freePlan) {
       await db2.insert(subscriptions).values({ userId: user.id, planId: freePlan.id, status: "active" }).onConflictDoNothing();
     }
@@ -3140,7 +3746,7 @@ async function authRoutes(app) {
     const canonical = canonicalizeEmail(inputEmail);
     const candidates = await db2.select({ id: users.id, email: users.email }).from(users);
     const match = candidates.find((u) => u.email === inputEmail || canonicalizeEmail(u.email) === canonical);
-    const user = match ? (await db2.select().from(users).where(eq4(users.id, match.id)))[0] : void 0;
+    const user = match ? (await db2.select().from(users).where(eq6(users.id, match.id)))[0] : void 0;
     const ok = await verifyPassword(body.password, user?.passwordHash ?? DUMMY_PASSWORD_HASH);
     if (!user || !ok) throw new ApiError("unauthenticated", "Invalid email or password.");
     if (user.status === "suspended") throw new ApiError("forbidden", "This account has been suspended. Contact support.");
@@ -3153,17 +3759,35 @@ async function authRoutes(app) {
     await destroySession(request, reply);
     return reply.send({ ok: true });
   });
+  app.post("/auth/refresh", async (request, reply) => {
+    const user = await resolveSessionUser(request, reply, { forceExtend: true });
+    if (!user) {
+      await destroySession(request, reply);
+      return reply.status(401).send({ user: null, error: { code: "unauthenticated", message: "Session expired or invalid." } });
+    }
+    const expiresAt = new Date(Date.now() + env.sessionTtlHours * 36e5).toISOString();
+    return reply.send({ ok: true, user: publicUser(user), expiresAt });
+  });
   app.get("/auth/me", async (request, reply) => {
-    const user = await resolveSessionUser(request);
+    const user = await resolveSessionUser(request, reply);
     if (!user) return reply.status(401).send({ user: null });
-    const db2 = await getDb();
-    const sub = await db2.select({ plan: plans }).from(subscriptions).innerJoin(plans, eq4(subscriptions.planId, plans.id)).where(eq4(subscriptions.userId, user.id));
-    const activeSub = sub.find((s) => s.plan) ?? null;
-    const astra = await getActiveAstra(user.id);
+    const [balancePaise, subState, astra] = await Promise.all([
+      getBalance(user.id),
+      getActiveSubscriptionState(user.id),
+      getActiveAstra(user.id)
+    ]);
     return reply.send({
       user: publicUser(user),
-      balancePaise: await getBalance(user.id),
-      plan: activeSub ? { slug: activeSub.plan.slug, name: activeSub.plan.name, pricePaise: activeSub.plan.pricePaise, freeRpm: activeSub.plan.freeRpm, queuePriority: activeSub.plan.queuePriority } : null,
+      balancePaise,
+      plan: {
+        slug: subState.planSlug,
+        name: subState.planName,
+        freeRpm: subState.freeRpm,
+        queuePriority: subState.queuePriority,
+        isProUnlimited: subState.isProUnlimited,
+        expiresAt: subState.expiresAt
+      },
+      subscription: subState,
       astra: astra ? { active: true, expiresAt: astra.expiresAt.toISOString() } : { active: false, expiresAt: null }
     });
   });
@@ -3171,7 +3795,7 @@ async function authRoutes(app) {
     const user = await requireUser(request);
     const body = z.object({ name: z.string().max(80).optional() }).parse(request.body);
     const db2 = await getDb();
-    await db2.update(users).set({ name: body.name ?? "", updatedAt: /* @__PURE__ */ new Date() }).where(eq4(users.id, user.id));
+    await db2.update(users).set({ name: body.name ?? "", updatedAt: /* @__PURE__ */ new Date() }).where(eq6(users.id, user.id));
     return reply.send({ ok: true });
   });
   app.post("/auth/password", async (request, reply) => {
@@ -3181,10 +3805,10 @@ async function authRoutes(app) {
       throw new ApiError("invalid_request", "New password must be at least 8 characters and include a letter and a number.");
     }
     const db2 = await getDb();
-    const rows = await db2.select().from(users).where(eq4(users.id, user.id));
+    const rows = await db2.select().from(users).where(eq6(users.id, user.id));
     const ok = await verifyPassword(body.currentPassword, rows[0].passwordHash);
     if (!ok) throw new ApiError("unauthenticated", "Current password is incorrect.");
-    await db2.update(users).set({ passwordHash: await hashPassword(body.newPassword), updatedAt: /* @__PURE__ */ new Date() }).where(eq4(users.id, user.id));
+    await db2.update(users).set({ passwordHash: await hashPassword(body.newPassword), updatedAt: /* @__PURE__ */ new Date() }).where(eq6(users.id, user.id));
     await db2.insert(auditLogs).values({ actorUserId: user.id, action: "auth.password_changed", targetType: "user", targetId: user.id });
     return reply.send({ ok: true });
   });
@@ -3192,38 +3816,7 @@ async function authRoutes(app) {
 
 // apps/api/src/routes/keys.ts
 import { z as z2 } from "zod";
-import { desc as desc2, eq as eq5 } from "drizzle-orm";
-
-// apps/api/src/lib/settings.ts
-var settings = null;
-var flags = null;
-var loadedAt = 0;
-var TTL_MS = 15e3;
-async function loadSettings(force = false) {
-  if (!force && settings && Date.now() - loadedAt < TTL_MS) return settings;
-  const db2 = await getDb();
-  const rows = await db2.select().from(systemSettings);
-  settings = new Map(rows.map((r) => [r.key, r.value]));
-  const flagRows = await db2.select().from(featureFlags);
-  flags = new Map(flagRows.map((r) => [r.key, r.enabled]));
-  loadedAt = Date.now();
-  return settings;
-}
-async function getSetting(key, fallback) {
-  const s = await loadSettings();
-  return s.has(key) ? s.get(key) : fallback;
-}
-async function getNumber(key, fallback) {
-  const v = await getSetting(key, fallback);
-  const n = typeof v === "string" ? Number(v) : v;
-  return typeof n === "number" && Number.isFinite(n) ? n : fallback;
-}
-async function getFlag(key, fallback = false) {
-  await loadSettings();
-  return flags?.has(key) ? flags.get(key) : fallback;
-}
-
-// apps/api/src/routes/keys.ts
+import { desc as desc3, eq as eq7 } from "drizzle-orm";
 var createSchema = z2.object({
   name: z2.string().min(1).max(64),
   expiresInDays: z2.number().int().min(1).max(3650).nullable().optional(),
@@ -3249,14 +3842,14 @@ async function keyRoutes(app) {
   app.get("/keys", async (request) => {
     const user = await requireUser(request);
     const db2 = await getDb();
-    const rows = await db2.select().from(apiKeys).where(eq5(apiKeys.userId, user.id)).orderBy(desc2(apiKeys.createdAt));
+    const rows = await db2.select().from(apiKeys).where(eq7(apiKeys.userId, user.id)).orderBy(desc3(apiKeys.createdAt));
     return { items: rows.map(keyDto) };
   });
   app.post("/keys", async (request, reply) => {
     const user = await requireUser(request);
     const body = createSchema.parse(request.body ?? {});
     const db2 = await getDb();
-    const existing = await db2.select({ id: apiKeys.id }).from(apiKeys).where(eq5(apiKeys.userId, user.id));
+    const existing = await db2.select({ id: apiKeys.id }).from(apiKeys).where(eq7(apiKeys.userId, user.id));
     const maxKeys = await getNumber("MAX_API_KEYS", 20);
     if (existing.length >= maxKeys) throw new ApiError("invalid_request", `You have reached the maximum of ${maxKeys} API keys. Revoke one to continue.`);
     const gen = generateApiKey();
@@ -3269,11 +3862,11 @@ async function keyRoutes(app) {
     const user = await requireUser(request);
     const { id } = request.params;
     const db2 = await getDb();
-    const rows = await db2.select().from(apiKeys).where(eq5(apiKeys.id, id));
+    const rows = await db2.select().from(apiKeys).where(eq7(apiKeys.id, id));
     const row = rows[0];
     if (!row || row.userId !== user.id) throw new ApiError("not_found", "API key not found.");
     const gen = generateApiKey();
-    const updated = await db2.update(apiKeys).set({ keyHash: gen.hash, prefix: gen.prefix, revokedAt: null }).where(eq5(apiKeys.id, id)).returning();
+    const updated = await db2.update(apiKeys).set({ keyHash: gen.hash, prefix: gen.prefix, revokedAt: null }).where(eq7(apiKeys.id, id)).returning();
     await db2.insert(auditLogs).values({ actorUserId: user.id, action: "apikey.rotate", targetType: "api_key", targetId: id });
     return reply.send({ key: keyDto(updated[0]), secret: gen.key });
   });
@@ -3281,23 +3874,23 @@ async function keyRoutes(app) {
     const user = await requireUser(request);
     const { id } = request.params;
     const db2 = await getDb();
-    const rows = await db2.select().from(apiKeys).where(eq5(apiKeys.id, id));
+    const rows = await db2.select().from(apiKeys).where(eq7(apiKeys.id, id));
     const row = rows[0];
     if (!row || row.userId !== user.id) throw new ApiError("not_found", "API key not found.");
-    await db2.update(apiKeys).set({ revokedAt: /* @__PURE__ */ new Date() }).where(eq5(apiKeys.id, id));
+    await db2.update(apiKeys).set({ revokedAt: /* @__PURE__ */ new Date() }).where(eq7(apiKeys.id, id));
     await db2.insert(auditLogs).values({ actorUserId: user.id, action: "apikey.revoke", targetType: "api_key", targetId: id });
     return reply.send({ ok: true });
   });
 }
 
 // apps/api/src/routes/catalog.ts
-import { gte as gte2, sql as sql4 } from "drizzle-orm";
+import { gte as gte2, sql as sql6 } from "drizzle-orm";
 
 // apps/api/src/lib/catalog.ts
-import { desc as desc3, eq as eq7, gte, or, sql as sql3 } from "drizzle-orm";
+import { desc as desc4, eq as eq9, gte, or, sql as sql5 } from "drizzle-orm";
 
 // apps/api/src/lib/pricing.ts
-import { and as and4, eq as eq6 } from "drizzle-orm";
+import { and as and6, eq as eq8 } from "drizzle-orm";
 function tierToPricing(tier, usdToInrRate) {
   return {
     inputPerMillion: usdCentsToPaise(tier.inputUsdCentsPerMillion, usdToInrRate),
@@ -3326,7 +3919,7 @@ async function getUsdToInrRate() {
 }
 async function loadActivePricingTiers() {
   const db2 = await getDb();
-  const rows = await db2.select().from(pricingTiers).where(eq6(pricingTiers.active, true));
+  const rows = await db2.select().from(pricingTiers).where(eq8(pricingTiers.active, true));
   return new Map(rows.map((t) => [t.slug, t]));
 }
 
@@ -6244,46 +6837,46 @@ function selectAutoModel(options, hints) {
 async function listModels(filters = {}) {
   const db2 = await getDb();
   const conditions = [];
-  conditions.push(sql3`${models.status} IN ('active','coming_soon')`);
+  conditions.push(sql5`${models.status} IN ('active','coming_soon')`);
   if (filters.q) {
     const q = `%${filters.q.toLowerCase()}%`;
-    conditions.push(or(sql3`lower(${models.name}) LIKE ${q}`, sql3`lower(${models.slug}) LIKE ${q}`, sql3`lower(${models.description}) LIKE ${q}`));
+    conditions.push(or(sql5`lower(${models.name}) LIKE ${q}`, sql5`lower(${models.slug}) LIKE ${q}`, sql5`lower(${models.description}) LIKE ${q}`));
   }
   if (filters.provider) {
-    const p = (await db2.select().from(providers).where(eq7(providers.slug, filters.provider)))[0];
+    const p = (await db2.select().from(providers).where(eq9(providers.slug, filters.provider)))[0];
     if (!p) return { items: [], total: 0 };
-    conditions.push(eq7(models.providerId, p.id));
+    conditions.push(eq9(models.providerId, p.id));
   }
-  if (filters.free) conditions.push(eq7(models.isFree, true));
-  if (filters.paid) conditions.push(eq7(models.isFree, false));
+  if (filters.free) conditions.push(eq9(models.isFree, true));
+  if (filters.paid) conditions.push(eq9(models.isFree, false));
   if (filters.minContext) conditions.push(gte(models.contextWindow, filters.minContext));
-  const where = conditions.length ? sql3.join(conditions, sql3` AND `) : void 0;
-  const totalRows = await db2.select({ n: sql3`count(*)::int` }).from(models).where(where);
+  const where = conditions.length ? sql5.join(conditions, sql5` AND `) : void 0;
+  const totalRows = await db2.select({ n: sql5`count(*)::int` }).from(models).where(where);
   const total = totalRows[0]?.n ?? 0;
-  let orderBy = desc3(models.popularity);
+  let orderBy = desc4(models.popularity);
   switch (filters.sort) {
     case "rank":
       orderBy = models.rank;
       break;
     case "rating":
-      orderBy = desc3(models.rating);
+      orderBy = desc4(models.rating);
       break;
     case "newest":
-      orderBy = desc3(models.createdAt);
+      orderBy = desc4(models.createdAt);
       break;
     case "price_asc":
       orderBy = models.rank;
       break;
     case "price_desc":
-      orderBy = desc3(models.rank);
+      orderBy = desc4(models.rank);
       break;
     case "latency":
       orderBy = models.rank;
       break;
     default:
-      orderBy = desc3(models.popularity);
+      orderBy = desc4(models.popularity);
   }
-  const rows = await db2.select({ model: models, pricing: modelPricing, caps: modelCapabilities, providerSlug: providers.slug, providerName: providers.name }).from(models).leftJoin(modelPricing, eq7(modelPricing.modelId, models.id)).leftJoin(modelCapabilities, eq7(modelCapabilities.modelId, models.id)).leftJoin(providers, eq7(providers.id, models.providerId)).where(where).orderBy(orderBy).limit(Math.min(filters.limit ?? 60, 200)).offset(filters.offset ?? 0);
+  const rows = await db2.select({ model: models, pricing: modelPricing, caps: modelCapabilities, providerSlug: providers.slug, providerName: providers.name }).from(models).leftJoin(modelPricing, eq9(modelPricing.modelId, models.id)).leftJoin(modelCapabilities, eq9(modelCapabilities.modelId, models.id)).leftJoin(providers, eq9(providers.id, models.providerId)).where(where).orderBy(orderBy).limit(Math.min(filters.limit ?? 60, 200)).offset(filters.offset ?? 0);
   const linkRows = await db2.select().from(modelProviders);
   const providerRows = await db2.select().from(providers);
   const linksByModel = /* @__PURE__ */ new Map();
@@ -6304,7 +6897,7 @@ async function listModels(filters = {}) {
   if (filters.sort === "price_asc") items.sort((a, b) => a.pricing.inputPerMillion - b.pricing.inputPerMillion);
   if (filters.sort === "price_desc") items.sort((a, b) => b.pricing.inputPerMillion - a.pricing.inputPerMillion);
   if (filters.sort === "latency") items.sort((a, b) => (a.latencyMs ?? 9e9) - (b.latencyMs ?? 9e9));
-  const dbCuratedRows = await db2.select({ n: sql3`count(*)::int` }).from(models).where(sql3`${models.status} IN ('active','coming_soon')`);
+  const dbCuratedRows = await db2.select({ n: sql5`count(*)::int` }).from(models).where(sql5`${models.status} IN ('active','coming_soon')`);
   if ((dbCuratedRows[0]?.n ?? 0) === 0) {
     const existingSlugs = new Set(items.map((i) => i.slug.toLowerCase()));
     const allProfiles = ModelProfileRegistry.getAll();
@@ -6383,7 +6976,7 @@ function matchCategory(m, category) {
 }
 async function getModelDetail(slug2) {
   const db2 = await getDb();
-  const rows = await db2.select({ model: models, pricing: modelPricing, caps: modelCapabilities, providerSlug: providers.slug, providerName: providers.name }).from(models).leftJoin(modelPricing, eq7(modelPricing.modelId, models.id)).leftJoin(modelCapabilities, eq7(modelCapabilities.modelId, models.id)).leftJoin(providers, eq7(providers.id, models.providerId)).where(eq7(models.slug, slug2));
+  const rows = await db2.select({ model: models, pricing: modelPricing, caps: modelCapabilities, providerSlug: providers.slug, providerName: providers.name }).from(models).leftJoin(modelPricing, eq9(modelPricing.modelId, models.id)).leftJoin(modelCapabilities, eq9(modelCapabilities.modelId, models.id)).leftJoin(providers, eq9(providers.id, models.providerId)).where(eq9(models.slug, slug2));
   const row = rows[0];
   if (!row) {
     const profile = ModelProfileRegistry.get(slug2);
@@ -6431,13 +7024,13 @@ async function getModelDetail(slug2) {
       ]
     };
   }
-  const links = await db2.select({ link: modelProviders, provider: providers }).from(modelProviders).innerJoin(providers, eq7(providers.id, modelProviders.providerId)).where(eq7(modelProviders.modelId, row.model.id));
+  const links = await db2.select({ link: modelProviders, provider: providers }).from(modelProviders).innerJoin(providers, eq9(providers.id, modelProviders.providerId)).where(eq9(modelProviders.modelId, row.model.id));
   const linkRows = links.map((l) => l.link);
   const providerById = new Map(links.map((l) => [l.provider.id, l.provider]));
   const [tiers, usdToInrRate] = await Promise.all([loadActivePricingTiers(), getUsdToInrRate()]);
   const effective = resolveEffectivePricing(row.model, row.pricing, row.model.pricingTier ? tiers.get(row.model.pricingTier) ?? null : null, usdToInrRate);
   const dto = toModelDto(row.model, row.pricing, row.caps, row.providerSlug ?? "", row.providerName ?? "", linkRows, providerById, effective);
-  const limitsRow = (await db2.select().from(modelLimits).where(eq7(modelLimits.modelId, row.model.id)))[0] ?? null;
+  const limitsRow = (await db2.select().from(modelLimits).where(eq9(modelLimits.modelId, row.model.id)))[0] ?? null;
   return {
     model: dto,
     limits: limitsRow ? { perMinute: limitsRow.perMinute, perHour: limitsRow.perHour, perDay: limitsRow.perDay, concurrency: limitsRow.concurrency, queuePriority: limitsRow.queuePriority } : null,
@@ -6527,10 +7120,10 @@ async function listProviders() {
 }
 async function getProviderDetail(slug2) {
   const db2 = await getDb();
-  const p = (await db2.select().from(providers).where(eq7(providers.slug, slug2)))[0];
+  const p = (await db2.select().from(providers).where(eq9(providers.slug, slug2)))[0];
   if (!p) return null;
-  const links = await db2.select({ link: modelProviders, model: models }).from(modelProviders).innerJoin(models, eq7(models.id, modelProviders.modelId)).where(eq7(modelProviders.providerId, p.id));
-  const healthRows = await db2.select().from(providerHealth).where(eq7(providerHealth.providerId, p.id)).orderBy(desc3(providerHealth.checkedAt)).limit(1);
+  const links = await db2.select({ link: modelProviders, model: models }).from(modelProviders).innerJoin(models, eq9(models.id, modelProviders.modelId)).where(eq9(modelProviders.providerId, p.id));
+  const healthRows = await db2.select().from(providerHealth).where(eq9(providerHealth.providerId, p.id)).orderBy(desc4(providerHealth.checkedAt)).limit(1);
   return {
     provider: {
       id: p.id,
@@ -6783,20 +7376,20 @@ async function catalogRoutes(app) {
     const startOfUtcDay = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
     const [[todayStats], [allTimeStats], [userCountRow]] = await Promise.all([
       db2.select({
-        requests: sql4`count(*)::int`,
-        inputTokens: sql4`coalesce(sum(${requests.inputTokens}), 0)::bigint`,
-        outputTokens: sql4`coalesce(sum(${requests.outputTokens}), 0)::bigint`,
-        totalTokens: sql4`coalesce(sum(${requests.totalTokens}), 0)::bigint`,
-        activeUsers: sql4`count(distinct ${requests.userId})::int`
+        requests: sql6`count(*)::int`,
+        inputTokens: sql6`coalesce(sum(${requests.inputTokens}), 0)::bigint`,
+        outputTokens: sql6`coalesce(sum(${requests.outputTokens}), 0)::bigint`,
+        totalTokens: sql6`coalesce(sum(${requests.totalTokens}), 0)::bigint`,
+        activeUsers: sql6`count(distinct ${requests.userId})::int`
       }).from(requests).where(gte2(requests.createdAt, startOfUtcDay)),
       db2.select({
-        requests: sql4`count(*)::int`,
-        inputTokens: sql4`coalesce(sum(${requests.inputTokens}), 0)::bigint`,
-        outputTokens: sql4`coalesce(sum(${requests.outputTokens}), 0)::bigint`,
-        totalTokens: sql4`coalesce(sum(${requests.totalTokens}), 0)::bigint`,
-        activeUsers: sql4`count(distinct ${requests.userId})::int`
+        requests: sql6`count(*)::int`,
+        inputTokens: sql6`coalesce(sum(${requests.inputTokens}), 0)::bigint`,
+        outputTokens: sql6`coalesce(sum(${requests.outputTokens}), 0)::bigint`,
+        totalTokens: sql6`coalesce(sum(${requests.totalTokens}), 0)::bigint`,
+        activeUsers: sql6`count(distinct ${requests.userId})::int`
       }).from(requests),
-      db2.select({ n: sql4`count(*)::int` }).from(users)
+      db2.select({ n: sql6`count(*)::int` }).from(users)
     ]);
     return {
       today: {
@@ -7591,7 +8184,7 @@ function enforceRateLimits(request, auth) {
 }
 
 // apps/api/src/lib/freequota.ts
-import { eq as eq8, sql as sql5 } from "drizzle-orm";
+import { eq as eq10, sql as sql7 } from "drizzle-orm";
 function bucketKeys(userId, now = Date.now()) {
   const minute = Math.floor(now / 6e4);
   const hour = Math.floor(now / 36e5);
@@ -7621,7 +8214,7 @@ async function consumeFreeQuota(userId, limits) {
   try {
     for (const b of buckets2) {
       const limit = limitsByWindow[b.window];
-      const insertSql = sql5`INSERT INTO free_usage (user_id, bucket_key, count, updated_at) VALUES (${userId}, ${b.key}, 1, now()) ON CONFLICT (user_id, bucket_key) DO UPDATE SET count = free_usage.count + 1, updated_at = now() RETURNING count`;
+      const insertSql = sql7`INSERT INTO free_usage (user_id, bucket_key, count, updated_at) VALUES (${userId}, ${b.key}, 1, now()) ON CONFLICT (user_id, bucket_key) DO UPDATE SET count = free_usage.count + 1, updated_at = now() RETURNING count`;
       const rows = await db2.execute(insertSql);
       const count = Number(rows.rows?.[0]?.count ?? 1);
       consumed.push(b);
@@ -7629,7 +8222,7 @@ async function consumeFreeQuota(userId, limits) {
     }
   } catch (err) {
     for (const c of consumed) {
-      await db2.execute(sql5`UPDATE free_usage SET count = GREATEST(count - 1, 0) WHERE user_id = ${userId} AND bucket_key = ${c.key}`);
+      await db2.execute(sql7`UPDATE free_usage SET count = GREATEST(count - 1, 0) WHERE user_id = ${userId} AND bucket_key = ${c.key}`);
     }
     if (err instanceof QuotaExceeded) {
       const retryAfter = err.window === "minute" ? 60 : err.window === "hour" ? 3600 : 86400;
@@ -7638,438 +8231,6 @@ async function consumeFreeQuota(userId, limits) {
     throw err;
   }
   return { allowed: true, window: null, used: 0, limit: limits.perMinute, retryAfterSec: 0 };
-}
-
-// apps/api/src/lib/daily-entitlement.ts
-import { and as and7, eq as eq9, sql as sql6 } from "drizzle-orm";
-async function getDailyAllowanceLimit() {
-  return await getNumber("DAILY_FREE_TOKENS_ENTITLEMENT", DAILY_FREE_ALLOWANCE_TOKENS);
-}
-async function getConfiguredFreeModels() {
-  const raw = await getSetting("DAILY_FREE_ELIGIBLE_MODELS", [...DAILY_FREE_ELIGIBLE_MODELS]);
-  if (Array.isArray(raw)) {
-    const cleaned = raw.map((s) => String(s).trim().toLowerCase()).filter(Boolean);
-    if (cleaned.length > 0) return cleaned;
-  }
-  if (typeof raw === "string") {
-    const cleaned = raw.split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
-    if (cleaned.length > 0) return cleaned;
-  }
-  return [...DAILY_FREE_ELIGIBLE_MODELS];
-}
-async function resolveConfiguredFreeModelSlug(identifier) {
-  const configured = await getConfiguredFreeModels();
-  return resolveDailyFreeEligibleId(identifier, configured);
-}
-async function getDailyFreeQuota(userId, modelSlug) {
-  const db2 = await getDb();
-  const dayKey = getTodayUtcKey();
-  const dailyLimit = await getDailyAllowanceLimit();
-  const configuredModels = modelSlug ? [modelSlug] : await getConfiguredFreeModels();
-  const rows = await db2.select().from(dailyFreeTokenUsage).where(and7(eq9(dailyFreeTokenUsage.userId, userId), eq9(dailyFreeTokenUsage.dayKey, dayKey)));
-  const rowMap = new Map(rows.map((r) => [r.modelSlug.toLowerCase(), r]));
-  const nextResetAt = getNextUtcResetTime().toISOString();
-  const perModel = configuredModels.map((slug2) => {
-    const row = rowMap.get(slug2.toLowerCase());
-    const consumed = row?.tokensConsumed ?? 0;
-    const reserved = row?.tokensReserved ?? 0;
-    return {
-      modelSlug: slug2,
-      dailyLimit,
-      inputTokens: row?.inputTokens ?? 0,
-      outputTokens: row?.outputTokens ?? 0,
-      tokensConsumed: consumed,
-      tokensReserved: reserved,
-      tokensRemaining: Math.max(0, dailyLimit - consumed - reserved),
-      dayKey,
-      nextResetAt
-    };
-  });
-  const primarySlug = (modelSlug || configuredModels[0] || "deepseek-v4.1-flash").toLowerCase();
-  const primary = perModel.find((m) => m.modelSlug.toLowerCase() === primarySlug) ?? perModel[0];
-  return {
-    dailyLimit: primary.dailyLimit,
-    tokensConsumed: primary.tokensConsumed,
-    tokensReserved: primary.tokensReserved,
-    tokensRemaining: primary.tokensRemaining,
-    dayKey,
-    nextResetAt,
-    perModel
-  };
-}
-async function reserveDailyFreeTokens(params) {
-  const db2 = await getDb();
-  const dayKey = getTodayUtcKey();
-  const dailyLimit = await getDailyAllowanceLimit();
-  const modelSlug = (params.modelSlug || "deepseek-v4.1-flash").trim().toLowerCase();
-  return await db2.transaction(async (tx) => {
-    await tx.execute(sql6`
-      INSERT INTO daily_free_token_usage (user_id, model_slug, day_key, input_tokens, output_tokens, tokens_consumed, tokens_reserved, updated_at)
-      VALUES (${params.userId}, ${modelSlug}, ${dayKey}, 0, 0, 0, 0, now())
-      ON CONFLICT (user_id, model_slug, day_key) DO NOTHING
-    `);
-    const lockedRows = await tx.select({
-      consumed: dailyFreeTokenUsage.tokensConsumed,
-      reserved: dailyFreeTokenUsage.tokensReserved
-    }).from(dailyFreeTokenUsage).where(
-      and7(
-        eq9(dailyFreeTokenUsage.userId, params.userId),
-        eq9(dailyFreeTokenUsage.modelSlug, modelSlug),
-        eq9(dailyFreeTokenUsage.dayKey, dayKey)
-      )
-    ).for("update");
-    const consumedBefore = lockedRows[0]?.consumed ?? 0;
-    const reservedBefore = lockedRows[0]?.reserved ?? 0;
-    const remainingBefore = Math.max(0, dailyLimit - consumedBefore - reservedBefore);
-    const actualToReserve = Math.min(remainingBefore, Math.max(0, params.estimatedTokens));
-    if (actualToReserve > 0) {
-      await tx.execute(sql6`
-        UPDATE daily_free_token_usage
-        SET
-          tokens_reserved = tokens_reserved + ${actualToReserve},
-          updated_at = now()
-        WHERE user_id = ${params.userId}
-          AND model_slug = ${modelSlug}
-          AND day_key = ${dayKey}
-      `);
-    }
-    return {
-      modelSlug,
-      reservedTokens: actualToReserve,
-      spilloverTokens: Math.max(0, params.estimatedTokens - actualToReserve),
-      tokensRemaining: Math.max(0, remainingBefore - actualToReserve),
-      dailyLimit
-    };
-  });
-}
-async function settleDailyFreeTokens(params) {
-  const db2 = await getDb();
-  const dayKey = getTodayUtcKey();
-  const modelSlug = (params.modelSlug || "deepseek-v4.1-flash").trim().toLowerCase();
-  const freeTokensSettled = Math.min(params.reservedTokens, Math.max(0, params.actualTokens));
-  const spilloverPaidTokens = Math.max(0, params.actualTokens - freeTokensSettled);
-  const ratio = params.actualTokens > 0 ? freeTokensSettled / params.actualTokens : 0;
-  const freeInput = Math.round((params.inputTokens ?? 0) * ratio);
-  const freeOutput = Math.round((params.outputTokens ?? 0) * ratio);
-  await db2.execute(sql6`
-    UPDATE daily_free_token_usage
-    SET
-      input_tokens = input_tokens + ${freeInput},
-      output_tokens = output_tokens + ${freeOutput},
-      tokens_consumed = tokens_consumed + ${freeTokensSettled},
-      tokens_reserved = GREATEST(tokens_reserved - ${params.reservedTokens}, 0),
-      updated_at = now()
-    WHERE user_id = ${params.userId}
-      AND model_slug = ${modelSlug}
-      AND day_key = ${dayKey}
-  `);
-  return {
-    freeTokensSettled,
-    spilloverPaidTokens
-  };
-}
-async function releaseDailyFreeTokens(params) {
-  if (params.reservedTokens <= 0) return;
-  const db2 = await getDb();
-  const dayKey = getTodayUtcKey();
-  const modelSlug = (params.modelSlug || "deepseek-v4.1-flash").trim().toLowerCase();
-  await db2.execute(sql6`
-    UPDATE daily_free_token_usage
-    SET
-      tokens_reserved = GREATEST(tokens_reserved - ${params.reservedTokens}, 0),
-      updated_at = now()
-    WHERE user_id = ${params.userId}
-      AND model_slug = ${modelSlug}
-      AND day_key = ${dayKey}
-  `).catch(() => {
-  });
-}
-
-// apps/api/src/lib/subscription.ts
-import { createHmac, randomUUID, timingSafeEqual as timingSafeEqual3 } from "node:crypto";
-import { and as and8, desc as desc4, eq as eq10, sql as sql7 } from "drizzle-orm";
-var PRO_PLAN_SLUGS = /* @__PURE__ */ new Set(["pro-unlimited", "pro", "ultra"]);
-async function getProFairUseConfig() {
-  const pricePaise = await getNumber("PRO_UNLIMITED_PRICE_PAISE", PRO_UNLIMITED_PRICE_PAISE);
-  const rawEligible = await getSetting("PRO_UNLIMITED_ELIGIBLE_MODELS", ["*"]);
-  const eligibleModels = Array.isArray(rawEligible) ? rawEligible.map((m) => String(m).trim().toLowerCase()).filter(Boolean) : typeof rawEligible === "string" ? rawEligible.split(",").map((m) => m.trim().toLowerCase()).filter(Boolean) : ["*"];
-  const rpmLimit = await getNumber("PRO_FAIR_USE_RPM", DEFAULT_PRO_FAIR_USE_POLICY.rpmLimit);
-  const concurrencyLimit = await getNumber("PRO_FAIR_USE_CONCURRENCY", DEFAULT_PRO_FAIR_USE_POLICY.concurrencyLimit);
-  const dailySoftTokenCap = await getNumber(
-    "PRO_FAIR_USE_DAILY_SOFT_TOKENS",
-    DEFAULT_PRO_FAIR_USE_POLICY.dailySoftTokenCap
-  );
-  return {
-    pricePaise,
-    eligibleModels: eligibleModels.length > 0 ? eligibleModels : ["*"],
-    fairUse: {
-      rpmLimit,
-      concurrencyLimit,
-      dailySoftTokenCap,
-      maxContextTokens: DEFAULT_PRO_FAIR_USE_POLICY.maxContextTokens,
-      maxOutputTokens: DEFAULT_PRO_FAIR_USE_POLICY.maxOutputTokens,
-      policySummary: `Unlimited tokens on eligible models subject to anti-abuse fair-use limits: ${rpmLimit} req/min, ${concurrencyLimit} concurrent streams, and ${(dailySoftTokenCap / 1e6).toFixed(0)}M tokens/day high-volume protection.`
-    }
-  };
-}
-async function getActiveSubscriptionState(userId) {
-  const db2 = await getDb();
-  const proCfg = await getProFairUseConfig();
-  const rows = await db2.select({ sub: subscriptions, plan: plans }).from(subscriptions).innerJoin(plans, eq10(subscriptions.planId, plans.id)).where(eq10(subscriptions.userId, userId)).orderBy(desc4(subscriptions.createdAt));
-  const now = /* @__PURE__ */ new Date();
-  let matched;
-  for (const row of rows) {
-    if (row.sub.status === "expired" || row.sub.status === "cancelled") continue;
-    if (row.sub.expiresAt && row.sub.expiresAt <= now) {
-      await db2.update(subscriptions).set({ status: "expired" }).where(eq10(subscriptions.id, row.sub.id)).catch(() => {
-      });
-      continue;
-    }
-    if (row.plan.active && (row.sub.status === "active" || row.sub.status === "trialing")) {
-      matched = row;
-      break;
-    }
-  }
-  if (!matched) {
-    const freePlanRows = await db2.select().from(plans).where(eq10(plans.slug, "free"));
-    const freePlan = freePlanRows[0];
-    return {
-      hasSubscription: false,
-      planSlug: "free",
-      planName: freePlan?.name ?? "Free",
-      isProUnlimited: false,
-      status: "free",
-      expiresAt: null,
-      startedAt: null,
-      cancelAtPeriodEnd: false,
-      freeRpm: freePlan?.freeRpm ?? 10,
-      freeRph: freePlan?.freeRph ?? 200,
-      freeRpd: freePlan?.freeRpd ?? 2e3,
-      concurrency: freePlan?.concurrency ?? 2,
-      queuePriority: freePlan?.queuePriority ?? 10,
-      eligibleModels: Array.isArray(freePlan?.eligibleModels) && freePlan.eligibleModels.length > 0 ? freePlan.eligibleModels : ["deepseek-v4.1-flash", "qwen3.8-27b"],
-      fairUsePolicy: proCfg.fairUse
-    };
-  }
-  const isProUnlimited = PRO_PLAN_SLUGS.has(matched.plan.slug);
-  const planEligible = Array.isArray(matched.plan.eligibleModels) && matched.plan.eligibleModels.length > 0 ? matched.plan.eligibleModels : proCfg.eligibleModels;
-  const planFairUse = matched.plan.fairUsePolicy;
-  const mergedFairUse = {
-    rpmLimit: Number(planFairUse?.rpmLimit ?? proCfg.fairUse.rpmLimit),
-    concurrencyLimit: Number(planFairUse?.concurrencyLimit ?? proCfg.fairUse.concurrencyLimit),
-    dailySoftTokenCap: Number(planFairUse?.dailySoftTokenCap ?? proCfg.fairUse.dailySoftTokenCap),
-    maxContextTokens: Number(planFairUse?.maxContextTokens ?? proCfg.fairUse.maxContextTokens),
-    maxOutputTokens: Number(planFairUse?.maxOutputTokens ?? proCfg.fairUse.maxOutputTokens),
-    policySummary: String(planFairUse?.policySummary ?? proCfg.fairUse.policySummary)
-  };
-  return {
-    hasSubscription: true,
-    planSlug: matched.plan.slug,
-    planName: matched.plan.name,
-    isProUnlimited,
-    status: matched.sub.status,
-    expiresAt: matched.sub.expiresAt ? matched.sub.expiresAt.toISOString() : null,
-    startedAt: matched.sub.startedAt.toISOString(),
-    cancelAtPeriodEnd: matched.sub.cancelAtPeriodEnd,
-    freeRpm: matched.plan.freeRpm,
-    freeRph: matched.plan.freeRph,
-    freeRpd: matched.plan.freeRpd,
-    concurrency: mergedFairUse.concurrencyLimit,
-    queuePriority: matched.plan.queuePriority,
-    eligibleModels: planEligible,
-    fairUsePolicy: mergedFairUse
-  };
-}
-function isModelCoveredByProUnlimited(modelSlug, eligibleModels) {
-  if (eligibleModels.includes("*")) return true;
-  const normalized = modelSlug.trim().toLowerCase();
-  return eligibleModels.some((entry) => {
-    const e = entry.trim().toLowerCase();
-    return e === normalized || e === `prorouter/${normalized}` || `prorouter/${e}` === normalized;
-  });
-}
-async function checkProFairUse(params) {
-  const rpm = checkRateLimit(`pro_fair:${params.userId}`, params.fairUse.rpmLimit, 60);
-  if (!rpm.allowed) {
-    throw new ApiError(
-      "rate_limit_exceeded",
-      `Pro Unlimited fair-use RPM limit reached (${params.fairUse.rpmLimit} requests/min). Retry in ${rpm.retryAfterSec}s.`,
-      { retryAfter: rpm.retryAfterSec }
-    );
-  }
-  if (params.estimatedInputTokens > params.fairUse.maxContextTokens) {
-    throw new ApiError(
-      "invalid_request",
-      `Request context (${params.estimatedInputTokens} tokens) exceeds Pro Unlimited fair-use context guardrail (${params.fairUse.maxContextTokens} tokens).`
-    );
-  }
-  const db2 = await getDb();
-  const startOfUtcDay = /* @__PURE__ */ new Date();
-  startOfUtcDay.setUTCHours(0, 0, 0, 0);
-  const agg = await db2.select({
-    tokens: sql7`coalesce(sum(${requests.totalTokens}), 0)::int`
-  }).from(requests).where(and8(eq10(requests.userId, params.userId), sql7`${requests.createdAt} >= ${startOfUtcDay}`));
-  const dailyTokensUsed = Number(agg[0]?.tokens ?? 0);
-  const softCap = params.fairUse.dailySoftTokenCap;
-  const hardAntiAbuseCap = softCap * 2;
-  if (dailyTokensUsed >= hardAntiAbuseCap) {
-    throw new ApiError(
-      "free_quota_exceeded",
-      `Pro Unlimited daily fair-use anti-abuse threshold reached (${(dailyTokensUsed / 1e6).toFixed(1)}M tokens used today). Resets at 00:00 UTC.`,
-      { retryAfter: 3600 }
-    );
-  }
-  return {
-    fairUseFlagged: dailyTokensUsed >= softCap,
-    dailyTokensUsed
-  };
-}
-function verifyRazorpaySignature(params) {
-  const expected = createHmac("sha256", params.secret).update(`${params.orderId}|${params.paymentId}`).digest("hex");
-  const expectedBuf = Buffer.from(expected, "utf8");
-  const receivedBuf = Buffer.from(params.signature, "utf8");
-  return expectedBuf.length === receivedBuf.length && timingSafeEqual3(expectedBuf, receivedBuf);
-}
-async function activateSubscriptionForPayment(params) {
-  const db2 = await getDb();
-  const targetSlug = params.planSlug.replace("-usd", "");
-  const planRows = await db2.select().from(plans).where(eq10(plans.slug, targetSlug));
-  const planRow = planRows[0];
-  if (!planRow) {
-    throw new ApiError("not_found", `Subscription plan '${targetSlug}' not found.`);
-  }
-  const durationDays = params.durationDays ?? PRO_UNLIMITED_DURATION_DAYS;
-  const now = /* @__PURE__ */ new Date();
-  const existing = await db2.select().from(subscriptions).where(eq10(subscriptions.userId, params.userId)).orderBy(desc4(subscriptions.createdAt));
-  const current = existing[0];
-  const baseStart = current && current.status === "active" && current.expiresAt && current.expiresAt > now && current.planId === planRow.id ? current.expiresAt : now;
-  const expiresAt = new Date(baseStart.getTime() + durationDays * 24 * 60 * 60 * 1e3);
-  let subId;
-  if (current) {
-    await db2.update(subscriptions).set({
-      planId: planRow.id,
-      status: "active",
-      gateway: "razorpay",
-      gatewayOrderId: params.gatewayOrderId ?? current.gatewayOrderId,
-      gatewaySubscriptionId: params.gatewaySubscriptionId ?? current.gatewaySubscriptionId,
-      lastPaymentId: params.paymentId,
-      cancelAtPeriodEnd: false,
-      cancelledAt: null,
-      renewedAt: now,
-      startedAt: current.status === "active" ? current.startedAt : now,
-      expiresAt
-    }).where(eq10(subscriptions.id, current.id));
-    subId = current.id;
-  } else {
-    const [inserted] = await db2.insert(subscriptions).values({
-      userId: params.userId,
-      planId: planRow.id,
-      status: "active",
-      gateway: "razorpay",
-      gatewayOrderId: params.gatewayOrderId ?? null,
-      gatewaySubscriptionId: params.gatewaySubscriptionId ?? null,
-      lastPaymentId: params.paymentId,
-      cancelAtPeriodEnd: false,
-      startedAt: now,
-      expiresAt
-    }).returning();
-    subId = inserted.id;
-  }
-  eventHub.publish(params.userId, "subscription.activated", {
-    subscriptionId: subId,
-    planSlug: planRow.slug,
-    planName: planRow.name,
-    expiresAt: expiresAt.toISOString()
-  });
-  return { subscriptionId: subId, planSlug: planRow.slug, expiresAt };
-}
-async function createProCheckoutOrder(params) {
-  const db2 = await getDb();
-  const requestedSlug = (params.planSlug || "pro-unlimited").trim().toLowerCase();
-  const planRows = await db2.select().from(plans).where(eq10(plans.slug, requestedSlug));
-  const plan = planRows[0];
-  if (!plan || !plan.active) {
-    throw new ApiError("not_found", `Subscription plan '${requestedSlug}' not found.`);
-  }
-  if (plan.pricePaise <= 0) {
-    throw new ApiError("invalid_request", "The Free plan requires no payment checkout.");
-  }
-  const currency = params.currency ?? "INR";
-  const proPriceSetting = await getNumber("PRO_UNLIMITED_PRICE_PAISE", plan.pricePaise);
-  const effectiveInrPaise = requestedSlug === "pro-unlimited" ? proPriceSetting : plan.pricePaise;
-  const amountMinor = currency === "USD" ? Math.max(100, Math.round(effectiveInrPaise / 100) || PRO_UNLIMITED_PRICE_USD_CENTS) : effectiveInrPaise;
-  if (params.idempotencyKey) {
-    const existing = await db2.select().from(payments).where(eq10(payments.idempotencyKey, params.idempotencyKey));
-    if (existing[0]) {
-      return {
-        paymentId: existing[0].id,
-        invoice: existing[0].invoiceNumber,
-        amountPaise: existing[0].amountPaise,
-        currency,
-        gateway: "razorpay",
-        gatewayOrderId: existing[0].gatewayOrderId,
-        keyId: env.razorpayKeyId,
-        planSlug: plan.slug
-      };
-    }
-  }
-  if (!env.razorpayKeyId || !env.razorpayKeySecret) {
-    throw new ApiError(
-      "provider_unavailable",
-      "Razorpay checkout is not configured on this server. Set RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET."
-    );
-  }
-  const invoice = `SUB-${Date.now().toString(36).toUpperCase()}-${randomUUID().slice(0, 4).toUpperCase()}`;
-  const [payment] = await db2.insert(payments).values({
-    userId: params.userId,
-    packageId: null,
-    gateway: "razorpay",
-    amountPaise: amountMinor,
-    status: "created",
-    idempotencyKey: params.idempotencyKey ?? null,
-    invoiceNumber: invoice,
-    metadata: {
-      flow: "subscription",
-      planSlug: plan.slug,
-      planId: plan.id,
-      currency,
-      durationDays: PRO_UNLIMITED_DURATION_DAYS
-    }
-  }).returning();
-  const auth = Buffer.from(`${env.razorpayKeyId}:${env.razorpayKeySecret}`).toString("base64");
-  const fetcher = params.fetchImpl ?? fetch;
-  const res = await fetcher("https://api.razorpay.com/v1/orders", {
-    method: "POST",
-    headers: { authorization: `Basic ${auth}`, "content-type": "application/json" },
-    body: JSON.stringify({
-      amount: amountMinor,
-      currency,
-      receipt: invoice,
-      notes: {
-        prorouter_payment_id: payment.id,
-        prorouter_flow: "subscription",
-        plan_slug: plan.slug,
-        user_id: params.userId
-      }
-    })
-  });
-  if (!res.ok) {
-    const detail = await res.text().catch(() => "");
-    throw new ApiError("provider_error", `Payment gateway error: ${detail.slice(0, 200)}`);
-  }
-  const order = await res.json();
-  await db2.update(payments).set({ gatewayOrderId: order.id, updatedAt: /* @__PURE__ */ new Date() }).where(eq10(payments.id, payment.id));
-  return {
-    paymentId: payment.id,
-    invoice,
-    amountPaise: amountMinor,
-    amountFormatted: currency === "USD" ? `$${(amountMinor / 100).toFixed(2)}` : formatMoney(amountMinor),
-    currency,
-    gateway: "razorpay",
-    gatewayOrderId: order.id,
-    keyId: env.razorpayKeyId,
-    planSlug: plan.slug
-  };
 }
 
 // apps/api/src/lib/responses-translator.ts
@@ -9663,7 +9824,7 @@ async function chatRoutes(app) {
           if (resErr instanceof ApiError && resErr.code === "insufficient_balance") {
             throw new ApiError(
               "free_quota_exceeded",
-              `Daily free quota (${freeRes.dailyLimit.toLocaleString()} tokens/day for '${configuredFreeModelSlug}') exhausted across your account. Resets at 00:00 UTC. Upgrade to Pro Unlimited (\u20B9100/month) or add wallet credits to continue.`,
+              `Daily free quota (${freeRes.dailyLimit.toLocaleString()} tokens/day across your selected free models, currently '${configuredFreeModelSlug}') exhausted for this account. Resets daily at 00:00 IST (${freeRes.timezone}). Unlock the 15-Day Unlimited Pass (\u20B9100 / $1) or add wallet credits to continue.`,
               { retryAfter: 3600 }
             );
           }
@@ -9681,7 +9842,7 @@ async function chatRoutes(app) {
         perDay: (modelLimitsRow?.perDay ?? 200) * plan.freeRpm
       });
       if (!quota.allowed) {
-        throw new ApiError("free_quota_exceeded", `Free ${quota.window} quota reached (${quota.limit}). Upgrade to Pro Unlimited (\u20B9100/month) or try again later.`, { retryAfter: quota.retryAfterSec });
+        throw new ApiError("free_quota_exceeded", `Free ${quota.window} quota reached (${quota.limit}). Unlock the 15-Day Unlimited Pass (\u20B9100 / $1) or add wallet credits to continue.`, { retryAfter: quota.retryAfterSec });
       }
     } else {
       const feePercent = await getNumber("PLATFORM_FEE_PERCENT", 0);
@@ -10627,7 +10788,7 @@ var messagesRoutes = async (app) => {
           if (resErr instanceof ApiError && resErr.code === "insufficient_balance") {
             throw new ApiError(
               "free_quota_exceeded",
-              `Daily free quota (${freeRes.dailyLimit.toLocaleString()} tokens/day for '${configuredFreeModelSlug}') exhausted across your account. Resets at 00:00 UTC. Upgrade to Pro Unlimited (\u20B9100/month) or add wallet credits to continue.`,
+              `Daily free quota (${freeRes.dailyLimit.toLocaleString()} tokens/day across your selected free models, currently '${configuredFreeModelSlug}') exhausted for this account. Resets daily at 00:00 IST (${freeRes.timezone}). Unlock the 15-Day Unlimited Pass (\u20B9100 / $1) or add wallet credits to continue.`,
               { retryAfter: 3600 }
             );
           }
@@ -11683,27 +11844,32 @@ async function promotionRoutes(app) {
   const getPromoStatusHandler = async (request) => {
     const q = request.query || {};
     const queryModel = q.modelId?.trim();
-    const isModelEligible = queryModel ? isDailyFreeEligible(queryModel) : true;
+    const configuredModels = await getConfiguredFreeModels();
+    const tz = await getDailyQuotaTimezone();
+    const dailyLimit = await getDailyAllowanceLimit();
+    const isModelEligible = queryModel ? resolveDailyFreeEligibleId(queryModel, configuredModels) !== null : true;
+    const nextReset = getNextResetTimeForTimezone(tz);
     let status = {
       campaign: "daily-free-entitlement",
       name: "Daily Free Token Entitlement",
-      eligibleModels: ["deepseek-v4.1-flash", "qwen3.8-27b"],
+      eligibleModels: configuredModels,
+      timezone: tz,
       modelId: queryModel ?? null,
       isModelEligible,
       activated: true,
       active: true,
-      dailyAllowanceTokens: DAILY_FREE_ALLOWANCE_TOKENS,
+      dailyAllowanceTokens: dailyLimit,
       tokensConsumedToday: 0,
-      tokensRemainingToday: DAILY_FREE_ALLOWANCE_TOKENS,
-      nextResetAt: getNextUtcResetTime().toISOString(),
-      remainingMs: getNextUtcResetTime().getTime() - Date.now(),
-      remainingFormatted: `${DAILY_FREE_ALLOWANCE_TOKENS.toLocaleString()} / ${DAILY_FREE_ALLOWANCE_TOKENS.toLocaleString()} free tokens remaining`,
+      tokensRemainingToday: dailyLimit,
+      nextResetAt: nextReset.toISOString(),
+      remainingMs: nextReset.getTime() - Date.now(),
+      remainingFormatted: `${dailyLimit.toLocaleString()} / ${dailyLimit.toLocaleString()} free tokens remaining`,
       quota: {
         maxRequestsPerDay: 5e3,
         requestsConsumed: 0,
-        maxTokensPerDay: DAILY_FREE_ALLOWANCE_TOKENS,
+        maxTokensPerDay: dailyLimit,
         tokensConsumed: 0,
-        tokensRemaining: DAILY_FREE_ALLOWANCE_TOKENS,
+        tokensRemaining: dailyLimit,
         quotaExceeded: false
       }
     };
@@ -12537,15 +12703,43 @@ async function adminRoutes(app) {
     const settingRows = await db2.select().from(systemSettings);
     const map = new Map(settingRows.map((s) => [s.key, s.value]));
     const planRows = await db2.select().from(plans).orderBy(plans.sortOrder);
+    const modelRows = await db2.select({ id: models.id, slug: models.slug, name: models.name, status: models.status }).from(models).orderBy(models.rank);
+    const mpRows = await db2.select({
+      linkId: modelProviders.id,
+      modelId: modelProviders.modelId,
+      providerId: modelProviders.providerId,
+      providerSlug: providers.slug,
+      providerName: providers.name,
+      providerModelId: modelProviders.providerModelId,
+      priority: modelProviders.priority,
+      status: modelProviders.status
+    }).from(modelProviders).innerJoin(providers, eq16(modelProviders.providerId, providers.id));
+    const freeModels = Array.isArray(map.get("DAILY_FREE_ELIGIBLE_MODELS")) ? map.get("DAILY_FREE_ELIGIBLE_MODELS") : [...DAILY_FREE_ELIGIBLE_MODELS];
+    const rawPassModels = map.get("PRO_UNLIMITED_ELIGIBLE_MODELS");
+    const passModels = Array.isArray(rawPassModels) && !(rawPassModels.length === 1 && rawPassModels[0] === "*") ? rawPassModels : freeModels;
+    const linksByModel = /* @__PURE__ */ new Map();
+    for (const l of mpRows) {
+      const list = linksByModel.get(l.modelId) ?? [];
+      list.push(l);
+      linksByModel.set(l.modelId, list);
+    }
     return {
       dailyFreeTokensPerModel: Number(map.get("DAILY_FREE_TOKENS_ENTITLEMENT") ?? 1e6),
-      dailyFreeEligibleModels: map.get("DAILY_FREE_ELIGIBLE_MODELS") ?? ["deepseek-v4.1-flash", "qwen3.8-27b"],
-      proUnlimitedPricePaise: Number(map.get("PRO_UNLIMITED_PRICE_PAISE") ?? 1e4),
-      proUnlimitedEligibleModels: map.get("PRO_UNLIMITED_ELIGIBLE_MODELS") ?? ["*"],
+      dailyAllowanceTokens: Number(map.get("DAILY_FREE_TOKENS_ENTITLEMENT") ?? 1e6),
+      dailyFreeEligibleModels: freeModels,
+      dailyQuotaTimezone: String(map.get("DAILY_QUOTA_TIMEZONE") ?? DAILY_QUOTA_TIMEZONE),
+      proUnlimitedPricePaise: Number(map.get("PRO_UNLIMITED_PRICE_PAISE") ?? PRO_UNLIMITED_PRICE_PAISE),
+      proUnlimitedPriceUsdCents: Number(map.get("PRO_UNLIMITED_PRICE_USD_CENTS") ?? PRO_UNLIMITED_PRICE_USD_CENTS),
+      proUnlimitedDurationDays: Number(map.get("PRO_UNLIMITED_DURATION_DAYS") ?? PRO_UNLIMITED_DURATION_DAYS),
+      proUnlimitedEligibleModels: passModels,
       proFairUseRpm: Number(map.get("PRO_FAIR_USE_RPM") ?? 60),
       proFairUseConcurrency: Number(map.get("PRO_FAIR_USE_CONCURRENCY") ?? 8),
       proFairUseDailySoftTokens: Number(map.get("PRO_FAIR_USE_DAILY_SOFT_TOKENS") ?? 25e6),
-      plans: planRows
+      plans: planRows,
+      catalogModels: modelRows.map((m) => ({
+        ...m,
+        providers: linksByModel.get(m.id) ?? []
+      }))
     };
   };
   app.get("/admin/billing/config", getBillingConfigHandler);
@@ -12554,18 +12748,26 @@ async function adminRoutes(app) {
     const admin = await requireRole(request, ["admin"]);
     const body = z7.object({
       dailyFreeTokensPerModel: z7.number().int().min(1e3).max(5e7).optional(),
-      dailyFreeEligibleModels: z7.array(z7.string().min(1)).min(1).max(10).optional(),
+      dailyAllowanceTokens: z7.number().int().min(1e3).max(5e7).optional(),
+      dailyFreeEligibleModels: z7.array(z7.string().min(1)).min(1).max(2).optional(),
+      dailyQuotaTimezone: z7.string().min(2).max(64).optional(),
       proUnlimitedPricePaise: z7.number().int().min(100).max(1e6).optional(),
-      proUnlimitedEligibleModels: z7.array(z7.string().min(1)).min(1).optional(),
+      proUnlimitedPriceUsdCents: z7.number().int().min(50).max(1e5).optional(),
+      proUnlimitedDurationDays: z7.number().int().min(1).max(365).optional(),
+      proUnlimitedEligibleModels: z7.array(z7.string().min(1)).min(1).max(2).optional(),
       proFairUseRpm: z7.number().int().min(1).max(1e3).optional(),
       proFairUseConcurrency: z7.number().int().min(1).max(100).optional(),
       proFairUseDailySoftTokens: z7.number().int().min(1e5).max(5e8).optional()
     }).parse(request.body ?? {});
     const db2 = await getDb();
     const pairs = [];
-    if (body.dailyFreeTokensPerModel !== void 0) pairs.push(["DAILY_FREE_TOKENS_ENTITLEMENT", body.dailyFreeTokensPerModel]);
+    const effectiveAllowance = body.dailyAllowanceTokens ?? body.dailyFreeTokensPerModel;
+    if (effectiveAllowance !== void 0) pairs.push(["DAILY_FREE_TOKENS_ENTITLEMENT", effectiveAllowance]);
     if (body.dailyFreeEligibleModels !== void 0) pairs.push(["DAILY_FREE_ELIGIBLE_MODELS", body.dailyFreeEligibleModels]);
+    if (body.dailyQuotaTimezone !== void 0) pairs.push(["DAILY_QUOTA_TIMEZONE", body.dailyQuotaTimezone]);
     if (body.proUnlimitedPricePaise !== void 0) pairs.push(["PRO_UNLIMITED_PRICE_PAISE", body.proUnlimitedPricePaise]);
+    if (body.proUnlimitedPriceUsdCents !== void 0) pairs.push(["PRO_UNLIMITED_PRICE_USD_CENTS", body.proUnlimitedPriceUsdCents]);
+    if (body.proUnlimitedDurationDays !== void 0) pairs.push(["PRO_UNLIMITED_DURATION_DAYS", body.proUnlimitedDurationDays]);
     if (body.proUnlimitedEligibleModels !== void 0) pairs.push(["PRO_UNLIMITED_ELIGIBLE_MODELS", body.proUnlimitedEligibleModels]);
     if (body.proFairUseRpm !== void 0) pairs.push(["PRO_FAIR_USE_RPM", body.proFairUseRpm]);
     if (body.proFairUseConcurrency !== void 0) pairs.push(["PRO_FAIR_USE_CONCURRENCY", body.proFairUseConcurrency]);
@@ -12579,9 +12781,10 @@ async function adminRoutes(app) {
     if (body.dailyFreeEligibleModels) {
       await db2.update(plans).set({ eligibleModels: body.dailyFreeEligibleModels }).where(eq16(plans.slug, "free"));
     }
-    if (body.proUnlimitedPricePaise !== void 0 || body.proUnlimitedEligibleModels !== void 0 || body.proFairUseRpm !== void 0 || body.proFairUseConcurrency !== void 0 || body.proFairUseDailySoftTokens !== void 0) {
+    if (body.proUnlimitedPricePaise !== void 0 || body.proUnlimitedDurationDays !== void 0 || body.proUnlimitedEligibleModels !== void 0 || body.proFairUseRpm !== void 0 || body.proFairUseConcurrency !== void 0 || body.proFairUseDailySoftTokens !== void 0) {
       const patch = {};
       if (body.proUnlimitedPricePaise !== void 0) patch.pricePaise = body.proUnlimitedPricePaise;
+      if (body.proUnlimitedDurationDays !== void 0) patch.period = `${body.proUnlimitedDurationDays} days`;
       if (body.proUnlimitedEligibleModels !== void 0) patch.eligibleModels = body.proUnlimitedEligibleModels;
       if (body.proFairUseRpm !== void 0) patch.freeRpm = body.proFairUseRpm;
       if (body.proFairUseConcurrency !== void 0) patch.concurrency = body.proFairUseConcurrency;
@@ -12599,6 +12802,104 @@ async function adminRoutes(app) {
   };
   app.put("/admin/billing/config", updateBillingConfigHandler);
   app.put("/api/admin/billing/config", updateBillingConfigHandler);
+  app.put("/admin/models/:id/providers", async (request) => {
+    const admin = await requireRole(request, ["admin"]);
+    const { id } = request.params;
+    const body = z7.object({
+      publicSlug: z7.string().min(1).max(120).optional(),
+      links: z7.array(
+        z7.object({
+          providerSlug: z7.string().min(1),
+          providerModelId: z7.string().min(1),
+          priority: z7.number().int().min(1).max(100).default(1),
+          status: z7.enum(["active", "disabled"]).default("active")
+        })
+      ).min(1)
+    }).parse(request.body ?? {});
+    const db2 = await getDb();
+    const modelRows = await db2.select().from(models).where(eq16(models.id, id));
+    const model = modelRows[0];
+    if (!model) throw new ApiError("not_found", "Model not found.");
+    if (body.publicSlug && body.publicSlug !== model.slug) {
+      await db2.update(models).set({ slug: body.publicSlug.trim(), updatedAt: /* @__PURE__ */ new Date() }).where(eq16(models.id, id));
+    }
+    await db2.delete(modelProviders).where(eq16(modelProviders.modelId, id));
+    for (const link of body.links) {
+      const prov = (await db2.select().from(providers).where(eq16(providers.slug, link.providerSlug)))[0];
+      if (!prov) throw new ApiError("not_found", `Provider '${link.providerSlug}' not found.`);
+      await db2.insert(modelProviders).values({
+        modelId: id,
+        providerId: prov.id,
+        providerModelId: link.providerModelId.trim(),
+        priority: link.priority,
+        status: link.status
+      });
+    }
+    await db2.insert(auditLogs).values({
+      actorUserId: admin.id,
+      action: "model.providers.update",
+      targetType: "model",
+      targetId: id,
+      metadata: body
+    });
+    return { ok: true, modelId: id };
+  });
+  const getBillingOverviewHandler = async (request) => {
+    await requireRole(request, ["admin", "support"]);
+    const db2 = await getDb();
+    const [subRows, payRows, quotaRows] = await Promise.all([
+      db2.select({
+        id: subscriptions.id,
+        userId: subscriptions.userId,
+        email: users.email,
+        planSlug: plans.slug,
+        planName: plans.name,
+        status: subscriptions.status,
+        startedAt: subscriptions.startedAt,
+        expiresAt: subscriptions.expiresAt,
+        createdAt: subscriptions.createdAt
+      }).from(subscriptions).innerJoin(users, eq16(subscriptions.userId, users.id)).innerJoin(plans, eq16(subscriptions.planId, plans.id)).orderBy(desc9(subscriptions.createdAt)).limit(100),
+      db2.select({
+        id: payments.id,
+        userId: payments.userId,
+        email: users.email,
+        invoice: payments.invoiceNumber,
+        amountPaise: payments.amountPaise,
+        status: payments.status,
+        gateway: payments.gateway,
+        gatewayOrderId: payments.gatewayOrderId,
+        metadata: payments.metadata,
+        createdAt: payments.createdAt
+      }).from(payments).innerJoin(users, eq16(payments.userId, users.id)).orderBy(desc9(payments.createdAt)).limit(100),
+      db2.select({
+        userId: dailyFreeTokenUsage.userId,
+        email: users.email,
+        modelSlug: dailyFreeTokenUsage.modelSlug,
+        dayKey: dailyFreeTokenUsage.dayKey,
+        tokensConsumed: dailyFreeTokenUsage.tokensConsumed,
+        tokensReserved: dailyFreeTokenUsage.tokensReserved,
+        updatedAt: dailyFreeTokenUsage.updatedAt
+      }).from(dailyFreeTokenUsage).innerJoin(users, eq16(dailyFreeTokenUsage.userId, users.id)).orderBy(desc9(dailyFreeTokenUsage.updatedAt)).limit(100)
+    ]);
+    return {
+      subscriptions: subRows.map((s) => ({
+        ...s,
+        startedAt: s.startedAt.toISOString(),
+        expiresAt: s.expiresAt ? s.expiresAt.toISOString() : null,
+        createdAt: s.createdAt.toISOString()
+      })),
+      payments: payRows.map((p) => ({
+        ...p,
+        createdAt: p.createdAt.toISOString()
+      })),
+      quotas: quotaRows.map((q) => ({
+        ...q,
+        updatedAt: q.updatedAt.toISOString()
+      }))
+    };
+  };
+  app.get("/admin/billing/overview", getBillingOverviewHandler);
+  app.get("/api/admin/billing/overview", getBillingOverviewHandler);
 }
 function email(u) {
   return u.email;
@@ -12720,7 +13021,14 @@ async function dashboardRoutes(app) {
       freeUsed: freeToday?.n ?? 0,
       dailyFreeQuota,
       subscription: subscriptionState,
-      plan: plan ? { slug: plan.slug, name: plan.name, freeRpm: plan.freeRpm, queuePriority: plan.queuePriority } : { slug: subscriptionState.planSlug, name: subscriptionState.planName, freeRpm: subscriptionState.freeRpm, queuePriority: subscriptionState.queuePriority },
+      plan: {
+        slug: subscriptionState.planSlug,
+        name: subscriptionState.planName,
+        freeRpm: subscriptionState.freeRpm,
+        queuePriority: subscriptionState.queuePriority,
+        isProUnlimited: subscriptionState.isProUnlimited,
+        expiresAt: subscriptionState.expiresAt
+      },
       astra: astra ? { active: true, expiresAt: astra.expiresAt.toISOString(), daysLeft: Math.max(0, Math.ceil((astra.expiresAt.getTime() - now.getTime()) / 864e5)) } : { active: false, expiresAt: null },
       queue: queueSnapshot()
     };
@@ -12978,43 +13286,91 @@ async function dashboardRoutes(app) {
 }
 
 // apps/api/src/routes/plans.ts
-import { desc as desc11, eq as eq18 } from "drizzle-orm";
+import { desc as desc11, eq as eq18, inArray as inArray3 } from "drizzle-orm";
 import { z as z8 } from "zod";
 async function planRoutes(app) {
   app.get("/plans", async () => {
     const db2 = await getDb();
-    const rows = await db2.select().from(plans).where(eq18(plans.active, true)).orderBy(plans.sortOrder);
+    const [rows, proCfg, dailyAllowanceTokens, dailyQuotaTimezone, configuredFreeModels] = await Promise.all([
+      db2.select().from(plans).where(eq18(plans.active, true)).orderBy(plans.sortOrder),
+      getProFairUseConfig(),
+      getDailyAllowanceLimit(),
+      getDailyQuotaTimezone(),
+      getConfiguredFreeModels()
+    ]);
+    const allSlugs = Array.from(/* @__PURE__ */ new Set([...configuredFreeModels, ...proCfg.eligibleModels]));
+    const catalogRows = allSlugs.length > 0 ? await db2.select({ slug: models.slug, name: models.name, status: models.status, description: models.description }).from(models).where(inArray3(models.slug, allSlugs)) : [];
+    const modelDetailsMap = new Map(catalogRows.map((m) => [m.slug.toLowerCase(), m]));
+    const resolveModels = (slugs) => slugs.map((slug2) => {
+      const hit = modelDetailsMap.get(slug2.toLowerCase());
+      return {
+        slug: slug2,
+        name: hit?.name ?? slug2,
+        status: hit?.status ?? "active"
+      };
+    });
     return {
-      items: rows.map((p) => ({
-        id: p.id,
-        slug: p.slug,
-        name: p.name,
-        tagline: p.tagline,
-        pricePaise: p.pricePaise,
-        priceFormatted: formatMoney(p.pricePaise),
-        currency: p.currency,
-        period: p.period,
-        freeRpm: p.freeRpm,
-        freeRph: p.freeRph,
-        freeRpd: p.freeRpd,
-        concurrency: p.concurrency,
-        queuePriority: p.queuePriority,
-        features: p.features,
-        eligibleModels: p.eligibleModels ?? [],
-        fairUsePolicy: p.fairUsePolicy ?? {},
-        sortOrder: p.sortOrder
-      }))
+      config: {
+        dailyAllowanceTokens,
+        dailyQuotaTimezone,
+        freeEligibleModels: configuredFreeModels,
+        freeEligibleModelDetails: resolveModels(configuredFreeModels),
+        passPricePaise: proCfg.pricePaise,
+        passPriceUsdCents: proCfg.priceUsdCents,
+        passDurationDays: proCfg.durationDays,
+        passEligibleModels: proCfg.eligibleModels,
+        passEligibleModelDetails: resolveModels(proCfg.eligibleModels),
+        fairUsePolicy: proCfg.fairUse
+      },
+      items: rows.map((p) => {
+        const isPass = p.slug === "pro-unlimited";
+        const isFree = p.slug === "free";
+        const effectivePricePaise = isPass ? proCfg.pricePaise : p.pricePaise;
+        const effectiveEligible = isPass ? proCfg.eligibleModels : isFree ? configuredFreeModels : p.eligibleModels ?? [];
+        return {
+          id: p.id,
+          slug: p.slug,
+          name: isPass ? "15-Day Unlimited Pass" : p.name,
+          tagline: isPass ? `${proCfg.durationDays} Days. Two Premium AI Models. Unlimited Usage.` : p.tagline,
+          pricePaise: effectivePricePaise,
+          priceFormatted: formatMoney(effectivePricePaise),
+          priceUsdCents: isPass ? proCfg.priceUsdCents : Math.round(effectivePricePaise / 100),
+          currency: p.currency,
+          period: isPass ? `${proCfg.durationDays} days` : p.period,
+          durationDays: isPass ? proCfg.durationDays : isFree ? 1 : 30,
+          isRecurring: false,
+          freeRpm: p.freeRpm,
+          freeRph: p.freeRph,
+          freeRpd: p.freeRpd,
+          concurrency: isPass ? proCfg.fairUse.concurrencyLimit : p.concurrency,
+          queuePriority: p.queuePriority,
+          features: p.features,
+          eligibleModels: effectiveEligible,
+          eligibleModelDetails: resolveModels(effectiveEligible),
+          fairUsePolicy: isPass ? proCfg.fairUse : p.fairUsePolicy ?? {},
+          sortOrder: p.sortOrder
+        };
+      })
     };
   });
   app.get("/subscriptions/me", async (request) => {
     const user = await requireUser(request);
-    const [subState, dailyFree] = await Promise.all([
+    const [subState, dailyFree, proCfg] = await Promise.all([
       getActiveSubscriptionState(user.id),
-      getDailyFreeQuota(user.id)
+      getDailyFreeQuota(user.id),
+      getProFairUseConfig()
     ]);
     return {
       subscription: subState,
-      dailyFreeQuota: dailyFree
+      dailyFreeQuota: dailyFree,
+      passConfig: {
+        pricePaise: proCfg.pricePaise,
+        priceUsdCents: proCfg.priceUsdCents,
+        durationDays: proCfg.durationDays,
+        eligibleModels: proCfg.eligibleModels,
+        isRecurring: false,
+        fairUsePolicy: proCfg.fairUse
+      }
     };
   });
   app.post("/subscriptions/checkout", async (request, reply) => {

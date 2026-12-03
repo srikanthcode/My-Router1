@@ -230,7 +230,7 @@ function CodeSnippet({ code, lang }: { code: string; lang?: string }) {
   };
 
   return (
-    <div className="my-1.5 overflow-hidden rounded-md border border-line bg-[#030612] text-[11.5px]">
+    <div className="my-1.5 overflow-hidden rounded-md border border-line bg-ink2 text-[11.5px]">
       <div className="flex items-center justify-between border-b border-line bg-panel2/60 px-2.5 py-1 text-[9.5px] font-mono text-mut2">
         <span className="font-semibold uppercase tracking-wider text-accent">
           {lang || "code"}
@@ -420,9 +420,13 @@ export default function ChatPage() {
   const persistKey = useCallback((v: string) => {
     setApiKey(v);
     try {
-      if (v.trim()) {
-        window.localStorage.setItem("prorouter_playground_key", v.trim());
-        window.localStorage.setItem("prorouter_api_key", v.trim());
+      const clean = v.trim();
+      if (clean) {
+        window.localStorage.setItem("prorouter_playground_key", clean);
+        window.localStorage.setItem("prorouter_api_key", clean);
+      } else {
+        window.localStorage.removeItem("prorouter_playground_key");
+        window.localStorage.removeItem("prorouter_api_key");
       }
     } catch { }
   }, []);
@@ -608,7 +612,7 @@ export default function ChatPage() {
   }, [apiKey, model]);
 
   return (
-    <div className="flex h-screen max-h-screen flex-col overflow-hidden bg-bg">
+    <div className="flex min-h-[100dvh] lg:h-screen lg:max-h-screen flex-col lg:overflow-hidden bg-ink">
       <PublicNav />
       <div className="mx-auto flex w-full max-w-7xl flex-1 min-h-0 flex-col px-3 py-2 sm:px-4 overflow-hidden">
         {/* Sleek, Professional Header Bar */}

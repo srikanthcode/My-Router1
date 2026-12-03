@@ -23,7 +23,7 @@ import {
   Wallet,
   Zap,
 } from "lucide-react";
-import { api, cx, formatINR } from "@/lib/api";
+import { api, ApiError, cx, formatINR } from "@/lib/api";
 import { Badge, Button, Card, Input, Skeleton, useToast } from "@/components/ui";
 import { useSession } from "@/components/DashboardShell";
 import { MODEL_PROFILES_500 } from "@/lib/model-profiles-data";
@@ -75,11 +75,32 @@ export default function AdminPage() {
   const [billingCfg, setBillingCfg] = useState({
     dailyFreeTokensPerModel: 1_000_000,
     dailyFreeEligibleModels: "deepseek-v4.1-flash,qwen3.8-27b",
+    dailyQuotaTimezone: "Asia/Kolkata",
     proUnlimitedPricePaise: 10000,
+    proUnlimitedPriceUsdCents: 100,
+    proUnlimitedDurationDays: 15,
+    proUnlimitedEligibleModels: "deepseek-v4.1-flash,qwen3.8-27b",
     proFairUseRpm: 60,
     proFairUseConcurrency: 8,
     proFairUseDailySoftTokens: 25_000_000,
   });
+  const [catalogModels, setCatalogModels] = useState<Array<{
+    id: string;
+    slug: string;
+    name: string;
+    status: string;
+    providers: Array<{ linkId: string; providerSlug: string; providerName: string; providerModelId: string; priority: number; status: string }>;
+  }>>([]);
+  const [billingOverview, setBillingOverview] = useState<{
+    subscriptions: Array<{ id: string; email: string; planName: string; status: string; startedAt: string; expiresAt: string | null }>;
+    payments: Array<{ id: string; email: string; invoice: string; amountPaise: number; status: string; gatewayOrderId: string | null; metadata?: Record<string, unknown>; createdAt: string }>;
+    quotas: Array<{ userId: string; email: string; modelSlug: string; dayKey: string; tokensConsumed: number; tokensReserved: number }>;
+  }>({ subscriptions: [], payments: [], quotas: [] });
+  const [editRouteModelId, setEditRouteModelId] = useState("");
+  const [editRoutePublicSlug, setEditRoutePublicSlug] = useState("");
+  const [editRouteProviderSlug, setEditRouteProviderSlug] = useState("prorouter-gateway");
+  const [editRouteUpstreamId, setEditRouteUpstreamId] = useState("");
+  const [savingRoute, setSavingRoute] = useState(false);
   const [savingBillingCfg, setSavingBillingCfg] = useState(false);
 
   // Admin Overview State
@@ -140,24 +161,53 @@ export default function AdminPage() {
       .catch(() => { });
     api<{
       dailyFreeTokensPerModel?: number;
+      dailyAllowanceTokens?: number;
       dailyFreeEligibleModels?: string[];
+      dailyQuotaTimezone?: string;
       proUnlimitedPricePaise?: number;
+      proUnlimitedPriceUsdCents?: number;
+      proUnlimitedDurationDays?: number;
+      proUnlimitedEligibleModels?: string[];
       proFairUseRpm?: number;
       proFairUseConcurrency?: number;
       proFairUseDailySoftTokens?: number;
+      catalogModels?: typeof catalogModels;
     }>("/admin/billing/config")
       .then((cfg) => {
         if (!cfg) return;
+        const freeCsv = Array.isArray(cfg.dailyFreeEligibleModels)
+          ? cfg.dailyFreeEligibleModels.join(",")
+          : "deepseek-v4.1-flash,qwen3.8-27b";
+        const passCsv = Array.isArray(cfg.proUnlimitedEligibleModels)
+          ? cfg.proUnlimitedEligibleModels.join(",")
+          : freeCsv;
         setBillingCfg({
-          dailyFreeTokensPerModel: cfg.dailyFreeTokensPerModel ?? 1_000_000,
-          dailyFreeEligibleModels: Array.isArray(cfg.dailyFreeEligibleModels)
-            ? cfg.dailyFreeEligibleModels.join(",")
-            : "deepseek-v4.1-flash,qwen3.8-27b",
+          dailyFreeTokensPerModel: cfg.dailyAllowanceTokens ?? cfg.dailyFreeTokensPerModel ?? 1_000_000,
+          dailyFreeEligibleModels: freeCsv,
+          dailyQuotaTimezone: cfg.dailyQuotaTimezone ?? "Asia/Kolkata",
           proUnlimitedPricePaise: cfg.proUnlimitedPricePaise ?? 10000,
+          proUnlimitedPriceUsdCents: cfg.proUnlimitedPriceUsdCents ?? 100,
+          proUnlimitedDurationDays: cfg.proUnlimitedDurationDays ?? 15,
+          proUnlimitedEligibleModels: passCsv,
           proFairUseRpm: cfg.proFairUseRpm ?? 60,
           proFairUseConcurrency: cfg.proFairUseConcurrency ?? 8,
           proFairUseDailySoftTokens: cfg.proFairUseDailySoftTokens ?? 25_000_000,
         });
+        if (Array.isArray(cfg.catalogModels)) {
+          setCatalogModels(cfg.catalogModels);
+          const first = cfg.catalogModels[0];
+          if (first) {
+            setEditRouteModelId(first.id);
+            setEditRoutePublicSlug(first.slug);
+            setEditRouteProviderSlug(first.providers[0]?.providerSlug || "prorouter-gateway");
+            setEditRouteUpstreamId(first.providers[0]?.providerModelId || first.slug);
+          }
+        }
+      })
+      .catch(() => { });
+    api<typeof billingOverview>("/admin/billing/overview")
+      .then((ov) => {
+        if (ov && Array.isArray(ov.subscriptions)) setBillingOverview(ov);
       })
       .catch(() => { });
     // Attempt to load live overview if available
@@ -249,6 +299,16 @@ export default function AdminPage() {
     setSelectedUser(null);
   };
 
+  if (me?.user && me.user.role !== "admin" && me.user.role !== "support") {
+    return (
+      <Card className="mx-auto max-w-lg p-8 text-center">
+        <ShieldAlert className="mx-auto size-8 text-bad" />
+        <h2 className="mt-3 text-lg font-semibold text-fg">Administrator Access Required</h2>
+        <p className="mt-1.5 text-sm text-mut">Your account does not have permission to view or modify billing configuration.</p>
+      </Card>
+    );
+  }
+
   return (
     <div className="fade-up space-y-6">
       {/* Admin Header */}
@@ -262,7 +322,7 @@ export default function AdminPage() {
           </div>
           <h1 className="mt-1 text-2xl font-bold tracking-tight text-fg">ProRouter Admin Console</h1>
           <p className="mt-1 text-xs text-mut">
-            Live business telemetry, {MODEL_PROFILES_500.length}-model pricing allocations, 48-hour promotional launch campaigns, and user credit accounting.
+            Live platform telemetry, {MODEL_PROFILES_500.length}-model catalog pricing, 1M daily free quota &amp; 15-day pass controls, and user accounting.
           </p>
         </div>
 
@@ -311,7 +371,7 @@ export default function AdminPage() {
               activeTab === "promotions" ? "bg-accent text-accent-ink font-semibold shadow-xs" : "text-mut hover:text-fg"
             )}
           >
-            48h Promotions
+            Free Models &amp; Pass Scope
           </button>
           <button
             onClick={() => setActiveTab("diagnostics")}
@@ -533,72 +593,74 @@ export default function AdminPage() {
           </div>
 
           <Card className="overflow-hidden">
-            <table className="w-full text-left text-xs">
-              <thead className="border-b border-line text-[11px] uppercase tracking-wide text-mut2">
-                <tr>
-                  <th className="py-2.5 px-3">Account &amp; User</th>
-                  <th className="py-2.5 px-3 font-mono">Account # / ID</th>
-                  <th className="py-2.5 px-3">Role</th>
-                  <th className="py-2.5 px-3 font-mono">Wallet Balance</th>
-                  <th className="py-2.5 px-3">Plan</th>
-                  <th className="py-2.5 px-3">Status</th>
-                  <th className="py-2.5 px-3 text-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-line/60">
-                {usersList
-                  .filter((u) => {
-                    const q = userSearch.toLowerCase().trim();
-                    if (!q) return true;
-                    return (
-                      u.name.toLowerCase().includes(q) ||
-                      u.email.toLowerCase().includes(q) ||
-                      u.accountNumber.toLowerCase().includes(q) ||
-                      u.id.toLowerCase().includes(q)
-                    );
-                  })
-                  .map((user) => (
-                    <tr key={user.id} className="hover:bg-white/[0.02]">
-                      <td className="py-2.5 px-3">
-                        <div className="font-medium text-fg">{user.name}</div>
-                        <div className="font-mono text-[10px] text-mut">{user.email}</div>
-                      </td>
-                      <td className="py-2.5 px-3 font-mono">
-                        <div className="font-semibold text-accent">{user.accountNumber}</div>
-                        <div className="text-[10px] text-mut2">{user.id}</div>
-                      </td>
-                      <td className="py-2.5 px-3">
-                        <Badge tone={user.role === "admin" ? "accent" : "neutral"}>
-                          {user.role}
-                        </Badge>
-                      </td>
-                      <td className="py-2.5 px-3 font-mono text-accent font-semibold">
-                        {formatINR(user.balancePaise)}
-                      </td>
-                      <td className="py-2.5 px-3 text-mut uppercase">{user.plan}</td>
-                      <td className="py-2.5 px-3">
-                        <Badge tone={user.status === "active" ? "good" : "bad"}>
-                          {user.status}
-                        </Badge>
-                      </td>
-                      <td className="py-2.5 px-3 text-right">
-                        <Button
-                          size="sm"
-                          onClick={() => setSelectedUser(user)}
-                          className="text-xs"
-                        >
-                          Adjust Credits
-                        </Button>
-                      </td>
-                    </tr>
-                  ))}
-              </tbody>
-            </table>
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[720px] text-left text-xs">
+                <thead className="border-b border-line text-[11px] uppercase tracking-wide text-mut2">
+                  <tr>
+                    <th className="py-2.5 px-3">Account &amp; User</th>
+                    <th className="py-2.5 px-3 font-mono">Account # / ID</th>
+                    <th className="py-2.5 px-3">Role</th>
+                    <th className="py-2.5 px-3 font-mono">Wallet Balance</th>
+                    <th className="py-2.5 px-3">Plan</th>
+                    <th className="py-2.5 px-3">Status</th>
+                    <th className="py-2.5 px-3 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-line/60">
+                  {usersList
+                    .filter((u) => {
+                      const q = userSearch.toLowerCase().trim();
+                      if (!q) return true;
+                      return (
+                        u.name.toLowerCase().includes(q) ||
+                        u.email.toLowerCase().includes(q) ||
+                        u.accountNumber.toLowerCase().includes(q) ||
+                        u.id.toLowerCase().includes(q)
+                      );
+                    })
+                    .map((user) => (
+                      <tr key={user.id} className="hover:bg-white/[0.02]">
+                        <td className="py-2.5 px-3">
+                          <div className="font-medium text-fg">{user.name}</div>
+                          <div className="font-mono text-[10px] text-mut">{user.email}</div>
+                        </td>
+                        <td className="py-2.5 px-3 font-mono">
+                          <div className="font-semibold text-accent">{user.accountNumber}</div>
+                          <div className="text-[10px] text-mut2">{user.id}</div>
+                        </td>
+                        <td className="py-2.5 px-3">
+                          <Badge tone={user.role === "admin" ? "accent" : "neutral"}>
+                            {user.role}
+                          </Badge>
+                        </td>
+                        <td className="py-2.5 px-3 font-mono text-accent font-semibold">
+                          {formatINR(user.balancePaise)}
+                        </td>
+                        <td className="py-2.5 px-3 text-mut uppercase">{user.plan}</td>
+                        <td className="py-2.5 px-3">
+                          <Badge tone={user.status === "active" ? "good" : "bad"}>
+                            {user.status}
+                          </Badge>
+                        </td>
+                        <td className="py-2.5 px-3 text-right">
+                          <Button
+                            size="sm"
+                            onClick={() => setSelectedUser(user)}
+                            className="text-xs"
+                          >
+                            Adjust Credits
+                          </Button>
+                        </td>
+                      </tr>
+                    ))}
+                </tbody>
+              </table>
+            </div>
           </Card>
 
           {/* Credit Adjustment Modal */}
           {selectedUser && (
-            <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-xs p-4">
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-scrim backdrop-blur-xs p-4">
               <div className="w-full max-w-md rounded-2xl border border-line bg-panel p-6 shadow-2xl space-y-4">
                 <div className="flex items-center gap-2 text-accent">
                   <Wallet className="size-5" />
@@ -665,7 +727,7 @@ export default function AdminPage() {
                   </Button>
                   <Button
                     onClick={() => handleAdjustCredit(selectedUser, true)}
-                    className="bg-good text-black text-xs"
+                    className="bg-good text-white text-xs"
                   >
                     Add Credits
                   </Button>
@@ -787,78 +849,35 @@ export default function AdminPage() {
         </div>
       )}
 
-      {/* ── TAB 5: 48-HOUR PROMOTIONAL LAUNCH CAMPAIGN ── */}
+      {/* ── TAB 5: FREE MODELS & PASS ELIGIBILITY OVERVIEW ── */}
       {activeTab === "promotions" && (
         <div className="space-y-6">
           <Card className="p-5 space-y-4">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2 text-accent">
                 <Sparkles className="size-5" />
-                <h2 className="text-sm font-semibold text-fg">48-Hour Promotional Launch Special Manager (§Phase 4)</h2>
+                <h2 className="text-sm font-semibold text-fg">Active Daily Free Allowance &amp; 15-Day Pass Models</h2>
               </div>
-              <Badge tone={promoEnabled ? "good" : "bad"}>
-                {promoEnabled ? "Campaign Active" : "Campaign Paused"}
-              </Badge>
+              <Badge tone="good">Live Enforced</Badge>
             </div>
 
             <p className="text-xs text-mut leading-relaxed">
-              Enforce server-side free access for exactly 48 hours for activated users.
-              Per strict business requirements, <strong className="text-fg">only DeepSeek V4.1 Flash and Qwen3.8-27B</strong> are eligible for the promotion.
-              All other models are billed at their regular rates.
+              The Free Plan provides <strong className="text-fg">{billingCfg.dailyFreeTokensPerModel.toLocaleString()} tokens/day</strong> (resetting in <strong className="text-fg">{billingCfg.dailyQuotaTimezone}</strong>), and the{" "}
+              <strong className="text-fg">{billingCfg.proUnlimitedDurationDays}-Day Unlimited Pass (₹{Math.round(billingCfg.proUnlimitedPricePaise / 100)} / ${(billingCfg.proUnlimitedPriceUsdCents / 100).toFixed(0)})</strong> removes that cap strictly for the designated eligible models configured in <strong className="text-fg">Diagnostics &amp; Plans</strong>.
             </p>
 
-            <div className="grid gap-4 sm:grid-cols-2">
-              <div className="rounded-xl border border-line bg-panel2/60 p-4 space-y-2">
-                <label className="text-xs font-semibold text-fg">Campaign Status</label>
-                <div className="flex items-center gap-3">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setPromoEnabled(!promoEnabled);
-                      toast.push(`Promotional campaign ${!promoEnabled ? "Enabled" : "Paused"}`, "success");
-                    }}
-                    className={cx(
-                      "rounded-lg px-3 py-1.5 text-xs font-semibold transition-all duration-150",
-                      promoEnabled ? "bg-good text-black" : "bg-bad text-white"
-                    )}
-                  >
-                    {promoEnabled ? "Active & Accepting Activations" : "Paused"}
-                  </button>
-                </div>
-                <p className="text-[11px] text-mut">When enabled, new users see the Launch Special banner on the marketplace and playground.</p>
-              </div>
-
-              <div className="rounded-xl border border-line bg-panel2/60 p-4 space-y-2">
-                <label className="text-xs font-semibold text-fg">Promotional Duration (Hours)</label>
-                <input
-                  type="number"
-                  value={promoDurationHours}
-                  onChange={(e) => setPromoDurationHours(Number(e.target.value))}
-                  className="w-full rounded-lg border border-line bg-panel px-3 py-1.5 text-xs font-mono text-fg focus:border-accent focus:outline-none"
-                />
-                <p className="text-[11px] text-mut">Default: 48 hours from user activation timestamp.</p>
-              </div>
-            </div>
-
-            {/* Qualified Promotional Models List */}
             <div className="rounded-xl border border-line bg-panel p-4">
-              <h3 className="text-xs font-semibold text-fg">Eligible Promotional Models (Locked to 2 Models)</h3>
+              <h3 className="text-xs font-semibold text-fg">Currently Designated Models</h3>
               <div className="mt-3 grid gap-3 sm:grid-cols-2">
-                <div className="rounded-lg border border-accent/30 bg-accent/5 p-3 flex items-center justify-between">
-                  <div>
-                    <div className="text-xs font-semibold text-fg">DeepSeek V4.1 Flash</div>
-                    <div className="font-mono text-[10px] text-accent">deepseek-v4.1-flash</div>
+                {billingCfg.dailyFreeEligibleModels.split(",").map((s) => s.trim()).filter(Boolean).map((slug, idx) => (
+                  <div key={slug} className="rounded-lg border border-accent/30 bg-accent/5 p-3 flex items-center justify-between">
+                    <div>
+                      <div className="text-xs font-semibold text-fg">Designated Model #{idx + 1}</div>
+                      <div className="font-mono text-[11px] text-accent">{slug}</div>
+                    </div>
+                    <Badge tone="free">Free + 15-Day Pass</Badge>
                   </div>
-                  <Badge tone="free">Qualified</Badge>
-                </div>
-
-                <div className="rounded-lg border border-accent/30 bg-accent/5 p-3 flex items-center justify-between">
-                  <div>
-                    <div className="text-xs font-semibold text-fg">Qwen3.8-27B</div>
-                    <div className="font-mono text-[10px] text-accent">qwen3.8-27b</div>
-                  </div>
-                  <Badge tone="free">Qualified</Badge>
-                </div>
+                ))}
               </div>
             </div>
           </Card>
@@ -868,12 +887,12 @@ export default function AdminPage() {
         <div className="space-y-6">
           <Card className="p-5 space-y-4">
             <div className="flex items-center justify-between">
-              <h2 className="text-sm font-semibold text-fg">Free Plan & Pro Unlimited Configuration</h2>
+              <h2 className="text-sm font-semibold text-fg">Free Plan &amp; 15-Day Unlimited Pass Configuration</h2>
               <Badge tone="accent">Live Backend Settings</Badge>
             </div>
             <div className="grid gap-4 sm:grid-cols-3">
               <div>
-                <label className="text-xs font-medium text-mut">Free Eligible Models (CSV)</label>
+                <label className="text-xs font-medium text-mut">Free Models (2 CSV slugs)</label>
                 <Input
                   value={billingCfg.dailyFreeEligibleModels}
                   onChange={(e) => setBillingCfg((p) => ({ ...p, dailyFreeEligibleModels: e.target.value }))}
@@ -881,7 +900,15 @@ export default function AdminPage() {
                 />
               </div>
               <div>
-                <label className="text-xs font-medium text-mut">Free Tokens/Day Per Model</label>
+                <label className="text-xs font-medium text-mut">15-Day Pass Models (2 CSV slugs)</label>
+                <Input
+                  value={billingCfg.proUnlimitedEligibleModels}
+                  onChange={(e) => setBillingCfg((p) => ({ ...p, proUnlimitedEligibleModels: e.target.value }))}
+                  className="mt-1 font-mono text-xs"
+                />
+              </div>
+              <div>
+                <label className="text-xs font-medium text-mut">Daily Free Allowance (Tokens)</label>
                 <Input
                   type="number"
                   value={billingCfg.dailyFreeTokensPerModel}
@@ -890,7 +917,15 @@ export default function AdminPage() {
                 />
               </div>
               <div>
-                <label className="text-xs font-medium text-mut">Pro Unlimited Price (Paise, ₹100 = 10000)</label>
+                <label className="text-xs font-medium text-mut">Daily Reset Timezone</label>
+                <Input
+                  value={billingCfg.dailyQuotaTimezone}
+                  onChange={(e) => setBillingCfg((p) => ({ ...p, dailyQuotaTimezone: e.target.value }))}
+                  className="mt-1 font-mono text-xs"
+                />
+              </div>
+              <div>
+                <label className="text-xs font-medium text-mut">Pass Price INR (Paise, ₹100 = 10000)</label>
                 <Input
                   type="number"
                   value={billingCfg.proUnlimitedPricePaise}
@@ -899,7 +934,25 @@ export default function AdminPage() {
                 />
               </div>
               <div>
-                <label className="text-xs font-medium text-mut">Pro Fair-Use RPM</label>
+                <label className="text-xs font-medium text-mut">Pass Price USD (Cents, $1 = 100)</label>
+                <Input
+                  type="number"
+                  value={billingCfg.proUnlimitedPriceUsdCents}
+                  onChange={(e) => setBillingCfg((p) => ({ ...p, proUnlimitedPriceUsdCents: Number(e.target.value) }))}
+                  className="mt-1 font-mono text-xs"
+                />
+              </div>
+              <div>
+                <label className="text-xs font-medium text-mut">Pass Duration (Days)</label>
+                <Input
+                  type="number"
+                  value={billingCfg.proUnlimitedDurationDays}
+                  onChange={(e) => setBillingCfg((p) => ({ ...p, proUnlimitedDurationDays: Number(e.target.value) }))}
+                  className="mt-1 font-mono text-xs"
+                />
+              </div>
+              <div>
+                <label className="text-xs font-medium text-mut">Fair-Use RPM</label>
                 <Input
                   type="number"
                   value={billingCfg.proFairUseRpm}
@@ -908,7 +961,7 @@ export default function AdminPage() {
                 />
               </div>
               <div>
-                <label className="text-xs font-medium text-mut">Pro Fair-Use Concurrency</label>
+                <label className="text-xs font-medium text-mut">Fair-Use Concurrency</label>
                 <Input
                   type="number"
                   value={billingCfg.proFairUseConcurrency}
@@ -917,7 +970,7 @@ export default function AdminPage() {
                 />
               </div>
               <div>
-                <label className="text-xs font-medium text-mut">Pro Daily Soft Cap (Tokens)</label>
+                <label className="text-xs font-medium text-mut">Daily Anti-Abuse Soft Cap (Tokens)</label>
                 <Input
                   type="number"
                   value={billingCfg.proFairUseDailySoftTokens}
@@ -932,18 +985,24 @@ export default function AdminPage() {
                 onClick={async () => {
                   setSavingBillingCfg(true);
                   try {
+                    const freeModels = billingCfg.dailyFreeEligibleModels.split(",").map((s) => s.trim()).filter(Boolean).slice(0, 2);
+                    const passModels = billingCfg.proUnlimitedEligibleModels.split(",").map((s) => s.trim()).filter(Boolean).slice(0, 2);
                     await api("/admin/billing/config", {
                       method: "PUT",
                       body: {
-                        dailyFreeEligibleModels: billingCfg.dailyFreeEligibleModels.split(",").map((s) => s.trim()).filter(Boolean),
-                        dailyFreeTokensPerModel: billingCfg.dailyFreeTokensPerModel,
+                        dailyFreeEligibleModels: freeModels,
+                        dailyAllowanceTokens: billingCfg.dailyFreeTokensPerModel,
+                        dailyQuotaTimezone: billingCfg.dailyQuotaTimezone,
                         proUnlimitedPricePaise: billingCfg.proUnlimitedPricePaise,
+                        proUnlimitedPriceUsdCents: billingCfg.proUnlimitedPriceUsdCents,
+                        proUnlimitedDurationDays: billingCfg.proUnlimitedDurationDays,
+                        proUnlimitedEligibleModels: passModels.length > 0 ? passModels : freeModels,
                         proFairUseRpm: billingCfg.proFairUseRpm,
                         proFairUseConcurrency: billingCfg.proFairUseConcurrency,
                         proFairUseDailySoftTokens: billingCfg.proFairUseDailySoftTokens,
                       },
                     });
-                    toast.push("Billing & Fair-Use configuration updated.", "success");
+                    toast.push("Plan, quota & 15-day pass configuration saved.", "success");
                   } catch {
                     toast.push("Failed to save configuration.", "error");
                   } finally {
@@ -951,10 +1010,144 @@ export default function AdminPage() {
                   }
                 }}
               >
-                {savingBillingCfg ? "Saving..." : "Save Plan & Fair-Use Rules"}
+                {savingBillingCfg ? "Saving..." : "Save Plan & Pass Settings"}
               </Button>
             </div>
           </Card>
+
+          {catalogModels.length > 0 && (
+            <Card className="p-5 space-y-4">
+              <div className="flex items-center justify-between">
+                <h2 className="text-sm font-semibold text-fg">Upstream Provider Routing &amp; Public Model Identifier</h2>
+                <Badge tone="neutral">Admin Routing</Badge>
+              </div>
+              <div className="grid gap-4 sm:grid-cols-4">
+                <div>
+                  <label className="text-xs font-medium text-mut">Catalog Model</label>
+                  <select
+                    value={editRouteModelId}
+                    onChange={(e) => {
+                      const next = catalogModels.find((m) => m.id === e.target.value);
+                      setEditRouteModelId(e.target.value);
+                      if (next) {
+                        setEditRoutePublicSlug(next.slug);
+                        setEditRouteProviderSlug(next.providers[0]?.providerSlug || "prorouter-gateway");
+                        setEditRouteUpstreamId(next.providers[0]?.providerModelId || next.slug);
+                      }
+                    }}
+                    className="mt-1 w-full rounded-lg border border-line bg-panel2 px-3 py-2 text-xs text-fg"
+                  >
+                    {catalogModels.map((m) => (
+                      <option key={m.id} value={m.id}>{m.name} ({m.slug})</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="text-xs font-medium text-mut">Public Model Identifier</label>
+                  <Input value={editRoutePublicSlug} onChange={(e) => setEditRoutePublicSlug(e.target.value)} className="mt-1 font-mono text-xs" />
+                </div>
+                <div>
+                  <label className="text-xs font-medium text-mut">Upstream Provider Slug</label>
+                  <Input value={editRouteProviderSlug} onChange={(e) => setEditRouteProviderSlug(e.target.value)} className="mt-1 font-mono text-xs" />
+                </div>
+                <div>
+                  <label className="text-xs font-medium text-mut">Upstream Provider Model ID</label>
+                  <Input value={editRouteUpstreamId} onChange={(e) => setEditRouteUpstreamId(e.target.value)} className="mt-1 font-mono text-xs" />
+                </div>
+              </div>
+              <div className="flex justify-end">
+                <Button
+                  size="sm"
+                  disabled={savingRoute || !editRouteModelId}
+                  onClick={async () => {
+                    setSavingRoute(true);
+                    try {
+                      await api(`/admin/models/${editRouteModelId}/providers`, {
+                        method: "PUT",
+                        body: {
+                          publicSlug: editRoutePublicSlug,
+                          links: [{ providerSlug: editRouteProviderSlug, providerModelId: editRouteUpstreamId, priority: 1, status: "active" }],
+                        },
+                      });
+                      toast.push("Model identifier and upstream provider route updated.", "success");
+                    } catch (err) {
+                      toast.push(err instanceof ApiError ? err.message : "Failed to update route.", "error");
+                    } finally {
+                      setSavingRoute(false);
+                    }
+                  }}
+                >
+                  {savingRoute ? "Updating..." : "Update Routing Mapping"}
+                </Button>
+              </div>
+            </Card>
+          )}
+
+          <div className="grid gap-4 lg:grid-cols-2">
+            <Card className="p-5 space-y-3">
+              <div className="flex items-center justify-between">
+                <h2 className="text-sm font-semibold text-fg">Active &amp; Recent 15-Day Passes</h2>
+                <span className="font-mono text-xs text-mut">{billingOverview.subscriptions.length}</span>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-line font-mono text-mut2">
+                      <th className="py-2 pr-3">User</th>
+                      <th className="py-2 pr-3">Plan</th>
+                      <th className="py-2 pr-3">Expires</th>
+                      <th className="py-2">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-line font-mono">
+                    {billingOverview.subscriptions.length === 0 ? (
+                      <tr><td colSpan={4} className="py-6 text-center text-mut">No pass subscriptions yet.</td></tr>
+                    ) : billingOverview.subscriptions.slice(0, 15).map((s) => (
+                      <tr key={s.id}>
+                        <td className="py-2 pr-3 text-fg">{s.email}</td>
+                        <td className="py-2 pr-3 text-mut">{s.planName}</td>
+                        <td className="py-2 pr-3 text-mut">{s.expiresAt ? new Date(s.expiresAt).toLocaleDateString("en-IN") : "-"}</td>
+                        <td className="py-2"><Badge tone={s.status === "active" ? "good" : "neutral"}>{s.status}</Badge></td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </Card>
+
+            <Card className="p-5 space-y-3">
+              <div className="flex items-center justify-between">
+                <h2 className="text-sm font-semibold text-fg">Payments &amp; Failures Log</h2>
+                <span className="font-mono text-xs text-mut">{billingOverview.payments.length}</span>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-line font-mono text-mut2">
+                      <th className="py-2 pr-3">Invoice</th>
+                      <th className="py-2 pr-3">User</th>
+                      <th className="py-2 pr-3">Amount</th>
+                      <th className="py-2">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-line font-mono">
+                    {billingOverview.payments.length === 0 ? (
+                      <tr><td colSpan={4} className="py-6 text-center text-mut">No payments recorded yet.</td></tr>
+                    ) : billingOverview.payments.slice(0, 15).map((p) => (
+                      <tr key={p.id}>
+                        <td className="py-2 pr-3 text-fg">{p.invoice}</td>
+                        <td className="py-2 pr-3 text-mut">{p.email}</td>
+                        <td className="py-2 pr-3 text-fg tabular-nums">
+                          {p.metadata?.currency === "USD" ? `$${(p.amountPaise / 100).toFixed(2)}` : formatINR(p.amountPaise)}
+                        </td>
+                        <td className="py-2"><Badge tone={p.status === "captured" ? "good" : p.status === "failed" ? "bad" : "neutral"}>{p.status}</Badge></td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </Card>
+          </div>
 
           <Card className="p-5 space-y-3">
             <div className="flex items-center justify-between">

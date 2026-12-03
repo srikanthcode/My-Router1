@@ -1,22 +1,83 @@
 "use client";
 
-import { Suspense, useEffect, useState } from "react";
-import { useSearchParams } from "next/navigation";
+import { Suspense, useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { Check, ShieldCheck, Sparkles, CreditCard, Clock, Zap } from "lucide-react";
-import { Badge, Button, Card, EmptyState, useToast } from "@/components/ui";
+import { useSearchParams } from "next/navigation";
+import { AlertCircle, Check, Clock, RefreshCw, ShieldCheck } from "lucide-react";
+import { api, ApiError, cx } from "@/lib/api";
 import { useSession } from "@/components/DashboardShell";
-import { ApiError, api, cx, formatINR } from "@/lib/api";
+import { Badge, Button, Card, Skeleton, useToast } from "@/components/ui";
+import type { PlansApiResponse } from "@/lib/server-api";
+
+interface DailyModelUsageItem {
+  modelSlug: string;
+  dailyLimit: number;
+  inputTokens: number;
+  outputTokens: number;
+  tokensConsumed: number;
+  tokensReserved: number;
+  tokensRemaining: number;
+}
+
+interface SubscriptionMeResponse {
+  subscription: {
+    hasSubscription: boolean;
+    planSlug: string;
+    planName: string;
+    isProUnlimited: boolean;
+    isRecurring?: boolean;
+    durationDays?: number;
+    status: string;
+    startedAt: string | null;
+    expiresAt: string | null;
+    cancelAtPeriodEnd: boolean;
+    freeRpm: number;
+    concurrency: number;
+    queuePriority: number;
+    eligibleModels: string[];
+    fairUsePolicy: {
+      rpmLimit: number;
+      concurrencyLimit: number;
+      dailySoftTokenCap: number;
+      policySummary: string;
+    };
+  };
+  dailyFreeQuota: {
+    dailyLimit: number;
+    tokensConsumed: number;
+    tokensReserved: number;
+    tokensRemaining: number;
+    quotaExceeded?: boolean;
+    timezone?: string;
+    dayKey: string;
+    nextResetAt: string;
+    eligibleModels?: string[];
+    perModel: DailyModelUsageItem[];
+  };
+  passConfig?: {
+    pricePaise: number;
+    priceUsdCents: number;
+    durationDays: number;
+    eligibleModels: string[];
+    isRecurring: boolean;
+    fairUsePolicy: {
+      rpmLimit: number;
+      concurrencyLimit: number;
+      dailySoftTokenCap: number;
+      policySummary: string;
+    };
+  };
+}
 
 function loadRazorpayScript(): Promise<boolean> {
+  if (typeof window === "undefined") return Promise.resolve(false);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  if ((window as any).Razorpay) return Promise.resolve(true);
   return new Promise((resolve) => {
-    if (typeof window === "undefined") {
-      resolve(false);
-      return;
-    }
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    if ((window as any).Razorpay) {
-      resolve(true);
+    const existing = document.querySelector('script[src="https://checkout.razorpay.com/v1/checkout.js"]');
+    if (existing) {
+      existing.addEventListener("load", () => resolve(true));
+      existing.addEventListener("error", () => resolve(false));
       return;
     }
     const script = document.createElement("script");
@@ -28,300 +89,173 @@ function loadRazorpayScript(): Promise<boolean> {
   });
 }
 
-interface PlanItem {
-  slug: string;
-  name: string;
-  tagline: string;
-  pricePaise: number;
-  priceFormatted: string;
-  currency: string;
-  period: string;
-  freeRpm: number;
-  freeRph: number;
-  freeRpd: number;
-  concurrency: number;
-  queuePriority: number;
-  features: string[];
+function formatResetCountdown(nextResetAt?: string): string {
+  if (!nextResetAt) return "Midnight IST";
+  const ms = Math.max(0, new Date(nextResetAt).getTime() - Date.now());
+  const h = Math.floor(ms / 3_600_000);
+  const m = Math.floor((ms % 3_600_000) / 60_000);
+  return `${h}h ${m}m`;
 }
 
-const INR_PLANS: PlanItem[] = [
-  {
-    slug: "free",
-    name: "Free",
-    tagline: "1,000,000 free tokens/day per eligible model across 2 frontier models.",
-    pricePaise: 0,
-    priceFormatted: "₹0",
-    currency: "INR",
-    period: "forever",
-    freeRpm: 10,
-    freeRph: 200,
-    freeRpd: 2000,
-    concurrency: 2,
-    queuePriority: 10,
-    features: [
-      "1,000,000 free tokens/day per model (DeepSeek V4.1 Flash & Qwen3.8-27B)",
-      "Full native tool calling (Cline, Roo Code, Kilo Code, OpenCode)",
-      "Account-wide daily reset at 00:00 UTC across all API keys",
-      "Streaming SSE & Anthropic/Responses API compatible",
-    ],
-  },
-  {
-    slug: "pro-unlimited",
-    name: "Pro Unlimited",
-    tagline: "Unlimited token access across eligible models under transparent fair-use guardrails.",
-    pricePaise: 10000,
-    priceFormatted: "₹100",
-    currency: "INR",
-    period: "month",
-    freeRpm: 60,
-    freeRph: 1500,
-    freeRpd: 20000,
-    concurrency: 8,
-    queuePriority: 1,
-    features: [
-      "₹100/month (~$1.00 USD) — cancel anytime",
-      "Unlimited token usage on all configured Pro Unlimited models",
-      "60 req/min rate limit & up to 8 concurrent streams",
-      "Fair-Use Guardrail: 25M tokens/day high-volume protection",
-      "VIP priority queue & full request telemetry",
-    ],
-  },
-  {
-    slug: "builder",
-    name: "Builder",
-    tagline: "For teams wanting prepaid balance rollover and custom throughput.",
-    pricePaise: 99900,
-    priceFormatted: "₹999",
-    currency: "INR",
-    period: "month",
-    freeRpm: 30,
-    freeRph: 500,
-    freeRpd: 5000,
-    concurrency: 5,
-    queuePriority: 20,
-    features: [
-      "Higher throughput limits (30 req / min)",
-      "5,000 requests per day",
-      "High-priority queue routing (20)",
-      "Multiple API keys & detailed breakdown",
-      "Pay-as-you-go balance rollover",
-    ],
-  },
-];
-
-const USD_PLANS: PlanItem[] = [
-  {
-    slug: "free",
-    name: "Free",
-    tagline: "1,000,000 free tokens/day per eligible model across 2 frontier models.",
-    pricePaise: 0,
-    priceFormatted: "$0",
-    currency: "USD",
-    period: "forever",
-    freeRpm: 10,
-    freeRph: 200,
-    freeRpd: 2000,
-    concurrency: 2,
-    queuePriority: 10,
-    features: [
-      "1,000,000 free tokens/day per model (DeepSeek V4.1 Flash & Qwen3.8-27B)",
-      "Full native tool calling (Cline, Roo Code, Kilo Code, OpenCode)",
-      "Account-wide daily reset at 00:00 UTC across all API keys",
-      "Streaming SSE & Anthropic/Responses API compatible",
-    ],
-  },
-  {
-    slug: "pro-unlimited",
-    name: "Pro Unlimited",
-    tagline: "Unlimited token access across eligible models under transparent fair-use guardrails.",
-    pricePaise: 100,
-    priceFormatted: "$1",
-    currency: "USD",
-    period: "month",
-    freeRpm: 60,
-    freeRph: 1500,
-    freeRpd: 20000,
-    concurrency: 8,
-    queuePriority: 1,
-    features: [
-      "$1.00 USD / month (~₹100 INR) — cancel anytime",
-      "Unlimited token usage on all configured Pro Unlimited models",
-      "60 req/min rate limit & up to 8 concurrent streams",
-      "Fair-Use Guardrail: 25M tokens/day high-volume protection",
-      "VIP priority queue & full request telemetry",
-    ],
-  },
-  {
-    slug: "builder-usd",
-    name: "Builder",
-    tagline: "For teams wanting prepaid balance rollover and custom throughput.",
-    pricePaise: 1200,
-    priceFormatted: "$12",
-    currency: "USD",
-    period: "month",
-    freeRpm: 30,
-    freeRph: 500,
-    freeRpd: 5000,
-    concurrency: 5,
-    queuePriority: 20,
-    features: [
-      "Higher throughput limits (30 req / min)",
-      "5,000 requests per day",
-      "High-priority queue routing (20)",
-      "Multiple API keys & detailed breakdown",
-      "Pay-as-you-go balance rollover",
-    ],
-  },
-];
+function formatPassRemaining(expiresAt?: string | null): string {
+  if (!expiresAt) return "";
+  const ms = Math.max(0, new Date(expiresAt).getTime() - Date.now());
+  const days = Math.floor(ms / 86_400_000);
+  const hours = Math.floor((ms % 86_400_000) / 3_600_000);
+  return `${days}d ${hours}h remaining`;
+}
 
 function SubscriptionsContent() {
   const toast = useToast();
   const { me, refresh } = useSession();
   const searchParams = useSearchParams();
-  const rawParam = (searchParams.get("plan") || searchParams.get("package") || "").toLowerCase().trim();
   const requestedCurrency = (searchParams.get("currency") || "").toUpperCase().trim();
 
-  const [currency, setCurrency] = useState<"INR" | "USD">("INR");
+  const [currency, setCurrency] = useState<"INR" | "USD">(requestedCurrency === "USD" ? "USD" : "INR");
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [activeSlug, setActiveSlug] = useState<string | null>(null);
-  const [subInfo, setSubInfo] = useState<{
-    planSlug: string;
-    planName: string;
-    isProUnlimited: boolean;
-    expiresAt: string | null;
-    cancelAtPeriodEnd: boolean;
-    fairUsePolicy?: { rpmLimit: number; concurrencyLimit: number; dailySoftTokenCap: number; policySummary: string };
-  } | null>(null);
-  const [perModelFree, setPerModelFree] = useState<Array<{ modelSlug: string; dailyLimit: number; tokensConsumed: number; tokensRemaining: number }>>([]);
+  const [subData, setSubData] = useState<SubscriptionMeResponse | null>(null);
+  const [plansMeta, setPlansMeta] = useState<PlansApiResponse | null>(null);
 
-  const loadSubscriptionDetails = async () => {
+  const loadAll = useCallback(async () => {
+    setLoadError(null);
     try {
-      const data = await api<{
-        subscription: typeof subInfo;
-        dailyFreeQuota?: { perModel?: typeof perModelFree };
-      }>("/subscriptions/me");
-      if (data?.subscription) setSubInfo(data.subscription);
-      if (data?.dailyFreeQuota?.perModel) setPerModelFree(data.dailyFreeQuota.perModel);
-    } catch { /* fallback cleanly */ }
-  };
-
-  async function cancelActiveSubscription() {
-    setBusy(true);
-    try {
-      await api("/subscriptions/cancel", { method: "POST", body: {} });
-      toast.push("Subscription cancellation scheduled for end of billing period.", "success");
-      await Promise.all([refresh(), loadSubscriptionDetails()]);
+      const [subRes, plansRes] = await Promise.all([
+        api<SubscriptionMeResponse>("/subscriptions/me"),
+        fetch("/api/plans", { cache: "no-store" }).then((r) => (r.ok ? (r.json() as Promise<PlansApiResponse>) : null)).catch(() => null),
+      ]);
+      setSubData(subRes);
+      if (plansRes) setPlansMeta(plansRes);
     } catch (err) {
-      toast.push(err instanceof ApiError ? err.message : "Could not schedule cancellation.", "error");
+      setLoadError(err instanceof ApiError ? err.message : "Could not load plan and quota details.");
     } finally {
-      setBusy(false);
+      setLoading(false);
     }
-  }
+  }, []);
 
   useEffect(() => {
-    if (requestedCurrency === "USD") {
-      setCurrency("USD");
-    } else if (requestedCurrency === "INR") {
-      setCurrency("INR");
-    }
+    if (requestedCurrency === "USD") setCurrency("USD");
+    else if (requestedCurrency === "INR") setCurrency("INR");
   }, [requestedCurrency]);
-
-  const plans = currency === "USD" ? USD_PLANS : INR_PLANS;
-  const currentPlanSlug = me?.plan?.slug || "free";
-  const isBuilder = rawParam.includes("builder");
-  const isPro = (rawParam.includes("pro") || rawParam.includes("unlimited")) && !rawParam.includes("500");
-  const selectedSlug = isBuilder
-    ? (currency === "USD" ? "builder-usd" : "builder")
-    : isPro
-      ? "pro-unlimited"
-      : null;
 
   useEffect(() => {
     void refresh();
-    void loadSubscriptionDetails();
+    void loadAll();
     void loadRazorpayScript();
-  }, [refresh]);
+  }, [refresh, loadAll]);
 
-  async function checkout(p: PlanItem) {
-    if (busy || p.pricePaise === 0) return;
+  const sub = subData?.subscription;
+  const quota = subData?.dailyFreeQuota;
+  const passCfg = subData?.passConfig;
+  const cfg = plansMeta?.config;
+
+  const dailyLimit = quota?.dailyLimit ?? cfg?.dailyAllowanceTokens ?? 1_000_000;
+  const tokensUsed = (quota?.tokensConsumed ?? 0) + (quota?.tokensReserved ?? 0);
+  const tokensRemaining = quota?.tokensRemaining ?? Math.max(0, dailyLimit - tokensUsed);
+  const usagePct = Math.min(100, Math.round((tokensUsed / Math.max(1, dailyLimit)) * 100));
+  const timezone = quota?.timezone ?? cfg?.dailyQuotaTimezone ?? "Asia/Kolkata";
+
+  const passInrPaise = passCfg?.pricePaise ?? cfg?.passPricePaise ?? 10000;
+  const passUsdCents = passCfg?.priceUsdCents ?? cfg?.passPriceUsdCents ?? 100;
+  const passDays = passCfg?.durationDays ?? cfg?.passDurationDays ?? 15;
+
+  const passPriceDisplay =
+    currency === "USD"
+      ? `$${(passUsdCents / 100).toFixed(passUsdCents % 100 === 0 ? 0 : 2)}`
+      : `₹${Math.round(passInrPaise / 100)}`;
+
+  const eligiblePassModels = passCfg?.eligibleModels ?? cfg?.passEligibleModels ?? ["deepseek-v4.1-flash", "qwen3.8-27b"];
+  const eligibleFreeModels = quota?.eligibleModels ?? cfg?.freeEligibleModels ?? eligiblePassModels;
+  const modelNameLookup = new Map<string, string>(
+    [...(cfg?.freeEligibleModelDetails ?? []), ...(cfg?.passEligibleModelDetails ?? [])].map((m) => [
+      m.slug.toLowerCase(),
+      m.name,
+    ]),
+  );
+
+  async function checkoutPass() {
+    if (busy) return;
     setBusy(true);
-    setActiveSlug(p.slug);
     try {
       const loaded = await loadRazorpayScript();
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       if (!loaded || !(window as any).Razorpay) {
-        toast.push("Could not load Razorpay payment gateway. Please check your connection.", "error");
+        toast.push("Could not load Razorpay checkout. Please check your connection.", "error");
         setBusy(false);
-        setActiveSlug(null);
         return;
       }
 
-      const useSubEndpoint = p.slug === "pro-unlimited" || p.slug === "pro";
-      const res = await api<{
+      const idempotencyKey = `pass-15d-${currency.toLowerCase()}-${me?.user?.id || "u"}-${Date.now()}`;
+      const orderRes = await api<{
         paymentId: string;
         invoice: string;
         amountPaise: number;
         currency: string;
         gatewayOrderId?: string;
         keyId?: string;
-      }>(useSubEndpoint ? "/subscriptions/checkout" : "/wallet/checkout", {
+      }>("/subscriptions/checkout", {
         method: "POST",
-        body: useSubEndpoint
-          ? { planSlug: p.slug, currency: p.currency || currency, idempotencyKey: `sub-${p.slug}-${Date.now()}` }
-          : { packageSlug: p.slug, currency: p.currency || currency, idempotencyKey: `sub-${p.slug}-${Date.now()}` },
+        body: {
+          planSlug: "pro-unlimited",
+          currency,
+          idempotencyKey,
+        },
       });
 
-      if (!res.gatewayOrderId) {
-        throw new Error("Could not initialize payment order. Please try again.");
+      if (!orderRes.gatewayOrderId) {
+        throw new Error("Could not initialize Razorpay order.");
       }
 
-      const razorpayKey = res.keyId || process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID;
+      const razorpayKey = orderRes.keyId || process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID;
       if (!razorpayKey) {
-        toast.push("Razorpay Key ID is not configured on this environment.", "error");
+        toast.push("Payment gateway key is not configured on this environment.", "error");
         setBusy(false);
-        setActiveSlug(null);
         return;
       }
 
       const options = {
         key: razorpayKey,
-        amount: res.amountPaise,
-        currency: res.currency || p.currency || currency || "INR",
+        amount: orderRes.amountPaise,
+        currency: orderRes.currency || currency,
         name: "ProRouter",
-        description: `${p.name} Plan Subscription (${p.priceFormatted}/${p.period})`,
+        description: `${passDays}-Day Unlimited AI Model Pass (One-time ${passPriceDisplay})`,
         image: "https://www.prorouter.in/icon.svg",
-        order_id: res.gatewayOrderId,
+        order_id: orderRes.gatewayOrderId,
         handler: async function (response: {
           razorpay_payment_id: string;
           razorpay_order_id: string;
           razorpay_signature: string;
         }) {
           try {
-            await api(useSubEndpoint ? "/subscriptions/verify" : "/wallet/verify", {
+            await api("/subscriptions/verify", {
               method: "POST",
               body: {
-                paymentId: res.paymentId,
+                paymentId: orderRes.paymentId,
                 razorpayPaymentId: response.razorpay_payment_id,
                 razorpayOrderId: response.razorpay_order_id,
                 razorpaySignature: response.razorpay_signature,
               },
             });
-            toast.push(`Payment successful! You have been upgraded to the ${p.name} Plan.`, "success");
-            await refresh();
+            toast.push(`15-Day Unlimited Pass activated (${passPriceDisplay})!`, "success");
+            await Promise.all([refresh(), loadAll()]);
           } catch (verifyErr) {
-            toast.push(verifyErr instanceof ApiError ? verifyErr.message : "Payment verification failed. Please contact support.", "error");
+            toast.push(
+              verifyErr instanceof ApiError
+                ? verifyErr.message
+                : "Payment verification failed. Contact support with your receipt.",
+              "error",
+            );
           } finally {
             setBusy(false);
-            setActiveSlug(null);
           }
         },
         modal: {
           ondismiss: function () {
             setBusy(false);
-            setActiveSlug(null);
           },
         },
-        theme: { color: "#10b981" },
+        theme: { color: "#22c55e" },
       };
 
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -329,208 +263,284 @@ function SubscriptionsContent() {
       rzp.open();
     } catch (err) {
       setBusy(false);
-      setActiveSlug(null);
-      toast.push(err instanceof Error ? err.message : "Payment could not be started.", "error");
+      toast.push(err instanceof ApiError ? err.message : "Could not start checkout.", "error");
     }
   }
 
   return (
-    <div className="fade-up space-y-6 max-w-7xl mx-auto pb-12">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+    <div className="fade-up mx-auto max-w-5xl space-y-6 pb-12">
+      {/* Header + Currency Toggle */}
+      <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
         <div>
-          <h1 className="text-xl font-semibold tracking-tight sm:text-2xl text-fg">
-            Subscription Management
+          <h1 className="text-xl font-semibold tracking-tight text-fg sm:text-2xl">
+            Plan &amp; 15-Day Unlimited Pass
           </h1>
-          <p className="mt-1 text-[13.5px] text-mut max-w-2xl">
-            Subscriptions increase your rate limits (RPM), daily request quotas, concurrency, and queue priority. Model inference is charged separately against your prepaid wallet, except for your daily 1,000,000 free token entitlement.
+          <p className="mt-1 text-[13.5px] text-mut">
+            Manage your daily 1M free token allowance or unlock {passDays} days of unlimited usage on two selected AI
+            models.
           </p>
         </div>
 
-        {/* Currency Switcher */}
-        <div className="inline-flex items-center gap-0.5 rounded-lg border border-line bg-panel2/80 p-0.5 self-start">
+        <div className="inline-flex items-center rounded-lg border border-line bg-panel p-1 self-start">
           <button
             type="button"
             onClick={() => setCurrency("INR")}
             className={cx(
-              "cursor-pointer rounded-md px-3 py-1 font-mono text-xs font-semibold transition-colors",
-              currency === "INR" ? "bg-accent text-accent-ink shadow-xs" : "text-mut hover:text-fg"
+              "cursor-pointer rounded-md px-3.5 py-1.5 font-mono text-xs font-medium transition-colors",
+              currency === "INR" ? "bg-accent text-accent-ink" : "text-mut hover:text-fg",
             )}
           >
-            🇮🇳 INR (₹)
+            India · ₹ INR
           </button>
           <button
             type="button"
             onClick={() => setCurrency("USD")}
             className={cx(
-              "cursor-pointer rounded-md px-3 py-1 font-mono text-xs font-semibold transition-colors",
-              currency === "USD" ? "bg-accent text-accent-ink shadow-xs" : "text-mut hover:text-fg"
+              "cursor-pointer rounded-md px-3.5 py-1.5 font-mono text-xs font-medium transition-colors",
+              currency === "USD" ? "bg-accent text-accent-ink" : "text-mut hover:text-fg",
             )}
           >
-            🇺🇸 USD ($)
+            Global · $ USD
           </button>
         </div>
       </div>
 
-      {/* Current Active Plan Status */}
-      <Card className="p-5 border-accent/30 bg-panel space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div className="space-y-1">
-            <div className="flex items-center gap-2">
-              <span className="text-xs font-medium uppercase tracking-wider text-mut2">Active Subscription</span>
-              <Badge tone="accent">{subInfo?.cancelAtPeriodEnd ? "Cancelling at period end" : "Active"}</Badge>
-            </div>
-            <div className="text-2xl font-bold text-fg capitalize">
-              {subInfo?.planName || me?.plan?.name || "Free"} Plan
-            </div>
-            <p className="text-xs text-mut">
-              Rate Limit: {me?.plan?.freeRpm || 10} RPM · Queue Priority: {me?.plan?.queuePriority || 10}
-              {subInfo?.expiresAt ? ` · Renews/Expires: ${new Date(subInfo.expiresAt).toLocaleDateString("en-IN")}` : ""}
-            </p>
+      {loadError && (
+        <Card className="flex flex-wrap items-center justify-between gap-3 border-bad/40 p-4 text-sm text-bad">
+          <div className="flex items-center gap-2">
+            <AlertCircle className="size-4 shrink-0" />
+            <span>{loadError}</span>
           </div>
+          <Button size="sm" variant="secondary" onClick={() => void loadAll()}>
+            <RefreshCw className="size-3.5" /> Retry
+          </Button>
+        </Card>
+      )}
 
-          <div className="flex items-center gap-3">
-            {subInfo?.isProUnlimited && !subInfo?.cancelAtPeriodEnd && (
-              <Button variant="secondary" disabled={busy} onClick={() => void cancelActiveSubscription()}>
-                Cancel Auto-Renew
-              </Button>
-            )}
-            <Link
-              href="/dashboard/wallet"
-              className="inline-flex h-9 items-center justify-center rounded-lg border border-line bg-white/[0.04] px-4 text-xs font-medium text-fg hover:bg-white/[0.08] transition"
-            >
-              Manage Wallet Funds
-            </Link>
+      {loading ? (
+        <div className="space-y-4">
+          <Skeleton className="h-44 w-full" />
+          <div className="grid gap-4 md:grid-cols-2">
+            <Skeleton className="h-80 w-full" />
+            <Skeleton className="h-80 w-full" />
           </div>
         </div>
+      ) : (
+        <>
+          {/* Current Status Banner */}
+          <Card className="space-y-5 p-6">
+            <div className="flex flex-wrap items-start justify-between gap-4">
+              <div className="space-y-1.5">
+                <div className="flex items-center gap-2">
+                  <span className="font-mono text-[11px] uppercase tracking-wider text-mut2">Current Plan</span>
+                  {sub?.isProUnlimited ? (
+                    <Badge tone="accent">Active · {passDays}-Day Pass</Badge>
+                  ) : (
+                    <Badge tone="good">Active · Free Daily Tier</Badge>
+                  )}
+                </div>
+                <h2 className="text-xl font-semibold text-fg">
+                  {sub?.isProUnlimited ? `${passDays}-Day Unlimited Pass` : "Free Daily Token Plan"}
+                </h2>
+                <p className="text-[13px] text-mut">
+                  {sub?.isProUnlimited ? (
+                    <>
+                      {sub.startedAt && `Started ${new Date(sub.startedAt).toLocaleDateString("en-IN")} · `}
+                      {sub.expiresAt && `Expires ${new Date(sub.expiresAt).toLocaleDateString("en-IN")} (${formatResetCountdown(sub.expiresAt).includes("0h") ? formatPassRemaining(sub.expiresAt) : formatPassRemaining(sub.expiresAt)}) · `}
+                      One-time pass (no auto-renewal)
+                    </>
+                  ) : (
+                    <>
+                      Rate Limit: {sub?.freeRpm ?? 10} RPM · Daily Reset: Midnight ({timezone})
+                    </>
+                  )}
+                </p>
+              </div>
 
-        {perModelFree.length > 0 && (
-          <div className="border-t border-line pt-3">
-            <div className="text-xs font-semibold text-fg mb-2">Daily Free Allowance (1,000,000 Tokens/Day Per Eligible Model · Resets 00:00 UTC)</div>
-            <div className="grid gap-3 sm:grid-cols-2">
-              {perModelFree.map((m) => (
-                <div key={m.modelSlug} className="rounded-lg border border-line bg-panel2/60 p-3 flex items-center justify-between text-xs">
-                  <span className="font-mono text-fg">{m.modelSlug}</span>
-                  <span className="font-mono text-mut tabular-nums">
-                    {m.tokensRemaining.toLocaleString()} / {m.dailyLimit.toLocaleString()} left
+              <Link
+                href="/dashboard/wallet"
+                className="inline-flex h-9 items-center justify-center rounded-lg border border-line2 px-3.5 text-xs font-medium text-fg transition-colors hover:border-accent/50 hover:text-accent"
+              >
+                Manage Wallet Balance
+              </Link>
+            </div>
+
+            {/* Free Daily Token Tracker */}
+            {!sub?.isProUnlimited && (
+              <div className="space-y-3 border-t border-line pt-4">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span className="font-medium text-fg">
+                    Daily Free Allowance ({tokensUsed.toLocaleString()} used / {dailyLimit.toLocaleString()} tokens)
+                  </span>
+                  <span className="inline-flex items-center gap-1.5 font-mono text-mut">
+                    <Clock className="size-3.5 text-accent" />
+                    Resets in {formatResetCountdown(quota?.nextResetAt)} ({timezone})
                   </span>
                 </div>
-              ))}
+
+                <div className="h-2 w-full overflow-hidden rounded-full bg-line">
+                  <div
+                    className={cx(
+                      "h-full transition-all duration-300",
+                      tokensRemaining === 0 ? "bg-bad" : "bg-accent",
+                    )}
+                    style={{ width: `${Math.min(100, Math.max(usagePct > 0 ? 2 : 0, usagePct))}%` }}
+                  />
+                </div>
+
+                <div className="grid gap-3 pt-1 sm:grid-cols-3">
+                  <div className="rounded-lg border border-line bg-ink2/50 px-3 py-2">
+                    <div className="text-[11px] text-mut2">Daily Allowance</div>
+                    <div className="font-mono text-sm font-semibold text-fg tabular-nums">
+                      {dailyLimit.toLocaleString()}
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-line bg-ink2/50 px-3 py-2">
+                    <div className="text-[11px] text-mut2">Consumed Today</div>
+                    <div className="font-mono text-sm font-semibold text-fg tabular-nums">
+                      {tokensUsed.toLocaleString()}
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-line bg-ink2/50 px-3 py-2">
+                    <div className="text-[11px] text-mut2">Remaining Today</div>
+                    <div
+                      className={cx(
+                        "font-mono text-sm font-semibold tabular-nums",
+                        tokensRemaining === 0 ? "text-bad" : "text-accent",
+                      )}
+                    >
+                      {tokensRemaining.toLocaleString()}
+                    </div>
+                  </div>
+                </div>
+
+                {quota?.perModel && quota.perModel.length > 0 && (
+                  <div className="grid gap-2.5 pt-1 sm:grid-cols-2">
+                    {quota.perModel.map((m) => (
+                      <div
+                        key={m.modelSlug}
+                        className="flex items-center justify-between rounded-lg border border-line bg-ink2/40 px-3 py-2 text-xs"
+                      >
+                        <span className="font-mono text-fg">
+                          {modelNameLookup.get(m.modelSlug.toLowerCase()) || m.modelSlug}
+                        </span>
+                        <span className="font-mono text-mut tabular-nums">
+                          {m.tokensConsumed.toLocaleString()} tokens used today
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Eligible Models + Fair Use */}
+            <div className="flex items-start gap-2.5 rounded-lg border border-line bg-ink2/50 px-3.5 py-2.5 text-xs text-mut">
+              <ShieldCheck className="mt-0.5 size-4 shrink-0 text-accent" />
+              <div>
+                <strong className="font-medium text-fg">Included Models:</strong>{" "}
+                {(sub?.isProUnlimited ? eligiblePassModels : eligibleFreeModels)
+                  .map((s) => modelNameLookup.get(s.toLowerCase()) || s)
+                  .join(", ")}
+                {" · "}
+                {sub?.fairUsePolicy?.policySummary ||
+                  `Fair-use guardrails apply (${sub?.freeRpm ?? 60} RPM, up to ${sub?.concurrency ?? 8} streams).`}
+              </div>
             </div>
-          </div>
-        )}
+          </Card>
 
-        {subInfo?.fairUsePolicy && (
-          <div className="rounded-lg border border-line bg-panel2/40 px-3 py-2 text-[11.5px] text-mut">
-            <strong className="text-fg">Pro Unlimited Fair-Use Policy:</strong> {subInfo.fairUsePolicy.policySummary}
-          </div>
-        )}
-      </Card>
-
-      {/* Plan Cards */}
-      <div className="grid gap-4 md:grid-cols-3">
-        {plans.map((p) => {
-          const isCurrent = currentPlanSlug === p.slug || (currentPlanSlug === "free" && p.slug.startsWith("free"));
-          const isSelected = selectedSlug === p.slug;
-          const isFeatured = p.slug === "pro-unlimited";
-
-          return (
-            <Card
-              key={p.slug}
-              className={cx(
-                "relative flex flex-col p-6 transition-all duration-200",
-                isSelected
-                  ? "border-accent ring-2 ring-accent/40 bg-panel2/50"
-                  : isCurrent
-                    ? "border-good/50 bg-good/[0.02]"
-                    : isFeatured
-                      ? "border-accent/40"
-                      : "border-line"
-              )}
-            >
-              {isSelected && (
-                <span className="absolute -top-2.5 left-5">
-                  <Badge tone="accent">Selected Plan</Badge>
-                </span>
-              )}
-              {!isSelected && isCurrent && (
-                <span className="absolute -top-2.5 left-5">
-                  <Badge tone="good">Current Plan</Badge>
-                </span>
-              )}
-              {!isSelected && !isCurrent && isFeatured && (
-                <span className="absolute -top-2.5 left-5">
-                  <Badge tone="accent">Most Popular</Badge>
-                </span>
-              )}
-
-              <h3 className="text-lg font-semibold text-fg">{p.name}</h3>
-              <p className="mt-1 text-xs text-mut leading-relaxed">{p.tagline}</p>
-
-              <div className="mt-4 flex items-baseline gap-1">
-                <span className="font-mono text-3xl font-semibold text-fg">{p.priceFormatted}</span>
-                <span className="text-xs text-mut2">/ {p.period}</span>
+          {/* Plan Selection Cards */}
+          <div className="grid gap-6 md:grid-cols-2">
+            {/* Free Card */}
+            <Card className="flex flex-col p-6">
+              <div className="flex items-center justify-between">
+                <span className="font-mono text-xs font-semibold uppercase tracking-wider text-mut">Free</span>
+                {!sub?.isProUnlimited && <Badge tone="good">Current Plan</Badge>}
               </div>
-
-              <div className="mt-4 grid grid-cols-2 gap-2 border-t border-line pt-3 text-[11.5px]">
-                <div>
-                  <div className="text-mut2">Throughput</div>
-                  <div className="font-mono text-fg font-medium">{p.freeRpm} RPM</div>
-                </div>
-                <div>
-                  <div className="text-mut2">Daily Quota</div>
-                  <div className="font-mono text-fg font-medium">{p.freeRpd.toLocaleString()} RPD</div>
-                </div>
-                <div>
-                  <div className="text-mut2">Concurrency</div>
-                  <div className="font-mono text-fg font-medium">{p.concurrency} streams</div>
-                </div>
-                <div>
-                  <div className="text-mut2">Queue Priority</div>
-                  <div className="font-mono text-fg font-medium">{p.queuePriority}</div>
-                </div>
+              <div className="mt-3 flex items-baseline gap-2">
+                <span className="font-mono text-3xl font-semibold text-fg">
+                  {currency === "USD" ? "$0" : "₹0"}
+                </span>
+                <span className="text-xs text-mut2">1 Million Tokens / Day</span>
               </div>
-
-              <ul className="mt-5 flex-1 space-y-2 border-t border-line pt-4 text-xs">
-                {p.features.map((f) => (
+              <p className="mt-2 text-[13px] text-mut">
+                Shared 1,000,000 daily free token allowance across the two selected AI models. Resets at midnight (
+                {timezone}).
+              </p>
+              <ul className="mt-5 flex-1 space-y-2 border-t border-line pt-4 text-xs text-mut">
+                {[
+                  "1,000,000 free tokens per day",
+                  `Includes: ${eligibleFreeModels.map((s) => modelNameLookup.get(s.toLowerCase()) || s).join(", ")}`,
+                  "OpenAI-compatible API key & streaming",
+                  "Playground & usage analytics included",
+                  "No payment required",
+                ].map((f) => (
                   <li key={f} className="flex items-start gap-2">
-                    <Check className="size-3.5 text-accent shrink-0 mt-0.5" strokeWidth={2} />
-                    <span className="text-mut">{f}</span>
+                    <Check className="mt-0.5 size-3.5 shrink-0 text-accent" />
+                    <span>{f}</span>
                   </li>
                 ))}
               </ul>
-
               <div className="mt-6">
-                {isCurrent ? (
-                  <Button variant="secondary" className="w-full" disabled>
-                    Current Active Plan
-                  </Button>
-                ) : p.pricePaise === 0 ? (
-                  <Button variant="secondary" className="w-full" disabled>
-                    Included Free
-                  </Button>
-                ) : (
-                  <Button
-                    className="w-full"
-                    disabled={busy && activeSlug !== p.slug}
-                    loading={busy && activeSlug === p.slug}
-                    onClick={() => void checkout(p)}
-                  >
-                    {activeSlug === p.slug ? "Initializing..." : `Choose ${p.name} (${p.priceFormatted})`}
-                  </Button>
-                )}
+                <Button variant="secondary" className="w-full" disabled>
+                  {sub?.isProUnlimited ? "Fallback After Pass Expiry" : "Included Free"}
+                </Button>
               </div>
             </Card>
-          );
-        })}
-      </div>
+
+            {/* 15-Day Pass Card */}
+            <Card className="flex flex-col border-accent/50 p-6">
+              <div className="flex items-center justify-between">
+                <span className="font-mono text-xs font-semibold uppercase tracking-wider text-fg">
+                  {passDays}-Day Unlimited Pass
+                </span>
+                <Badge tone="accent">{sub?.isProUnlimited ? "Active" : "One-Time Pass"}</Badge>
+              </div>
+              <div className="mt-3 flex items-baseline gap-2">
+                <span className="font-mono text-3xl font-semibold text-fg tabular-nums">{passPriceDisplay}</span>
+                <span className="text-xs text-mut2">/ {passDays} Days (no auto-renewal)</span>
+              </div>
+              <p className="mt-2 text-[13px] text-mut">
+                Remove the standard 1M daily token allowance for {passDays} days across the same two designated AI
+                models under honest fair-use safeguards.
+              </p>
+              <ul className="mt-5 flex-1 space-y-2 border-t border-line pt-4 text-xs text-mut">
+                {[
+                  `${passDays} days access from payment confirmation`,
+                  `Eligible models: ${eligiblePassModels.map((s) => modelNameLookup.get(s.toLowerCase()) || s).join(", ")}`,
+                  "No standard 1M daily token cap on eligible models",
+                  "Unlimited eligible requests & responses",
+                  "One-time payment — zero recurring charges",
+                ].map((f) => (
+                  <li key={f} className="flex items-start gap-2">
+                    <Check className="mt-0.5 size-3.5 shrink-0 text-accent" />
+                    <span>{f}</span>
+                  </li>
+                ))}
+              </ul>
+              <div className="mt-6">
+                <Button
+                  className="w-full"
+                  loading={busy}
+                  disabled={busy}
+                  onClick={() => void checkoutPass()}
+                >
+                  {sub?.isProUnlimited
+                    ? `Extend +${passDays} Days (${passPriceDisplay})`
+                    : `Unlock ${passDays} Days (${passPriceDisplay})`}
+                </Button>
+              </div>
+            </Card>
+          </div>
+        </>
+      )}
     </div>
   );
 }
 
 export default function SubscriptionsPage() {
   return (
-    <Suspense fallback={<div className="p-8 text-center text-mut font-mono text-xs">Loading subscriptions...</div>}>
+    <Suspense fallback={<div className="p-8 text-center font-mono text-xs text-mut">Loading plan details...</div>}>
       <SubscriptionsContent />
     </Suspense>
   );

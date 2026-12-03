@@ -42,7 +42,7 @@ export function BarChart({
   if (!hasRealData) {
     return (
       <div
-        className="relative flex flex-col items-center justify-center overflow-hidden rounded-xl border border-line2/70 bg-gradient-to-b from-panel2/60 via-panel to-panel2/40 p-6 text-center"
+        className="relative flex flex-col items-center justify-center overflow-hidden rounded-xl border border-line bg-ink2/60 p-6 text-center"
         style={{ height }}
         role="img"
         aria-label="Chart — zero real usage recorded yet"
@@ -113,8 +113,8 @@ export function BarChart({
               <div key={d.date} className="group relative flex h-full flex-1 items-end">
                 <div
                   className={`w-full rounded-t-[4px] transition-all duration-500 ease-out ${hasVal
-                      ? "bg-gradient-to-t from-accent/50 via-accent/80 to-accent2 shadow-[0_0_8px_rgba(34,197,94,0.25)] group-hover:from-accent group-hover:to-accent2 group-hover:shadow-[0_0_16px_rgba(34,197,94,0.6)]"
-                      : "bg-line2/40 group-hover:bg-line2"
+                    ? "bg-accent/85 group-hover:bg-accent"
+                    : "bg-line group-hover:bg-line2"
                     }`}
                   style={{ height: `${barHeight}%` }}
                 />

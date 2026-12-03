@@ -34,24 +34,56 @@ export async function destroySession(request: FastifyRequest, reply: FastifyRepl
     const db = await getDb();
     await db.delete(sessions).where(eq(sessions.tokenHash, hashToken(token)));
   }
-  reply.clearCookie(SESSION_COOKIE, { path: "/" });
+  reply.clearCookie(SESSION_COOKIE, {
+    path: "/",
+    httpOnly: true,
+    sameSite: "lax",
+    secure: env.isProd,
+  });
 }
 
-export async function resolveSessionUser(request: FastifyRequest): Promise<AuthedUser | null> {
+export async function resolveSessionUser(
+  request: FastifyRequest,
+  reply?: FastifyReply,
+  opts?: { forceExtend?: boolean },
+): Promise<AuthedUser | null> {
   const token = request.cookies[SESSION_COOKIE];
   if (!token) return null;
   const db = await getDb();
+  const now = new Date();
   const rows = await db
     .select({ session: sessions, user: users })
     .from(sessions)
     .innerJoin(users, eq(sessions.userId, users.id))
-    .where(and(eq(sessions.tokenHash, hashToken(token)), gt(sessions.expiresAt, new Date())));
+    .where(and(eq(sessions.tokenHash, hashToken(token)), gt(sessions.expiresAt, now)));
   const row = rows[0];
   if (!row) return null;
   if (row.user.status === "suspended") return null;
-  if (Date.now() - row.session.lastSeenAt.getTime() > 60_000) {
-    void db.update(sessions).set({ lastSeenAt: new Date() }).where(eq(sessions.id, row.session.id));
+
+  const sessionTtlMs = env.sessionTtlHours * 3600_000;
+  const remainingMs = row.session.expiresAt.getTime() - now.getTime();
+  const shouldExtend = Boolean(opts?.forceExtend) || remainingMs < sessionTtlMs * 0.5;
+
+  if (shouldExtend) {
+    const newExpiresAt = new Date(now.getTime() + sessionTtlMs);
+    await db
+      .update(sessions)
+      .set({ expiresAt: newExpiresAt, lastSeenAt: now })
+      .where(eq(sessions.id, row.session.id))
+      .catch(() => {});
+    if (reply) {
+      reply.setCookie(SESSION_COOKIE, token, {
+        httpOnly: true,
+        sameSite: "lax",
+        secure: env.isProd,
+        path: "/",
+        expires: newExpiresAt,
+      });
+    }
+  } else if (now.getTime() - row.session.lastSeenAt.getTime() > 60_000) {
+    void db.update(sessions).set({ lastSeenAt: now }).where(eq(sessions.id, row.session.id));
   }
+
   return {
     id: row.user.id,
     email: row.user.email,

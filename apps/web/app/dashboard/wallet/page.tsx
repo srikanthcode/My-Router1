@@ -261,11 +261,11 @@ function WalletContent() {
 
   const plans = currency === "USD" ? DEFAULT_PLANS_USD : DEFAULT_PLANS;
   const isBuilder = rawParam.includes("builder");
-  const isPro = rawParam.includes("pro") && !rawParam.includes("500");
+  const isPro = (rawParam.includes("pro") || rawParam.includes("unlimited")) && !rawParam.includes("500");
   const selectedPlanSlug = isBuilder
     ? (currency === "USD" ? "builder-usd" : "builder")
     : isPro
-      ? (currency === "USD" ? "pro-usd" : "pro")
+      ? "pro-unlimited"
       : null;
 
   const selectedPlanBanner = plans.find((p) => p.slug === selectedPlanSlug);
@@ -570,7 +570,7 @@ function WalletContent() {
             />
           </div>
           <div className="mt-1.5 text-[10.5px] text-mut2 font-mono">
-            DeepSeek V4.1 & Qwen 27B · Resets 00:00 UTC
+            Daily Free Pool · Resets 00:00 IST (Asia/Kolkata)
           </div>
         </Card>
 
@@ -847,7 +847,9 @@ function WalletContent() {
                 <div className="mt-2 font-mono text-2xl font-semibold tabular-nums">{p.priceFormatted}</div>
                 <div className="mt-1 flex-1 text-[12.5px]">
                   {p.bonusPaise > 0 ? (
-                    <span className="text-good font-medium">+{formatINR(p.bonusPaise)} bonus · {p.totalFormatted} total</span>
+                    <span className="text-good font-medium">
+                      +{p.currency === "USD" ? `$${(p.bonusPaise / 100).toFixed(2)}` : formatINR(p.bonusPaise)} bonus · {p.totalFormatted} total
+                    </span>
                   ) : (
                     <span className="text-mut2">Standard balance</span>
                   )}

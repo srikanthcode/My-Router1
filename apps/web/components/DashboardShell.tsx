@@ -27,10 +27,11 @@ import {
   Wallet,
   X,
 } from "lucide-react";
-import { api, cx, formatINR } from "@/lib/api";
+import { api, ApiError, cx, formatINR } from "@/lib/api";
 import { useDashboardEvents } from "@/lib/useDashboardEvents";
 import { Logo } from "./Logo";
-import { Badge, IconButton, useToast } from "./ui";
+import { ThemeToggle } from "./ThemeToggle";
+import { Badge, Button, IconButton, useToast } from "./ui";
 
 export function getDeterministicAccountNumber(identifier: string): string {
   const clean = (identifier || "").trim().toLowerCase();
@@ -60,17 +61,47 @@ export function getDeterministicUserId(identifier: string): string {
 export interface Me {
   user: { id: string; email: string; name: string; role: string; accountNumber?: string };
   balancePaise: number;
-  plan: { slug: string; name: string; freeRpm: number; queuePriority: number } | null;
+  plan: { slug: string; name: string; freeRpm: number; queuePriority: number; isProUnlimited?: boolean; expiresAt?: string | null } | null;
   astra: { active: boolean; expiresAt: string | null };
 }
 
 interface SessionState {
   me: Me | null;
   loading: boolean;
+  sessionError: string | null;
   refresh: () => Promise<void>;
+  clearLocalSession: () => void;
 }
 
-const SessionCtx = createContext<SessionState>({ me: null, loading: true, refresh: async () => { } });
+const AUTH_SYNC_KEY = "prorouter_auth_event";
+
+export function broadcastAuthSync(type: "login" | "logout") {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(AUTH_SYNC_KEY, JSON.stringify({ type, ts: Date.now() }));
+  } catch {
+    /* ignore private mode */
+  }
+}
+
+export function purgeClientAuthSecrets() {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.removeItem("prorouter_playground_key");
+    window.localStorage.removeItem("prorouter_api_key");
+    window.localStorage.removeItem("prorouter_free_requests_used");
+  } catch {
+    /* ignore */
+  }
+}
+
+const SessionCtx = createContext<SessionState>({
+  me: null,
+  loading: true,
+  sessionError: null,
+  refresh: async () => {},
+  clearLocalSession: () => {},
+});
 export function useSession() {
   return useContext(SessionCtx);
 }
@@ -78,18 +109,87 @@ export function useSession() {
 export function SessionProvider({ children }: { children: ReactNode }) {
   const [me, setMe] = useState<Me | null>(null);
   const [loading, setLoading] = useState(true);
+  const [sessionError, setSessionError] = useState<string | null>(null);
+  const inFlightRef = useRef<Promise<void> | null>(null);
+
   const refresh = useCallback(async () => {
-    try {
-      const data = await api<Me>("/auth/me");
-      setMe(data.user ? data : null);
-    } catch {
-      setMe(null);
-    } finally {
-      setLoading(false);
-    }
+    if (inFlightRef.current) return inFlightRef.current;
+
+    const run = (async () => {
+      try {
+        const data = await api<Me>("/auth/me");
+        if (data?.user) {
+          setMe(data);
+          setSessionError(null);
+        } else {
+          setMe(null);
+          setSessionError(null);
+        }
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 401) {
+          setMe(null);
+          setSessionError(null);
+        } else {
+          // Transient 502/503/504 or network drop must NEVER destroy an active session
+          setSessionError(
+            err instanceof ApiError
+              ? err.message
+              : "Connection to ProRouter API interrupted. Retrying...",
+          );
+        }
+      } finally {
+        setLoading(false);
+        inFlightRef.current = null;
+      }
+    })();
+
+    inFlightRef.current = run;
+    return run;
   }, []);
+
+  const clearLocalSession = useCallback(() => {
+    setMe(null);
+    setSessionError(null);
+    setLoading(false);
+  }, []);
+
   useEffect(() => {
     void refresh();
+  }, [refresh]);
+
+  // Background sliding session keep-alive every 15 minutes when tab is visible
+  useEffect(() => {
+    if (!me?.user) return;
+    const interval = setInterval(() => {
+      if (document.visibilityState === "visible") {
+        void api("/auth/refresh", { method: "POST" }).catch((err) => {
+          if (err instanceof ApiError && err.status === 401) {
+            setMe(null);
+          }
+        });
+      }
+    }, 15 * 60_000);
+    return () => clearInterval(interval);
+  }, [me?.user?.id]);
+
+  // Cross-tab login / logout synchronization
+  useEffect(() => {
+    function onStorage(e: StorageEvent) {
+      if (e.key !== AUTH_SYNC_KEY || !e.newValue) return;
+      try {
+        const evt = JSON.parse(e.newValue) as { type?: string };
+        if (evt.type === "logout") {
+          setMe(null);
+          setSessionError(null);
+        } else if (evt.type === "login") {
+          void refresh();
+        }
+      } catch {
+        void refresh();
+      }
+    }
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
   }, [refresh]);
 
   useDashboardEvents((evt) => {
@@ -99,7 +199,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       void refresh();
     }
   });
-  return <SessionCtx.Provider value={{ me, loading, refresh }}>{children}</SessionCtx.Provider>;
+  return (
+    <SessionCtx.Provider value={{ me, loading, sessionError, refresh, clearLocalSession }}>
+      {children}
+    </SessionCtx.Provider>
+  );
 }
 
 const nav = [
@@ -170,7 +274,7 @@ export function DashboardShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
   const toast = useToast();
-  const { me, loading, refresh } = useSession();
+  const { me, loading, sessionError, refresh, clearLocalSession } = useSession();
   const [drawer, setDrawer] = useState(false);
   const [notifs, setNotifs] = useState<Array<{ id: string; title: string; body: string; readAt: string | null }>>([]);
   const [notifOpen, setNotifOpen] = useState(false);
@@ -216,10 +320,18 @@ export function DashboardShell({ children }: { children: ReactNode }) {
   }, []);
 
   async function logout() {
-    await api("/auth/logout", { method: "POST" });
-    toast.push("Signed out.");
-    router.push("/");
-    router.refresh();
+    try {
+      await api("/auth/logout", { method: "POST" });
+    } catch {
+      /* always clear local state even if backend request fails */
+    } finally {
+      purgeClientAuthSecrets();
+      broadcastAuthSync("logout");
+      clearLocalSession();
+      toast.push("Signed out.");
+      router.push("/");
+      router.refresh();
+    }
   }
 
   const unread = (notifs || []).filter((n) => !n?.readAt).length;
@@ -316,6 +428,7 @@ export function DashboardShell({ children }: { children: ReactNode }) {
               </div>
             </div>
             <div className="flex items-center gap-1.5">
+              <ThemeToggle />
               <Link href="/dashboard/wallet" className="hidden h-9 items-center rounded-lg border border-line px-3 font-mono text-[12.5px] tabular-nums text-fg transition-colors duration-200 hover:bg-white/[0.06] sm:inline-flex">
                 {me ? formatINR(me.balancePaise) : "—"}
               </Link>
@@ -429,6 +542,14 @@ export function DashboardShell({ children }: { children: ReactNode }) {
               <div className="h-8 w-52 animate-pulse rounded-lg bg-white/[0.05]" />
               <div className="h-40 animate-pulse rounded-xl bg-white/[0.04]" />
             </div>
+          ) : !me && sessionError ? (
+            <div className="mx-auto max-w-md rounded-xl border border-line bg-panel p-8 text-center">
+              <h2 className="text-lg font-semibold text-fg">Restoring session...</h2>
+              <p className="mt-2 text-sm text-mut">{sessionError}</p>
+              <Button variant="primary" className="mt-5" onClick={() => void refresh()}>
+                Retry connection
+              </Button>
+            </div>
           ) : !me ? (
             <div className="mx-auto max-w-md rounded-xl border border-line bg-panel p-8 text-center">
               <h2 className="text-lg font-semibold">Sign in required</h2>
@@ -438,7 +559,17 @@ export function DashboardShell({ children }: { children: ReactNode }) {
               </Link>
             </div>
           ) : (
-            children
+            <>
+              {sessionError && (
+                <div className="mb-4 flex items-center justify-between gap-3 rounded-lg border border-warn/30 bg-warn/10 px-3.5 py-2 text-xs text-fg">
+                  <span>{sessionError}</span>
+                  <button type="button" onClick={() => void refresh()} className="font-medium text-accent hover:underline">
+                    Retry
+                  </button>
+                </div>
+              )}
+              {children}
+            </>
           )}
         </main>
       </div>

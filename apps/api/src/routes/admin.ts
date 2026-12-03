@@ -1,8 +1,8 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { and, desc, eq, gte, sql } from "drizzle-orm";
-import { astraCampaigns, astraEntitlements, auditLogs, creditPackages, featureFlags, giftCodeRedemptions, giftCodes, getDb, modelCapabilities, modelLimits, modelPricing, modelProviders, models, notifications, paymentWebhooks, payments, plans, pricingTiers, providerCredentials, providers, providerHealth, requests, systemSettings, users, wallets, walletTransactions, requestAttempts, pricingAuditLogs, pricingSyncLogs, providerCosts, pricingVersions, exchangeRates } from "@pro/database";
-import { ApiError, encryptSecret, formatMoney, randomCode, calculateModelPricing, calculateTokenPrice, DEFAULT_USD_TO_INR_DISPLAY_RATE, isStrictlyPromotionalEligible } from "@pro/shared";
+import { astraCampaigns, astraEntitlements, auditLogs, creditPackages, dailyFreeTokenUsage, featureFlags, giftCodeRedemptions, giftCodes, getDb, modelCapabilities, modelLimits, modelPricing, modelProviders, models, notifications, paymentWebhooks, payments, plans, pricingTiers, providerCredentials, providers, providerHealth, requests, subscriptions, systemSettings, users, wallets, walletTransactions, requestAttempts, pricingAuditLogs, pricingSyncLogs, providerCosts, pricingVersions, exchangeRates } from "@pro/database";
+import { ApiError, DAILY_FREE_ELIGIBLE_MODELS, DAILY_QUOTA_TIMEZONE, PRO_UNLIMITED_DURATION_DAYS, PRO_UNLIMITED_PRICE_PAISE, PRO_UNLIMITED_PRICE_USD_CENTS, encryptSecret, formatMoney, randomCode, calculateModelPricing, calculateTokenPrice, DEFAULT_USD_TO_INR_DISPLAY_RATE, isStrictlyPromotionalEligible } from "@pro/shared";
 import { requireRole, requireUser } from "../lib/auth.js";
 import { creditWallet } from "../lib/wallet.js";
 import { getAdapter } from "../lib/pipeline.js";
@@ -590,7 +590,7 @@ export async function adminRoutes(app: FastifyInstance) {
         operationalReserve: body.operationalReserve ?? 0.10,
       },
       reason: body.reason,
-    }).catch(() => {});
+    }).catch(() => { });
 
     return {
       ok: true,
@@ -660,7 +660,7 @@ export async function adminRoutes(app: FastifyInstance) {
         pricingStatus: body.pricingStatus,
       },
       reason: body.reason,
-    }).catch(() => {});
+    }).catch(() => { });
 
     return {
       ok: true,
@@ -711,7 +711,7 @@ export async function adminRoutes(app: FastifyInstance) {
       status: "completed",
       modelsUpdated: synced,
       errors: [],
-    }).catch(() => {});
+    }).catch(() => { });
 
     return {
       ok: true,
@@ -861,7 +861,7 @@ export async function adminRoutes(app: FastifyInstance) {
   app.get("/admin/diagnostics", getDiagnosticsHandler);
   app.get("/api/admin/diagnostics", getDiagnosticsHandler);
 
-  // ── Free Plan & Pro Unlimited Admin Config (§Phase 11) ──
+  // ── Free Plan & 15-Day Unlimited Pass Admin Config (§Phase 11) ──
   const getBillingConfigHandler = async (request: any) => {
     await requireRole(request, ["admin", "support"]);
     await loadSettings(true);
@@ -870,15 +870,58 @@ export async function adminRoutes(app: FastifyInstance) {
     const map = new Map(settingRows.map((s) => [s.key, s.value]));
     const planRows = await db.select().from(plans).orderBy(plans.sortOrder);
 
+    const modelRows = await db
+      .select({ id: models.id, slug: models.slug, name: models.name, status: models.status })
+      .from(models)
+      .orderBy(models.rank);
+    const mpRows = await db
+      .select({
+        linkId: modelProviders.id,
+        modelId: modelProviders.modelId,
+        providerId: modelProviders.providerId,
+        providerSlug: providers.slug,
+        providerName: providers.name,
+        providerModelId: modelProviders.providerModelId,
+        priority: modelProviders.priority,
+        status: modelProviders.status,
+      })
+      .from(modelProviders)
+      .innerJoin(providers, eq(modelProviders.providerId, providers.id));
+
+    const freeModels = Array.isArray(map.get("DAILY_FREE_ELIGIBLE_MODELS"))
+      ? (map.get("DAILY_FREE_ELIGIBLE_MODELS") as string[])
+      : [...DAILY_FREE_ELIGIBLE_MODELS];
+
+    const rawPassModels = map.get("PRO_UNLIMITED_ELIGIBLE_MODELS");
+    const passModels =
+      Array.isArray(rawPassModels) && !(rawPassModels.length === 1 && rawPassModels[0] === "*")
+        ? (rawPassModels as string[])
+        : freeModels;
+
+    const linksByModel = new Map<string, typeof mpRows>();
+    for (const l of mpRows) {
+      const list = linksByModel.get(l.modelId) ?? [];
+      list.push(l);
+      linksByModel.set(l.modelId, list);
+    }
+
     return {
       dailyFreeTokensPerModel: Number(map.get("DAILY_FREE_TOKENS_ENTITLEMENT") ?? 1_000_000),
-      dailyFreeEligibleModels: map.get("DAILY_FREE_ELIGIBLE_MODELS") ?? ["deepseek-v4.1-flash", "qwen3.8-27b"],
-      proUnlimitedPricePaise: Number(map.get("PRO_UNLIMITED_PRICE_PAISE") ?? 10000),
-      proUnlimitedEligibleModels: map.get("PRO_UNLIMITED_ELIGIBLE_MODELS") ?? ["*"],
+      dailyAllowanceTokens: Number(map.get("DAILY_FREE_TOKENS_ENTITLEMENT") ?? 1_000_000),
+      dailyFreeEligibleModels: freeModels,
+      dailyQuotaTimezone: String(map.get("DAILY_QUOTA_TIMEZONE") ?? DAILY_QUOTA_TIMEZONE),
+      proUnlimitedPricePaise: Number(map.get("PRO_UNLIMITED_PRICE_PAISE") ?? PRO_UNLIMITED_PRICE_PAISE),
+      proUnlimitedPriceUsdCents: Number(map.get("PRO_UNLIMITED_PRICE_USD_CENTS") ?? PRO_UNLIMITED_PRICE_USD_CENTS),
+      proUnlimitedDurationDays: Number(map.get("PRO_UNLIMITED_DURATION_DAYS") ?? PRO_UNLIMITED_DURATION_DAYS),
+      proUnlimitedEligibleModels: passModels,
       proFairUseRpm: Number(map.get("PRO_FAIR_USE_RPM") ?? 60),
       proFairUseConcurrency: Number(map.get("PRO_FAIR_USE_CONCURRENCY") ?? 8),
       proFairUseDailySoftTokens: Number(map.get("PRO_FAIR_USE_DAILY_SOFT_TOKENS") ?? 25_000_000),
       plans: planRows,
+      catalogModels: modelRows.map((m) => ({
+        ...m,
+        providers: linksByModel.get(m.id) ?? [],
+      })),
     };
   };
 
@@ -890,9 +933,13 @@ export async function adminRoutes(app: FastifyInstance) {
     const body = z
       .object({
         dailyFreeTokensPerModel: z.number().int().min(1000).max(50_000_000).optional(),
-        dailyFreeEligibleModels: z.array(z.string().min(1)).min(1).max(10).optional(),
+        dailyAllowanceTokens: z.number().int().min(1000).max(50_000_000).optional(),
+        dailyFreeEligibleModels: z.array(z.string().min(1)).min(1).max(2).optional(),
+        dailyQuotaTimezone: z.string().min(2).max(64).optional(),
         proUnlimitedPricePaise: z.number().int().min(100).max(1_000_000).optional(),
-        proUnlimitedEligibleModels: z.array(z.string().min(1)).min(1).optional(),
+        proUnlimitedPriceUsdCents: z.number().int().min(50).max(100_000).optional(),
+        proUnlimitedDurationDays: z.number().int().min(1).max(365).optional(),
+        proUnlimitedEligibleModels: z.array(z.string().min(1)).min(1).max(2).optional(),
         proFairUseRpm: z.number().int().min(1).max(1000).optional(),
         proFairUseConcurrency: z.number().int().min(1).max(100).optional(),
         proFairUseDailySoftTokens: z.number().int().min(100_000).max(500_000_000).optional(),
@@ -901,9 +948,13 @@ export async function adminRoutes(app: FastifyInstance) {
 
     const db = await getDb();
     const pairs: Array<[string, unknown]> = [];
-    if (body.dailyFreeTokensPerModel !== undefined) pairs.push(["DAILY_FREE_TOKENS_ENTITLEMENT", body.dailyFreeTokensPerModel]);
+    const effectiveAllowance = body.dailyAllowanceTokens ?? body.dailyFreeTokensPerModel;
+    if (effectiveAllowance !== undefined) pairs.push(["DAILY_FREE_TOKENS_ENTITLEMENT", effectiveAllowance]);
     if (body.dailyFreeEligibleModels !== undefined) pairs.push(["DAILY_FREE_ELIGIBLE_MODELS", body.dailyFreeEligibleModels]);
+    if (body.dailyQuotaTimezone !== undefined) pairs.push(["DAILY_QUOTA_TIMEZONE", body.dailyQuotaTimezone]);
     if (body.proUnlimitedPricePaise !== undefined) pairs.push(["PRO_UNLIMITED_PRICE_PAISE", body.proUnlimitedPricePaise]);
+    if (body.proUnlimitedPriceUsdCents !== undefined) pairs.push(["PRO_UNLIMITED_PRICE_USD_CENTS", body.proUnlimitedPriceUsdCents]);
+    if (body.proUnlimitedDurationDays !== undefined) pairs.push(["PRO_UNLIMITED_DURATION_DAYS", body.proUnlimitedDurationDays]);
     if (body.proUnlimitedEligibleModels !== undefined) pairs.push(["PRO_UNLIMITED_ELIGIBLE_MODELS", body.proUnlimitedEligibleModels]);
     if (body.proFairUseRpm !== undefined) pairs.push(["PRO_FAIR_USE_RPM", body.proFairUseRpm]);
     if (body.proFairUseConcurrency !== undefined) pairs.push(["PRO_FAIR_USE_CONCURRENCY", body.proFairUseConcurrency]);
@@ -927,6 +978,7 @@ export async function adminRoutes(app: FastifyInstance) {
     }
     if (
       body.proUnlimitedPricePaise !== undefined ||
+      body.proUnlimitedDurationDays !== undefined ||
       body.proUnlimitedEligibleModels !== undefined ||
       body.proFairUseRpm !== undefined ||
       body.proFairUseConcurrency !== undefined ||
@@ -934,6 +986,7 @@ export async function adminRoutes(app: FastifyInstance) {
     ) {
       const patch: Record<string, unknown> = {};
       if (body.proUnlimitedPricePaise !== undefined) patch.pricePaise = body.proUnlimitedPricePaise;
+      if (body.proUnlimitedDurationDays !== undefined) patch.period = `${body.proUnlimitedDurationDays} days`;
       if (body.proUnlimitedEligibleModels !== undefined) patch.eligibleModels = body.proUnlimitedEligibleModels;
       if (body.proFairUseRpm !== undefined) patch.freeRpm = body.proFairUseRpm;
       if (body.proFairUseConcurrency !== undefined) patch.concurrency = body.proFairUseConcurrency;
@@ -954,6 +1007,133 @@ export async function adminRoutes(app: FastifyInstance) {
 
   app.put("/admin/billing/config", updateBillingConfigHandler);
   app.put("/api/admin/billing/config", updateBillingConfigHandler);
+
+  // Admin: configure upstream routing / provider mapping for a designated model
+  app.put("/admin/models/:id/providers", async (request) => {
+    const admin = await requireRole(request, ["admin"]);
+    const { id } = request.params as { id: string };
+    const body = z
+      .object({
+        publicSlug: z.string().min(1).max(120).optional(),
+        links: z.array(
+          z.object({
+            providerSlug: z.string().min(1),
+            providerModelId: z.string().min(1),
+            priority: z.number().int().min(1).max(100).default(1),
+            status: z.enum(["active", "disabled"]).default("active"),
+          }),
+        ).min(1),
+      })
+      .parse(request.body ?? {});
+
+    const db = await getDb();
+    const modelRows = await db.select().from(models).where(eq(models.id, id));
+    const model = modelRows[0];
+    if (!model) throw new ApiError("not_found", "Model not found.");
+
+    if (body.publicSlug && body.publicSlug !== model.slug) {
+      await db.update(models).set({ slug: body.publicSlug.trim(), updatedAt: new Date() }).where(eq(models.id, id));
+    }
+
+    await db.delete(modelProviders).where(eq(modelProviders.modelId, id));
+    for (const link of body.links) {
+      const prov = (await db.select().from(providers).where(eq(providers.slug, link.providerSlug)))[0];
+      if (!prov) throw new ApiError("not_found", `Provider '${link.providerSlug}' not found.`);
+      await db.insert(modelProviders).values({
+        modelId: id,
+        providerId: prov.id,
+        providerModelId: link.providerModelId.trim(),
+        priority: link.priority,
+        status: link.status,
+      });
+    }
+
+    await db.insert(auditLogs).values({
+      actorUserId: admin.id,
+      action: "model.providers.update",
+      targetType: "model",
+      targetId: id,
+      metadata: body as Record<string, unknown>,
+    });
+
+    return { ok: true, modelId: id };
+  });
+
+  // Admin: live passes, recent payments/failures & daily free quota usage
+  const getBillingOverviewHandler = async (request: any) => {
+    await requireRole(request, ["admin", "support"]);
+    const db = await getDb();
+    const [subRows, payRows, quotaRows] = await Promise.all([
+      db
+        .select({
+          id: subscriptions.id,
+          userId: subscriptions.userId,
+          email: users.email,
+          planSlug: plans.slug,
+          planName: plans.name,
+          status: subscriptions.status,
+          startedAt: subscriptions.startedAt,
+          expiresAt: subscriptions.expiresAt,
+          createdAt: subscriptions.createdAt,
+        })
+        .from(subscriptions)
+        .innerJoin(users, eq(subscriptions.userId, users.id))
+        .innerJoin(plans, eq(subscriptions.planId, plans.id))
+        .orderBy(desc(subscriptions.createdAt))
+        .limit(100),
+      db
+        .select({
+          id: payments.id,
+          userId: payments.userId,
+          email: users.email,
+          invoice: payments.invoiceNumber,
+          amountPaise: payments.amountPaise,
+          status: payments.status,
+          gateway: payments.gateway,
+          gatewayOrderId: payments.gatewayOrderId,
+          metadata: payments.metadata,
+          createdAt: payments.createdAt,
+        })
+        .from(payments)
+        .innerJoin(users, eq(payments.userId, users.id))
+        .orderBy(desc(payments.createdAt))
+        .limit(100),
+      db
+        .select({
+          userId: dailyFreeTokenUsage.userId,
+          email: users.email,
+          modelSlug: dailyFreeTokenUsage.modelSlug,
+          dayKey: dailyFreeTokenUsage.dayKey,
+          tokensConsumed: dailyFreeTokenUsage.tokensConsumed,
+          tokensReserved: dailyFreeTokenUsage.tokensReserved,
+          updatedAt: dailyFreeTokenUsage.updatedAt,
+        })
+        .from(dailyFreeTokenUsage)
+        .innerJoin(users, eq(dailyFreeTokenUsage.userId, users.id))
+        .orderBy(desc(dailyFreeTokenUsage.updatedAt))
+        .limit(100),
+    ]);
+
+    return {
+      subscriptions: subRows.map((s) => ({
+        ...s,
+        startedAt: s.startedAt.toISOString(),
+        expiresAt: s.expiresAt ? s.expiresAt.toISOString() : null,
+        createdAt: s.createdAt.toISOString(),
+      })),
+      payments: payRows.map((p) => ({
+        ...p,
+        createdAt: p.createdAt.toISOString(),
+      })),
+      quotas: quotaRows.map((q) => ({
+        ...q,
+        updatedAt: q.updatedAt.toISOString(),
+      })),
+    };
+  };
+
+  app.get("/admin/billing/overview", getBillingOverviewHandler);
+  app.get("/api/admin/billing/overview", getBillingOverviewHandler);
 }
 
 // small helpers for typed column refs in select

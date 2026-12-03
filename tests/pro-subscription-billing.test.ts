@@ -71,8 +71,8 @@ describe("Free Plan Per-Model 1M/Day Quota, Key Isolation, & ₹100 Pro Unlimite
     process.env.PROVIDER_PROROUTER_GATEWAY_API_KEY = "mock-billing-key";
     process.env.PROVIDER_PROROUTER_GATEWAY_BASE_URL = mockBaseUrl;
 
-    // Bind qwen3.8-27b and gpt-4.1 to prorouter-gateway mock upstream so tests run offline deterministically
-    for (const targetSlug of ["qwen3.8-27b", "gpt-4.1"]) {
+    // Bind deepseek-v4.1-flash, qwen3.8-27b and gpt-4.1 to prorouter-gateway mock upstream so tests run offline deterministically
+    for (const targetSlug of ["deepseek-v4.1-flash", "qwen3.8-27b", "gpt-4.1"]) {
       const mRows = await db.select().from(database.models).where(eq(database.models.slug, targetSlug));
       if (mRows[0]) {
         await db.delete(database.modelProviders).where(eq(database.modelProviders.modelId, mRows[0].id));
@@ -130,38 +130,59 @@ describe("Free Plan Per-Model 1M/Day Quota, Key Isolation, & ₹100 Pro Unlimite
     fs.rmSync(path.resolve(TEST_DB), { recursive: true, force: true });
   });
 
-  it("Seeds Free (₹0) and Pro Unlimited (₹100/month) plans accurately", async () => {
+  it("Seeds Free (₹0) and 15-Day Unlimited Pass (₹100 / $1, 15 days, non-recurring) accurately", async () => {
     const res = await app.inject({ method: "GET", url: "/plans" });
     expect(res.statusCode).toBe(200);
-    const items = res.json().items as Array<any>;
+    const body = res.json();
+    const items = body.items as Array<any>;
     const freePlan = items.find((p) => p.slug === "free");
-    const proUnlimited = items.find((p) => p.slug === "pro-unlimited");
+    const passPlan = items.find((p) => p.slug === "pro-unlimited");
     expect(freePlan.pricePaise).toBe(0);
     expect(freePlan.eligibleModels).toEqual(["deepseek-v4.1-flash", "qwen3.8-27b"]);
-    expect(proUnlimited.pricePaise).toBe(10000);
-    expect(proUnlimited.fairUsePolicy).toBeDefined();
+    expect(passPlan.name).toBe("15-Day Unlimited Pass");
+    expect(passPlan.pricePaise).toBe(10000);
+    expect(passPlan.priceUsdCents).toBe(100);
+    expect(passPlan.durationDays).toBe(15);
+    expect(passPlan.isRecurring).toBe(false);
+    expect(passPlan.eligibleModels).toEqual(["deepseek-v4.1-flash", "qwen3.8-27b"]);
+    expect(body.config.dailyQuotaTimezone).toBe("Asia/Kolkata");
+    expect(passPlan.fairUsePolicy).toBeDefined();
   });
 
-  it("Gives independent 1,000,000 tokens/day per eligible model and enforces atomic account-level quota across multiple API keys", async () => {
+  it("Enforces shared 1,000,000 tokens/day across both free models and atomically across multiple API keys", async () => {
     const entitlement = await import("../apps/api/src/lib/daily-entitlement.js");
 
-    // Exhaust 990,000 tokens of DeepSeek V4.1 Flash for freeUserId
-    const r1 = await entitlement.reserveDailyFreeTokens({
+    // Consume 250,000 on DeepSeek V4.1 Flash -> 750,000 remaining across both models
+    const r0 = await entitlement.reserveDailyFreeTokens({
       userId: freeUserId,
       modelSlug: "deepseek-v4.1-flash",
-      estimatedTokens: 990_000,
+      estimatedTokens: 250_000,
     });
-    expect(r1.reservedTokens).toBe(990_000);
+    expect(r0.reservedTokens).toBe(250_000);
     await entitlement.settleDailyFreeTokens({
       userId: freeUserId,
       modelSlug: "deepseek-v4.1-flash",
-      reservedTokens: 990_000,
-      actualTokens: 990_000,
+      reservedTokens: 250_000,
+      actualTokens: 250_000,
     });
+    const afterFirst = await entitlement.getDailyFreeQuota(freeUserId);
+    expect(afterFirst.tokensConsumed).toBe(250_000);
+    expect(afterFirst.tokensRemaining).toBe(750_000);
+    expect(afterFirst.timezone).toBe("Asia/Kolkata");
 
-    // Qwen3.8-27B must STILL have full 1,000,000 tokens/day independently!
-    const qwenQuota = await entitlement.getDailyFreeQuota(freeUserId, "qwen3.8-27b");
-    expect(qwenQuota.tokensRemaining).toBe(1_000_000);
+    // Exhaust 740,000 more on Qwen3.8-27B -> 10,000 remaining total in shared pool
+    const r1 = await entitlement.reserveDailyFreeTokens({
+      userId: freeUserId,
+      modelSlug: "qwen3.8-27b",
+      estimatedTokens: 740_000,
+    });
+    expect(r1.reservedTokens).toBe(740_000);
+    await entitlement.settleDailyFreeTokens({
+      userId: freeUserId,
+      modelSlug: "qwen3.8-27b",
+      reservedTokens: 740_000,
+      actualTokens: 740_000,
+    });
 
     // Concurrent race protection: 5 parallel reservations of 5,000 tokens can only succeed for remaining 10,000 total!
     const results = await Promise.all(
@@ -197,7 +218,7 @@ describe("Free Plan Per-Model 1M/Day Quota, Key Isolation, & ₹100 Pro Unlimite
     }
 
     // Key #3 calling deepseek-v4.1-flash must be blocked with 429 free_quota_exceeded
-    const exhaustedCall = await app.inject({
+    const exhaustedDeepseek = await app.inject({
       method: "POST",
       url: "/v1/chat/completions",
       headers: { authorization: `Bearer ${secrets[2]}` },
@@ -206,11 +227,11 @@ describe("Free Plan Per-Model 1M/Day Quota, Key Isolation, & ₹100 Pro Unlimite
         messages: [{ role: "user", content: "Hello" }],
       },
     });
-    expect(exhaustedCall.statusCode).toBe(429);
-    expect(exhaustedCall.json().error.code).toBe("free_quota_exceeded");
+    expect(exhaustedDeepseek.statusCode).toBe(429);
+    expect(exhaustedDeepseek.json().error.code).toBe("free_quota_exceeded");
 
-    // Key #1 calling qwen3.8-27b MUST still work because qwen3.8-27b has its own 1M/day budget!
-    const qwenCall = await app.inject({
+    // Key #1 calling qwen3.8-27b MUST also be blocked because shared 1M daily allowance is exhausted
+    const exhaustedQwen = await app.inject({
       method: "POST",
       url: "/v1/chat/completions",
       headers: { authorization: `Bearer ${secrets[0]}` },
@@ -219,7 +240,8 @@ describe("Free Plan Per-Model 1M/Day Quota, Key Isolation, & ₹100 Pro Unlimite
         messages: [{ role: "user", content: "Hello" }],
       },
     });
-    expect(qwenCall.statusCode).toBe(200);
+    expect(exhaustedQwen.statusCode).toBe(429);
+    expect(exhaustedQwen.json().error.code).toBe("free_quota_exceeded");
   });
 
   it("Rejects forged Razorpay signature, activates ₹100 Pro Unlimited on valid verify/webhook idempotently, and prevents wallet double-credit", async () => {
@@ -306,53 +328,81 @@ describe("Free Plan Per-Model 1M/Day Quota, Key Isolation, & ₹100 Pro Unlimite
     expect(wh2.json().status).toBe("duplicate_ignored");
   });
 
-  it("Allows Pro Unlimited user to run paid/eligible models at ₹0 and respects Fair-Use & Cancel lifecycle", async () => {
+  it("Covers ONLY the 2 designated eligible models under 15-Day Pass, blocks non-eligible paid models without balance, and reverts cleanly on cancel/expiry", async () => {
     const proKeyRes = await app.inject({
       method: "POST",
       url: "/keys",
       headers: { cookie: proUserCookie },
-      payload: { name: "pro-unlimited-key" },
+      payload: { name: "pass-15d-key" },
     });
     const proKey = proKeyRes.json().secret;
 
-    // Even a paid non-free-tier model works for Pro Unlimited with ₹0 balance!
-    const call = await app.inject({
+    // 1. Designated eligible model (qwen3.8-27b) works at ₹0 even past free limits
+    const eligibleCall = await app.inject({
+      method: "POST",
+      url: "/v1/chat/completions",
+      headers: { authorization: `Bearer ${proKey}` },
+      payload: {
+        model: "qwen3.8-27b",
+        messages: [{ role: "user", content: "Test 15-Day Pass coverage" }],
+      },
+    });
+    expect(eligibleCall.statusCode).toBe(200);
+    expect(eligibleCall.json().uno.cost_paise).toBe(0);
+
+    // 2. Non-eligible paid model (gpt-4.1) MUST NOT be unlocked by the 15-Day Pass (returns 402 with ₹0 wallet)
+    const nonEligibleCall = await app.inject({
       method: "POST",
       url: "/v1/chat/completions",
       headers: { authorization: `Bearer ${proKey}` },
       payload: {
         model: "gpt-4.1",
-        messages: [{ role: "user", content: "Test Pro Unlimited coverage" }],
+        messages: [{ role: "user", content: "Should require paid wallet balance" }],
       },
     });
-    expect(call.statusCode).toBe(200);
-    expect(call.json().uno.cost_paise).toBe(0);
+    expect(nonEligibleCall.statusCode).toBe(402);
 
-    // Fair-use hard guardrail blocks excessive context size cleanly (> 262,144 tokens)
+    // 3. Fair-use hard guardrail blocks excessive context size cleanly (> 262,144 tokens) on eligible model
     const hugeContext = "word ".repeat(250000);
     const hugeRes = await app.inject({
       method: "POST",
       url: "/v1/chat/completions",
       headers: { authorization: `Bearer ${proKey}` },
       payload: {
-        model: "gpt-4.1",
+        model: "qwen3.8-27b",
         messages: [{ role: "user", content: hugeContext }],
       },
     });
     expect(hugeRes.statusCode).toBe(400);
     expect(hugeRes.json().error.message).toContain("fair-use context guardrail");
 
-    // Admin can configure billing rules & fair-use thresholds live
+    // 4. Admin can configure USD cents, duration days, & fair-use thresholds live
     const cfgRes = await app.inject({
       method: "PUT",
       url: "/admin/billing/config",
       headers: { cookie: adminCookie },
-      payload: { proFairUseRpm: 45 },
+      payload: { proFairUseRpm: 45, proUnlimitedPriceUsdCents: 100, proUnlimitedDurationDays: 15 },
     });
     expect(cfgRes.statusCode).toBe(200);
     expect(cfgRes.json().proFairUseRpm).toBe(45);
+    expect(cfgRes.json().proUnlimitedPriceUsdCents).toBe(100);
+    expect(cfgRes.json().proUnlimitedDurationDays).toBe(15);
 
-    // Schedule period-end cancel -> retains access until expiry; immediate cancel -> revokes immediately
+    // 5. USD checkout order honors exact $1 (100 cents)
+    const subLib = await import("../apps/api/src/lib/subscription.js");
+    const usdOrder = await subLib.createProCheckoutOrder({
+      userId: proUserId,
+      planSlug: "pro-unlimited",
+      currency: "USD",
+      idempotencyKey: "sub-order-usd-1",
+      fetchImpl: (async () =>
+        new Response(JSON.stringify({ id: "order_rzp_mock_usd_100" }), { status: 200 })) as any,
+    });
+    expect(usdOrder.amountPaise).toBe(100);
+    expect(usdOrder.currency).toBe("USD");
+    expect(usdOrder.amountFormatted).toBe("$1.00");
+
+    // 6. Immediate cancel revokes active pass cleanly
     const cancelRes = await app.inject({
       method: "POST",
       url: "/subscriptions/cancel",
@@ -362,15 +412,12 @@ describe("Free Plan Per-Model 1M/Day Quota, Key Isolation, & ₹100 Pro Unlimite
     expect(cancelRes.statusCode).toBe(200);
     expect(cancelRes.json().status).toBe("cancelled");
 
-    const afterCancelCall = await app.inject({
-      method: "POST",
-      url: "/v1/chat/completions",
-      headers: { authorization: `Bearer ${proKey}` },
-      payload: {
-        model: "gpt-4.1",
-        messages: [{ role: "user", content: "Should fail without balance after immediate cancel" }],
-      },
+    const meAfterCancel = await app.inject({
+      method: "GET",
+      url: "/auth/me",
+      headers: { cookie: proUserCookie },
     });
-    expect(afterCancelCall.statusCode).toBe(402);
+    expect(meAfterCancel.json().plan.slug).toBe("free");
+    expect(meAfterCancel.json().plan.isProUnlimited).toBe(false);
   });
 });

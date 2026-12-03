@@ -9,14 +9,37 @@ const BACKEND_BASE = (process.env.API_BASE_URL || process.env.NEXT_PUBLIC_API_UR
   .replace(/\/+$/, "");
 
 let lastBackendFailureTime = 0;
-const BACKEND_FAILURE_COOLDOWN_MS = 10_000; // 10 seconds cooldown after backend down/timeout
+const BACKEND_FAILURE_COOLDOWN_MS = 10_000; // 10 seconds cooldown for public fallback only
 const PROXY_TIMEOUT_MS = 30_000; // 30 seconds timeout to handle Render cold starts cleanly
 
-async function proxyRequest(req: NextRequest, path: string[]) {
-  const isCooldownActive = Date.now() - lastBackendFailureTime < BACKEND_FAILURE_COOLDOWN_MS;
+const STATEFUL_PREFIXES = new Set([
+  "auth",
+  "keys",
+  "dashboard",
+  "subscriptions",
+  "wallet",
+  "payments",
+  "promotions",
+  "admin",
+  "usage",
+  "notifications",
+]);
 
-  // If an external backend is configured and cooldown is not active, try backend
-  if (BACKEND_BASE && !BACKEND_BASE.includes("127.0.0.1") && !BACKEND_BASE.includes("localhost") && !isCooldownActive) {
+function sleep(ms: number) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function proxyRequest(req: NextRequest, path: string[]) {
+  const firstSegment = (path[0] || "").toLowerCase();
+  const isStateful = STATEFUL_PREFIXES.has(firstSegment);
+  const hasExternalBackend = Boolean(
+    BACKEND_BASE && !BACKEND_BASE.includes("127.0.0.1") && !BACKEND_BASE.includes("localhost"),
+  );
+  const isCooldownActive = !isStateful && Date.now() - lastBackendFailureTime < BACKEND_FAILURE_COOLDOWN_MS;
+
+  // Stateful/authenticated routes must ALWAYS hit the authoritative backend when configured,
+  // never falling back to stateless builtin-gateway which lacks DB sessions (preventing fake 401 logouts).
+  if (hasExternalBackend && !isCooldownActive) {
     const subpath = path.join("/");
     const search = req.nextUrl.search || "";
     const targetUrl = `${BACKEND_BASE}/${subpath}${search}`;
@@ -42,56 +65,96 @@ async function proxyRequest(req: NextRequest, path: string[]) {
     }
 
     const isEventStream = subpath.includes("events") || req.headers.get("accept")?.includes("text/event-stream");
-    const controller = new AbortController();
-    const timeoutId = isEventStream ? null : setTimeout(() => controller.abort(), PROXY_TIMEOUT_MS);
+    const maxAttempts = req.method === "GET" || req.method === "HEAD" ? 2 : 1;
 
-    try {
-      const backendRes = await fetch(targetUrl, {
-        method: req.method,
-        headers: forwardHeaders,
-        body,
-        signal: controller.signal,
-        redirect: "manual",
-      });
-      if (timeoutId) clearTimeout(timeoutId);
-
-      const contentType = backendRes.headers.get("content-type") || "";
-
-      // Forward authoritative 2xx and 4xx responses from backend directly (never hide auth/validation errors behind an empty fallback)
-      if (backendRes.status < 500 && (contentType.includes("application/json") || contentType.includes("text/event-stream") || backendRes.status === 204)) {
-        lastBackendFailureTime = 0; // Backend is healthy
-        const resHeaders = new Headers();
-        backendRes.headers.forEach((val: string, key: string) => {
-          const k = key.toLowerCase();
-          if (k !== "content-encoding" && k !== "content-length") {
-            resHeaders.set(key, val);
-          }
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      const controller = new AbortController();
+      const timeoutId = isEventStream ? null : setTimeout(() => controller.abort(), PROXY_TIMEOUT_MS);
+      try {
+        const backendRes = await fetch(targetUrl, {
+          method: req.method,
+          headers: forwardHeaders,
+          body,
+          signal: controller.signal,
+          redirect: "manual",
         });
+        if (timeoutId) clearTimeout(timeoutId);
 
-        const rawSetCookies = (backendRes.headers as unknown as { getSetCookie?: () => string[] }).getSetCookie?.() || [];
-        if (rawSetCookies.length > 0) {
-          resHeaders.delete("set-cookie");
-          for (const sc of rawSetCookies) {
-            resHeaders.append("set-cookie", sc);
+        const contentType = backendRes.headers.get("content-type") || "";
+
+        // Forward authoritative 2xx and 4xx responses from backend directly (never hide auth/validation errors behind an empty fallback)
+        if (
+          backendRes.status < 500 &&
+          (contentType.includes("application/json") ||
+            contentType.includes("text/event-stream") ||
+            backendRes.status === 204)
+        ) {
+          lastBackendFailureTime = 0;
+          const resHeaders = new Headers();
+          backendRes.headers.forEach((val: string, key: string) => {
+            const k = key.toLowerCase();
+            if (k !== "content-encoding" && k !== "content-length") {
+              resHeaders.set(key, val);
+            }
+          });
+
+          const rawSetCookies =
+            (backendRes.headers as unknown as { getSetCookie?: () => string[] }).getSetCookie?.() || [];
+          if (rawSetCookies.length > 0) {
+            resHeaders.delete("set-cookie");
+            for (const sc of rawSetCookies) {
+              resHeaders.append("set-cookie", sc);
+            }
           }
+
+          return new Response(backendRes.body, {
+            status: backendRes.status,
+            statusText: backendRes.statusText,
+            headers: resHeaders,
+          });
         }
 
-        return new Response(backendRes.body, {
-          status: backendRes.status,
-          statusText: backendRes.statusText,
-          headers: resHeaders,
-        });
-      } else if (backendRes.status >= 500) {
-        // Backend returned 502/503/504
-        lastBackendFailureTime = Date.now();
+        if (backendRes.status >= 500) {
+          if (attempt < maxAttempts && (backendRes.status === 502 || backendRes.status === 503 || backendRes.status === 504)) {
+            await sleep(700);
+            continue;
+          }
+          if (!isStateful) lastBackendFailureTime = Date.now();
+          if (isStateful) {
+            return NextResponse.json(
+              {
+                error: {
+                  code: "upstream_temporarily_unavailable",
+                  message: "Authentication or backend service is temporarily waking up. Please retry.",
+                },
+              },
+              { status: 503 },
+            );
+          }
+        }
+      } catch {
+        if (timeoutId) clearTimeout(timeoutId);
+        if (attempt < maxAttempts) {
+          await sleep(700);
+          continue;
+        }
+        if (!isStateful) lastBackendFailureTime = Date.now();
+        if (isStateful) {
+          return NextResponse.json(
+            {
+              error: {
+                code: "upstream_temporarily_unavailable",
+                message: "Backend service is temporarily unreachable. Please retry in a moment.",
+              },
+            },
+            { status: 503 },
+          );
+        }
       }
-    } catch {
-      if (timeoutId) clearTimeout(timeoutId);
-      lastBackendFailureTime = Date.now();
     }
   }
 
-  // Built-in resilient fallback gateway
+  // Built-in resilient fallback gateway (local dev or public non-stateful routes only)
   return handleFallback(req, path);
 }
 

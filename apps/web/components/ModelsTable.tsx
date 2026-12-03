@@ -553,8 +553,8 @@ export function ModelsTable({
                       <td className="py-3 px-3">
                         <div className="flex flex-wrap items-center gap-1">
                           {m.capabilities?.toolCalls && (
-                            <span className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.2 text-[9.5px] bg-emerald-500/10 text-emerald-400 border border-emerald-500/30 font-medium">
-                              <Code2 className="size-2.5 text-emerald-400" /> Agent Ready
+                            <span className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.2 text-[9.5px] bg-good/15 text-good border border-good/30 font-medium">
+                              <Code2 className="size-2.5 text-good" /> Agent Ready
                             </span>
                           )}
                           {m.capabilities?.reasoning && (

@@ -2,9 +2,9 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { and, desc, eq, gt, lt, sql } from "drizzle-orm";
 import { astraCampaigns, astraEntitlements, auditLogs, getDb, giftCodeRedemptions, giftCodes, notifications, promotionalActivations, users } from "@pro/database";
-import { ApiError, formatMoney, randomCode, PROMO_DURATION_MS, isPromotionActive, PROMOTIONAL_48H_MODELS, resolvePromotionalCanonicalId, isStrictlyPromotionalEligible, checkPromotionStatus, DAILY_FREE_ALLOWANCE_TOKENS, DAILY_FREE_ELIGIBLE_MODELS, resolveDailyFreeEligibleId, isDailyFreeEligible, getNextUtcResetTime } from "@pro/shared";
+import { ApiError, formatMoney, randomCode, PROMO_DURATION_MS, isPromotionActive, PROMOTIONAL_48H_MODELS, resolvePromotionalCanonicalId, isStrictlyPromotionalEligible, checkPromotionStatus, DAILY_FREE_ALLOWANCE_TOKENS, DAILY_FREE_ELIGIBLE_MODELS, DAILY_QUOTA_TIMEZONE, resolveDailyFreeEligibleId, isDailyFreeEligible, getNextResetTimeForTimezone } from "@pro/shared";
 import { requireUser } from "../lib/auth.js";
-import { getDailyFreeQuota } from "../lib/daily-entitlement.js";
+import { getDailyFreeQuota, getConfiguredFreeModels, getDailyQuotaTimezone, getDailyAllowanceLimit } from "../lib/daily-entitlement.js";
 import { getFlag } from "../lib/settings.js";
 
 async function getActiveCampaign() {
@@ -161,28 +161,33 @@ export async function promotionRoutes(app: FastifyInstance) {
   const getPromoStatusHandler = async (request: any) => {
     const q = (request.query || {}) as { modelId?: string };
     const queryModel = q.modelId?.trim();
-    const isModelEligible = queryModel ? isDailyFreeEligible(queryModel) : true;
+    const configuredModels = await getConfiguredFreeModels();
+    const tz = await getDailyQuotaTimezone();
+    const dailyLimit = await getDailyAllowanceLimit();
+    const isModelEligible = queryModel ? resolveDailyFreeEligibleId(queryModel, configuredModels) !== null : true;
+    const nextReset = getNextResetTimeForTimezone(tz);
 
     let status = {
       campaign: "daily-free-entitlement",
       name: "Daily Free Token Entitlement",
-      eligibleModels: ["deepseek-v4.1-flash", "qwen3.8-27b"],
+      eligibleModels: configuredModels,
+      timezone: tz,
       modelId: queryModel ?? null,
       isModelEligible,
       activated: true,
       active: true,
-      dailyAllowanceTokens: DAILY_FREE_ALLOWANCE_TOKENS,
+      dailyAllowanceTokens: dailyLimit,
       tokensConsumedToday: 0,
-      tokensRemainingToday: DAILY_FREE_ALLOWANCE_TOKENS,
-      nextResetAt: getNextUtcResetTime().toISOString(),
-      remainingMs: getNextUtcResetTime().getTime() - Date.now(),
-      remainingFormatted: `${DAILY_FREE_ALLOWANCE_TOKENS.toLocaleString()} / ${DAILY_FREE_ALLOWANCE_TOKENS.toLocaleString()} free tokens remaining`,
+      tokensRemainingToday: dailyLimit,
+      nextResetAt: nextReset.toISOString(),
+      remainingMs: nextReset.getTime() - Date.now(),
+      remainingFormatted: `${dailyLimit.toLocaleString()} / ${dailyLimit.toLocaleString()} free tokens remaining`,
       quota: {
         maxRequestsPerDay: 5000,
         requestsConsumed: 0,
-        maxTokensPerDay: DAILY_FREE_ALLOWANCE_TOKENS,
+        maxTokensPerDay: dailyLimit,
         tokensConsumed: 0,
-        tokensRemaining: DAILY_FREE_ALLOWANCE_TOKENS,
+        tokensRemaining: dailyLimit,
         quotaExceeded: false,
       },
     };

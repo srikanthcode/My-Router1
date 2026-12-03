@@ -3,16 +3,21 @@ import { and, desc, eq, sql } from "drizzle-orm";
 import { getDb, payments, plans, requests, subscriptions } from "@pro/database";
 import {
   ApiError,
+  DAILY_FREE_ELIGIBLE_MODELS,
+  DAILY_QUOTA_TIMEZONE,
   DEFAULT_PRO_FAIR_USE_POLICY,
   PRO_UNLIMITED_DURATION_DAYS,
   PRO_UNLIMITED_PRICE_PAISE,
   PRO_UNLIMITED_PRICE_USD_CENTS,
   env,
   formatMoney,
+  getStartOfDayForTimezone,
+  resolveDailyFreeEligibleId,
   type ProFairUsePolicy,
 } from "@pro/shared";
 import { checkRateLimit } from "./ratelimit.js";
 import { getNumber, getSetting } from "./settings.js";
+import { getDailyQuotaTimezone } from "./daily-entitlement.js";
 import { eventHub } from "./events.js";
 
 export interface ActiveSubscriptionInfo {
@@ -20,6 +25,8 @@ export interface ActiveSubscriptionInfo {
   planSlug: string;
   planName: string;
   isProUnlimited: boolean;
+  isRecurring: boolean;
+  durationDays: number;
   status: string;
   expiresAt: string | null;
   startedAt: string | null;
@@ -37,16 +44,30 @@ const PRO_PLAN_SLUGS = new Set(["pro-unlimited", "pro", "ultra"]);
 
 export async function getProFairUseConfig(): Promise<{
   pricePaise: number;
+  priceUsdCents: number;
+  durationDays: number;
   eligibleModels: string[];
   fairUse: ProFairUsePolicy;
 }> {
   const pricePaise = await getNumber("PRO_UNLIMITED_PRICE_PAISE", PRO_UNLIMITED_PRICE_PAISE);
-  const rawEligible = await getSetting<unknown>("PRO_UNLIMITED_ELIGIBLE_MODELS", ["*"]);
-  const eligibleModels = Array.isArray(rawEligible)
+  const priceUsdCents = await getNumber("PRO_UNLIMITED_PRICE_USD_CENTS", PRO_UNLIMITED_PRICE_USD_CENTS);
+  const durationDays = await getNumber("PRO_UNLIMITED_DURATION_DAYS", PRO_UNLIMITED_DURATION_DAYS);
+  const defaultFree = await getSetting<unknown>("DAILY_FREE_ELIGIBLE_MODELS", [...DAILY_FREE_ELIGIBLE_MODELS]);
+  const fallbackTwo = Array.isArray(defaultFree)
+    ? defaultFree.map((m) => String(m).trim().toLowerCase()).filter(Boolean).slice(0, 2)
+    : [...DAILY_FREE_ELIGIBLE_MODELS];
+
+  const rawEligible = await getSetting<unknown>("PRO_UNLIMITED_ELIGIBLE_MODELS", fallbackTwo);
+  let eligibleModels = Array.isArray(rawEligible)
     ? rawEligible.map((m) => String(m).trim().toLowerCase()).filter(Boolean)
     : typeof rawEligible === "string"
       ? rawEligible.split(",").map((m) => m.trim().toLowerCase()).filter(Boolean)
-      : ["*"];
+      : fallbackTwo;
+
+  // Never allow wildcard "*" unless explicitly intended? Wait: our 15-day pass applies ONLY to the 2 designated models.
+  if (eligibleModels.length === 0 || (eligibleModels.length === 1 && eligibleModels[0] === "*")) {
+    eligibleModels = fallbackTwo.length > 0 ? fallbackTwo : [...DAILY_FREE_ELIGIBLE_MODELS];
+  }
 
   const rpmLimit = await getNumber("PRO_FAIR_USE_RPM", DEFAULT_PRO_FAIR_USE_POLICY.rpmLimit);
   const concurrencyLimit = await getNumber("PRO_FAIR_USE_CONCURRENCY", DEFAULT_PRO_FAIR_USE_POLICY.concurrencyLimit);
@@ -57,14 +78,16 @@ export async function getProFairUseConfig(): Promise<{
 
   return {
     pricePaise,
-    eligibleModels: eligibleModels.length > 0 ? eligibleModels : ["*"],
+    priceUsdCents,
+    durationDays,
+    eligibleModels: eligibleModels.slice(0, 2),
     fairUse: {
       rpmLimit,
       concurrencyLimit,
       dailySoftTokenCap,
       maxContextTokens: DEFAULT_PRO_FAIR_USE_POLICY.maxContextTokens,
       maxOutputTokens: DEFAULT_PRO_FAIR_USE_POLICY.maxOutputTokens,
-      policySummary: `Unlimited tokens on eligible models subject to anti-abuse fair-use limits: ${rpmLimit} req/min, ${concurrencyLimit} concurrent streams, and ${(dailySoftTokenCap / 1_000_000).toFixed(0)}M tokens/day high-volume protection.`,
+      policySummary: `Unlimited eligible usage on the 2 designated AI models for ${durationDays} days under fair-use safeguards: ${rpmLimit} req/min, ${concurrencyLimit} concurrent streams, upstream rate limits, and automated anti-abuse protection.`,
     },
   };
 }
@@ -110,6 +133,8 @@ export async function getActiveSubscriptionState(userId: string): Promise<Active
       planSlug: "free",
       planName: freePlan?.name ?? "Free",
       isProUnlimited: false,
+      isRecurring: false,
+      durationDays: 1,
       status: "free",
       expiresAt: null,
       startedAt: null,
@@ -121,16 +146,20 @@ export async function getActiveSubscriptionState(userId: string): Promise<Active
       queuePriority: freePlan?.queuePriority ?? 10,
       eligibleModels: Array.isArray(freePlan?.eligibleModels) && freePlan.eligibleModels.length > 0
         ? freePlan.eligibleModels
-        : ["deepseek-v4.1-flash", "qwen3.8-27b"],
+        : [...DAILY_FREE_ELIGIBLE_MODELS],
       fairUsePolicy: proCfg.fairUse,
     };
   }
 
   const isProUnlimited = PRO_PLAN_SLUGS.has(matched.plan.slug);
-  const planEligible =
+  const rawPlanEligible =
     Array.isArray(matched.plan.eligibleModels) && matched.plan.eligibleModels.length > 0
       ? matched.plan.eligibleModels
       : proCfg.eligibleModels;
+  const planEligible =
+    rawPlanEligible.length === 1 && rawPlanEligible[0] === "*"
+      ? proCfg.eligibleModels
+      : rawPlanEligible;
 
   const planFairUse = matched.plan.fairUsePolicy as Partial<ProFairUsePolicy> | undefined;
   const mergedFairUse: ProFairUsePolicy = {
@@ -145,8 +174,10 @@ export async function getActiveSubscriptionState(userId: string): Promise<Active
   return {
     hasSubscription: true,
     planSlug: matched.plan.slug,
-    planName: matched.plan.name,
+    planName: matched.plan.slug === "pro-unlimited" ? "15-Day Unlimited Pass" : matched.plan.name,
     isProUnlimited,
+    isRecurring: false,
+    durationDays: proCfg.durationDays,
     status: matched.sub.status,
     expiresAt: matched.sub.expiresAt ? matched.sub.expiresAt.toISOString() : null,
     startedAt: matched.sub.startedAt.toISOString(),
@@ -162,11 +193,17 @@ export async function getActiveSubscriptionState(userId: string): Promise<Active
 }
 
 export function isModelCoveredByProUnlimited(modelSlug: string, eligibleModels: string[]): boolean {
-  if (eligibleModels.includes("*")) return true;
+  if (!eligibleModels || eligibleModels.length === 0) return false;
+  const cleanEligible = eligibleModels.map((m) => m.trim().toLowerCase()).filter(Boolean);
+  if (cleanEligible.length === 0 || (cleanEligible.length === 1 && cleanEligible[0] === "*")) {
+    return resolveDailyFreeEligibleId(modelSlug, DAILY_FREE_ELIGIBLE_MODELS) !== null;
+  }
+  if (resolveDailyFreeEligibleId(modelSlug, cleanEligible) !== null) {
+    return true;
+  }
   const normalized = modelSlug.trim().toLowerCase();
-  return eligibleModels.some((entry) => {
-    const e = entry.trim().toLowerCase();
-    return e === normalized || e === `prorouter/${normalized}` || `prorouter/${e}` === normalized;
+  return cleanEligible.some((entry) => {
+    return entry === normalized || entry === `prorouter/${normalized}` || `prorouter/${entry}` === normalized;
   });
 }
 
@@ -199,15 +236,15 @@ export async function checkProFairUse(params: {
   }
 
   const db = await getDb();
-  const startOfUtcDay = new Date();
-  startOfUtcDay.setUTCHours(0, 0, 0, 0);
+  const timezone = await getDailyQuotaTimezone().catch(() => DAILY_QUOTA_TIMEZONE);
+  const startOfTzDay = getStartOfDayForTimezone(timezone);
 
   const agg = await db
     .select({
       tokens: sql<number>`coalesce(sum(${requests.totalTokens}), 0)::int`,
     })
     .from(requests)
-    .where(and(eq(requests.userId, params.userId), sql`${requests.createdAt} >= ${startOfUtcDay}`));
+    .where(and(eq(requests.userId, params.userId), sql`${requests.createdAt} >= ${startOfTzDay}`));
 
   const dailyTokensUsed = Number(agg[0]?.tokens ?? 0);
   const softCap = params.fairUse.dailySoftTokenCap;
@@ -216,7 +253,7 @@ export async function checkProFairUse(params: {
   if (dailyTokensUsed >= hardAntiAbuseCap) {
     throw new ApiError(
       "free_quota_exceeded",
-      `Pro Unlimited daily fair-use anti-abuse threshold reached (${(dailyTokensUsed / 1_000_000).toFixed(1)}M tokens used today). Resets at 00:00 UTC.`,
+      `15-Day Unlimited Pass daily fair-use anti-abuse threshold reached (${(dailyTokensUsed / 1_000_000).toFixed(1)}M tokens used today). Resets daily at midnight ${timezone}.`,
       { retryAfter: 3600 },
     );
   }
@@ -275,7 +312,8 @@ export async function activateSubscriptionForPayment(params: {
     throw new ApiError("not_found", `Subscription plan '${targetSlug}' not found.`);
   }
 
-  const durationDays = params.durationDays ?? PRO_UNLIMITED_DURATION_DAYS;
+  const configDuration = await getNumber("PRO_UNLIMITED_DURATION_DAYS", PRO_UNLIMITED_DURATION_DAYS);
+  const durationDays = params.durationDays ?? configDuration;
   const now = new Date();
 
   const existing = await db
@@ -359,9 +397,10 @@ export async function createProCheckoutOrder(params: {
   }
 
   const currency = params.currency ?? "INR";
-  const proPriceSetting = await getNumber("PRO_UNLIMITED_PRICE_PAISE", plan.pricePaise);
-  const effectiveInrPaise = requestedSlug === "pro-unlimited" ? proPriceSetting : plan.pricePaise;
-  const amountMinor = currency === "USD" ? Math.max(100, Math.round(effectiveInrPaise / 100) || PRO_UNLIMITED_PRICE_USD_CENTS) : effectiveInrPaise;
+  const proCfg = await getProFairUseConfig();
+  const effectiveInrPaise = requestedSlug === "pro-unlimited" ? proCfg.pricePaise : plan.pricePaise;
+  const effectiveUsdCents = requestedSlug === "pro-unlimited" ? proCfg.priceUsdCents : Math.max(100, Math.round(plan.pricePaise / 100));
+  const amountMinor = currency === "USD" ? effectiveUsdCents : effectiveInrPaise;
 
   if (params.idempotencyKey) {
     const existing = await db.select().from(payments).where(eq(payments.idempotencyKey, params.idempotencyKey));
@@ -402,7 +441,9 @@ export async function createProCheckoutOrder(params: {
         planSlug: plan.slug,
         planId: plan.id,
         currency,
-        durationDays: PRO_UNLIMITED_DURATION_DAYS,
+        durationDays: proCfg.durationDays,
+        nonRecurring: true,
+        eligibleModels: proCfg.eligibleModels,
       },
     })
     .returning();
