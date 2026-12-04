@@ -4428,6 +4428,7 @@ async function createProCheckoutOrder(params) {
       amount: amountMinor,
       currency,
       receipt: invoice,
+      payment_capture: 1,
       notes: {
         prorouter_payment_id: payment.id,
         prorouter_flow: "subscription",
@@ -13102,15 +13103,18 @@ async function reconcileSinglePaymentWithRazorpay(payment, fetchImpl = fetch) {
       return { synced: !fin.alreadyCredited, status: "captured", amountPaise: fin.amountPaise };
     }
   }
+  const hasInFlight = items.some((i) => i.status === "created");
   const latestFailed = items.find((i) => i.status === "failed");
-  if (latestFailed && payment.status === "created" && latestFailed.error_description) {
+  if (latestFailed && !hasInFlight) {
+    const reasonText = latestFailed.error_reason ? `[${latestFailed.error_reason}] ${latestFailed.error_description || ""}`.trim() : latestFailed.error_description || "Payment failed at gateway.";
     await db2.update(payments).set({
+      status: "failed",
       gatewayPaymentId: latestFailed.id,
-      failureReason: latestFailed.error_description.slice(0, 200),
+      failureReason: reasonText.slice(0, 200),
       updatedAt: /* @__PURE__ */ new Date()
     }).where(and12(eq15(payments.id, payment.id), isNull(payments.creditedAt))).catch(() => {
     });
-    return { synced: false, status: payment.status, amountPaise: Number(payment.amountPaise), failureReason: latestFailed.error_description };
+    return { synced: true, status: "failed", amountPaise: Number(payment.amountPaise), failureReason: reasonText.slice(0, 200) };
   }
   return { synced: false, status: payment.status, amountPaise: Number(payment.amountPaise), failureReason: payment.failureReason };
 }
@@ -13356,6 +13360,7 @@ async function walletRoutes(app) {
         amount: breakdown.payableMinor,
         currency: selectedCurrency,
         receipt: invoice,
+        payment_capture: 1,
         notes: { uno_payment_id: payment.id, currency: selectedCurrency, flow: "wallet_recharge" }
       })
     });
@@ -13519,15 +13524,18 @@ async function walletRoutes(app) {
     const fin = await finalizeCapturedPayment({ payment, gatewayPaymentId: paymentEntity?.id ?? null });
     return reply.send({ status: fin.status === "activated" ? "subscription_activated" : fin.alreadyCredited ? "already_credited" : "credited" });
   };
-  app.post("/payments/razorpay/webhook", webhookHandler);
-  app.post("/wallet/webhook", webhookHandler);
-  app.post("/webhooks/razorpay", webhookHandler);
-  app.get("/webhooks/razorpay", async () => ({
+  const webhookHealthCheck = async () => ({
     ok: true,
     webhook: "razorpay",
     expectedMethod: "POST",
     note: "Send Razorpay webhook POST events with the x-razorpay-signature header."
-  }));
+  });
+  app.post("/payments/razorpay/webhook", webhookHandler);
+  app.get("/payments/razorpay/webhook", webhookHealthCheck);
+  app.post("/wallet/webhook", webhookHandler);
+  app.get("/wallet/webhook", webhookHealthCheck);
+  app.post("/webhooks/razorpay", webhookHandler);
+  app.get("/webhooks/razorpay", webhookHealthCheck);
   app.get("/wallet/payments/:id", async (request) => {
     const user = await requireUser(request);
     const { id } = request.params;
@@ -15615,7 +15623,7 @@ async function dashboardRoutes(app) {
 }
 
 // apps/api/src/routes/plans.ts
-import { and as and16, desc as desc12, eq as eq19, inArray as inArray4 } from "drizzle-orm";
+import { and as and16, desc as desc12, eq as eq19, inArray as inArray4, isNull as isNull2 } from "drizzle-orm";
 import { z as z8 } from "zod";
 async function planRoutes(app) {
   app.get("/plans", async () => {
@@ -15806,16 +15814,21 @@ async function planRoutes(app) {
     }
     const meta = payment.metadata ?? {};
     const planSlug = meta.planSlug || "ai-text-combo";
-    if (payment.status === "captured") {
+    if (payment.status === "captured" || payment.creditedAt) {
       const subState = await getActiveSubscriptionState(user.id);
       return reply.send({ success: true, status: "already_activated", subscription: subState });
     }
-    await db2.update(payments).set({
+    const claimed = await db2.update(payments).set({
       status: "captured",
       gatewayPaymentId: body.razorpayPaymentId,
+      failureReason: null,
       creditedAt: /* @__PURE__ */ new Date(),
       updatedAt: /* @__PURE__ */ new Date()
-    }).where(eq19(payments.id, payment.id));
+    }).where(and16(eq19(payments.id, payment.id), isNull2(payments.creditedAt))).returning();
+    if (claimed.length === 0) {
+      const subState = await getActiveSubscriptionState(user.id);
+      return reply.send({ success: true, status: "already_activated", subscription: subState });
+    }
     const activated = await activateSubscriptionForPayment({
       userId: user.id,
       planSlug,

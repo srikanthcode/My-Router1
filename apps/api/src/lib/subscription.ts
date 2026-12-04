@@ -922,6 +922,7 @@ export async function createProCheckoutOrder(params: {
       amount: amountMinor,
       currency,
       receipt: invoice,
+      payment_capture: 1,
       notes: {
         prorouter_payment_id: payment!.id,
         prorouter_flow: "subscription",

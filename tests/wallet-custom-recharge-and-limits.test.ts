@@ -492,4 +492,58 @@ describe("Custom ₹1+ Wallet Recharge, Coupons, Receipts, Limits, Refunds & Adm
       vi.unstubAllGlobals();
     }
   });
+
+  it("Records Razorpay failed status + error_reason via /sync and still recovers if retried on same order", async () => {
+    let phase: "failed" | "captured" = "failed";
+    const origFetch = globalThis.fetch;
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      const target = String(url);
+      if (target === "https://api.razorpay.com/v1/orders") {
+        return new Response(JSON.stringify({ id: "order_fail_then_recover", amount: 100 }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      if (target === "https://api.razorpay.com/v1/orders/order_fail_then_recover/payments") {
+        const items =
+          phase === "failed"
+            ? [{ id: "pay_failed_risk_01", status: "failed", amount: 100, currency: "INR", error_reason: "payment_risk_check_failed", error_description: "Payment declined due to risk." }]
+            : [
+                { id: "pay_failed_risk_01", status: "failed", amount: 100, currency: "INR", error_reason: "payment_risk_check_failed", error_description: "Payment declined due to risk." },
+                { id: "pay_retry_ok_02", status: "captured", amount: 100, currency: "INR" },
+              ];
+        return new Response(JSON.stringify({ items }), { status: 200, headers: { "content-type": "application/json" } });
+      }
+      return origFetch(url, init);
+    });
+
+    try {
+      const balBefore = (await app.inject({ method: "GET", url: "/wallet", headers: { cookie: userCookie } })).json().balancePaise;
+      const co = await app.inject({
+        method: "POST",
+        url: "/wallet/checkout",
+        headers: { cookie: userCookie },
+        payload: { customAmountPaise: 100, currency: "INR", idempotencyKey: "fail-then-recover-test" },
+      });
+      const pid = co.json().paymentId;
+
+      const syncFail = await app.inject({ method: "POST", url: `/wallet/payments/${pid}/sync`, headers: { cookie: userCookie } });
+      expect(syncFail.statusCode).toBe(200);
+      expect(syncFail.json().status).toBe("failed");
+      expect(syncFail.json().failureReason).toContain("payment_risk_check_failed");
+
+      const detail = await app.inject({ method: "GET", url: `/wallet/payments/${pid}`, headers: { cookie: userCookie } });
+      expect(detail.json().status).toBe("failed");
+      expect(detail.json().failureReason).toContain("payment_risk_check_failed");
+
+      // User retries with another method on the same order and succeeds
+      phase = "captured";
+      const syncRecover = await app.inject({ method: "POST", url: `/wallet/payments/${pid}/sync`, headers: { cookie: userCookie } });
+      expect(syncRecover.statusCode).toBe(200);
+      expect(syncRecover.json().status).toBe("captured");
+      expect(syncRecover.json().balancePaise).toBe(balBefore + 100);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });

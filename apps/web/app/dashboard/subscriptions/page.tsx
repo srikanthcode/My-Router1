@@ -193,21 +193,28 @@ function SubscriptionsContent() {
   const planList: PlanSummary[] =
     plansMeta?.items && plansMeta.items.length > 0
       ? plansMeta.items.map((p) => {
-          if (currency === "USD") {
-            const usdCents = p.priceUsdCents ?? (p.pricePaise > 0 ? Math.max(100, Math.ceil(p.pricePaise / usdRate)) : 0);
-            return {
-              ...p,
-              currency: "USD",
-              priceFormatted: p.isCustom ? "Custom" : usdCents === 0 ? "$0" : `$${(usdCents / 100).toFixed(usdCents % 100 === 0 ? 0 : 2)}`,
-            };
-          }
-          return p;
-        })
+        if (currency === "USD") {
+          const usdCents = p.priceUsdCents ?? (p.pricePaise > 0 ? Math.max(100, Math.ceil(p.pricePaise / usdRate)) : 0);
+          return {
+            ...p,
+            currency: "USD",
+            priceFormatted: p.isCustom ? "Custom" : usdCents === 0 ? "$0" : `$${(usdCents / 100).toFixed(usdCents % 100 === 0 ? 0 : 2)}`,
+          };
+        }
+        return p;
+      })
       : fallbackPlans;
 
   async function checkoutPlan(plan: PlanSummary) {
     if (busyPlanSlug) return;
     setBusyPlanSlug(plan.slug);
+    let pollTimer: ReturnType<typeof setInterval> | null = null;
+    const stopPolling = () => {
+      if (pollTimer) {
+        clearInterval(pollTimer);
+        pollTimer = null;
+      }
+    };
     try {
       const loaded = await loadRazorpayScript();
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -244,6 +251,16 @@ function SubscriptionsContent() {
         return;
       }
 
+      let settled = false;
+      const confirmActivation = async () => {
+        if (settled) return;
+        settled = true;
+        stopPolling();
+        toast.push(`${plan.name} activated!`, "success");
+        await Promise.all([refresh(), loadAll()]);
+        setBusyPlanSlug(null);
+      };
+
       const options = {
         key: razorpayKey,
         amount: orderRes.amountPaise,
@@ -257,33 +274,101 @@ function SubscriptionsContent() {
           razorpay_order_id: string;
           razorpay_signature: string;
         }) {
+          stopPolling();
+          if (settled) return;
           try {
-            await api("/subscriptions/verify", {
-              method: "POST",
-              body: {
-                paymentId: orderRes.paymentId,
-                razorpayPaymentId: response.razorpay_payment_id,
-                razorpayOrderId: response.razorpay_order_id,
-                razorpaySignature: response.razorpay_signature,
-              },
-            });
-            toast.push(`${plan.name} activated!`, "success");
-            await Promise.all([refresh(), loadAll()]);
+            let verified = false;
+            let lastErr: unknown = null;
+            for (let attempt = 0; attempt < 3; attempt++) {
+              try {
+                await api("/subscriptions/verify", {
+                  method: "POST",
+                  body: {
+                    paymentId: orderRes.paymentId,
+                    razorpayPaymentId: response.razorpay_payment_id,
+                    razorpayOrderId: response.razorpay_order_id,
+                    razorpaySignature: response.razorpay_signature,
+                  },
+                });
+                verified = true;
+                break;
+              } catch (err) {
+                lastErr = err;
+                if (err instanceof ApiError && err.status >= 400 && err.status < 500 && err.status !== 408 && err.status !== 429) {
+                  break;
+                }
+                await new Promise((r) => setTimeout(r, 900));
+              }
+            }
+            if (!verified) {
+              const syncRes = await api<{ status: string }>(`/wallet/payments/${orderRes.paymentId}/sync`, { method: "POST" }).catch(() => null);
+              if (syncRes?.status === "captured") {
+                verified = true;
+              }
+            }
+            if (!verified) {
+              throw lastErr instanceof Error ? lastErr : new Error("Payment verification failed.");
+            }
+            await confirmActivation();
           } catch (verifyErr) {
-            toast.push(verifyErr instanceof ApiError ? verifyErr.message : "Payment verification failed.", "error");
-          } finally {
+            toast.push(
+              verifyErr instanceof ApiError
+                ? `${verifyErr.message} Refresh in a few seconds if money was debited.`
+                : "Payment verification timed out. Refreshing subscription status...",
+              "error",
+            );
+            await Promise.all([refresh(), loadAll()]);
             setBusyPlanSlug(null);
           }
         },
         prefill: { name: me?.user?.name ?? "", email: me?.user?.email ?? "" },
-        modal: { ondismiss: () => setBusyPlanSlug(null) },
+        modal: {
+          ondismiss: async () => {
+            stopPolling();
+            if (settled) return;
+            try {
+              const syncRes = await api<{ status: string }>(`/wallet/payments/${orderRes.paymentId}/sync`, { method: "POST" });
+              if (syncRes.status === "captured") {
+                await confirmActivation();
+                return;
+              }
+            } catch {
+              /* ignore if unpaid cancel */
+            }
+            setBusyPlanSlug(null);
+          },
+        },
         theme: { color: "#10b981" },
       };
 
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const rzp = new (window as any).Razorpay(options);
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      rzp.on("payment.failed", async (failRes: any) => {
+        stopPolling();
+        toast.push(failRes?.error?.description || "Subscription payment failed. Please try another method.", "error");
+        await api(`/wallet/payments/${orderRes.paymentId}/sync`, { method: "POST" }).catch(() => { });
+        setBusyPlanSlug(null);
+      });
       rzp.open();
+
+      let pollCount = 0;
+      pollTimer = setInterval(() => {
+        pollCount += 1;
+        if (pollCount > 60 || settled) {
+          stopPolling();
+          return;
+        }
+        void api<{ status: string }>(`/wallet/payments/${orderRes.paymentId}/sync`, { method: "POST" })
+          .then((syncRes) => {
+            if (syncRes?.status === "captured" && !settled) {
+              void confirmActivation();
+            }
+          })
+          .catch(() => { });
+      }, 3000);
     } catch (err) {
+      stopPolling();
       setBusyPlanSlug(null);
       toast.push(err instanceof ApiError ? err.message : "Could not start subscription checkout.", "error");
     }

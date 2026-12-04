@@ -307,7 +307,14 @@ export async function reconcileSinglePaymentWithRazorpay(
   }
 
   const data = (await orderPayRes.json()) as {
-    items?: Array<{ id: string; status: string; amount: number; currency: string; error_description?: string | null }>;
+    items?: Array<{
+      id: string;
+      status: string;
+      amount: number;
+      currency: string;
+      error_description?: string | null;
+      error_reason?: string | null;
+    }>;
   };
   const items = Array.isArray(data?.items) ? data.items : [];
 
@@ -340,18 +347,23 @@ export async function reconcileSinglePaymentWithRazorpay(
     }
   }
 
+  const hasInFlight = items.some((i) => i.status === "created");
   const latestFailed = items.find((i) => i.status === "failed");
-  if (latestFailed && payment.status === "created" && latestFailed.error_description) {
+  if (latestFailed && !hasInFlight) {
+    const reasonText = latestFailed.error_reason
+      ? `[${latestFailed.error_reason}] ${latestFailed.error_description || ""}`.trim()
+      : latestFailed.error_description || "Payment failed at gateway.";
     await db
       .update(payments)
       .set({
+        status: "failed",
         gatewayPaymentId: latestFailed.id,
-        failureReason: latestFailed.error_description.slice(0, 200),
+        failureReason: reasonText.slice(0, 200),
         updatedAt: new Date(),
       })
       .where(and(eq(payments.id, payment.id), isNull(payments.creditedAt)))
       .catch(() => { });
-    return { synced: false, status: payment.status, amountPaise: Number(payment.amountPaise), failureReason: latestFailed.error_description };
+    return { synced: true, status: "failed", amountPaise: Number(payment.amountPaise), failureReason: reasonText.slice(0, 200) };
   }
 
   return { synced: false, status: payment.status, amountPaise: Number(payment.amountPaise), failureReason: payment.failureReason };
@@ -634,6 +646,7 @@ export async function walletRoutes(app: FastifyInstance) {
         amount: breakdown.payableMinor,
         currency: selectedCurrency,
         receipt: invoice,
+        payment_capture: 1,
         notes: { uno_payment_id: payment.id, currency: selectedCurrency, flow: "wallet_recharge" },
       }),
     });
@@ -850,15 +863,19 @@ export async function walletRoutes(app: FastifyInstance) {
     return reply.send({ status: fin.status === "activated" ? "subscription_activated" : fin.alreadyCredited ? "already_credited" : "credited" });
   };
 
-  app.post("/payments/razorpay/webhook", webhookHandler);
-  app.post("/wallet/webhook", webhookHandler);
-  app.post("/webhooks/razorpay", webhookHandler);
-  app.get("/webhooks/razorpay", async () => ({
+  const webhookHealthCheck = async () => ({
     ok: true,
     webhook: "razorpay",
     expectedMethod: "POST",
     note: "Send Razorpay webhook POST events with the x-razorpay-signature header.",
-  }));
+  });
+
+  app.post("/payments/razorpay/webhook", webhookHandler);
+  app.get("/payments/razorpay/webhook", webhookHealthCheck);
+  app.post("/wallet/webhook", webhookHandler);
+  app.get("/wallet/webhook", webhookHealthCheck);
+  app.post("/webhooks/razorpay", webhookHandler);
+  app.get("/webhooks/razorpay", webhookHealthCheck);
 
   app.get("/wallet/payments/:id", async (request) => {
     const user = await requireUser(request);

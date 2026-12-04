@@ -538,13 +538,15 @@ function WalletContent() {
             // eslint-disable-next-line @typescript-eslint/no-explicit-any
             const rzp = new (window as any).Razorpay(options);
             // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            rzp.on("payment.failed", (failRes: any) => {
+            rzp.on("payment.failed", async (failRes: any) => {
                 stopPolling();
-                toast.push(failRes?.error?.description || "Payment failed. Please try another method.", "error");
+                const desc = failRes?.error?.description || "Payment failed. Please try another method.";
+                toast.push(desc, "error");
+                await api(`/wallet/payments/${res.paymentId}/sync`, { method: "POST" }).catch(() => { });
                 setBusy(false);
                 setActiveSlug(null);
                 setCheckoutState("FAILED");
-                void load();
+                await load();
             });
             setCheckoutState("CHECKOUT_OPEN");
             rzp.open();
@@ -1139,9 +1141,16 @@ function WalletContent() {
                                                     <td className="px-3 py-2.5 text-mut">{p.gateway}</td>
                                                     <td className="whitespace-nowrap px-3 py-2.5 font-mono tabular-nums">{p.amountFormatted}</td>
                                                     <td className="px-3 py-2.5">
-                                                        <Badge tone={p.status === "captured" ? "good" : p.status === "failed" || p.status === "refunded" ? "bad" : "neutral"}>
-                                                            {p.status}
-                                                        </Badge>
+                                                        <div className="flex flex-col items-start gap-0.5">
+                                                            <Badge tone={p.status === "captured" ? "good" : p.status === "failed" || p.status === "refunded" ? "bad" : "neutral"}>
+                                                                {p.status}
+                                                            </Badge>
+                                                            {p.failureReason && (
+                                                                <span className="max-w-[260px] truncate text-[11px] text-bad/80" title={p.failureReason}>
+                                                                    {p.failureReason}
+                                                                </span>
+                                                            )}
+                                                        </div>
                                                     </td>
                                                     <td className="whitespace-nowrap px-3 py-2.5 text-mut">{timeAgo(p.createdAt)}</td>
                                                     <td className="whitespace-nowrap px-5 py-2.5 text-right space-x-1">

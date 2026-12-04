@@ -1,5 +1,5 @@
 import type { FastifyInstance } from "fastify";
-import { and, desc, eq, inArray } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull } from "drizzle-orm";
 import { z } from "zod";
 import { auditLogs, getDb, models, notifications, payments, plans, subscriptions } from "@pro/database";
 import { ApiError, env, formatMoney } from "@pro/shared";
@@ -258,20 +258,27 @@ export async function planRoutes(app: FastifyInstance) {
         | undefined) ?? {};
     const planSlug = meta.planSlug || "ai-text-combo";
 
-    if (payment.status === "captured") {
+    if (payment.status === "captured" || payment.creditedAt) {
       const subState = await getActiveSubscriptionState(user.id);
       return reply.send({ success: true, status: "already_activated", subscription: subState });
     }
 
-    await db
+    const claimed = await db
       .update(payments)
       .set({
         status: "captured",
         gatewayPaymentId: body.razorpayPaymentId,
+        failureReason: null,
         creditedAt: new Date(),
         updatedAt: new Date(),
       })
-      .where(eq(payments.id, payment.id));
+      .where(and(eq(payments.id, payment.id), isNull(payments.creditedAt)))
+      .returning();
+
+    if (claimed.length === 0) {
+      const subState = await getActiveSubscriptionState(user.id);
+      return reply.send({ success: true, status: "already_activated", subscription: subState });
+    }
 
     const activated = await activateSubscriptionForPayment({
       userId: user.id,
