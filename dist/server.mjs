@@ -150,6 +150,7 @@ var env = {
   encryptionKey: str("ENCRYPTION_KEY"),
   razorpayKeyId: str("RAZORPAY_KEY_ID"),
   razorpayKeySecret: str("RAZORPAY_KEY_SECRET"),
+  razorpayCaptureMode: str("RAZORPAY_CAPTURE_MODE", "auto").toLowerCase() === "manual" ? "manual" : "auto",
   razorpayWebhookSecret: str("RAZORPAY_WEBHOOK_SECRET"),
   stripeSecretKey: str("STRIPE_SECRET_KEY"),
   stripeWebhookSecret: str("STRIPE_WEBHOOK_SECRET"),
@@ -974,6 +975,7 @@ var exchangeRates = pgTable2(
 );
 
 // packages/database/src/schema/billing.ts
+import { sql } from "drizzle-orm";
 import {
   bigint as bigint3,
   boolean as boolean3,
@@ -1184,6 +1186,12 @@ var payments = pgTable3(
     discountPaise: bigint3("discount_paise", { mode: "number" }).notNull().default(0),
     couponCode: text3("coupon_code"),
     failureReason: text3("failure_reason"),
+    purchaseType: text3("purchase_type").notNull().default("wallet_topup"),
+    reconcileAttempts: integer3("reconcile_attempts").notNull().default(0),
+    lastReconciledAt: timestamp3("last_reconciled_at", { withTimezone: true, mode: "date" }),
+    nextReconcileAt: timestamp3("next_reconcile_at", { withTimezone: true, mode: "date" }),
+    needsReview: boolean3("needs_review").notNull().default(false),
+    reviewReason: text3("review_reason"),
     refundedAt: timestamp3("refunded_at", { withTimezone: true, mode: "date" }),
     refundId: text3("refund_id"),
     status: paymentStatusEnum("status").notNull().default("created"),
@@ -1197,8 +1205,10 @@ var payments = pgTable3(
   (t) => [
     uniqueIndex3("payments_idem_uq").on(t.idempotencyKey),
     uniqueIndex3("payments_invoice_uq").on(t.invoiceNumber),
+    uniqueIndex3("payments_gateway_payment_uq").on(t.gatewayPaymentId).where(sql`${t.gatewayPaymentId} IS NOT NULL`),
     index3("payments_user_idx").on(t.userId),
-    index3("payments_gateway_order_idx").on(t.gatewayOrderId)
+    index3("payments_gateway_order_idx").on(t.gatewayOrderId),
+    index3("payments_reconcile_idx").on(t.gateway, t.status, t.nextReconcileAt)
   ]
 );
 var coupons = pgTable3(
@@ -2996,7 +3006,7 @@ async function runMigrations() {
 
 // apps/api/src/routes/auth.ts
 import { z } from "zod";
-import { eq as eq8 } from "drizzle-orm";
+import { eq as eq9 } from "drizzle-orm";
 
 // apps/api/src/lib/auth.ts
 import { and as and2, eq as eq2, gt } from "drizzle-orm";
@@ -3186,7 +3196,7 @@ function checkRateLimit(key, limit, windowSeconds) {
 }
 
 // apps/api/src/lib/wallet.ts
-import { and as and3, eq as eq3, gte, gt as gt2, sql as sql2 } from "drizzle-orm";
+import { and as and3, eq as eq3, gte, gt as gt2, sql as sql3 } from "drizzle-orm";
 
 // apps/api/src/lib/events.ts
 var EventHub = class {
@@ -3303,31 +3313,33 @@ var eventHub = new EventHub();
 async function ensureWallet(tx, userId) {
   await tx.insert(wallets).values({ userId, balancePaise: 0 }).onConflictDoNothing({ target: wallets.userId });
 }
+async function creditWalletInTx(tx, params) {
+  if (params.amountPaise <= 0) throw new ApiError("invalid_request", "Credit amount must be positive");
+  if (params.idempotencyKey) {
+    const existing = await tx.select().from(walletTransactions).where(eq3(walletTransactions.idempotencyKey, params.idempotencyKey));
+    if (existing.length > 0) {
+      const w = await tx.select().from(wallets).where(eq3(wallets.userId, params.userId));
+      return { balancePaise: w[0]?.balancePaise ?? 0, transactionId: existing[0].id, deduped: true };
+    }
+  }
+  await ensureWallet(tx, params.userId);
+  const [row] = await tx.update(wallets).set({ balancePaise: sql3`${wallets.balancePaise} + ${params.amountPaise}`, updatedAt: /* @__PURE__ */ new Date() }).where(eq3(wallets.userId, params.userId)).returning();
+  const balance = row.balancePaise;
+  const [txRow] = await tx.insert(walletTransactions).values({
+    userId: params.userId,
+    type: params.type,
+    amountPaise: params.amountPaise,
+    balanceAfterPaise: balance,
+    reference: params.reference,
+    idempotencyKey: params.idempotencyKey,
+    metadata: params.metadata ?? {}
+  }).returning();
+  return { balancePaise: balance, transactionId: txRow.id, deduped: false };
+}
 async function creditWallet(params) {
   if (params.amountPaise <= 0) throw new ApiError("invalid_request", "Credit amount must be positive");
   const db2 = await getDb();
-  const res = await db2.transaction(async (tx) => {
-    if (params.idempotencyKey) {
-      const existing = await tx.select().from(walletTransactions).where(eq3(walletTransactions.idempotencyKey, params.idempotencyKey));
-      if (existing.length > 0) {
-        const w = await tx.select().from(wallets).where(eq3(wallets.userId, params.userId));
-        return { balancePaise: w[0]?.balancePaise ?? 0, transactionId: existing[0].id, deduped: true };
-      }
-    }
-    await ensureWallet(tx, params.userId);
-    const [row] = await tx.update(wallets).set({ balancePaise: sql2`${wallets.balancePaise} + ${params.amountPaise}`, updatedAt: /* @__PURE__ */ new Date() }).where(eq3(wallets.userId, params.userId)).returning();
-    const balance = row.balancePaise;
-    const [txRow] = await tx.insert(walletTransactions).values({
-      userId: params.userId,
-      type: params.type,
-      amountPaise: params.amountPaise,
-      balanceAfterPaise: balance,
-      reference: params.reference,
-      idempotencyKey: params.idempotencyKey,
-      metadata: params.metadata ?? {}
-    }).returning();
-    return { balancePaise: balance, transactionId: txRow.id, deduped: false };
-  });
+  const res = await db2.transaction(async (tx) => creditWalletInTx(tx, params));
   if (!res.deduped) {
     eventHub.publish(params.userId, "wallet.balance.updated", {
       balancePaise: res.balancePaise,
@@ -3372,7 +3384,7 @@ async function debitWithinTx(tx, params) {
   await tx.update(wallets).set({ balancePaise: balance, updatedAt: /* @__PURE__ */ new Date() }).where(eq3(wallets.userId, params.userId));
   const [txRow] = await tx.insert(walletTransactions).values({
     userId: params.userId,
-    type: "usage",
+    type: params.type ?? "usage",
     amountPaise: -deducted,
     balanceAfterPaise: balance,
     reference: params.reference,
@@ -3573,9 +3585,9 @@ async function getWalletFinancialSummary(userId) {
   const [walletRows, reservedBalancePaise, txRows, [todayRow], [monthRow]] = await Promise.all([
     db2.select().from(wallets).where(eq3(wallets.userId, userId)),
     getActiveReservedPaise(userId),
-    db2.select({ type: walletTransactions.type, total: sql2`coalesce(sum(${walletTransactions.amountPaise}),0)::bigint` }).from(walletTransactions).where(eq3(walletTransactions.userId, userId)).groupBy(walletTransactions.type),
-    db2.select({ n: sql2`coalesce(sum(-${walletTransactions.amountPaise}),0)::bigint` }).from(walletTransactions).where(and3(eq3(walletTransactions.userId, userId), eq3(walletTransactions.type, "usage"), gte(walletTransactions.createdAt, startOfDay))),
-    db2.select({ n: sql2`coalesce(sum(-${walletTransactions.amountPaise}),0)::bigint` }).from(walletTransactions).where(and3(eq3(walletTransactions.userId, userId), eq3(walletTransactions.type, "usage"), gte(walletTransactions.createdAt, startOfMonth)))
+    db2.select({ type: walletTransactions.type, total: sql3`coalesce(sum(${walletTransactions.amountPaise}),0)::bigint` }).from(walletTransactions).where(eq3(walletTransactions.userId, userId)).groupBy(walletTransactions.type),
+    db2.select({ n: sql3`coalesce(sum(-${walletTransactions.amountPaise}),0)::bigint` }).from(walletTransactions).where(and3(eq3(walletTransactions.userId, userId), eq3(walletTransactions.type, "usage"), gte(walletTransactions.createdAt, startOfDay))),
+    db2.select({ n: sql3`coalesce(sum(-${walletTransactions.amountPaise}),0)::bigint` }).from(walletTransactions).where(and3(eq3(walletTransactions.userId, userId), eq3(walletTransactions.type, "usage"), gte(walletTransactions.createdAt, startOfMonth)))
   ]);
   const w = walletRows[0];
   const totalBalancePaise = Number(w?.balancePaise ?? 0);
@@ -3646,8 +3658,15 @@ async function enforceSpendLimitsBeforeRequest(params) {
 }
 
 // apps/api/src/lib/subscription.ts
-import { createHmac, randomUUID, timingSafeEqual as timingSafeEqual3 } from "node:crypto";
-import { and as and6, desc as desc2, eq as eq6, gt as gt3, sql as sql4 } from "drizzle-orm";
+import { createHmac as createHmac2, randomUUID, timingSafeEqual as timingSafeEqual4 } from "node:crypto";
+import { and as and7, desc as desc3, eq as eq7, gt as gt3, sql as sql6 } from "drizzle-orm";
+
+// apps/api/src/lib/razorpay-reconciler.ts
+import { createHmac, timingSafeEqual as timingSafeEqual3 } from "node:crypto";
+import { and as and5, asc, desc as desc2, eq as eq5, inArray as inArray2, isNull, lte, or, sql as sql4 } from "drizzle-orm";
+
+// apps/api/src/lib/pricing.ts
+import { and as and4, eq as eq4 } from "drizzle-orm";
 
 // apps/api/src/lib/settings.ts
 var settings = null;
@@ -3678,8 +3697,953 @@ async function getFlag(key, fallback = false) {
   return flags?.has(key) ? flags.get(key) : fallback;
 }
 
+// apps/api/src/lib/pricing.ts
+function tierToPricing(tier, usdToInrRate) {
+  return {
+    inputPerMillion: usdCentsToPaise(tier.inputUsdCentsPerMillion, usdToInrRate),
+    outputPerMillion: usdCentsToPaise(tier.outputUsdCentsPerMillion, usdToInrRate),
+    cachedInputPerMillion: tier.cachedInputUsdCentsPerMillion === null ? void 0 : usdCentsToPaise(tier.cachedInputUsdCentsPerMillion, usdToInrRate),
+    currency: "INR"
+  };
+}
+function resolveEffectivePricing(model, explicit, tier, usdToInrRate) {
+  if (model.pricingTier && tier && tier.active && tier.slug === model.pricingTier) {
+    return { pricing: tierToPricing(tier, usdToInrRate), tierSlug: tier.slug, tierName: tier.name };
+  }
+  return {
+    pricing: {
+      inputPerMillion: explicit?.inputPerMillion ?? 0,
+      outputPerMillion: explicit?.outputPerMillion ?? 0,
+      cachedInputPerMillion: explicit?.cachedInputPerMillion ?? void 0,
+      currency: "INR"
+    },
+    tierSlug: null,
+    tierName: null
+  };
+}
+async function getUsdToInrRate() {
+  return getNumber("USD_TO_INR_RATE", 97);
+}
+async function loadActivePricingTiers() {
+  const db2 = await getDb();
+  const rows = await db2.select().from(pricingTiers).where(eq4(pricingTiers.active, true));
+  return new Map(rows.map((t) => [t.slug, t]));
+}
+
+// apps/api/src/lib/razorpay-reconciler.ts
+var BACKOFF_MS = [3e4, 12e4, 3e5, 9e5, 18e5, 36e5, 108e5, 216e5];
+var MAX_RECONCILE_ATTEMPTS = 12;
+var MAX_UNRESOLVED_AGE_MS = 24 * 36e5;
+function computeNextRetryAt(attempts, retryAfterHeaderSec) {
+  const idx = Math.min(Math.max(0, attempts), BACKOFF_MS.length - 1);
+  const backoff = BACKOFF_MS[idx];
+  const delayMs = retryAfterHeaderSec && retryAfterHeaderSec > 0 ? Math.max(backoff, retryAfterHeaderSec * 1e3) : backoff;
+  return new Date(Date.now() + delayMs);
+}
+function getRazorpayAuthHeader() {
+  if (!env.razorpayKeyId || !env.razorpayKeySecret) {
+    throw new ApiError(
+      "provider_unavailable",
+      "Razorpay API credentials are not configured on the backend."
+    );
+  }
+  return `Basic ${Buffer.from(`${env.razorpayKeyId}:${env.razorpayKeySecret}`).toString("base64")}`;
+}
+function getConfiguredCaptureMode() {
+  return env.razorpayCaptureMode === "manual" ? "manual" : "auto";
+}
+function formatFailureReason(item) {
+  const msg = item.error_reason ? `[${item.error_reason}] ${item.error_description || ""}`.trim() : item.error_description || "Payment failed at gateway.";
+  return msg.slice(0, 200);
+}
+async function lookupOrderIdByReceipt(receipt, authHeader, fetchImpl) {
+  try {
+    const res = await fetchImpl(
+      `https://api.razorpay.com/v1/orders?receipt=${encodeURIComponent(receipt)}&count=5`,
+      {
+        method: "GET",
+        headers: { authorization: authHeader },
+        signal: AbortSignal.timeout(8e3)
+      }
+    );
+    if (!res.ok) return null;
+    const data = await res.json();
+    const matched = (data?.items ?? []).find((o) => o.receipt === receipt && o.id);
+    return matched?.id ?? null;
+  } catch {
+    return null;
+  }
+}
+async function ensureRazorpayOrderForPayment(params) {
+  const { payment, notes } = params;
+  const fetchImpl = params.fetchImpl ?? fetch;
+  if (payment.gatewayOrderId) {
+    return { gatewayOrderId: payment.gatewayOrderId };
+  }
+  const authHeader = getRazorpayAuthHeader();
+  const db2 = await getDb();
+  if (params.checkExistingReceiptFirst) {
+    const priorOrderId = await lookupOrderIdByReceipt(payment.invoiceNumber, authHeader, fetchImpl);
+    if (priorOrderId) {
+      await db2.update(payments).set({
+        gatewayOrderId: priorOrderId,
+        nextReconcileAt: payment.nextReconcileAt ?? new Date(Date.now() + 3e4),
+        updatedAt: /* @__PURE__ */ new Date()
+      }).where(eq5(payments.id, payment.id));
+      return { gatewayOrderId: priorOrderId };
+    }
+  }
+  const captureMode = params.captureMode ?? getConfiguredCaptureMode();
+  let res;
+  try {
+    res = await fetchImpl("https://api.razorpay.com/v1/orders", {
+      method: "POST",
+      headers: { authorization: authHeader, "content-type": "application/json" },
+      body: JSON.stringify({
+        amount: Number(payment.amountPaise),
+        currency: (payment.currency || "INR").toUpperCase(),
+        receipt: payment.invoiceNumber,
+        payment_capture: captureMode === "manual" ? 0 : 1,
+        notes
+      }),
+      signal: AbortSignal.timeout(1e4)
+    });
+  } catch (networkErr) {
+    const recoveredOrderId = await lookupOrderIdByReceipt(payment.invoiceNumber, authHeader, fetchImpl);
+    if (recoveredOrderId) {
+      await db2.update(payments).set({
+        gatewayOrderId: recoveredOrderId,
+        nextReconcileAt: new Date(Date.now() + 3e4),
+        updatedAt: /* @__PURE__ */ new Date()
+      }).where(eq5(payments.id, payment.id));
+      return { gatewayOrderId: recoveredOrderId };
+    }
+    throw new ApiError(
+      "provider_error",
+      `Payment gateway timed out creating order: ${networkErr?.message || "network timeout"}. Please retry.`
+    );
+  }
+  if (!res.ok) {
+    const text7 = await res.text().catch(() => "");
+    if (res.status >= 500 || res.status === 429) {
+      const recoveredOrderId = await lookupOrderIdByReceipt(payment.invoiceNumber, authHeader, fetchImpl);
+      if (recoveredOrderId) {
+        await db2.update(payments).set({
+          gatewayOrderId: recoveredOrderId,
+          nextReconcileAt: new Date(Date.now() + 3e4),
+          updatedAt: /* @__PURE__ */ new Date()
+        }).where(eq5(payments.id, payment.id));
+        return { gatewayOrderId: recoveredOrderId };
+      }
+      throw new ApiError("provider_error", `Payment gateway temporarily unavailable (${res.status}). Retry safely.`);
+    }
+    await db2.update(payments).set({
+      status: "failed",
+      failureReason: text7.slice(0, 200),
+      nextReconcileAt: null,
+      updatedAt: /* @__PURE__ */ new Date()
+    }).where(eq5(payments.id, payment.id)).catch(() => {
+    });
+    throw new ApiError("provider_error", `Payment gateway rejected this amount/order: ${text7.slice(0, 200)}`);
+  }
+  const order = await res.json();
+  await db2.update(payments).set({
+    gatewayOrderId: order.id,
+    nextReconcileAt: new Date(Date.now() + 3e4),
+    updatedAt: /* @__PURE__ */ new Date()
+  }).where(eq5(payments.id, payment.id));
+  return { gatewayOrderId: order.id };
+}
+async function fulfillCapturedPaymentAtomic(params) {
+  const { payment, gatewayPaymentId } = params;
+  const db2 = await getDb();
+  const paymentMeta = payment.metadata ?? {};
+  const isSubscription = payment.purchaseType === "subscription" || paymentMeta.flow === "subscription";
+  let txResult;
+  try {
+    txResult = await db2.transaction(async (tx) => {
+      const now = /* @__PURE__ */ new Date();
+      const claimed = await tx.update(payments).set({
+        status: "captured",
+        gatewayPaymentId,
+        failureReason: null,
+        creditedAt: now,
+        lastReconciledAt: now,
+        nextReconcileAt: null,
+        ...params.duplicateCaptureReason ? {
+          needsReview: true,
+          reviewReason: params.duplicateCaptureReason.slice(0, 300)
+        } : {},
+        updatedAt: now
+      }).where(and5(eq5(payments.id, payment.id), isNull(payments.creditedAt))).returning();
+      if (claimed.length === 0) {
+        return {
+          alreadyCredited: true,
+          kind: isSubscription ? "subscription" : "wallet",
+          amountPaise: Number(payment.amountPaise)
+        };
+      }
+      if (isSubscription) {
+        const activated = await activateSubscriptionInTx(tx, {
+          userId: payment.userId,
+          planSlug: paymentMeta.planSlug || "ai-text-combo",
+          paymentId: payment.id,
+          gatewayOrderId: payment.gatewayOrderId,
+          gatewayPaymentId,
+          durationDays: paymentMeta.durationDays,
+          autoRenew: paymentMeta.autoRenew,
+          allowWalletOverage: paymentMeta.allowWalletOverage,
+          couponId: paymentMeta.couponId ?? null,
+          discountPaise: paymentMeta.discountPaise ?? payment.discountPaise ?? 0
+        });
+        return {
+          alreadyCredited: false,
+          kind: "subscription",
+          amountPaise: Number(payment.amountPaise),
+          planSlug: activated.planSlug,
+          planName: activated.planName,
+          subscriptionId: activated.subscriptionId,
+          monthlyAllowancePaise: activated.monthlyAllowancePaise,
+          expiresAt: activated.expiresAt
+        };
+      }
+      const bonus = Number(paymentMeta.bonusPaise ?? 0);
+      const isUSD = (payment.currency || paymentMeta.currency) === "USD";
+      const baseCredit = Number(payment.baseAmountMinor) > 0 ? Number(payment.baseAmountMinor) : Number(payment.amountPaise);
+      const rawCreditMinor = Number(paymentMeta.walletCreditMinor ?? baseCredit + bonus);
+      const usdRate = await getUsdToInrRate();
+      const totalCredit = isUSD ? Math.round(rawCreditMinor * usdRate) : rawCreditMinor;
+      const creditRes = await creditWalletInTx(tx, {
+        userId: payment.userId,
+        amountPaise: totalCredit,
+        type: "topup",
+        reference: payment.invoiceNumber,
+        idempotencyKey: `pay:${payment.id}`,
+        metadata: {
+          paymentId: payment.id,
+          gatewayPaymentId,
+          bonus,
+          baseAmountMinor: baseCredit,
+          taxPaise: Number(payment.taxPaise ?? 0),
+          gatewayFeePaise: Number(payment.gatewayFeePaise ?? 0),
+          discountPaise: Number(payment.discountPaise ?? 0)
+        }
+      });
+      if (!creditRes.deduped && paymentMeta.couponId) {
+        await tx.insert(couponRedemptions).values({
+          couponId: paymentMeta.couponId,
+          userId: payment.userId,
+          paymentId: payment.id,
+          discountAppliedPaise: Number(payment.discountPaise ?? 0)
+        }).catch(() => {
+        });
+        await tx.update(coupons).set({ usedCount: sql4`${coupons.usedCount} + 1` }).where(eq5(coupons.id, paymentMeta.couponId)).catch(() => {
+        });
+      }
+      return {
+        alreadyCredited: creditRes.deduped,
+        kind: "wallet",
+        amountPaise: totalCredit,
+        newBalancePaise: creditRes.balancePaise
+      };
+    });
+  } catch (err) {
+    const code = err?.code || err?.cause?.code || "";
+    const msg = String(err?.message || err?.cause?.message || "");
+    if (code === "23505" || msg.includes("payments_gateway_payment_uq") || msg.includes("UNIQUE")) {
+      await db2.update(payments).set({
+        needsReview: true,
+        reviewReason: `Duplicate gateway payment ID detected (${gatewayPaymentId}). Fulfillment aborted to prevent double credit.`,
+        nextReconcileAt: null,
+        updatedAt: /* @__PURE__ */ new Date()
+      }).where(eq5(payments.id, payment.id)).catch(() => {
+      });
+      return {
+        alreadyCredited: true,
+        status: "already_credited",
+        amountPaise: Number(payment.amountPaise)
+      };
+    }
+    throw err;
+  }
+  if (txResult.alreadyCredited) {
+    return {
+      alreadyCredited: true,
+      status: "already_credited",
+      amountPaise: txResult.amountPaise
+    };
+  }
+  if (txResult.kind === "subscription") {
+    eventHub.publish(payment.userId, "subscription.activated", {
+      subscriptionId: txResult.subscriptionId,
+      planSlug: txResult.planSlug,
+      planName: txResult.planName,
+      expiresAt: txResult.expiresAt.toISOString(),
+      monthlyAllowancePaise: txResult.monthlyAllowancePaise
+    });
+    eventHub.publish(payment.userId, "payment.completed", {
+      paymentId: payment.id,
+      invoice: payment.invoiceNumber,
+      amountPaise: txResult.amountPaise,
+      amountFormatted: formatMoney(txResult.amountPaise),
+      gateway: "razorpay",
+      planSlug: txResult.planSlug
+    });
+    return {
+      alreadyCredited: false,
+      status: "activated",
+      amountPaise: txResult.amountPaise,
+      planSlug: txResult.planSlug,
+      expiresAt: txResult.expiresAt.toISOString()
+    };
+  }
+  eventHub.publish(payment.userId, "wallet.balance.updated", {
+    balancePaise: txResult.newBalancePaise ?? 0,
+    balanceFormatted: formatMoney(txResult.newBalancePaise ?? 0),
+    currency: "INR"
+  });
+  eventHub.publish(payment.userId, "ledger.entry.created", {
+    type: "topup",
+    amountPaise: txResult.amountPaise,
+    balanceAfterPaise: txResult.newBalancePaise ?? 0,
+    reference: payment.invoiceNumber
+  });
+  eventHub.publish(payment.userId, "payment.completed", {
+    paymentId: payment.id,
+    invoice: payment.invoiceNumber,
+    amountPaise: txResult.amountPaise,
+    amountFormatted: formatMoney(txResult.amountPaise),
+    gateway: "razorpay"
+  });
+  return {
+    alreadyCredited: false,
+    status: "captured",
+    amountPaise: txResult.amountPaise
+  };
+}
+async function applyRefundForPaymentAtomic(params) {
+  const { payment, refundId, refundAmountPaise, reason } = params;
+  const db2 = await getDb();
+  const res = await db2.transaction(async (tx) => {
+    const now = /* @__PURE__ */ new Date();
+    const updated = await tx.update(payments).set({
+      status: "refunded",
+      refundedAt: now,
+      refundId,
+      failureReason: reason.slice(0, 200),
+      nextReconcileAt: null,
+      updatedAt: now
+    }).where(and5(eq5(payments.id, payment.id), eq5(payments.status, "captured"))).returning();
+    if (updated.length === 0) {
+      return { idempotent: true };
+    }
+    const meta = payment.metadata ?? {};
+    const isSubscription = payment.purchaseType === "subscription" || meta.flow === "subscription";
+    if (isSubscription) {
+      await tx.update(subscriptions).set({ status: "cancelled", lifecycleStatus: "canceled", autoRenew: false, cancelledAt: now }).where(eq5(subscriptions.lastPaymentId, payment.id));
+    } else {
+      const creditMinor = Number(meta.walletCreditMinor ?? payment.baseAmountMinor ?? refundAmountPaise);
+      const isUSD = (payment.currency || meta.currency) === "USD";
+      const usdRate = isUSD ? await getUsdToInrRate() : 1;
+      const inrClawback = isUSD ? Math.round(creditMinor * usdRate) : creditMinor;
+      const clampedRefund = Math.min(refundAmountPaise, inrClawback);
+      if (clampedRefund > 0) {
+        await debitWithinTx(tx, {
+          userId: payment.userId,
+          amountPaise: clampedRefund,
+          type: "refund",
+          reference: `refund:${payment.invoiceNumber}`,
+          idempotencyKey: `refund:${payment.id}:${refundId}`,
+          metadata: { kind: "razorpay_refund", paymentId: payment.id, refundId, reason }
+        });
+      }
+    }
+    await tx.insert(auditLogs).values({
+      actorUserId: payment.userId,
+      action: "payment.refund_reconciled",
+      targetType: "payment",
+      targetId: payment.id,
+      metadata: { refundAmountPaise, refundId, reason }
+    });
+    return { idempotent: false };
+  });
+  if (!res.idempotent) {
+    eventHub.publish(payment.userId, "payment.refunded", {
+      paymentId: payment.id,
+      invoice: payment.invoiceNumber,
+      refundId,
+      refundAmountPaise
+    });
+  }
+  return { idempotent: res.idempotent, paymentId: payment.id, refundId };
+}
+async function reconcilePaymentRecord(paymentOrId, options = {}) {
+  const db2 = await getDb();
+  const payment = typeof paymentOrId === "string" ? (await db2.select().from(payments).where(eq5(payments.id, paymentOrId)))[0] : (await db2.select().from(payments).where(eq5(payments.id, paymentOrId.id)))[0] ?? paymentOrId;
+  if (!payment) {
+    throw new ApiError("not_found", "Payment purchase record not found.");
+  }
+  const fetchImpl = options.fetchImpl ?? fetch;
+  const captureMode = options.captureMode ?? getConfiguredCaptureMode();
+  if (payment.status === "refunded") {
+    return {
+      ok: true,
+      state: "refunded",
+      synced: false,
+      status: "refunded",
+      amountPaise: Number(payment.amountPaise),
+      paymentId: payment.id,
+      gatewayOrderId: payment.gatewayOrderId,
+      gatewayPaymentId: payment.gatewayPaymentId,
+      failureReason: payment.failureReason
+    };
+  }
+  if ((payment.status === "captured" || payment.creditedAt) && !options.checkRefunds) {
+    return {
+      ok: true,
+      state: "already_fulfilled",
+      synced: false,
+      status: "captured",
+      amountPaise: Number(payment.amountPaise),
+      paymentId: payment.id,
+      gatewayOrderId: payment.gatewayOrderId,
+      gatewayPaymentId: payment.gatewayPaymentId,
+      needsReview: payment.needsReview,
+      reviewReason: payment.reviewReason
+    };
+  }
+  if (payment.gateway !== "razorpay") {
+    return {
+      ok: true,
+      state: payment.status === "failed" ? "failed" : "confirming",
+      synced: false,
+      status: payment.status,
+      amountPaise: Number(payment.amountPaise),
+      paymentId: payment.id,
+      gatewayOrderId: payment.gatewayOrderId,
+      gatewayPaymentId: payment.gatewayPaymentId,
+      failureReason: payment.failureReason
+    };
+  }
+  if (options.respectBackoff && payment.nextReconcileAt && payment.nextReconcileAt.getTime() > Date.now()) {
+    return {
+      ok: true,
+      state: "confirming",
+      synced: false,
+      status: payment.status,
+      amountPaise: Number(payment.amountPaise),
+      paymentId: payment.id,
+      gatewayOrderId: payment.gatewayOrderId,
+      gatewayPaymentId: payment.gatewayPaymentId,
+      retryScheduled: true,
+      retryAfterMs: payment.nextReconcileAt.getTime() - Date.now()
+    };
+  }
+  if (!env.razorpayKeyId || !env.razorpayKeySecret) {
+    return {
+      ok: false,
+      state: payment.status === "failed" ? "failed" : "confirming",
+      synced: false,
+      status: payment.status,
+      amountPaise: Number(payment.amountPaise),
+      paymentId: payment.id,
+      gatewayOrderId: payment.gatewayOrderId,
+      gatewayPaymentId: payment.gatewayPaymentId,
+      failureReason: payment.failureReason
+    };
+  }
+  const authHeader = getRazorpayAuthHeader();
+  const now = /* @__PURE__ */ new Date();
+  const nextAttemptNumber = Number(payment.reconcileAttempts ?? 0) + 1;
+  let orderId = payment.gatewayOrderId;
+  if (!orderId) {
+    orderId = await lookupOrderIdByReceipt(payment.invoiceNumber, authHeader, fetchImpl);
+    if (orderId) {
+      await db2.update(payments).set({ gatewayOrderId: orderId, updatedAt: now }).where(eq5(payments.id, payment.id));
+    } else {
+      const expired2 = Date.now() - payment.createdAt.getTime() > MAX_UNRESOLVED_AGE_MS || nextAttemptNumber >= MAX_RECONCILE_ATTEMPTS;
+      const retryAt2 = expired2 ? null : computeNextRetryAt(nextAttemptNumber);
+      await db2.update(payments).set({
+        reconcileAttempts: nextAttemptNumber,
+        lastReconciledAt: now,
+        nextReconcileAt: retryAt2,
+        ...expired2 ? {
+          needsReview: true,
+          reviewReason: "Razorpay order ID never completed creation after reconciliation window."
+        } : {},
+        updatedAt: now
+      }).where(eq5(payments.id, payment.id));
+      return {
+        ok: true,
+        state: expired2 ? "needs_review" : "confirming",
+        synced: false,
+        status: payment.status,
+        amountPaise: Number(payment.amountPaise),
+        paymentId: payment.id,
+        gatewayOrderId: null,
+        gatewayPaymentId: payment.gatewayPaymentId,
+        needsReview: expired2,
+        retryScheduled: !expired2,
+        retryAfterMs: retryAt2 ? retryAt2.getTime() - Date.now() : void 0
+      };
+    }
+  }
+  if ((payment.status === "captured" || payment.creditedAt) && options.checkRefunds && payment.gatewayPaymentId) {
+    try {
+      const pRes = await fetchImpl(
+        `https://api.razorpay.com/v1/payments/${encodeURIComponent(payment.gatewayPaymentId)}`,
+        { method: "GET", headers: { authorization: authHeader }, signal: AbortSignal.timeout(8e3) }
+      );
+      if (pRes.ok) {
+        const pObj = await pRes.json();
+        if (pObj.status === "refunded" || Number(pObj.amount_refunded ?? 0) >= Number(payment.amountPaise)) {
+          const rfndRes = await applyRefundForPaymentAtomic({
+            payment,
+            refundId: `rzp_sync_${pObj.id}`,
+            refundAmountPaise: Number(pObj.amount_refunded ?? payment.amountPaise),
+            reason: "Provider refund reconciled via Razorpay API"
+          });
+          return {
+            ok: true,
+            state: "refunded",
+            synced: !rfndRes.idempotent,
+            status: "refunded",
+            amountPaise: Number(payment.amountPaise),
+            paymentId: payment.id,
+            gatewayOrderId: orderId,
+            gatewayPaymentId: payment.gatewayPaymentId
+          };
+        }
+      }
+    } catch {
+    }
+    return {
+      ok: true,
+      state: "already_fulfilled",
+      synced: false,
+      status: "captured",
+      amountPaise: Number(payment.amountPaise),
+      paymentId: payment.id,
+      gatewayOrderId: orderId,
+      gatewayPaymentId: payment.gatewayPaymentId
+    };
+  }
+  let items = [];
+  let rateLimitedRetrySec;
+  let upstreamTransientFailure = false;
+  try {
+    const orderPayRes = await fetchImpl(
+      `https://api.razorpay.com/v1/orders/${encodeURIComponent(orderId)}/payments`,
+      {
+        method: "GET",
+        headers: { authorization: authHeader },
+        signal: AbortSignal.timeout(8e3)
+      }
+    );
+    if (orderPayRes.status === 429) {
+      const ra = Number(orderPayRes.headers.get("retry-after") || "60");
+      rateLimitedRetrySec = Number.isFinite(ra) && ra > 0 ? ra : 60;
+      upstreamTransientFailure = true;
+    } else if (!orderPayRes.ok) {
+      upstreamTransientFailure = orderPayRes.status >= 500;
+    } else {
+      const data = await orderPayRes.json();
+      items = Array.isArray(data?.items) ? data.items : [];
+    }
+  } catch {
+    upstreamTransientFailure = true;
+  }
+  const hintedId = options.hintedPaymentId;
+  if (!upstreamTransientFailure && hintedId && !items.some((i) => i.id === hintedId)) {
+    try {
+      const payRes = await fetchImpl(`https://api.razorpay.com/v1/payments/${encodeURIComponent(hintedId)}`, {
+        method: "GET",
+        headers: { authorization: authHeader },
+        signal: AbortSignal.timeout(8e3)
+      });
+      if (payRes.status === 429 && items.length === 0) {
+        const ra = Number(payRes.headers.get("retry-after") || "60");
+        rateLimitedRetrySec = Number.isFinite(ra) && ra > 0 ? ra : 60;
+        upstreamTransientFailure = true;
+      } else if (payRes.ok) {
+        const single = await payRes.json();
+        if (single.order_id && single.order_id !== orderId) {
+          await db2.update(payments).set({
+            needsReview: true,
+            reviewReason: `Order mismatch: Razorpay payment ${single.id} belongs to ${single.order_id}, expected ${orderId}.`,
+            nextReconcileAt: null,
+            updatedAt: now
+          }).where(eq5(payments.id, payment.id));
+          return {
+            ok: false,
+            state: "needs_review",
+            synced: false,
+            status: payment.status,
+            amountPaise: Number(payment.amountPaise),
+            paymentId: payment.id,
+            gatewayOrderId: orderId,
+            gatewayPaymentId: single.id,
+            needsReview: true,
+            reviewReason: `Order mismatch: Razorpay payment ${single.id} does not belong to order ${orderId}.`
+          };
+        }
+        items.push(single);
+      } else if (payRes.status >= 500 && items.length === 0) {
+        upstreamTransientFailure = true;
+      }
+    } catch {
+      if (items.length === 0) upstreamTransientFailure = true;
+    }
+  }
+  if (upstreamTransientFailure) {
+    const expired2 = Date.now() - payment.createdAt.getTime() > MAX_UNRESOLVED_AGE_MS || nextAttemptNumber >= MAX_RECONCILE_ATTEMPTS;
+    const retryAt2 = expired2 ? null : computeNextRetryAt(nextAttemptNumber, rateLimitedRetrySec);
+    await db2.update(payments).set({
+      reconcileAttempts: nextAttemptNumber,
+      lastReconciledAt: now,
+      nextReconcileAt: retryAt2,
+      ...expired2 ? {
+        needsReview: true,
+        reviewReason: "Razorpay reconciliation timed out or hit rate limits across max retries."
+      } : {},
+      updatedAt: now
+    }).where(eq5(payments.id, payment.id));
+    return {
+      ok: true,
+      state: expired2 ? "needs_review" : "confirming",
+      synced: false,
+      status: payment.status,
+      amountPaise: Number(payment.amountPaise),
+      paymentId: payment.id,
+      gatewayOrderId: orderId,
+      gatewayPaymentId: payment.gatewayPaymentId,
+      needsReview: expired2,
+      retryScheduled: !expired2,
+      retryAfterMs: retryAt2 ? retryAt2.getTime() - Date.now() : void 0
+    };
+  }
+  const expectedAmount = Number(payment.amountPaise);
+  const expectedCurrency = (payment.currency || "INR").toUpperCase();
+  const matchesPurchase = (p) => Number(p.amount) === expectedAmount && (!p.currency || p.currency.toUpperCase() === expectedCurrency) && (!p.order_id || p.order_id === orderId);
+  const mismatchedSuccess = items.find((i) => (i.status === "captured" || i.status === "authorized") && !matchesPurchase(i));
+  if (mismatchedSuccess) {
+    const reason = `Amount/currency/order mismatch: expected ${expectedAmount} ${expectedCurrency} on ${orderId}, got ${mismatchedSuccess.amount} ${mismatchedSuccess.currency || "?"} on ${mismatchedSuccess.order_id || orderId} (${mismatchedSuccess.id}).`;
+    await db2.update(payments).set({
+      needsReview: true,
+      reviewReason: reason.slice(0, 300),
+      gatewayPaymentId: mismatchedSuccess.id,
+      reconcileAttempts: nextAttemptNumber,
+      lastReconciledAt: now,
+      nextReconcileAt: null,
+      updatedAt: now
+    }).where(eq5(payments.id, payment.id));
+    return {
+      ok: false,
+      state: "needs_review",
+      synced: false,
+      status: payment.status,
+      amountPaise: expectedAmount,
+      paymentId: payment.id,
+      gatewayOrderId: orderId,
+      gatewayPaymentId: mismatchedSuccess.id,
+      needsReview: true,
+      reviewReason: reason
+    };
+  }
+  const validCaptured = items.filter((i) => i.status === "captured" && matchesPurchase(i));
+  if (validCaptured.length > 0) {
+    const primary = validCaptured[0];
+    const duplicateReason = validCaptured.length > 1 ? `Duplicate captured Razorpay payments detected for order ${orderId}: ${validCaptured.map((c) => c.id).join(", ")}. Fulfilled once.` : null;
+    const fin = await fulfillCapturedPaymentAtomic({
+      payment,
+      gatewayPaymentId: primary.id,
+      duplicateCaptureReason: duplicateReason
+    });
+    return {
+      ok: true,
+      state: fin.alreadyCredited ? "already_fulfilled" : "fulfilled",
+      synced: !fin.alreadyCredited,
+      status: "captured",
+      amountPaise: fin.amountPaise,
+      paymentId: payment.id,
+      gatewayOrderId: orderId,
+      gatewayPaymentId: primary.id,
+      needsReview: Boolean(duplicateReason),
+      reviewReason: duplicateReason,
+      planSlug: fin.planSlug,
+      expiresAt: fin.expiresAt
+    };
+  }
+  const validAuthorized = items.filter((i) => i.status === "authorized" && matchesPurchase(i));
+  if (validAuthorized.length > 0) {
+    const authItem = validAuthorized[0];
+    if (captureMode === "auto") {
+      try {
+        const capRes = await fetchImpl(
+          `https://api.razorpay.com/v1/payments/${encodeURIComponent(authItem.id)}/capture`,
+          {
+            method: "POST",
+            headers: { authorization: authHeader, "content-type": "application/json" },
+            body: JSON.stringify({
+              amount: expectedAmount,
+              currency: expectedCurrency
+            }),
+            signal: AbortSignal.timeout(8e3)
+          }
+        );
+        if (capRes.ok) {
+          const capObj = await capRes.json().catch(() => ({}));
+          if (!capObj.status || capObj.status === "captured") {
+            const fin = await fulfillCapturedPaymentAtomic({
+              payment,
+              gatewayPaymentId: authItem.id
+            });
+            return {
+              ok: true,
+              state: fin.alreadyCredited ? "already_fulfilled" : "fulfilled",
+              synced: !fin.alreadyCredited,
+              status: "captured",
+              amountPaise: fin.amountPaise,
+              paymentId: payment.id,
+              gatewayOrderId: orderId,
+              gatewayPaymentId: authItem.id,
+              planSlug: fin.planSlug,
+              expiresAt: fin.expiresAt
+            };
+          }
+        } else {
+          const errText = await capRes.text().catch(() => "");
+          if (errText.toLowerCase().includes("already been captured")) {
+            const fin = await fulfillCapturedPaymentAtomic({
+              payment,
+              gatewayPaymentId: authItem.id
+            });
+            return {
+              ok: true,
+              state: fin.alreadyCredited ? "already_fulfilled" : "fulfilled",
+              synced: !fin.alreadyCredited,
+              status: "captured",
+              amountPaise: fin.amountPaise,
+              paymentId: payment.id,
+              gatewayOrderId: orderId,
+              gatewayPaymentId: authItem.id,
+              planSlug: fin.planSlug,
+              expiresAt: fin.expiresAt
+            };
+          }
+        }
+      } catch {
+      }
+    }
+    const expired2 = Date.now() - payment.createdAt.getTime() > MAX_UNRESOLVED_AGE_MS || nextAttemptNumber >= MAX_RECONCILE_ATTEMPTS;
+    const retryAt2 = expired2 ? null : computeNextRetryAt(nextAttemptNumber);
+    await db2.update(payments).set({
+      status: "authorized",
+      gatewayPaymentId: authItem.id,
+      reconcileAttempts: nextAttemptNumber,
+      lastReconciledAt: now,
+      nextReconcileAt: retryAt2,
+      ...expired2 ? {
+        needsReview: true,
+        reviewReason: `Authorized payment ${authItem.id} remained uncaptured past reconciliation window.`
+      } : {},
+      updatedAt: now
+    }).where(and5(eq5(payments.id, payment.id), isNull(payments.creditedAt))).catch(() => {
+    });
+    return {
+      ok: true,
+      state: expired2 ? "needs_review" : "confirming",
+      synced: false,
+      status: "authorized",
+      amountPaise: expectedAmount,
+      paymentId: payment.id,
+      gatewayOrderId: orderId,
+      gatewayPaymentId: authItem.id,
+      needsReview: expired2,
+      retryScheduled: !expired2,
+      retryAfterMs: retryAt2 ? retryAt2.getTime() - Date.now() : void 0
+    };
+  }
+  const refundedItem = items.find((i) => i.status === "refunded");
+  if (refundedItem) {
+    const rfndRes = await applyRefundForPaymentAtomic({
+      payment,
+      refundId: `rzp_refund_${refundedItem.id}`,
+      refundAmountPaise: Number(refundedItem.amount_refunded ?? expectedAmount),
+      reason: "Refund detected on Razorpay order"
+    });
+    return {
+      ok: true,
+      state: "refunded",
+      synced: !rfndRes.idempotent,
+      status: "refunded",
+      amountPaise: expectedAmount,
+      paymentId: payment.id,
+      gatewayOrderId: orderId,
+      gatewayPaymentId: refundedItem.id
+    };
+  }
+  const hasInFlightCreated = items.some((i) => i.status === "created");
+  const latestFailed = items.find((i) => i.status === "failed");
+  if (latestFailed && !hasInFlightCreated) {
+    const reasonText = formatFailureReason(latestFailed);
+    await db2.update(payments).set({
+      status: "failed",
+      gatewayPaymentId: latestFailed.id,
+      failureReason: reasonText,
+      reconcileAttempts: nextAttemptNumber,
+      lastReconciledAt: now,
+      nextReconcileAt: null,
+      updatedAt: now
+    }).where(and5(eq5(payments.id, payment.id), isNull(payments.creditedAt))).catch(() => {
+    });
+    return {
+      ok: true,
+      state: "failed",
+      synced: payment.status !== "failed",
+      status: "failed",
+      amountPaise: expectedAmount,
+      paymentId: payment.id,
+      gatewayOrderId: orderId,
+      gatewayPaymentId: latestFailed.id,
+      failureReason: reasonText
+    };
+  }
+  const expired = Date.now() - payment.createdAt.getTime() > MAX_UNRESOLVED_AGE_MS || nextAttemptNumber >= MAX_RECONCILE_ATTEMPTS;
+  const flaggedReview = Boolean(payment.needsReview || expired);
+  const retryAt = flaggedReview ? null : computeNextRetryAt(nextAttemptNumber);
+  await db2.update(payments).set({
+    reconcileAttempts: nextAttemptNumber,
+    lastReconciledAt: now,
+    nextReconcileAt: retryAt,
+    ...expired && !payment.needsReview ? {
+      needsReview: true,
+      reviewReason: `Order ${orderId} remained unresolved after ${nextAttemptNumber} checks.`
+    } : {},
+    updatedAt: now
+  }).where(eq5(payments.id, payment.id)).catch(() => {
+  });
+  return {
+    ok: !payment.needsReview,
+    state: flaggedReview ? "needs_review" : "confirming",
+    synced: false,
+    status: payment.status,
+    amountPaise: expectedAmount,
+    paymentId: payment.id,
+    gatewayOrderId: orderId,
+    gatewayPaymentId: payment.gatewayPaymentId,
+    failureReason: payment.failureReason,
+    needsReview: flaggedReview,
+    reviewReason: payment.reviewReason,
+    retryScheduled: !flaggedReview,
+    retryAfterMs: retryAt ? retryAt.getTime() - Date.now() : void 0
+  };
+}
+async function verifyCheckoutAndReconcile(params) {
+  const secret = env.razorpayKeySecret;
+  if (!secret) {
+    throw new ApiError("provider_unavailable", "Razorpay payment verification is not configured.");
+  }
+  const db2 = await getDb();
+  const [payment] = await db2.select().from(payments).where(eq5(payments.id, params.paymentId));
+  if (!payment) {
+    throw new ApiError("not_found", "Payment record not found.");
+  }
+  if (payment.userId !== params.userId) {
+    throw new ApiError("forbidden", "Payment belongs to another user.");
+  }
+  if (params.expectedPurchaseType) {
+    const meta = payment.metadata ?? {};
+    const actualType = payment.purchaseType === "subscription" || meta.flow === "subscription" ? "subscription" : "wallet_topup";
+    if (actualType !== params.expectedPurchaseType) {
+      throw new ApiError("invalid_request", `Purchase ${payment.id} is a ${actualType} purchase.`);
+    }
+  }
+  if (!payment.gatewayOrderId) {
+    throw new ApiError("forbidden", "Payment order ID was not initialized on server.");
+  }
+  if (payment.gatewayOrderId !== params.razorpayOrderId) {
+    throw new ApiError("forbidden", "Payment verification failed: order ID mismatch.");
+  }
+  const expectedSig = createHmac("sha256", secret).update(`${payment.gatewayOrderId}|${params.razorpayPaymentId}`).digest("hex");
+  const expectedBuf = Buffer.from(expectedSig, "utf8");
+  const receivedBuf = Buffer.from(params.razorpaySignature, "utf8");
+  if (expectedBuf.length !== receivedBuf.length || !timingSafeEqual3(expectedBuf, receivedBuf)) {
+    throw new ApiError("forbidden", "Payment verification failed: invalid signature.");
+  }
+  const result = await reconcilePaymentRecord(payment, {
+    hintedPaymentId: params.razorpayPaymentId,
+    captureMode: params.captureMode,
+    fetchImpl: params.fetchImpl
+  });
+  if (result.state === "needs_review") {
+    throw new ApiError("forbidden", result.reviewReason || "Payment flagged for manual verification.");
+  }
+  return result;
+}
+async function reconcilePendingPaymentsForUser(userId, fetchImpl) {
+  if (process.env.VITEST && !fetchImpl) return;
+  if (!env.razorpayKeyId || !env.razorpayKeySecret) return;
+  try {
+    const db2 = await getDb();
+    const cutoff = new Date(Date.now() - 48 * 36e5);
+    const pending = await db2.select().from(payments).where(
+      and5(
+        eq5(payments.userId, userId),
+        eq5(payments.gateway, "razorpay"),
+        inArray2(payments.status, ["created", "authorized"]),
+        isNull(payments.creditedAt),
+        sql4`${payments.createdAt} >= ${cutoff}`
+      )
+    ).orderBy(desc2(payments.createdAt)).limit(5);
+    if (pending.length === 0) return;
+    for (const p of pending) {
+      await reconcilePaymentRecord(p, { fetchImpl }).catch(() => null);
+    }
+  } catch {
+  }
+}
+async function runRazorpayRecoveryBatch(options = {}) {
+  if (!env.razorpayKeyId || !env.razorpayKeySecret) {
+    return { scanned: 0, fulfilled: 0, failed: 0, confirming: 0, needsReview: 0, rateLimited: false };
+  }
+  const db2 = await getDb();
+  const limit = Math.max(1, Math.min(options.limit ?? 20, 50));
+  const now = /* @__PURE__ */ new Date();
+  const due = await db2.select().from(payments).where(
+    and5(
+      eq5(payments.gateway, "razorpay"),
+      inArray2(payments.status, ["created", "authorized"]),
+      isNull(payments.creditedAt),
+      eq5(payments.needsReview, false),
+      or(isNull(payments.nextReconcileAt), lte(payments.nextReconcileAt, now))
+    )
+  ).orderBy(asc(payments.createdAt)).limit(limit);
+  let fulfilled = 0;
+  let failed = 0;
+  let confirming = 0;
+  let needsReview = 0;
+  let rateLimited = false;
+  for (const row of due) {
+    const res = await reconcilePaymentRecord(row, {
+      captureMode: options.captureMode,
+      respectBackoff: true,
+      fetchImpl: options.fetchImpl
+    }).catch(() => null);
+    if (!res) continue;
+    if (res.state === "fulfilled" || res.state === "already_fulfilled") fulfilled += 1;
+    else if (res.state === "failed") failed += 1;
+    else if (res.state === "needs_review") needsReview += 1;
+    else confirming += 1;
+    if (res.retryAfterMs && res.retryAfterMs >= 6e4 && res.state === "confirming") {
+      rateLimited = true;
+    }
+  }
+  return { scanned: due.length, fulfilled, failed, confirming, needsReview, rateLimited };
+}
+
 // apps/api/src/lib/daily-entitlement.ts
-import { and as and4, eq as eq4, sql as sql3 } from "drizzle-orm";
+import { and as and6, eq as eq6, sql as sql5 } from "drizzle-orm";
 async function getDailyAllowanceLimit() {
   return await getNumber("DAILY_FREE_TOKENS_ENTITLEMENT", DAILY_FREE_ALLOWANCE_TOKENS);
 }
@@ -3711,7 +4675,7 @@ async function getDailyFreeQuota(userId, modelSlug) {
   const dailyLimit = await getDailyAllowanceLimit();
   const configuredModels = await getConfiguredFreeModels();
   const targetModels = modelSlug ? [modelSlug] : configuredModels;
-  const rows = await db2.select().from(dailyFreeTokenUsage).where(and4(eq4(dailyFreeTokenUsage.userId, userId), eq4(dailyFreeTokenUsage.dayKey, dayKey)));
+  const rows = await db2.select().from(dailyFreeTokenUsage).where(and6(eq6(dailyFreeTokenUsage.userId, userId), eq6(dailyFreeTokenUsage.dayKey, dayKey)));
   const rowMap = new Map(rows.map((r) => [r.modelSlug.toLowerCase(), r]));
   const nextResetAt = getNextResetTimeForTimezone(timezone).toISOString();
   const totalConsumed = rows.reduce((sum, r) => sum + Math.max(0, r.tokensConsumed ?? 0), 0);
@@ -3751,7 +4715,7 @@ async function reserveDailyFreeTokens(params) {
   const dailyLimit = await getDailyAllowanceLimit();
   const modelSlug = (params.modelSlug || "deepseek-v4.1-flash").trim().toLowerCase();
   return await db2.transaction(async (tx) => {
-    await tx.execute(sql3`
+    await tx.execute(sql5`
       INSERT INTO daily_free_token_usage (user_id, model_slug, day_key, input_tokens, output_tokens, tokens_consumed, tokens_reserved, updated_at)
       VALUES (${params.userId}, ${modelSlug}, ${dayKey}, 0, 0, 0, 0, now())
       ON CONFLICT (user_id, model_slug, day_key) DO NOTHING
@@ -3761,9 +4725,9 @@ async function reserveDailyFreeTokens(params) {
       consumed: dailyFreeTokenUsage.tokensConsumed,
       reserved: dailyFreeTokenUsage.tokensReserved
     }).from(dailyFreeTokenUsage).where(
-      and4(
-        eq4(dailyFreeTokenUsage.userId, params.userId),
-        eq4(dailyFreeTokenUsage.dayKey, dayKey)
+      and6(
+        eq6(dailyFreeTokenUsage.userId, params.userId),
+        eq6(dailyFreeTokenUsage.dayKey, dayKey)
       )
     ).for("update");
     const consumedBefore = lockedRows.reduce((sum, r) => sum + Math.max(0, Number(r.consumed ?? 0)), 0);
@@ -3771,7 +4735,7 @@ async function reserveDailyFreeTokens(params) {
     const remainingBefore = Math.max(0, dailyLimit - consumedBefore - reservedBefore);
     const actualToReserve = Math.min(remainingBefore, Math.max(0, params.estimatedTokens));
     if (actualToReserve > 0) {
-      await tx.execute(sql3`
+      await tx.execute(sql5`
         UPDATE daily_free_token_usage
         SET
           tokens_reserved = tokens_reserved + ${actualToReserve},
@@ -3802,7 +4766,7 @@ async function settleDailyFreeTokens(params) {
   const ratio = params.actualTokens > 0 ? freeTokensSettled / params.actualTokens : 0;
   const freeInput = Math.round((params.inputTokens ?? 0) * ratio);
   const freeOutput = Math.round((params.outputTokens ?? 0) * ratio);
-  await db2.execute(sql3`
+  await db2.execute(sql5`
     UPDATE daily_free_token_usage
     SET
       input_tokens = input_tokens + ${freeInput},
@@ -3825,7 +4789,7 @@ async function releaseDailyFreeTokens(params) {
   const timezone = await getDailyQuotaTimezone();
   const dayKey = getTodayKeyForTimezone(timezone);
   const modelSlug = (params.modelSlug || "deepseek-v4.1-flash").trim().toLowerCase();
-  await db2.execute(sql3`
+  await db2.execute(sql5`
     UPDATE daily_free_token_usage
     SET
       tokens_reserved = GREATEST(tokens_reserved - ${params.reservedTokens}, 0),
@@ -3835,40 +4799,6 @@ async function releaseDailyFreeTokens(params) {
       AND day_key = ${dayKey}
   `).catch(() => {
   });
-}
-
-// apps/api/src/lib/pricing.ts
-import { and as and5, eq as eq5 } from "drizzle-orm";
-function tierToPricing(tier, usdToInrRate) {
-  return {
-    inputPerMillion: usdCentsToPaise(tier.inputUsdCentsPerMillion, usdToInrRate),
-    outputPerMillion: usdCentsToPaise(tier.outputUsdCentsPerMillion, usdToInrRate),
-    cachedInputPerMillion: tier.cachedInputUsdCentsPerMillion === null ? void 0 : usdCentsToPaise(tier.cachedInputUsdCentsPerMillion, usdToInrRate),
-    currency: "INR"
-  };
-}
-function resolveEffectivePricing(model, explicit, tier, usdToInrRate) {
-  if (model.pricingTier && tier && tier.active && tier.slug === model.pricingTier) {
-    return { pricing: tierToPricing(tier, usdToInrRate), tierSlug: tier.slug, tierName: tier.name };
-  }
-  return {
-    pricing: {
-      inputPerMillion: explicit?.inputPerMillion ?? 0,
-      outputPerMillion: explicit?.outputPerMillion ?? 0,
-      cachedInputPerMillion: explicit?.cachedInputPerMillion ?? void 0,
-      currency: "INR"
-    },
-    tierSlug: null,
-    tierName: null
-  };
-}
-async function getUsdToInrRate() {
-  return getNumber("USD_TO_INR_RATE", 97);
-}
-async function loadActivePricingTiers() {
-  const db2 = await getDb();
-  const rows = await db2.select().from(pricingTiers).where(eq5(pricingTiers.active, true));
-  return new Map(rows.map((t) => [t.slug, t]));
 }
 
 // apps/api/src/lib/subscription.ts
@@ -3915,7 +4845,7 @@ async function getProFairUseConfig() {
 async function getActiveSubscriptionState(userId) {
   const db2 = await getDb();
   const proCfg = await getProFairUseConfig();
-  const rows = await db2.select({ sub: subscriptions, plan: plans }).from(subscriptions).innerJoin(plans, eq6(subscriptions.planId, plans.id)).where(eq6(subscriptions.userId, userId)).orderBy(desc2(subscriptions.createdAt));
+  const rows = await db2.select({ sub: subscriptions, plan: plans }).from(subscriptions).innerJoin(plans, eq7(subscriptions.planId, plans.id)).where(eq7(subscriptions.userId, userId)).orderBy(desc3(subscriptions.createdAt));
   const now = /* @__PURE__ */ new Date();
   let matched;
   for (const row of rows) {
@@ -3924,9 +4854,9 @@ async function getActiveSubscriptionState(userId) {
       continue;
     }
     if (row.sub.expiresAt && row.sub.expiresAt <= now) {
-      await db2.update(subscriptions).set({ status: "expired", lifecycleStatus: "expired" }).where(eq6(subscriptions.id, row.sub.id)).catch(() => {
+      await db2.update(subscriptions).set({ status: "expired", lifecycleStatus: "expired" }).where(eq7(subscriptions.id, row.sub.id)).catch(() => {
       });
-      await db2.update(subscriptionAllowances).set({ status: "expired", updatedAt: now }).where(and6(eq6(subscriptionAllowances.subscriptionId, row.sub.id), eq6(subscriptionAllowances.status, "active"))).catch(() => {
+      await db2.update(subscriptionAllowances).set({ status: "expired", updatedAt: now }).where(and7(eq7(subscriptionAllowances.subscriptionId, row.sub.id), eq7(subscriptionAllowances.status, "active"))).catch(() => {
       });
       continue;
     }
@@ -3936,7 +4866,7 @@ async function getActiveSubscriptionState(userId) {
     }
   }
   if (!matched) {
-    const freePlanRows = await db2.select().from(plans).where(eq6(plans.slug, "free"));
+    const freePlanRows = await db2.select().from(plans).where(eq7(plans.slug, "free"));
     const freePlan = freePlanRows[0];
     return {
       hasSubscription: false,
@@ -3973,7 +4903,7 @@ async function getActiveSubscriptionState(userId) {
   const planEligible = isProUnlimited && rawPlanEligible.length === 1 && rawPlanEligible[0] === "*" ? proCfg.eligibleModels : rawPlanEligible;
   let allowanceSummary = null;
   if (hasMeteredAllowance) {
-    const allowRows = await db2.select().from(subscriptionAllowances).where(eq6(subscriptionAllowances.subscriptionId, matched.sub.id)).orderBy(desc2(subscriptionAllowances.createdAt)).limit(1);
+    const allowRows = await db2.select().from(subscriptionAllowances).where(eq7(subscriptionAllowances.subscriptionId, matched.sub.id)).orderBy(desc3(subscriptionAllowances.createdAt)).limit(1);
     const a = allowRows[0];
     if (a) {
       const remaining = Math.max(0, Number(a.budgetPaise) - Number(a.usedPaise) - Number(a.reservedPaise));
@@ -4051,15 +4981,15 @@ async function reserveSubscriptionAllowance(params) {
   const est = Math.max(0, Math.round(params.amountPaise));
   const expiresAt = new Date(Date.now() + (params.timeoutMs ?? 5 * 6e4));
   return db2.transaction(async (tx) => {
-    const locked = await tx.select().from(subscriptionAllowances).where(and6(eq6(subscriptionAllowances.id, params.allowanceId), eq6(subscriptionAllowances.userId, params.userId))).for("update");
+    const locked = await tx.select().from(subscriptionAllowances).where(and7(eq7(subscriptionAllowances.id, params.allowanceId), eq7(subscriptionAllowances.userId, params.userId))).for("update");
     const row = locked[0];
     if (!row || row.status === "expired" || row.periodEnd <= /* @__PURE__ */ new Date()) {
       return { reservedPaise: 0, spilloverPaise: est, remainingPaise: 0, budgetPaise: Number(row?.budgetPaise ?? 0) };
     }
     const activeResRows = await tx.select({ amount: allowanceReservations.amountPaise }).from(allowanceReservations).where(
-      and6(
-        eq6(allowanceReservations.allowanceId, params.allowanceId),
-        eq6(allowanceReservations.status, "active"),
+      and7(
+        eq7(allowanceReservations.allowanceId, params.allowanceId),
+        eq7(allowanceReservations.status, "active"),
         gt3(allowanceReservations.expiresAt, /* @__PURE__ */ new Date())
       )
     );
@@ -4081,7 +5011,7 @@ async function reserveSubscriptionAllowance(params) {
       await tx.update(subscriptionAllowances).set({
         reservedPaise: activeSum + reservedPaise,
         updatedAt: /* @__PURE__ */ new Date()
-      }).where(eq6(subscriptionAllowances.id, params.allowanceId));
+      }).where(eq7(subscriptionAllowances.id, params.allowanceId));
     }
     return {
       reservedPaise,
@@ -4095,7 +5025,7 @@ async function settleSubscriptionAllowance(params) {
   const db2 = await getDb();
   const actual = Math.max(0, Math.round(params.actualAmountPaise));
   const res = await db2.transaction(async (tx) => {
-    const resRows = await tx.select().from(allowanceReservations).where(eq6(allowanceReservations.requestId, params.requestId)).for("update");
+    const resRows = await tx.select().from(allowanceReservations).where(eq7(allowanceReservations.requestId, params.requestId)).for("update");
     const reservation = resRows[0];
     if (reservation && reservation.status !== "active") {
       return {
@@ -4106,7 +5036,7 @@ async function settleSubscriptionAllowance(params) {
         notifyExhausted: false
       };
     }
-    const allowRows = await tx.select().from(subscriptionAllowances).where(eq6(subscriptionAllowances.id, params.allowanceId)).for("update");
+    const allowRows = await tx.select().from(subscriptionAllowances).where(eq7(subscriptionAllowances.id, params.allowanceId)).for("update");
     const allowance = allowRows[0];
     if (!allowance) {
       return {
@@ -4134,9 +5064,9 @@ async function settleSubscriptionAllowance(params) {
       status: isExhausted ? "exhausted" : "active",
       ...notifyExhausted ? { exhaustedNotifiedAt: /* @__PURE__ */ new Date() } : {},
       updatedAt: /* @__PURE__ */ new Date()
-    }).where(eq6(subscriptionAllowances.id, params.allowanceId));
+    }).where(eq7(subscriptionAllowances.id, params.allowanceId));
     if (reservation) {
-      await tx.update(allowanceReservations).set({ status: "settled", settledPaise: deducted, updatedAt: /* @__PURE__ */ new Date() }).where(eq6(allowanceReservations.id, reservation.id));
+      await tx.update(allowanceReservations).set({ status: "settled", settledPaise: deducted, updatedAt: /* @__PURE__ */ new Date() }).where(eq7(allowanceReservations.id, reservation.id));
     }
     return {
       allowanceDeductedPaise: deducted,
@@ -4166,19 +5096,19 @@ async function releaseSubscriptionAllowance(params) {
   const db2 = await getDb();
   await db2.transaction(async (tx) => {
     const resRows = await tx.select().from(allowanceReservations).where(
-      and6(
-        eq6(allowanceReservations.requestId, params.requestId),
-        eq6(allowanceReservations.userId, params.userId),
-        eq6(allowanceReservations.status, "active")
+      and7(
+        eq7(allowanceReservations.requestId, params.requestId),
+        eq7(allowanceReservations.userId, params.userId),
+        eq7(allowanceReservations.status, "active")
       )
     ).for("update");
     const reservation = resRows[0];
     if (!reservation) return;
-    await tx.update(allowanceReservations).set({ status: "released", updatedAt: /* @__PURE__ */ new Date() }).where(eq6(allowanceReservations.id, reservation.id));
+    await tx.update(allowanceReservations).set({ status: "released", updatedAt: /* @__PURE__ */ new Date() }).where(eq7(allowanceReservations.id, reservation.id));
     await tx.update(subscriptionAllowances).set({
-      reservedPaise: sql4`GREATEST(${subscriptionAllowances.reservedPaise} - ${reservation.amountPaise}, 0)`,
+      reservedPaise: sql6`GREATEST(${subscriptionAllowances.reservedPaise} - ${reservation.amountPaise}, 0)`,
       updatedAt: /* @__PURE__ */ new Date()
-    }).where(eq6(subscriptionAllowances.id, params.allowanceId));
+    }).where(eq7(subscriptionAllowances.id, params.allowanceId));
   }).catch(() => {
   });
 }
@@ -4201,8 +5131,8 @@ async function checkProFairUse(params) {
   const timezone = await getDailyQuotaTimezone().catch(() => DAILY_QUOTA_TIMEZONE);
   const startOfTzDay = getStartOfDayForTimezone(timezone);
   const agg = await db2.select({
-    tokens: sql4`coalesce(sum(${requests.totalTokens}), 0)::int`
-  }).from(requests).where(and6(eq6(requests.userId, params.userId), sql4`${requests.createdAt} >= ${startOfTzDay}`));
+    tokens: sql6`coalesce(sum(${requests.totalTokens}), 0)::int`
+  }).from(requests).where(and7(eq7(requests.userId, params.userId), sql6`${requests.createdAt} >= ${startOfTzDay}`));
   const dailyTokensUsed = Number(agg[0]?.tokens ?? 0);
   const softCap = params.fairUse.dailySoftTokenCap;
   const hardAntiAbuseCap = softCap * 2;
@@ -4218,16 +5148,9 @@ async function checkProFairUse(params) {
     dailyTokensUsed
   };
 }
-function verifyRazorpaySignature(params) {
-  const expected = createHmac("sha256", params.secret).update(`${params.orderId}|${params.paymentId}`).digest("hex");
-  const expectedBuf = Buffer.from(expected, "utf8");
-  const receivedBuf = Buffer.from(params.signature, "utf8");
-  return expectedBuf.length === receivedBuf.length && timingSafeEqual3(expectedBuf, receivedBuf);
-}
-async function activateSubscriptionForPayment(params) {
-  const db2 = await getDb();
+async function activateSubscriptionInTx(tx, params) {
   const targetSlug = params.planSlug.replace("-usd", "");
-  const planRows = await db2.select().from(plans).where(eq6(plans.slug, targetSlug));
+  const planRows = await tx.select().from(plans).where(eq7(plans.slug, targetSlug));
   const planRow = planRows[0];
   if (!planRow) {
     throw new ApiError("not_found", `Subscription plan '${targetSlug}' not found.`);
@@ -4235,14 +5158,14 @@ async function activateSubscriptionForPayment(params) {
   const proCfg = await getProFairUseConfig();
   const durationDays = params.durationDays ?? planRow.durationDays ?? (targetSlug === "pro-unlimited" ? proCfg.durationDays : 30);
   const now = /* @__PURE__ */ new Date();
-  const existing = await db2.select().from(subscriptions).where(eq6(subscriptions.userId, params.userId)).orderBy(desc2(subscriptions.createdAt));
+  const existing = await tx.select().from(subscriptions).where(eq7(subscriptions.userId, params.userId)).orderBy(desc3(subscriptions.createdAt));
   const current = existing[0];
   const isSamePlanRenewal = current && current.status === "active" && current.expiresAt && current.expiresAt > now && current.planId === planRow.id;
   const baseStart = isSamePlanRenewal && current.expiresAt ? current.expiresAt : now;
   const expiresAt = new Date(baseStart.getTime() + durationDays * 24 * 60 * 60 * 1e3);
   let subId;
   if (current) {
-    await db2.update(subscriptions).set({
+    await tx.update(subscriptions).set({
       planId: planRow.id,
       status: "active",
       lifecycleStatus: "active",
@@ -4259,10 +5182,10 @@ async function activateSubscriptionForPayment(params) {
       lockedPricePaise: planRow.pricePaise,
       startedAt: isSamePlanRenewal ? current.startedAt : now,
       expiresAt
-    }).where(eq6(subscriptions.id, current.id));
+    }).where(eq7(subscriptions.id, current.id));
     subId = current.id;
   } else {
-    const [inserted] = await db2.insert(subscriptions).values({
+    const [inserted] = await tx.insert(subscriptions).values({
       userId: params.userId,
       planId: planRow.id,
       status: "active",
@@ -4284,11 +5207,11 @@ async function activateSubscriptionForPayment(params) {
   const budgetPaise = targetSlug === "ai-text-combo" ? proCfg.textComboAllowancePaise : Number(planRow.monthlyAllowancePaise ?? 0);
   if (budgetPaise > 0) {
     if (!isSamePlanRenewal) {
-      await db2.update(subscriptionAllowances).set({ status: "expired", updatedAt: now }).where(and6(eq6(subscriptionAllowances.userId, params.userId), eq6(subscriptionAllowances.status, "active"))).catch(() => {
+      await tx.update(subscriptionAllowances).set({ status: "expired", updatedAt: now }).where(and7(eq7(subscriptionAllowances.userId, params.userId), eq7(subscriptionAllowances.status, "active"))).catch(() => {
       });
     }
     const eligibleForPool = targetSlug === "ai-text-combo" ? proCfg.textComboModels : planRow.eligibleModels ?? [];
-    await db2.insert(subscriptionAllowances).values({
+    await tx.insert(subscriptionAllowances).values({
       subscriptionId: subId,
       userId: params.userId,
       planSlug: planRow.slug,
@@ -4303,29 +5226,40 @@ async function activateSubscriptionForPayment(params) {
     });
   }
   if (params.couponId) {
-    await db2.insert(couponRedemptions).values({
+    await tx.insert(couponRedemptions).values({
       couponId: params.couponId,
       userId: params.userId,
       paymentId: params.paymentId,
       discountAppliedPaise: params.discountPaise ?? 0
     }).catch(() => {
     });
-    await db2.update(coupons).set({ usedCount: sql4`${coupons.usedCount} + 1` }).where(eq6(coupons.id, params.couponId)).catch(() => {
+    await tx.update(coupons).set({ usedCount: sql6`${coupons.usedCount} + 1` }).where(eq7(coupons.id, params.couponId)).catch(() => {
     });
   }
-  eventHub.publish(params.userId, "subscription.activated", {
+  return {
     subscriptionId: subId,
     planSlug: planRow.slug,
     planName: planRow.name,
-    expiresAt: expiresAt.toISOString(),
+    expiresAt,
     monthlyAllowancePaise: budgetPaise
+  };
+}
+async function activateSubscriptionForPayment(params) {
+  const db2 = await getDb();
+  const res = await db2.transaction(async (tx) => activateSubscriptionInTx(tx, params));
+  eventHub.publish(params.userId, "subscription.activated", {
+    subscriptionId: res.subscriptionId,
+    planSlug: res.planSlug,
+    planName: res.planName,
+    expiresAt: res.expiresAt.toISOString(),
+    monthlyAllowancePaise: res.monthlyAllowancePaise
   });
-  return { subscriptionId: subId, planSlug: planRow.slug, expiresAt };
+  return { subscriptionId: res.subscriptionId, planSlug: res.planSlug, expiresAt: res.expiresAt };
 }
 async function createProCheckoutOrder(params) {
   const db2 = await getDb();
   const requestedSlug = (params.planSlug || "ai-text-combo").trim().toLowerCase();
-  const planRows = await db2.select().from(plans).where(eq6(plans.slug, requestedSlug));
+  const planRows = await db2.select().from(plans).where(eq7(plans.slug, requestedSlug));
   const plan = planRows[0];
   if (!plan || !plan.active) {
     throw new ApiError("not_found", `Subscription plan '${requestedSlug}' not found or unavailable.`);
@@ -4347,7 +5281,7 @@ async function createProCheckoutOrder(params) {
   let normalizedCouponCode = null;
   if (params.couponCode?.trim()) {
     const code = params.couponCode.trim().toUpperCase();
-    const cRows = await db2.select().from(coupons).where(eq6(coupons.code, code));
+    const cRows = await db2.select().from(coupons).where(eq7(coupons.code, code));
     const c = cRows[0];
     const now = /* @__PURE__ */ new Date();
     if (!c || !c.active) throw new ApiError("invalid_request", `Coupon '${code}' is invalid or inactive.`);
@@ -4370,17 +5304,34 @@ async function createProCheckoutOrder(params) {
   const usdRate = await getUsdToInrRate();
   const amountMinor = currency === "USD" ? requestedSlug === "pro-unlimited" ? proCfg.priceUsdCents : Math.max(100, Math.ceil(netInrPaise / usdRate)) : netInrPaise;
   if (params.idempotencyKey) {
-    const existing = await db2.select().from(payments).where(eq6(payments.idempotencyKey, params.idempotencyKey));
+    const existing = await db2.select().from(payments).where(eq7(payments.idempotencyKey, params.idempotencyKey));
     if (existing[0]) {
+      const existingPayment = existing[0];
+      let orderId = existingPayment.gatewayOrderId;
+      if (!orderId && env.razorpayKeyId && env.razorpayKeySecret) {
+        const ensured = await ensureRazorpayOrderForPayment({
+          payment: existingPayment,
+          checkExistingReceiptFirst: true,
+          notes: {
+            prorouter_payment_id: existingPayment.id,
+            prorouter_flow: "subscription",
+            plan_slug: plan.slug,
+            user_id: params.userId
+          },
+          fetchImpl: params.fetchImpl
+        });
+        orderId = ensured.gatewayOrderId;
+      }
       return {
-        paymentId: existing[0].id,
-        invoice: existing[0].invoiceNumber,
-        amountPaise: existing[0].amountPaise,
-        currency: existing[0].currency,
+        paymentId: existingPayment.id,
+        invoice: existingPayment.invoiceNumber,
+        amountPaise: existingPayment.amountPaise,
+        currency: existingPayment.currency,
         gateway: "razorpay",
-        gatewayOrderId: existing[0].gatewayOrderId,
+        gatewayOrderId: orderId,
         keyId: env.razorpayKeyId,
-        planSlug: plan.slug
+        planSlug: plan.slug,
+        durationDays: plan.durationDays || 30
       };
     }
   }
@@ -4396,6 +5347,7 @@ async function createProCheckoutOrder(params) {
     userId: params.userId,
     packageId: null,
     gateway: "razorpay",
+    purchaseType: "subscription",
     amountPaise: amountMinor,
     currency,
     baseAmountMinor: amountMinor,
@@ -4404,6 +5356,7 @@ async function createProCheckoutOrder(params) {
     discountPaise: couponDiscountPaise,
     couponCode: normalizedCouponCode,
     status: "created",
+    nextReconcileAt: new Date(Date.now() + 3e4),
     idempotencyKey: params.idempotencyKey ?? null,
     invoiceNumber: invoice,
     metadata: {
@@ -4419,32 +5372,16 @@ async function createProCheckoutOrder(params) {
       monthlyAllowancePaise: plan.slug === "ai-text-combo" ? proCfg.textComboAllowancePaise : plan.monthlyAllowancePaise
     }
   }).returning();
-  const auth = Buffer.from(`${env.razorpayKeyId}:${env.razorpayKeySecret}`).toString("base64");
-  const fetcher = params.fetchImpl ?? fetch;
-  const res = await fetcher("https://api.razorpay.com/v1/orders", {
-    method: "POST",
-    headers: { authorization: `Basic ${auth}`, "content-type": "application/json" },
-    body: JSON.stringify({
-      amount: amountMinor,
-      currency,
-      receipt: invoice,
-      payment_capture: 1,
-      notes: {
-        prorouter_payment_id: payment.id,
-        prorouter_flow: "subscription",
-        plan_slug: plan.slug,
-        user_id: params.userId
-      }
-    })
+  const { gatewayOrderId } = await ensureRazorpayOrderForPayment({
+    payment,
+    notes: {
+      prorouter_payment_id: payment.id,
+      prorouter_flow: "subscription",
+      plan_slug: plan.slug,
+      user_id: params.userId
+    },
+    fetchImpl: params.fetchImpl
   });
-  if (!res.ok) {
-    const detail = await res.text().catch(() => "");
-    await db2.update(payments).set({ status: "failed", failureReason: detail.slice(0, 200), updatedAt: /* @__PURE__ */ new Date() }).where(eq6(payments.id, payment.id)).catch(() => {
-    });
-    throw new ApiError("provider_error", `Payment gateway error: ${detail.slice(0, 200)}`);
-  }
-  const order = await res.json();
-  await db2.update(payments).set({ gatewayOrderId: order.id, updatedAt: /* @__PURE__ */ new Date() }).where(eq6(payments.id, payment.id));
   return {
     paymentId: payment.id,
     invoice,
@@ -4453,7 +5390,7 @@ async function createProCheckoutOrder(params) {
     amountFormatted: currency === "USD" ? `$${(amountMinor / 100).toFixed(2)}` : formatMoney(amountMinor),
     currency,
     gateway: "razorpay",
-    gatewayOrderId: order.id,
+    gatewayOrderId,
     keyId: env.razorpayKeyId,
     planSlug: plan.slug,
     durationDays
@@ -4461,8 +5398,8 @@ async function createProCheckoutOrder(params) {
 }
 
 // apps/api/src/lib/referral.ts
-import { createHmac as createHmac2 } from "node:crypto";
-import { desc as desc3, eq as eq7, sql as sql5 } from "drizzle-orm";
+import { createHmac as createHmac3 } from "node:crypto";
+import { desc as desc4, eq as eq8, sql as sql7 } from "drizzle-orm";
 var REFERRAL_COOKIE_NAME = "pro_ref";
 var REFERRAL_COOKIE_TTL_SEC = 30 * 24 * 3600;
 var DEFAULT_REFERRAL_REWARD_TOKENS = 1e6;
@@ -4474,7 +5411,7 @@ var DEFAULT_REFERRAL_ELIGIBLE_MODELS = [
 ];
 var REFERRAL_CODE_REGEX = /^[A-Z2-9]{6,20}$/;
 function signReferralPayload(payload) {
-  return createHmac2("sha256", env.authSecret).update(`prorouter:ref:v1:${payload}`).digest("base64url");
+  return createHmac3("sha256", env.authSecret).update(`prorouter:ref:v1:${payload}`).digest("base64url");
 }
 function buildSignedReferralCookie(code, nowSec = Math.floor(Date.now() / 1e3)) {
   const clean = code.trim().toUpperCase();
@@ -4544,7 +5481,7 @@ async function isModelEligibleForReferralTokens(modelSlug, modelIsFree = false) 
 }
 async function getOrCreateReferralProfile(userId) {
   const db2 = await getDb();
-  const existing = await db2.select().from(referralProfiles).where(eq7(referralProfiles.userId, userId));
+  const existing = await db2.select().from(referralProfiles).where(eq8(referralProfiles.userId, userId));
   if (existing[0]) {
     const code = existing[0].referralCode;
     return {
@@ -4556,7 +5493,7 @@ async function getOrCreateReferralProfile(userId) {
   for (let attempt = 0; attempt < 10; attempt++) {
     const candidate = randomCode(10);
     await db2.insert(referralProfiles).values({ userId, referralCode: candidate }).onConflictDoNothing();
-    const row = (await db2.select().from(referralProfiles).where(eq7(referralProfiles.userId, userId)))[0];
+    const row = (await db2.select().from(referralProfiles).where(eq8(referralProfiles.userId, userId)))[0];
     if (row) {
       return {
         referralCode: row.referralCode,
@@ -4571,7 +5508,7 @@ async function resolveReferralCodeOwner(rawCode) {
   const clean = rawCode.trim().toUpperCase();
   if (!REFERRAL_CODE_REGEX.test(clean)) return null;
   const db2 = await getDb();
-  const rows = await db2.select({ userId: referralProfiles.userId, referralCode: referralProfiles.referralCode }).from(referralProfiles).where(eq7(referralProfiles.referralCode, clean));
+  const rows = await db2.select({ userId: referralProfiles.userId, referralCode: referralProfiles.referralCode }).from(referralProfiles).where(eq8(referralProfiles.referralCode, clean));
   return rows[0] ?? null;
 }
 async function extractValidReferralCookieCode(request) {
@@ -4588,7 +5525,7 @@ async function attachReferralAttribution(params) {
   if (owner.userId === params.newUserId) return { attached: false };
   const db2 = await getDb();
   if (params.newUserEmail) {
-    const referrerRows = await db2.select({ email: users.email }).from(users).where(eq7(users.id, owner.userId));
+    const referrerRows = await db2.select({ email: users.email }).from(users).where(eq8(users.id, owner.userId));
     const referrerEmail = referrerRows[0]?.email;
     if (referrerEmail && canonicalizeEmail(referrerEmail) === canonicalizeEmail(params.newUserEmail)) {
       return { attached: false };
@@ -4615,7 +5552,7 @@ async function awardPendingReferralOnSignIn(referredUserId) {
   const db2 = await getDb();
   const now = /* @__PURE__ */ new Date();
   const result = await db2.transaction(async (tx) => {
-    const lockedAttr = (await tx.select().from(referralAttributions).where(eq7(referralAttributions.referredUserId, referredUserId)).for("update"))[0];
+    const lockedAttr = (await tx.select().from(referralAttributions).where(eq8(referralAttributions.referredUserId, referredUserId)).for("update"))[0];
     if (!lockedAttr) {
       return { rewarded: false };
     }
@@ -4627,9 +5564,9 @@ async function awardPendingReferralOnSignIn(referredUserId) {
     }
     const rewardTokens = Math.max(1, Number(lockedAttr.rewardTokens || DEFAULT_REFERRAL_REWARD_TOKENS));
     const ledgerRef = `referral_reward:${lockedAttr.id}`;
-    const existingLedger = await tx.select({ id: promotionalTokenLedger.id }).from(promotionalTokenLedger).where(eq7(promotionalTokenLedger.referenceId, ledgerRef));
+    const existingLedger = await tx.select({ id: promotionalTokenLedger.id }).from(promotionalTokenLedger).where(eq8(promotionalTokenLedger.referenceId, ledgerRef));
     if (existingLedger.length > 0) {
-      await tx.update(referralAttributions).set({ status: "rewarded", qualifiedAt: lockedAttr.qualifiedAt ?? now, rewardedAt: lockedAttr.rewardedAt ?? now }).where(eq7(referralAttributions.id, lockedAttr.id));
+      await tx.update(referralAttributions).set({ status: "rewarded", qualifiedAt: lockedAttr.qualifiedAt ?? now, rewardedAt: lockedAttr.rewardedAt ?? now }).where(eq8(referralAttributions.id, lockedAttr.id));
       return { rewarded: false, alreadyRewarded: true, referrerUserId: lockedAttr.referrerUserId };
     }
     await tx.insert(promotionalTokenBalances).values({
@@ -4640,19 +5577,19 @@ async function awardPendingReferralOnSignIn(referredUserId) {
       spentTokens: 0,
       updatedAt: now
     }).onConflictDoNothing({ target: promotionalTokenBalances.userId });
-    const balRow = (await tx.select().from(promotionalTokenBalances).where(eq7(promotionalTokenBalances.userId, lockedAttr.referrerUserId)).for("update"))[0];
+    const balRow = (await tx.select().from(promotionalTokenBalances).where(eq8(promotionalTokenBalances.userId, lockedAttr.referrerUserId)).for("update"))[0];
     const nextAvailable = Number(balRow.availableTokens ?? 0) + rewardTokens;
     const nextLifetime = Number(balRow.lifetimeEarnedTokens ?? 0) + rewardTokens;
     await tx.update(promotionalTokenBalances).set({
       lifetimeEarnedTokens: nextLifetime,
       availableTokens: nextAvailable,
       updatedAt: now
-    }).where(eq7(promotionalTokenBalances.userId, lockedAttr.referrerUserId));
+    }).where(eq8(promotionalTokenBalances.userId, lockedAttr.referrerUserId));
     await tx.update(referralAttributions).set({
       status: "rewarded",
       qualifiedAt: now,
       rewardedAt: now
-    }).where(eq7(referralAttributions.id, lockedAttr.id));
+    }).where(eq8(referralAttributions.id, lockedAttr.id));
     await tx.insert(promotionalTokenLedger).values({
       userId: lockedAttr.referrerUserId,
       attributionId: lockedAttr.id,
@@ -4699,7 +5636,7 @@ async function awardPendingReferralOnSignIn(referredUserId) {
 }
 async function getPromotionalTokenBalance(userId) {
   const db2 = await getDb();
-  const row = (await db2.select().from(promotionalTokenBalances).where(eq7(promotionalTokenBalances.userId, userId)))[0];
+  const row = (await db2.select().from(promotionalTokenBalances).where(eq8(promotionalTokenBalances.userId, userId)))[0];
   const lifetimeEarnedTokens = Number(row?.lifetimeEarnedTokens ?? 0);
   const availableTokens = Number(row?.availableTokens ?? 0);
   const reservedTokens = Number(row?.reservedTokens ?? 0);
@@ -4718,7 +5655,7 @@ async function reservePromotionalTokens(params) {
   if (est <= 0) return { reservedTokens: 0, spilloverTokens: 0, spendableAfter: 0 };
   const db2 = await getDb();
   return await db2.transaction(async (tx) => {
-    const existing = (await tx.select().from(promotionalTokenBalances).where(eq7(promotionalTokenBalances.userId, params.userId)).for("update"))[0];
+    const existing = (await tx.select().from(promotionalTokenBalances).where(eq8(promotionalTokenBalances.userId, params.userId)).for("update"))[0];
     if (!existing || Number(existing.availableTokens ?? 0) <= 0) {
       return { reservedTokens: 0, spilloverTokens: est, spendableAfter: 0 };
     }
@@ -4730,7 +5667,7 @@ async function reservePromotionalTokens(params) {
       await tx.update(promotionalTokenBalances).set({
         reservedTokens: reserved + actualToReserve,
         updatedAt: /* @__PURE__ */ new Date()
-      }).where(eq7(promotionalTokenBalances.userId, params.userId));
+      }).where(eq8(promotionalTokenBalances.userId, params.userId));
     }
     return {
       reservedTokens: actualToReserve,
@@ -4745,7 +5682,7 @@ async function settlePromotionalTokens(params) {
   const reserved = Math.max(0, Math.round(params.reservedTokens));
   const ledgerRef = `promo_usage:${params.requestId}`;
   return await db2.transaction(async (tx) => {
-    const dup = await tx.select({ deltaTokens: promotionalTokenLedger.deltaTokens }).from(promotionalTokenLedger).where(eq7(promotionalTokenLedger.referenceId, ledgerRef));
+    const dup = await tx.select({ deltaTokens: promotionalTokenLedger.deltaTokens }).from(promotionalTokenLedger).where(eq8(promotionalTokenLedger.referenceId, ledgerRef));
     if (dup[0]) {
       const settled2 = Math.max(0, -Number(dup[0].deltaTokens ?? 0));
       return {
@@ -4753,7 +5690,7 @@ async function settlePromotionalTokens(params) {
         spilloverPaidTokens: Math.max(0, actual - settled2)
       };
     }
-    const row = (await tx.select().from(promotionalTokenBalances).where(eq7(promotionalTokenBalances.userId, params.userId)).for("update"))[0];
+    const row = (await tx.select().from(promotionalTokenBalances).where(eq8(promotionalTokenBalances.userId, params.userId)).for("update"))[0];
     if (!row) {
       return { promoTokensSettled: 0, spilloverPaidTokens: actual };
     }
@@ -4771,7 +5708,7 @@ async function settlePromotionalTokens(params) {
       reservedTokens: nextRes,
       spentTokens: nextSpent,
       updatedAt: /* @__PURE__ */ new Date()
-    }).where(eq7(promotionalTokenBalances.userId, params.userId));
+    }).where(eq8(promotionalTokenBalances.userId, params.userId));
     if (settled > 0) {
       await tx.insert(promotionalTokenLedger).values({
         userId: params.userId,
@@ -4796,7 +5733,7 @@ async function settlePromotionalTokens(params) {
 async function releasePromotionalTokens(params) {
   if (params.reservedTokens <= 0) return;
   const db2 = await getDb();
-  await db2.execute(sql5`
+  await db2.execute(sql7`
     UPDATE promotional_token_balances
     SET
       reserved_tokens = GREATEST(reserved_tokens - ${Math.round(params.reservedTokens)}, 0),
@@ -4819,7 +5756,7 @@ async function getReferralDashboardSummary(userId) {
     rewardTokens: referralAttributions.rewardTokens,
     createdAt: referralAttributions.createdAt,
     rewardedAt: referralAttributions.rewardedAt
-  }).from(referralAttributions).where(eq7(referralAttributions.referrerUserId, userId)).orderBy(desc3(referralAttributions.createdAt)).limit(100);
+  }).from(referralAttributions).where(eq8(referralAttributions.referrerUserId, userId)).orderBy(desc4(referralAttributions.createdAt)).limit(100);
   const ledgerRows = await db2.select({
     id: promotionalTokenLedger.id,
     deltaTokens: promotionalTokenLedger.deltaTokens,
@@ -4827,7 +5764,7 @@ async function getReferralDashboardSummary(userId) {
     reason: promotionalTokenLedger.reason,
     referenceId: promotionalTokenLedger.referenceId,
     createdAt: promotionalTokenLedger.createdAt
-  }).from(promotionalTokenLedger).where(eq7(promotionalTokenLedger.userId, userId)).orderBy(desc3(promotionalTokenLedger.createdAt)).limit(50);
+  }).from(promotionalTokenLedger).where(eq8(promotionalTokenLedger.userId, userId)).orderBy(desc4(promotionalTokenLedger.createdAt)).limit(50);
   const successfulReferrals = attrRows.filter((r) => r.status === "rewarded").length;
   const pendingReferrals = attrRows.filter((r) => r.status === "pending").length;
   const lifetimeAttributionTokens = attrRows.filter((r) => r.status === "rewarded").reduce((sum, r) => sum + Number(r.rewardTokens ?? 0), 0);
@@ -4893,7 +5830,7 @@ async function authRoutes(app) {
     const inserted = await db2.insert(users).values({ email: email2, passwordHash: await hashPassword(body.password), name: body.name ?? "", emailVerified: false }).returning();
     const user = inserted[0];
     await db2.insert(wallets).values({ userId: user.id, balancePaise: 0 }).onConflictDoNothing({ target: wallets.userId });
-    const freePlan = (await db2.select().from(plans).where(eq8(plans.slug, "free")))[0];
+    const freePlan = (await db2.select().from(plans).where(eq9(plans.slug, "free")))[0];
     if (freePlan) {
       await db2.insert(subscriptions).values({ userId: user.id, planId: freePlan.id, status: "active" }).onConflictDoNothing();
     }
@@ -4930,7 +5867,7 @@ async function authRoutes(app) {
     const canonical = canonicalizeEmail(inputEmail);
     const candidates = await db2.select({ id: users.id, email: users.email }).from(users);
     const match = candidates.find((u) => u.email === inputEmail || canonicalizeEmail(u.email) === canonical);
-    const user = match ? (await db2.select().from(users).where(eq8(users.id, match.id)))[0] : void 0;
+    const user = match ? (await db2.select().from(users).where(eq9(users.id, match.id)))[0] : void 0;
     const ok = await verifyPassword(body.password, user?.passwordHash ?? DUMMY_PASSWORD_HASH);
     if (!user || !ok) throw new ApiError("unauthenticated", "Invalid email or password.");
     if (user.status === "suspended") throw new ApiError("forbidden", "This account has been suspended. Contact support.");
@@ -4982,7 +5919,7 @@ async function authRoutes(app) {
     const user = await requireUser(request);
     const body = z.object({ name: z.string().max(80).optional() }).parse(request.body);
     const db2 = await getDb();
-    await db2.update(users).set({ name: body.name ?? "", updatedAt: /* @__PURE__ */ new Date() }).where(eq8(users.id, user.id));
+    await db2.update(users).set({ name: body.name ?? "", updatedAt: /* @__PURE__ */ new Date() }).where(eq9(users.id, user.id));
     return reply.send({ ok: true });
   });
   app.post("/auth/password", async (request, reply) => {
@@ -4992,10 +5929,10 @@ async function authRoutes(app) {
       throw new ApiError("invalid_request", "New password must be at least 8 characters and include a letter and a number.");
     }
     const db2 = await getDb();
-    const rows = await db2.select().from(users).where(eq8(users.id, user.id));
+    const rows = await db2.select().from(users).where(eq9(users.id, user.id));
     const ok = await verifyPassword(body.currentPassword, rows[0].passwordHash);
     if (!ok) throw new ApiError("unauthenticated", "Current password is incorrect.");
-    await db2.update(users).set({ passwordHash: await hashPassword(body.newPassword), updatedAt: /* @__PURE__ */ new Date() }).where(eq8(users.id, user.id));
+    await db2.update(users).set({ passwordHash: await hashPassword(body.newPassword), updatedAt: /* @__PURE__ */ new Date() }).where(eq9(users.id, user.id));
     await db2.insert(auditLogs).values({ actorUserId: user.id, action: "auth.password_changed", targetType: "user", targetId: user.id });
     return reply.send({ ok: true });
   });
@@ -5003,7 +5940,7 @@ async function authRoutes(app) {
 
 // apps/api/src/routes/keys.ts
 import { z as z2 } from "zod";
-import { desc as desc4, eq as eq9 } from "drizzle-orm";
+import { desc as desc5, eq as eq10 } from "drizzle-orm";
 var createSchema = z2.object({
   name: z2.string().min(1).max(64),
   expiresInDays: z2.number().int().min(1).max(3650).nullable().optional(),
@@ -5029,14 +5966,14 @@ async function keyRoutes(app) {
   app.get("/keys", async (request) => {
     const user = await requireUser(request);
     const db2 = await getDb();
-    const rows = await db2.select().from(apiKeys).where(eq9(apiKeys.userId, user.id)).orderBy(desc4(apiKeys.createdAt));
+    const rows = await db2.select().from(apiKeys).where(eq10(apiKeys.userId, user.id)).orderBy(desc5(apiKeys.createdAt));
     return { items: rows.map(keyDto) };
   });
   app.post("/keys", async (request, reply) => {
     const user = await requireUser(request);
     const body = createSchema.parse(request.body ?? {});
     const db2 = await getDb();
-    const existing = await db2.select({ id: apiKeys.id }).from(apiKeys).where(eq9(apiKeys.userId, user.id));
+    const existing = await db2.select({ id: apiKeys.id }).from(apiKeys).where(eq10(apiKeys.userId, user.id));
     const maxKeys = await getNumber("MAX_API_KEYS", 20);
     if (existing.length >= maxKeys) throw new ApiError("invalid_request", `You have reached the maximum of ${maxKeys} API keys. Revoke one to continue.`);
     const gen = generateApiKey();
@@ -5049,11 +5986,11 @@ async function keyRoutes(app) {
     const user = await requireUser(request);
     const { id } = request.params;
     const db2 = await getDb();
-    const rows = await db2.select().from(apiKeys).where(eq9(apiKeys.id, id));
+    const rows = await db2.select().from(apiKeys).where(eq10(apiKeys.id, id));
     const row = rows[0];
     if (!row || row.userId !== user.id) throw new ApiError("not_found", "API key not found.");
     const gen = generateApiKey();
-    const updated = await db2.update(apiKeys).set({ keyHash: gen.hash, prefix: gen.prefix, revokedAt: null }).where(eq9(apiKeys.id, id)).returning();
+    const updated = await db2.update(apiKeys).set({ keyHash: gen.hash, prefix: gen.prefix, revokedAt: null }).where(eq10(apiKeys.id, id)).returning();
     await db2.insert(auditLogs).values({ actorUserId: user.id, action: "apikey.rotate", targetType: "api_key", targetId: id });
     return reply.send({ key: keyDto(updated[0]), secret: gen.key });
   });
@@ -5061,20 +5998,20 @@ async function keyRoutes(app) {
     const user = await requireUser(request);
     const { id } = request.params;
     const db2 = await getDb();
-    const rows = await db2.select().from(apiKeys).where(eq9(apiKeys.id, id));
+    const rows = await db2.select().from(apiKeys).where(eq10(apiKeys.id, id));
     const row = rows[0];
     if (!row || row.userId !== user.id) throw new ApiError("not_found", "API key not found.");
-    await db2.update(apiKeys).set({ revokedAt: /* @__PURE__ */ new Date() }).where(eq9(apiKeys.id, id));
+    await db2.update(apiKeys).set({ revokedAt: /* @__PURE__ */ new Date() }).where(eq10(apiKeys.id, id));
     await db2.insert(auditLogs).values({ actorUserId: user.id, action: "apikey.revoke", targetType: "api_key", targetId: id });
     return reply.send({ ok: true });
   });
 }
 
 // apps/api/src/routes/catalog.ts
-import { gte as gte3, sql as sql7 } from "drizzle-orm";
+import { gte as gte3, sql as sql9 } from "drizzle-orm";
 
 // apps/api/src/lib/catalog.ts
-import { desc as desc5, eq as eq10, gte as gte2, or, sql as sql6 } from "drizzle-orm";
+import { desc as desc6, eq as eq11, gte as gte2, or as or2, sql as sql8 } from "drizzle-orm";
 
 // packages/routing/src/backend-registry.ts
 function makeCaps(overrides = {}) {
@@ -7990,46 +8927,46 @@ function selectAutoModel(options, hints) {
 async function listModels(filters = {}) {
   const db2 = await getDb();
   const conditions = [];
-  conditions.push(sql6`${models.status} IN ('active','coming_soon')`);
+  conditions.push(sql8`${models.status} IN ('active','coming_soon')`);
   if (filters.q) {
     const q = `%${filters.q.toLowerCase()}%`;
-    conditions.push(or(sql6`lower(${models.name}) LIKE ${q}`, sql6`lower(${models.slug}) LIKE ${q}`, sql6`lower(${models.description}) LIKE ${q}`));
+    conditions.push(or2(sql8`lower(${models.name}) LIKE ${q}`, sql8`lower(${models.slug}) LIKE ${q}`, sql8`lower(${models.description}) LIKE ${q}`));
   }
   if (filters.provider) {
-    const p = (await db2.select().from(providers).where(eq10(providers.slug, filters.provider)))[0];
+    const p = (await db2.select().from(providers).where(eq11(providers.slug, filters.provider)))[0];
     if (!p) return { items: [], total: 0 };
-    conditions.push(eq10(models.providerId, p.id));
+    conditions.push(eq11(models.providerId, p.id));
   }
-  if (filters.free) conditions.push(eq10(models.isFree, true));
-  if (filters.paid) conditions.push(eq10(models.isFree, false));
+  if (filters.free) conditions.push(eq11(models.isFree, true));
+  if (filters.paid) conditions.push(eq11(models.isFree, false));
   if (filters.minContext) conditions.push(gte2(models.contextWindow, filters.minContext));
-  const where = conditions.length ? sql6.join(conditions, sql6` AND `) : void 0;
-  const totalRows = await db2.select({ n: sql6`count(*)::int` }).from(models).where(where);
+  const where = conditions.length ? sql8.join(conditions, sql8` AND `) : void 0;
+  const totalRows = await db2.select({ n: sql8`count(*)::int` }).from(models).where(where);
   const total = totalRows[0]?.n ?? 0;
-  let orderBy = desc5(models.popularity);
+  let orderBy = desc6(models.popularity);
   switch (filters.sort) {
     case "rank":
       orderBy = models.rank;
       break;
     case "rating":
-      orderBy = desc5(models.rating);
+      orderBy = desc6(models.rating);
       break;
     case "newest":
-      orderBy = desc5(models.createdAt);
+      orderBy = desc6(models.createdAt);
       break;
     case "price_asc":
       orderBy = models.rank;
       break;
     case "price_desc":
-      orderBy = desc5(models.rank);
+      orderBy = desc6(models.rank);
       break;
     case "latency":
       orderBy = models.rank;
       break;
     default:
-      orderBy = desc5(models.popularity);
+      orderBy = desc6(models.popularity);
   }
-  const rows = await db2.select({ model: models, pricing: modelPricing, caps: modelCapabilities, providerSlug: providers.slug, providerName: providers.name }).from(models).leftJoin(modelPricing, eq10(modelPricing.modelId, models.id)).leftJoin(modelCapabilities, eq10(modelCapabilities.modelId, models.id)).leftJoin(providers, eq10(providers.id, models.providerId)).where(where).orderBy(orderBy).limit(Math.min(filters.limit ?? 60, 200)).offset(filters.offset ?? 0);
+  const rows = await db2.select({ model: models, pricing: modelPricing, caps: modelCapabilities, providerSlug: providers.slug, providerName: providers.name }).from(models).leftJoin(modelPricing, eq11(modelPricing.modelId, models.id)).leftJoin(modelCapabilities, eq11(modelCapabilities.modelId, models.id)).leftJoin(providers, eq11(providers.id, models.providerId)).where(where).orderBy(orderBy).limit(Math.min(filters.limit ?? 60, 200)).offset(filters.offset ?? 0);
   const linkRows = await db2.select().from(modelProviders);
   const providerRows = await db2.select().from(providers);
   const linksByModel = /* @__PURE__ */ new Map();
@@ -8050,7 +8987,7 @@ async function listModels(filters = {}) {
   if (filters.sort === "price_asc") items.sort((a, b) => a.pricing.inputPerMillion - b.pricing.inputPerMillion);
   if (filters.sort === "price_desc") items.sort((a, b) => b.pricing.inputPerMillion - a.pricing.inputPerMillion);
   if (filters.sort === "latency") items.sort((a, b) => (a.latencyMs ?? 9e9) - (b.latencyMs ?? 9e9));
-  const dbCuratedRows = await db2.select({ n: sql6`count(*)::int` }).from(models).where(sql6`${models.status} IN ('active','coming_soon')`);
+  const dbCuratedRows = await db2.select({ n: sql8`count(*)::int` }).from(models).where(sql8`${models.status} IN ('active','coming_soon')`);
   if ((dbCuratedRows[0]?.n ?? 0) === 0) {
     const existingSlugs = new Set(items.map((i) => i.slug.toLowerCase()));
     const allProfiles = ModelProfileRegistry.getAll();
@@ -8129,7 +9066,7 @@ function matchCategory(m, category) {
 }
 async function getModelDetail(slug2) {
   const db2 = await getDb();
-  const rows = await db2.select({ model: models, pricing: modelPricing, caps: modelCapabilities, providerSlug: providers.slug, providerName: providers.name }).from(models).leftJoin(modelPricing, eq10(modelPricing.modelId, models.id)).leftJoin(modelCapabilities, eq10(modelCapabilities.modelId, models.id)).leftJoin(providers, eq10(providers.id, models.providerId)).where(eq10(models.slug, slug2));
+  const rows = await db2.select({ model: models, pricing: modelPricing, caps: modelCapabilities, providerSlug: providers.slug, providerName: providers.name }).from(models).leftJoin(modelPricing, eq11(modelPricing.modelId, models.id)).leftJoin(modelCapabilities, eq11(modelCapabilities.modelId, models.id)).leftJoin(providers, eq11(providers.id, models.providerId)).where(eq11(models.slug, slug2));
   const row = rows[0];
   if (!row) {
     const profile = ModelProfileRegistry.get(slug2);
@@ -8177,13 +9114,13 @@ async function getModelDetail(slug2) {
       ]
     };
   }
-  const links = await db2.select({ link: modelProviders, provider: providers }).from(modelProviders).innerJoin(providers, eq10(providers.id, modelProviders.providerId)).where(eq10(modelProviders.modelId, row.model.id));
+  const links = await db2.select({ link: modelProviders, provider: providers }).from(modelProviders).innerJoin(providers, eq11(providers.id, modelProviders.providerId)).where(eq11(modelProviders.modelId, row.model.id));
   const linkRows = links.map((l) => l.link);
   const providerById = new Map(links.map((l) => [l.provider.id, l.provider]));
   const [tiers, usdToInrRate] = await Promise.all([loadActivePricingTiers(), getUsdToInrRate()]);
   const effective = resolveEffectivePricing(row.model, row.pricing, row.model.pricingTier ? tiers.get(row.model.pricingTier) ?? null : null, usdToInrRate);
   const dto = toModelDto(row.model, row.pricing, row.caps, row.providerSlug ?? "", row.providerName ?? "", linkRows, providerById, effective);
-  const limitsRow = (await db2.select().from(modelLimits).where(eq10(modelLimits.modelId, row.model.id)))[0] ?? null;
+  const limitsRow = (await db2.select().from(modelLimits).where(eq11(modelLimits.modelId, row.model.id)))[0] ?? null;
   return {
     model: dto,
     limits: limitsRow ? { perMinute: limitsRow.perMinute, perHour: limitsRow.perHour, perDay: limitsRow.perDay, concurrency: limitsRow.concurrency, queuePriority: limitsRow.queuePriority } : null,
@@ -8251,7 +9188,7 @@ async function listProviders() {
   const db2 = await getDb();
   const providerRows = await db2.select().from(providers);
   const linkRows = await db2.select().from(modelProviders);
-  const healthRows = await db2.select().from(providerHealth).orderBy(desc5(providerHealth.checkedAt)).limit(500);
+  const healthRows = await db2.select().from(providerHealth).orderBy(desc6(providerHealth.checkedAt)).limit(500);
   return providerRows.map((p) => {
     const links = linkRows.filter((l) => l.providerId === p.id);
     const modelCount = new Set(links.map((l) => l.modelId)).size;
@@ -8278,10 +9215,10 @@ async function listProviders() {
 }
 async function getProviderDetail(slug2) {
   const db2 = await getDb();
-  const p = (await db2.select().from(providers).where(eq10(providers.slug, slug2)))[0];
+  const p = (await db2.select().from(providers).where(eq11(providers.slug, slug2)))[0];
   if (!p) return null;
-  const links = await db2.select({ link: modelProviders, model: models }).from(modelProviders).innerJoin(models, eq10(models.id, modelProviders.modelId)).where(eq10(modelProviders.providerId, p.id));
-  const healthRows = await db2.select().from(providerHealth).where(eq10(providerHealth.providerId, p.id)).orderBy(desc5(providerHealth.checkedAt)).limit(1);
+  const links = await db2.select({ link: modelProviders, model: models }).from(modelProviders).innerJoin(models, eq11(models.id, modelProviders.modelId)).where(eq11(modelProviders.providerId, p.id));
+  const healthRows = await db2.select().from(providerHealth).where(eq11(providerHealth.providerId, p.id)).orderBy(desc6(providerHealth.checkedAt)).limit(1);
   return {
     provider: {
       id: p.id,
@@ -8534,20 +9471,20 @@ async function catalogRoutes(app) {
     const startOfUtcDay = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
     const [[todayStats], [allTimeStats], [userCountRow]] = await Promise.all([
       db2.select({
-        requests: sql7`count(*)::int`,
-        inputTokens: sql7`coalesce(sum(${requests.inputTokens}), 0)::bigint`,
-        outputTokens: sql7`coalesce(sum(${requests.outputTokens}), 0)::bigint`,
-        totalTokens: sql7`coalesce(sum(${requests.totalTokens}), 0)::bigint`,
-        activeUsers: sql7`count(distinct ${requests.userId})::int`
+        requests: sql9`count(*)::int`,
+        inputTokens: sql9`coalesce(sum(${requests.inputTokens}), 0)::bigint`,
+        outputTokens: sql9`coalesce(sum(${requests.outputTokens}), 0)::bigint`,
+        totalTokens: sql9`coalesce(sum(${requests.totalTokens}), 0)::bigint`,
+        activeUsers: sql9`count(distinct ${requests.userId})::int`
       }).from(requests).where(gte3(requests.createdAt, startOfUtcDay)),
       db2.select({
-        requests: sql7`count(*)::int`,
-        inputTokens: sql7`coalesce(sum(${requests.inputTokens}), 0)::bigint`,
-        outputTokens: sql7`coalesce(sum(${requests.outputTokens}), 0)::bigint`,
-        totalTokens: sql7`coalesce(sum(${requests.totalTokens}), 0)::bigint`,
-        activeUsers: sql7`count(distinct ${requests.userId})::int`
+        requests: sql9`count(*)::int`,
+        inputTokens: sql9`coalesce(sum(${requests.inputTokens}), 0)::bigint`,
+        outputTokens: sql9`coalesce(sum(${requests.outputTokens}), 0)::bigint`,
+        totalTokens: sql9`coalesce(sum(${requests.totalTokens}), 0)::bigint`,
+        activeUsers: sql9`count(distinct ${requests.userId})::int`
       }).from(requests),
-      db2.select({ n: sql7`count(*)::int` }).from(users)
+      db2.select({ n: sql9`count(*)::int` }).from(users)
     ]);
     return {
       today: {
@@ -8573,7 +9510,7 @@ async function catalogRoutes(app) {
 
 // apps/api/src/routes/chat.ts
 import { z as z3 } from "zod";
-import { eq as eq13, sql as sql10 } from "drizzle-orm";
+import { eq as eq14, sql as sql12 } from "drizzle-orm";
 
 // packages/providers/src/adapter.ts
 var ProviderError = class extends Error {
@@ -9342,7 +10279,7 @@ function enforceRateLimits(request, auth) {
 }
 
 // apps/api/src/lib/freequota.ts
-import { eq as eq11, sql as sql8 } from "drizzle-orm";
+import { eq as eq12, sql as sql10 } from "drizzle-orm";
 function bucketKeys(userId, now = Date.now()) {
   const minute = Math.floor(now / 6e4);
   const hour = Math.floor(now / 36e5);
@@ -9372,7 +10309,7 @@ async function consumeFreeQuota(userId, limits) {
   try {
     for (const b of buckets2) {
       const limit = limitsByWindow[b.window];
-      const insertSql = sql8`INSERT INTO free_usage (user_id, bucket_key, count, updated_at) VALUES (${userId}, ${b.key}, 1, now()) ON CONFLICT (user_id, bucket_key) DO UPDATE SET count = free_usage.count + 1, updated_at = now() RETURNING count`;
+      const insertSql = sql10`INSERT INTO free_usage (user_id, bucket_key, count, updated_at) VALUES (${userId}, ${b.key}, 1, now()) ON CONFLICT (user_id, bucket_key) DO UPDATE SET count = free_usage.count + 1, updated_at = now() RETURNING count`;
       const rows = await db2.execute(insertSql);
       const count = Number(rows.rows?.[0]?.count ?? 1);
       consumed.push(b);
@@ -9380,7 +10317,7 @@ async function consumeFreeQuota(userId, limits) {
     }
   } catch (err) {
     for (const c of consumed) {
-      await db2.execute(sql8`UPDATE free_usage SET count = GREATEST(count - 1, 0) WHERE user_id = ${userId} AND bucket_key = ${c.key}`);
+      await db2.execute(sql10`UPDATE free_usage SET count = GREATEST(count - 1, 0) WHERE user_id = ${userId} AND bucket_key = ${c.key}`);
     }
     if (err instanceof QuotaExceeded) {
       const retryAfter = err.window === "minute" ? 60 : err.window === "hour" ? 3600 : 86400;
@@ -9828,7 +10765,7 @@ function queueSnapshot() {
 }
 
 // apps/api/src/lib/pipeline.ts
-import { and as and9, desc as desc6, eq as eq12, inArray as inArray2, or as or2, sql as sql9 } from "drizzle-orm";
+import { and as and10, desc as desc7, eq as eq13, inArray as inArray3, or as or3, sql as sql11 } from "drizzle-orm";
 var MODEL_ALIASES = {
   // Pro Router Official Tiered Models
   "pr-zenith": "claude-opus-5",
@@ -9974,16 +10911,16 @@ async function resolveModelInput(input) {
 async function loadModelContext(slug2) {
   const db2 = await getDb();
   const lowerSlug = slug2.toLowerCase();
-  const rows = await db2.select({ model: models, pricing: modelPricing, tier: pricingTiers, caps: modelCapabilities, limits: modelLimits }).from(models).leftJoin(modelPricing, eq12(modelPricing.modelId, models.id)).leftJoin(pricingTiers, eq12(pricingTiers.slug, models.pricingTier)).leftJoin(modelCapabilities, eq12(modelCapabilities.modelId, models.id)).leftJoin(modelLimits, eq12(modelLimits.modelId, models.id)).where(or2(
-    eq12(models.slug, slug2),
-    sql9`lower(${models.slug}) = ${lowerSlug}`,
-    sql9`lower(${models.name}) = ${lowerSlug}`
+  const rows = await db2.select({ model: models, pricing: modelPricing, tier: pricingTiers, caps: modelCapabilities, limits: modelLimits }).from(models).leftJoin(modelPricing, eq13(modelPricing.modelId, models.id)).leftJoin(pricingTiers, eq13(pricingTiers.slug, models.pricingTier)).leftJoin(modelCapabilities, eq13(modelCapabilities.modelId, models.id)).leftJoin(modelLimits, eq13(modelLimits.modelId, models.id)).where(or3(
+    eq13(models.slug, slug2),
+    sql11`lower(${models.slug}) = ${lowerSlug}`,
+    sql11`lower(${models.name}) = ${lowerSlug}`
   ));
   let r = rows[0];
   if (!r) {
     const profile = ModelProfileRegistry.get(slug2) || ModelProfileRegistry.get(lowerSlug);
     if (profile) {
-      const fallbackRows = await db2.select({ model: models, pricing: modelPricing, tier: pricingTiers, caps: modelCapabilities, limits: modelLimits }).from(models).leftJoin(modelPricing, eq12(modelPricing.modelId, models.id)).leftJoin(pricingTiers, eq12(pricingTiers.slug, models.pricingTier)).leftJoin(modelCapabilities, eq12(modelCapabilities.modelId, models.id)).leftJoin(modelLimits, eq12(modelLimits.modelId, models.id)).where(eq12(models.slug, "deepseek-v4.1-flash-1017"));
+      const fallbackRows = await db2.select({ model: models, pricing: modelPricing, tier: pricingTiers, caps: modelCapabilities, limits: modelLimits }).from(models).leftJoin(modelPricing, eq13(modelPricing.modelId, models.id)).leftJoin(pricingTiers, eq13(pricingTiers.slug, models.pricingTier)).leftJoin(modelCapabilities, eq13(modelCapabilities.modelId, models.id)).leftJoin(modelLimits, eq13(modelLimits.modelId, models.id)).where(eq13(models.slug, "deepseek-v4.1-flash-1017"));
       const baseRow = fallbackRows[0];
       const inPriceUsd = profile.customerPricingUsd?.inputPerMillion ?? 0.2;
       const outPriceUsd = profile.customerPricingUsd?.outputPerMillion ?? 0.8;
@@ -10061,15 +10998,15 @@ async function loadModelContext(slug2) {
 }
 async function hydrateCandidates(modelId, forcedProvider, requirements) {
   const db2 = await getDb();
-  const linkRows = await db2.select({ link: modelProviders, provider: providers }).from(modelProviders).innerJoin(providers, eq12(providers.id, modelProviders.providerId)).where(eq12(modelProviders.modelId, modelId));
-  const modelRows = await db2.select().from(models).where(eq12(models.id, modelId));
+  const linkRows = await db2.select({ link: modelProviders, provider: providers }).from(modelProviders).innerJoin(providers, eq13(providers.id, modelProviders.providerId)).where(eq13(modelProviders.modelId, modelId));
+  const modelRows = await db2.select().from(models).where(eq13(models.id, modelId));
   const model = modelRows[0];
-  const pricingRows = await db2.select().from(modelPricing).where(eq12(modelPricing.modelId, modelId));
+  const pricingRows = await db2.select().from(modelPricing).where(eq13(modelPricing.modelId, modelId));
   const pricing = pricingRows[0];
-  const tier = model?.pricingTier ? (await db2.select().from(pricingTiers).where(eq12(pricingTiers.slug, model.pricingTier)))[0] ?? null : null;
+  const tier = model?.pricingTier ? (await db2.select().from(pricingTiers).where(eq13(pricingTiers.slug, model.pricingTier)))[0] ?? null : null;
   const effective = model ? resolveEffectivePricing(model, pricing ?? null, tier, await getUsdToInrRate()) : null;
   const providerIds = linkRows.map((l) => l.provider.id);
-  const healthRows = providerIds.length ? await db2.select().from(providerHealth).where(inArray2(providerHealth.providerId, providerIds)).orderBy(desc6(providerHealth.checkedAt)) : [];
+  const healthRows = providerIds.length ? await db2.select().from(providerHealth).where(inArray3(providerHealth.providerId, providerIds)).orderBy(desc7(providerHealth.checkedAt)) : [];
   const latestHealth = /* @__PURE__ */ new Map();
   for (const h of healthRows) if (!latestHealth.has(h.providerId)) latestHealth.set(h.providerId, h);
   if (linkRows.length === 0) {
@@ -10270,7 +11207,7 @@ async function getCandidateKeyPool(candidate) {
   const keys = [];
   try {
     const db2 = await getDb();
-    const creds = await db2.select().from(providerCredentials).where(and9(eq12(providerCredentials.providerId, candidate.providerId), eq12(providerCredentials.active, true)));
+    const creds = await db2.select().from(providerCredentials).where(and10(eq13(providerCredentials.providerId, candidate.providerId), eq13(providerCredentials.active, true)));
     if (creds.length > 0) {
       const start = (credentialCursor.get(candidate.providerId) ?? 0) % creds.length;
       credentialCursor.set(candidate.providerId, start + 1);
@@ -10335,12 +11272,12 @@ async function getCandidateKeyPool(candidate) {
 }
 async function getAdapter(candidate, apiKeyOverride) {
   const db2 = await getDb();
-  const providerRows = await db2.select().from(providers).where(eq12(providers.id, candidate.providerId));
+  const providerRows = await db2.select().from(providers).where(eq13(providers.id, candidate.providerId));
   const provider = providerRows[0];
   if (!provider) throw new ApiError("provider_unavailable", "Provider configuration missing.");
   let apiKey = apiKeyOverride;
   if (!apiKey) {
-    const creds = await db2.select().from(providerCredentials).where(and9(eq12(providerCredentials.providerId, candidate.providerId), eq12(providerCredentials.active, true)));
+    const creds = await db2.select().from(providerCredentials).where(and10(eq13(providerCredentials.providerId, candidate.providerId), eq13(providerCredentials.active, true)));
     if (creds.length > 0) {
       const start = (credentialCursor.get(candidate.providerId) ?? 0) % creds.length;
       credentialCursor.set(candidate.providerId, start + 1);
@@ -10560,7 +11497,7 @@ async function* streamChat(decision, params, onMeta, signal) {
 }
 async function resolveAutoModel(hints) {
   const db2 = await getDb();
-  const all = await db2.select({ model: models, caps: modelCapabilities }).from(models).leftJoin(modelCapabilities, eq12(modelCapabilities.modelId, models.id)).where(eq12(models.status, "active"));
+  const all = await db2.select({ model: models, caps: modelCapabilities }).from(models).leftJoin(modelCapabilities, eq13(modelCapabilities.modelId, models.id)).where(eq13(models.status, "active"));
   const links = await db2.select().from(modelProviders);
   const providerRows = await db2.select().from(providers);
   const providerById = new Map(providerRows.map((p) => [p.id, p]));
@@ -11412,9 +12349,9 @@ async function chatRoutes(app) {
         errorCode: params.errorCode ?? null,
         errorMessage: params.errorMessage ?? null,
         providerId: params.providerId
-      }).where(eq13(requests.id, requestId));
+      }).where(eq14(requests.id, requestId));
       if (auth.apiKey && auth.apiKey.id !== "admin-master-key") {
-        await db2.update(apiKeys).set({ requestCount: sql10`${apiKeys.requestCount} + 1`, spendPaise: sql10`${apiKeys.spendPaise} + ${cost}`, lastUsedAt: /* @__PURE__ */ new Date() }).where(eq13(apiKeys.id, auth.apiKey.id)).catch(() => {
+        await db2.update(apiKeys).set({ requestCount: sql12`${apiKeys.requestCount} + 1`, spendPaise: sql12`${apiKeys.spendPaise} + ${cost}`, lastUsedAt: /* @__PURE__ */ new Date() }).where(eq14(apiKeys.id, auth.apiKey.id)).catch(() => {
         });
       }
       if (params.errorCode) {
@@ -11910,7 +12847,7 @@ async function chatRoutes(app) {
 
 // apps/api/src/routes/messages.ts
 import { z as z4 } from "zod";
-import { eq as eq14, sql as sql11 } from "drizzle-orm";
+import { eq as eq15, sql as sql13 } from "drizzle-orm";
 import { randomBytes as randomBytes5 } from "node:crypto";
 var anthropicBodySchema = z4.looseObject({
   model: z4.string().min(1),
@@ -12517,13 +13454,13 @@ var messagesRoutes = async (app) => {
         errorCode: params.errorCode ?? null,
         errorMessage: params.errorMessage ?? null,
         providerId: params.providerId
-      }).where(eq14(requests.id, requestId));
+      }).where(eq15(requests.id, requestId));
       if (auth.apiKey) {
         await db2.update(apiKeys).set({
-          requestCount: sql11`${apiKeys.requestCount} + 1`,
-          spendPaise: sql11`${apiKeys.spendPaise} + ${cost}`,
+          requestCount: sql13`${apiKeys.requestCount} + 1`,
+          spendPaise: sql13`${apiKeys.spendPaise} + ${cost}`,
           lastUsedAt: /* @__PURE__ */ new Date()
-        }).where(eq14(apiKeys.id, auth.apiKey.id));
+        }).where(eq15(apiKeys.id, auth.apiKey.id));
       }
       if (params.errorCode) {
         eventHub.publish(auth.user.id, "usage.request.failed", {
@@ -12858,8 +13795,8 @@ data: ${JSON.stringify(data)}
 
 // apps/api/src/routes/wallet.ts
 import { z as z5 } from "zod";
-import { createHmac as createHmac3, randomUUID as randomUUID2, timingSafeEqual as timingSafeEqual4 } from "node:crypto";
-import { and as and12, desc as desc8, eq as eq15, gte as gte4, inArray as inArray3, isNull, sql as sql12 } from "drizzle-orm";
+import { createHmac as createHmac4, randomUUID as randomUUID2, timingSafeEqual as timingSafeEqual5 } from "node:crypto";
+import { and as and13, desc as desc9, eq as eq16, isNull as isNull2, sql as sql14 } from "drizzle-orm";
 var SUPPORTED_PAYMENT_METHODS_INR = [
   { id: "upi", label: "UPI (GPay, PhonePe, Paytm, BHIM)", supported: true },
   { id: "rupay", label: "RuPay Debit Cards", supported: true },
@@ -12875,7 +13812,7 @@ async function evaluateCoupon(params) {
     return { coupon: null, discountPaise: 0, bonusPaise: 0, code: null };
   }
   const db2 = await getDb();
-  const rows = await db2.select().from(coupons).where(eq15(coupons.code, cleanCode));
+  const rows = await db2.select().from(coupons).where(eq16(coupons.code, cleanCode));
   const c = rows[0];
   const now = /* @__PURE__ */ new Date();
   if (!c || !c.active) throw new ApiError("invalid_request", `Coupon code '${cleanCode}' is invalid or inactive.`);
@@ -12891,7 +13828,7 @@ async function evaluateCoupon(params) {
     throw new ApiError("invalid_request", `Coupon '${cleanCode}' requires a minimum amount of ${formatMoney(c.minOrderPaise)}.`);
   }
   if (params.userId) {
-    const userUses = await db2.select({ n: sql12`count(*)::int` }).from(couponRedemptions).where(and12(eq15(couponRedemptions.couponId, c.id), eq15(couponRedemptions.userId, params.userId)));
+    const userUses = await db2.select({ n: sql14`count(*)::int` }).from(couponRedemptions).where(and13(eq16(couponRedemptions.couponId, c.id), eq16(couponRedemptions.userId, params.userId)));
     if (Number(userUses[0]?.n ?? 0) >= c.perUserLimit) {
       throw new ApiError("invalid_request", `You have already used coupon '${cleanCode}'.`);
     }
@@ -12938,213 +13875,13 @@ async function computeRechargeBreakdown(params) {
     currency: params.currency
   };
 }
-async function finalizeCapturedPayment(params) {
-  const db2 = await getDb();
-  const payment = params.payment;
-  if (payment.status === "captured" || payment.creditedAt) {
-    return { alreadyCredited: true, status: "already_credited", amountPaise: Number(payment.amountPaise) };
-  }
-  const paymentMeta = payment.metadata ?? {};
-  if (paymentMeta.flow === "subscription") {
-    const claimed = await db2.update(payments).set({
-      status: "captured",
-      gatewayPaymentId: params.gatewayPaymentId ?? payment.gatewayPaymentId,
-      creditedAt: /* @__PURE__ */ new Date(),
-      updatedAt: /* @__PURE__ */ new Date()
-    }).where(and12(eq15(payments.id, payment.id), isNull(payments.creditedAt))).returning();
-    if (claimed.length === 0) {
-      return { alreadyCredited: true, status: "already_credited", amountPaise: Number(payment.amountPaise) };
-    }
-    const activated = await activateSubscriptionForPayment({
-      userId: payment.userId,
-      planSlug: paymentMeta.planSlug || "ai-text-combo",
-      paymentId: payment.id,
-      gatewayOrderId: payment.gatewayOrderId,
-      gatewayPaymentId: params.gatewayPaymentId,
-      durationDays: paymentMeta.durationDays
-    });
-    eventHub.publish(payment.userId, "payment.completed", {
-      paymentId: payment.id,
-      invoice: payment.invoiceNumber,
-      amountPaise: Number(payment.amountPaise),
-      amountFormatted: formatMoney(Number(payment.amountPaise)),
-      gateway: "razorpay",
-      planSlug: activated.planSlug
-    });
-    return {
-      alreadyCredited: false,
-      status: "activated",
-      amountPaise: Number(payment.amountPaise),
-      planSlug: activated.planSlug,
-      expiresAt: activated.expiresAt.toISOString()
-    };
-  }
-  const bonus = Number(paymentMeta.bonusPaise ?? 0);
-  const isUSD = (payment.currency || paymentMeta.currency) === "USD";
-  const baseCredit = Number(payment.baseAmountMinor) > 0 ? Number(payment.baseAmountMinor) : Number(payment.amountPaise);
-  const rawCreditMinor = Number(paymentMeta.walletCreditMinor ?? baseCredit + bonus);
-  const usdRate = await getUsdToInrRate();
-  const totalCredit = isUSD ? Math.round(rawCreditMinor * usdRate) : rawCreditMinor;
-  const creditRes = await creditWallet({
-    userId: payment.userId,
-    amountPaise: totalCredit,
-    type: "topup",
-    reference: payment.invoiceNumber,
-    idempotencyKey: `pay:${payment.id}`,
-    metadata: {
-      paymentId: payment.id,
-      gatewayPaymentId: params.gatewayPaymentId,
-      bonus,
-      baseAmountMinor: baseCredit,
-      taxPaise: Number(payment.taxPaise ?? 0),
-      gatewayFeePaise: Number(payment.gatewayFeePaise ?? 0),
-      discountPaise: Number(payment.discountPaise ?? 0)
-    }
-  });
-  await db2.update(payments).set({
-    status: "captured",
-    gatewayPaymentId: params.gatewayPaymentId ?? payment.gatewayPaymentId,
-    failureReason: null,
-    creditedAt: /* @__PURE__ */ new Date(),
-    updatedAt: /* @__PURE__ */ new Date()
-  }).where(and12(eq15(payments.id, payment.id), isNull(payments.creditedAt)));
-  if (!creditRes.deduped && paymentMeta.couponId) {
-    await db2.insert(couponRedemptions).values({
-      couponId: paymentMeta.couponId,
-      userId: payment.userId,
-      paymentId: payment.id,
-      discountAppliedPaise: Number(payment.discountPaise ?? 0)
-    }).catch(() => {
-    });
-    await db2.update(coupons).set({ usedCount: sql12`${coupons.usedCount} + 1` }).where(eq15(coupons.id, paymentMeta.couponId)).catch(() => {
-    });
-  }
-  const planSlug = paymentMeta.packageSlug;
-  if (planSlug && (planSlug === "builder" || planSlug === "pro" || planSlug === "builder-usd" || planSlug === "pro-usd")) {
-    const targetSlug = planSlug.replace("-usd", "");
-    const planRows = await db2.select().from(plans).where(eq15(plans.slug, targetSlug));
-    const planRow = planRows[0];
-    if (planRow) {
-      const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1e3);
-      const existingSub = await db2.select().from(subscriptions).where(eq15(subscriptions.userId, payment.userId));
-      if (existingSub.length > 0) {
-        await db2.update(subscriptions).set({ planId: planRow.id, status: "active", startedAt: /* @__PURE__ */ new Date(), expiresAt }).where(eq15(subscriptions.userId, payment.userId));
-      } else {
-        await db2.insert(subscriptions).values({
-          userId: payment.userId,
-          planId: planRow.id,
-          status: "active",
-          startedAt: /* @__PURE__ */ new Date(),
-          expiresAt
-        });
-      }
-    }
-  }
-  if (!creditRes.deduped) {
-    eventHub.publish(payment.userId, "payment.completed", {
-      paymentId: payment.id,
-      invoice: payment.invoiceNumber,
-      amountPaise: totalCredit,
-      amountFormatted: formatMoney(totalCredit),
-      gateway: "razorpay"
-    });
-  }
-  return {
-    alreadyCredited: creditRes.deduped,
-    status: creditRes.deduped ? "already_credited" : "captured",
-    amountPaise: totalCredit
-  };
-}
-async function reconcileSinglePaymentWithRazorpay(payment, fetchImpl = fetch) {
-  if (payment.status === "captured" || payment.creditedAt) {
-    return { synced: false, status: "captured", amountPaise: Number(payment.amountPaise) };
-  }
-  if (payment.status === "refunded" || payment.gateway !== "razorpay" || !payment.gatewayOrderId) {
-    return { synced: false, status: payment.status, amountPaise: Number(payment.amountPaise), failureReason: payment.failureReason };
-  }
-  if (!env.razorpayKeyId || !env.razorpayKeySecret) {
-    return { synced: false, status: payment.status, amountPaise: Number(payment.amountPaise), failureReason: payment.failureReason };
-  }
-  const auth = Buffer.from(`${env.razorpayKeyId}:${env.razorpayKeySecret}`).toString("base64");
-  const db2 = await getDb();
-  const orderPayRes = await fetchImpl(`https://api.razorpay.com/v1/orders/${encodeURIComponent(payment.gatewayOrderId)}/payments`, {
-    method: "GET",
-    headers: { authorization: `Basic ${auth}` },
-    signal: AbortSignal.timeout(8e3)
-  });
-  if (!orderPayRes.ok) {
-    return { synced: false, status: payment.status, amountPaise: Number(payment.amountPaise) };
-  }
-  const data = await orderPayRes.json();
-  const items = Array.isArray(data?.items) ? data.items : [];
-  const capturedItem = items.find((i) => i.status === "captured");
-  if (capturedItem) {
-    const fin = await finalizeCapturedPayment({ payment, gatewayPaymentId: capturedItem.id });
-    return { synced: !fin.alreadyCredited, status: "captured", amountPaise: fin.amountPaise };
-  }
-  const authorizedItem = items.find((i) => i.status === "authorized");
-  if (authorizedItem) {
-    const capRes = await fetchImpl(`https://api.razorpay.com/v1/payments/${encodeURIComponent(authorizedItem.id)}/capture`, {
-      method: "POST",
-      headers: { authorization: `Basic ${auth}`, "content-type": "application/json" },
-      body: JSON.stringify({
-        amount: authorizedItem.amount || Number(payment.amountPaise),
-        currency: authorizedItem.currency || payment.currency || "INR"
-      }),
-      signal: AbortSignal.timeout(8e3)
-    });
-    if (capRes.ok) {
-      const fin = await finalizeCapturedPayment({ payment, gatewayPaymentId: authorizedItem.id });
-      return { synced: !fin.alreadyCredited, status: "captured", amountPaise: fin.amountPaise };
-    }
-    const errText = await capRes.text().catch(() => "");
-    if (errText.toLowerCase().includes("already been captured")) {
-      const fin = await finalizeCapturedPayment({ payment, gatewayPaymentId: authorizedItem.id });
-      return { synced: !fin.alreadyCredited, status: "captured", amountPaise: fin.amountPaise };
-    }
-  }
-  const hasInFlight = items.some((i) => i.status === "created");
-  const latestFailed = items.find((i) => i.status === "failed");
-  if (latestFailed && !hasInFlight) {
-    const reasonText = latestFailed.error_reason ? `[${latestFailed.error_reason}] ${latestFailed.error_description || ""}`.trim() : latestFailed.error_description || "Payment failed at gateway.";
-    await db2.update(payments).set({
-      status: "failed",
-      gatewayPaymentId: latestFailed.id,
-      failureReason: reasonText.slice(0, 200),
-      updatedAt: /* @__PURE__ */ new Date()
-    }).where(and12(eq15(payments.id, payment.id), isNull(payments.creditedAt))).catch(() => {
-    });
-    return { synced: true, status: "failed", amountPaise: Number(payment.amountPaise), failureReason: reasonText.slice(0, 200) };
-  }
-  return { synced: false, status: payment.status, amountPaise: Number(payment.amountPaise), failureReason: payment.failureReason };
-}
-async function reconcilePendingPaymentsForUser(userId) {
-  if (process.env.VITEST) return;
-  if (!env.razorpayKeyId || !env.razorpayKeySecret) return;
-  try {
-    const db2 = await getDb();
-    const cutoff = new Date(Date.now() - 48 * 36e5);
-    const pending = await db2.select().from(payments).where(
-      and12(
-        eq15(payments.userId, userId),
-        eq15(payments.gateway, "razorpay"),
-        inArray3(payments.status, ["created", "authorized"]),
-        isNull(payments.creditedAt),
-        gte4(payments.createdAt, cutoff)
-      )
-    ).orderBy(desc8(payments.createdAt)).limit(5);
-    if (pending.length === 0) return;
-    await Promise.allSettled(pending.map((p) => reconcileSinglePaymentWithRazorpay(p).catch(() => null)));
-  } catch {
-  }
-}
 async function walletRoutes(app) {
   app.get("/wallet", async (request) => {
     const user = await requireUser(request);
     await reconcilePendingPaymentsForUser(user.id);
     const db2 = await getDb();
     const [rows, summary] = await Promise.all([
-      db2.select().from(walletTransactions).where(eq15(walletTransactions.userId, user.id)).orderBy(desc8(walletTransactions.createdAt)).limit(50),
+      db2.select().from(walletTransactions).where(eq16(walletTransactions.userId, user.id)).orderBy(desc9(walletTransactions.createdAt)).limit(50),
       getWalletFinancialSummary(user.id)
     ]);
     return {
@@ -13231,7 +13968,7 @@ async function walletRoutes(app) {
   });
   app.get("/wallet/packages", async () => {
     const db2 = await getDb();
-    const rows = await db2.select().from(creditPackages).where(eq15(creditPackages.active, true));
+    const rows = await db2.select().from(creditPackages).where(eq16(creditPackages.active, true));
     return {
       items: rows.sort((a, b) => a.sortOrder - b.sortOrder).map((p) => ({
         id: p.id,
@@ -13276,7 +14013,7 @@ async function walletRoutes(app) {
       baseMinor = body.customAmountPaise;
       slugLabel = `custom-${baseMinor}`;
     } else if (body.packageSlug) {
-      dbPkg = (await db2.select().from(creditPackages).where(eq15(creditPackages.slug, body.packageSlug)))[0];
+      dbPkg = (await db2.select().from(creditPackages).where(eq16(creditPackages.slug, body.packageSlug)))[0];
       const STATIC_PACKAGES = {
         "starter-100": { priceMinor: 1e4, bonusPaise: 0, name: "Starter Pack", currency: "INR" },
         "pro-500": { priceMinor: 5e4, bonusPaise: 5e3, name: "Pro Pack", currency: "INR" },
@@ -13298,9 +14035,18 @@ async function walletRoutes(app) {
       throw new ApiError("invalid_request", "Provide either customAmountPaise (min \u20B91 / 100 paise) or packageSlug.");
     }
     if (body.idempotencyKey) {
-      const existing = await db2.select().from(payments).where(eq15(payments.idempotencyKey, body.idempotencyKey));
+      const existing = await db2.select().from(payments).where(eq16(payments.idempotencyKey, body.idempotencyKey));
       if (existing.length > 0) {
         const p = existing[0];
+        let orderId = p.gatewayOrderId;
+        if (!orderId && env.razorpayKeyId && env.razorpayKeySecret) {
+          const ensured = await ensureRazorpayOrderForPayment({
+            payment: p,
+            checkExistingReceiptFirst: true,
+            notes: { uno_payment_id: p.id, currency: p.currency, flow: "wallet_recharge" }
+          });
+          orderId = ensured.gatewayOrderId;
+        }
         return reply.send({
           paymentId: p.id,
           invoice: p.invoiceNumber,
@@ -13311,9 +14057,11 @@ async function walletRoutes(app) {
           discountPaise: p.discountPaise,
           currency: p.currency,
           status: p.status,
+          purchaseType: p.purchaseType,
           gateway: p.gateway,
-          gatewayOrderId: p.gatewayOrderId,
-          keyId: env.razorpayKeyId
+          gatewayOrderId: orderId,
+          keyId: env.razorpayKeyId,
+          supportedMethods: selectedCurrency === "USD" ? SUPPORTED_PAYMENT_METHODS_USD : SUPPORTED_PAYMENT_METHODS_INR
         });
       }
     }
@@ -13332,6 +14080,7 @@ async function walletRoutes(app) {
       userId: user.id,
       packageId: dbPkg ? dbPkg.id : null,
       gateway: "razorpay",
+      purchaseType: "wallet_topup",
       amountPaise: breakdown.payableMinor,
       currency: selectedCurrency,
       baseAmountMinor: breakdown.baseAmountMinor,
@@ -13340,9 +14089,11 @@ async function walletRoutes(app) {
       discountPaise: breakdown.discountPaise,
       couponCode: breakdown.couponCode,
       status: "created",
+      nextReconcileAt: new Date(Date.now() + 3e4),
       idempotencyKey: body.idempotencyKey ?? null,
       invoiceNumber: invoice,
       metadata: {
+        flow: "wallet_recharge",
         bonusPaise: breakdown.bonusPaise,
         walletCreditMinor: breakdown.walletCreditMinor,
         packageSlug: slugLabel,
@@ -13352,26 +14103,10 @@ async function walletRoutes(app) {
       }
     }).returning();
     const payment = paymentRows[0];
-    const auth = Buffer.from(`${env.razorpayKeyId}:${env.razorpayKeySecret}`).toString("base64");
-    const res = await fetch("https://api.razorpay.com/v1/orders", {
-      method: "POST",
-      headers: { authorization: `Basic ${auth}`, "content-type": "application/json" },
-      body: JSON.stringify({
-        amount: breakdown.payableMinor,
-        currency: selectedCurrency,
-        receipt: invoice,
-        payment_capture: 1,
-        notes: { uno_payment_id: payment.id, currency: selectedCurrency, flow: "wallet_recharge" }
-      })
+    const { gatewayOrderId } = await ensureRazorpayOrderForPayment({
+      payment,
+      notes: { uno_payment_id: payment.id, currency: selectedCurrency, flow: "wallet_recharge" }
     });
-    if (!res.ok) {
-      const text7 = await res.text();
-      await db2.update(payments).set({ status: "failed", failureReason: text7.slice(0, 200), updatedAt: /* @__PURE__ */ new Date() }).where(eq15(payments.id, payment.id)).catch(() => {
-      });
-      throw new ApiError("provider_error", `Payment gateway rejected this amount/order: ${text7.slice(0, 200)}`);
-    }
-    const order = await res.json();
-    await db2.update(payments).set({ gatewayOrderId: order.id, updatedAt: /* @__PURE__ */ new Date() }).where(eq15(payments.id, payment.id));
     return reply.send({
       paymentId: payment.id,
       invoice,
@@ -13383,8 +14118,9 @@ async function walletRoutes(app) {
       bonusPaise: breakdown.bonusPaise,
       walletCreditMinor: breakdown.walletCreditMinor,
       currency: selectedCurrency,
+      purchaseType: "wallet_topup",
       gateway: "razorpay",
-      gatewayOrderId: order.id,
+      gatewayOrderId,
       keyId: env.razorpayKeyId,
       supportedMethods: selectedCurrency === "USD" ? SUPPORTED_PAYMENT_METHODS_USD : SUPPORTED_PAYMENT_METHODS_INR
     });
@@ -13397,50 +14133,47 @@ async function walletRoutes(app) {
       razorpayOrderId: z5.string(),
       razorpaySignature: z5.string()
     }).parse(request.body);
-    const secret = env.razorpayKeySecret;
-    if (!secret) {
-      throw new ApiError("provider_unavailable", "Payment verification is not configured.");
+    const res = await verifyCheckoutAndReconcile({
+      userId: user.id,
+      paymentId: body.paymentId,
+      expectedPurchaseType: "wallet_topup",
+      razorpayPaymentId: body.razorpayPaymentId,
+      razorpayOrderId: body.razorpayOrderId,
+      razorpaySignature: body.razorpaySignature
+    });
+    if (res.state === "failed") {
+      throw new ApiError("provider_error", res.failureReason || "Razorpay reported payment failed.");
     }
-    const expected = createHmac3("sha256", secret).update(`${body.razorpayOrderId}|${body.razorpayPaymentId}`).digest("hex");
-    const expectedBuf = Buffer.from(expected, "utf8");
-    const receivedBuf = Buffer.from(body.razorpaySignature, "utf8");
-    if (expectedBuf.length !== receivedBuf.length || !timingSafeEqual4(expectedBuf, receivedBuf)) {
-      throw new ApiError("forbidden", "Payment verification failed: invalid signature.");
-    }
-    const db2 = await getDb();
-    const paymentRows = await db2.select().from(payments).where(eq15(payments.id, body.paymentId));
-    const payment = paymentRows[0];
-    if (!payment) {
-      throw new ApiError("not_found", "Payment record not found.");
-    }
-    if (payment.userId !== user.id) {
-      throw new ApiError("forbidden", "Payment belongs to another user.");
-    }
-    if (payment.gatewayOrderId && payment.gatewayOrderId !== body.razorpayOrderId) {
-      throw new ApiError("forbidden", "Payment verification failed: order ID mismatch.");
-    }
-    if (payment.status === "captured" || payment.creditedAt) {
-      return reply.send({ success: true, status: "already_credited", paymentId: payment.id, invoice: payment.invoiceNumber });
-    }
-    const fin = await finalizeCapturedPayment({ payment, gatewayPaymentId: body.razorpayPaymentId });
+    const balancePaise = await getBalance(user.id);
     return reply.send({
       success: true,
-      status: fin.status,
-      amountPaise: fin.amountPaise,
-      paymentId: payment.id,
-      ...fin.planSlug ? { planSlug: fin.planSlug, expiresAt: fin.expiresAt } : {}
+      confirming: res.state === "confirming",
+      state: res.state,
+      status: res.state === "already_fulfilled" ? "already_credited" : res.status,
+      amountPaise: res.amountPaise,
+      balancePaise,
+      balanceFormatted: formatMoney(balancePaise),
+      paymentId: res.paymentId,
+      gatewayPaymentId: res.gatewayPaymentId,
+      gatewayOrderId: res.gatewayOrderId
     });
   });
   app.post("/wallet/payments/:id/sync", async (request) => {
     const user = await requireUser(request);
     const { id } = request.params;
     const db2 = await getDb();
-    const rows = await db2.select().from(payments).where(eq15(payments.id, id));
+    const rows = await db2.select().from(payments).where(eq16(payments.id, id));
     const payment = rows[0];
     if (!payment || payment.userId !== user.id) throw new ApiError("not_found", "Payment not found.");
-    const res = await reconcileSinglePaymentWithRazorpay(payment);
+    const res = await reconcilePaymentRecord(payment, { checkRefunds: true });
     const balancePaise = await getBalance(user.id);
-    return { ok: true, ...res, balancePaise, balanceFormatted: formatMoney(balancePaise), paymentId: payment.id };
+    return {
+      ...res,
+      ok: true,
+      balancePaise,
+      balanceFormatted: formatMoney(balancePaise),
+      paymentId: payment.id
+    };
   });
   const webhookHandler = async (request, reply) => {
     const signature = request.headers["x-razorpay-signature"];
@@ -13448,10 +14181,10 @@ async function walletRoutes(app) {
       throw new ApiError("forbidden", "Webhook not configured or signature missing.");
     }
     const raw = request.rawBody ?? JSON.stringify(request.body);
-    const expected = createHmac3("sha256", env.razorpayWebhookSecret).update(raw).digest("hex");
+    const expected = createHmac4("sha256", env.razorpayWebhookSecret).update(raw).digest("hex");
     const expectedBuf = Buffer.from(expected, "utf8");
     const signatureBuf = Buffer.from(signature, "utf8");
-    if (expectedBuf.length !== signatureBuf.length || !timingSafeEqual4(expectedBuf, signatureBuf)) {
+    if (expectedBuf.length !== signatureBuf.length || !timingSafeEqual5(expectedBuf, signatureBuf)) {
       throw new ApiError("forbidden", "Invalid webhook signature.");
     }
     const event = request.body;
@@ -13461,7 +14194,7 @@ async function walletRoutes(app) {
     const orderId = paymentEntity?.order_id || event.payload?.order?.entity?.id;
     const eventId = `${event.event}:${refundEntity?.id ?? paymentEntity?.id ?? subscriptionEntity?.id ?? "unknown"}:${orderId ?? ""}`;
     const db2 = await getDb();
-    const existingEvents = await db2.select().from(paymentWebhooks).where(eq15(paymentWebhooks.eventId, eventId));
+    const existingEvents = await db2.select().from(paymentWebhooks).where(eq16(paymentWebhooks.eventId, eventId));
     if (existingEvents.length > 0) return reply.send({ status: "duplicate_ignored" });
     await db2.insert(paymentWebhooks).values({
       eventId,
@@ -13470,31 +14203,38 @@ async function walletRoutes(app) {
       signatureValid: true
     });
     if (event.event === "payment.failed" && orderId) {
-      await db2.update(payments).set({
-        status: "failed",
-        gatewayPaymentId: paymentEntity?.id ?? null,
-        failureReason: paymentEntity?.error_description ?? "Payment failed at gateway.",
-        updatedAt: /* @__PURE__ */ new Date()
-      }).where(eq15(payments.gatewayOrderId, orderId));
+      const pendingRows = await db2.select().from(payments).where(and13(eq16(payments.gatewayOrderId, orderId), isNull2(payments.creditedAt))).orderBy(desc9(payments.createdAt)).limit(1);
+      if (pendingRows[0]) {
+        await db2.update(payments).set({
+          status: "failed",
+          gatewayPaymentId: paymentEntity?.id ?? pendingRows[0].gatewayPaymentId,
+          failureReason: paymentEntity?.error_description ?? "Payment failed at gateway.",
+          nextReconcileAt: null,
+          updatedAt: /* @__PURE__ */ new Date()
+        }).where(and13(eq16(payments.id, pendingRows[0].id), isNull2(payments.creditedAt)));
+      }
       return reply.send({ status: "failure_recorded" });
     }
     if ((event.event === "refund.processed" || event.event === "refund.created") && refundEntity?.payment_id) {
-      await db2.update(payments).set({
-        status: "refunded",
-        refundId: refundEntity.id ?? null,
-        refundedAt: /* @__PURE__ */ new Date(),
-        updatedAt: /* @__PURE__ */ new Date()
-      }).where(eq15(payments.gatewayPaymentId, refundEntity.payment_id));
+      const refundedRows = await db2.select().from(payments).where(eq16(payments.gatewayPaymentId, refundEntity.payment_id));
+      if (refundedRows[0]) {
+        await applyRefundForPaymentAtomic({
+          payment: refundedRows[0],
+          refundId: refundEntity.id ?? `rzp_refund_${refundEntity.payment_id}`,
+          refundAmountPaise: Number(refundEntity.amount ?? refundedRows[0].amountPaise),
+          reason: "Refund webhook processed"
+        });
+      }
       return reply.send({ status: "refund_recorded" });
     }
     if (event.event === "subscription.cancelled" && subscriptionEntity?.id) {
-      await db2.update(subscriptions).set({ status: "cancelled", cancelAtPeriodEnd: true, cancelledAt: /* @__PURE__ */ new Date() }).where(eq15(subscriptions.gatewaySubscriptionId, subscriptionEntity.id));
+      await db2.update(subscriptions).set({ status: "cancelled", cancelAtPeriodEnd: true, cancelledAt: /* @__PURE__ */ new Date() }).where(eq16(subscriptions.gatewaySubscriptionId, subscriptionEntity.id));
       return reply.send({ status: "subscription_cancelled" });
     }
     if (event.event !== "payment.captured" && event.event !== "payment.authorized" && event.event !== "order.paid" && event.event !== "subscription.activated" && event.event !== "subscription.charged") {
       return reply.send({ status: "ignored" });
     }
-    const paymentRows = orderId ? await db2.select().from(payments).where(eq15(payments.gatewayOrderId, orderId)) : [];
+    const paymentRows = orderId ? await db2.select().from(payments).where(eq16(payments.gatewayOrderId, orderId)) : [];
     const payment = paymentRows[0];
     if (!payment) {
       if ((event.event === "subscription.activated" || event.event === "subscription.charged") && subscriptionEntity?.notes?.user_id) {
@@ -13513,15 +14253,14 @@ async function walletRoutes(app) {
     if (payment.creditedAt || payment.status === "captured") {
       return reply.send({ status: "already_credited" });
     }
-    if (event.event === "payment.authorized" && paymentEntity?.id && env.razorpayKeyId && env.razorpayKeySecret) {
-      const auth = Buffer.from(`${env.razorpayKeyId}:${env.razorpayKeySecret}`).toString("base64");
-      await fetch(`https://api.razorpay.com/v1/payments/${encodeURIComponent(paymentEntity.id)}/capture`, {
-        method: "POST",
-        headers: { authorization: `Basic ${auth}`, "content-type": "application/json" },
-        body: JSON.stringify({ amount: Number(payment.amountPaise), currency: payment.currency || "INR" })
-      }).catch(() => null);
+    if (event.event === "payment.authorized") {
+      const rec = await reconcilePaymentRecord(payment, { hintedPaymentId: paymentEntity?.id ?? null });
+      return reply.send({ status: rec.state === "fulfilled" || rec.state === "already_fulfilled" ? "credited" : "confirming" });
     }
-    const fin = await finalizeCapturedPayment({ payment, gatewayPaymentId: paymentEntity?.id ?? null });
+    const fin = await fulfillCapturedPaymentAtomic({
+      payment,
+      gatewayPaymentId: paymentEntity?.id ?? payment.gatewayPaymentId ?? `rzp_${payment.id}`
+    });
     return reply.send({ status: fin.status === "activated" ? "subscription_activated" : fin.alreadyCredited ? "already_credited" : "credited" });
   };
   const webhookHealthCheck = async () => ({
@@ -13540,7 +14279,7 @@ async function walletRoutes(app) {
     const user = await requireUser(request);
     const { id } = request.params;
     const db2 = await getDb();
-    const rows = await db2.select().from(payments).where(eq15(payments.id, id));
+    const rows = await db2.select().from(payments).where(eq16(payments.id, id));
     const p = rows[0];
     if (!p || p.userId !== user.id) throw new ApiError("not_found", "Payment not found.");
     return {
@@ -13565,9 +14304,9 @@ async function walletRoutes(app) {
     const user = await requireUser(request);
     const { id } = request.params;
     const db2 = await getDb();
-    const [p] = await db2.select().from(payments).where(eq15(payments.id, id));
+    const [p] = await db2.select().from(payments).where(eq16(payments.id, id));
     if (!p || p.userId !== user.id) throw new ApiError("not_found", "Payment receipt not found.");
-    const [u] = await db2.select({ email: users.email, name: users.name }).from(users).where(eq15(users.id, user.id));
+    const [u] = await db2.select({ email: users.email, name: users.name }).from(users).where(eq16(users.id, user.id));
     const cur = p.currency === "USD" ? "USD" : "INR";
     const meta = p.metadata ?? {};
     return {
@@ -13592,42 +14331,55 @@ async function walletRoutes(app) {
     const user = await requireUser(request);
     await reconcilePendingPaymentsForUser(user.id);
     const db2 = await getDb();
-    const rows = await db2.select().from(payments).where(eq15(payments.userId, user.id)).orderBy(desc8(payments.createdAt)).limit(50);
+    const rows = await db2.select().from(payments).where(eq16(payments.userId, user.id)).orderBy(desc9(payments.createdAt)).limit(50);
     return {
-      items: rows.map((p) => ({
-        id: p.id,
-        invoice: p.invoiceNumber,
-        amountPaise: p.amountPaise,
-        baseAmountMinor: p.baseAmountMinor,
-        taxPaise: p.taxPaise,
-        discountPaise: p.discountPaise,
-        currency: p.currency,
-        amountFormatted: formatMoney(p.amountPaise, p.currency === "USD" ? "USD" : "INR"),
-        gateway: p.gateway,
-        status: p.status,
-        failureReason: p.failureReason,
-        createdAt: p.createdAt.toISOString()
-      }))
+      items: rows.map((p) => {
+        const meta = p.metadata ?? {};
+        const state2 = p.status === "captured" || p.creditedAt ? "fulfilled" : p.needsReview ? "needs_review" : p.status === "failed" ? "failed" : p.status === "refunded" ? "refunded" : "confirming";
+        return {
+          id: p.id,
+          invoice: p.invoiceNumber,
+          purchaseType: p.purchaseType || (meta.flow === "subscription" ? "subscription" : "wallet_topup"),
+          planSlug: meta.planSlug ?? null,
+          packageSlug: meta.packageSlug ?? null,
+          amountPaise: p.amountPaise,
+          baseAmountMinor: p.baseAmountMinor,
+          taxPaise: p.taxPaise,
+          discountPaise: p.discountPaise,
+          currency: p.currency,
+          amountFormatted: formatMoney(p.amountPaise, p.currency === "USD" ? "USD" : "INR"),
+          gateway: p.gateway,
+          gatewayOrderId: p.gatewayOrderId,
+          gatewayPaymentId: p.gatewayPaymentId,
+          status: p.status,
+          state: state2,
+          needsReview: p.needsReview,
+          reviewReason: p.reviewReason,
+          failureReason: p.failureReason,
+          creditedAt: p.creditedAt ? p.creditedAt.toISOString() : null,
+          createdAt: p.createdAt.toISOString()
+        };
+      })
     };
   });
 }
 
 // apps/api/src/routes/promotions.ts
 import { z as z6 } from "zod";
-import { and as and13, desc as desc9, eq as eq16, gt as gt6, lt, sql as sql13 } from "drizzle-orm";
+import { and as and14, desc as desc10, eq as eq17, gt as gt6, lt, sql as sql15 } from "drizzle-orm";
 async function getActiveCampaign() {
   const db2 = await getDb();
   const now = /* @__PURE__ */ new Date();
-  const rows = await db2.select().from(astraCampaigns).where(and13(eq16(astraCampaigns.active, true), lt(astraCampaigns.startsAt, now))).orderBy(desc9(astraCampaigns.startsAt));
+  const rows = await db2.select().from(astraCampaigns).where(and14(eq17(astraCampaigns.active, true), lt(astraCampaigns.startsAt, now))).orderBy(desc10(astraCampaigns.startsAt));
   return rows.find((c) => !c.endsAt || c.endsAt > now) ?? null;
 }
 async function getOrCreatePersonalCode(userId, campaignId) {
   const db2 = await getDb();
-  const existing = await db2.select().from(giftCodes).where(and13(eq16(giftCodes.ownerUserId, userId), eq16(giftCodes.campaignId, campaignId)));
+  const existing = await db2.select().from(giftCodes).where(and14(eq17(giftCodes.ownerUserId, userId), eq17(giftCodes.campaignId, campaignId)));
   if (existing[0]) return existing[0].code;
   for (let attempt = 0; attempt < 8; attempt++) {
     const code = `PRO-${randomCode(6)}`;
-    const clash = await db2.select({ id: giftCodes.id }).from(giftCodes).where(eq16(giftCodes.code, code));
+    const clash = await db2.select({ id: giftCodes.id }).from(giftCodes).where(eq17(giftCodes.code, code));
     if (clash.length === 0) {
       await db2.insert(giftCodes).values({ campaignId, code, ownerUserId: userId, status: "active" });
       return code;
@@ -13645,7 +14397,7 @@ async function promotionRoutes(app) {
     try {
       const user = await requireUser(request);
       const db2 = await getDb();
-      const ent = await db2.select().from(astraEntitlements).where(and13(eq16(astraEntitlements.userId, user.id), eq16(astraEntitlements.status, "active"), gt6(astraEntitlements.expiresAt, /* @__PURE__ */ new Date()))).orderBy(desc9(astraEntitlements.activatedAt));
+      const ent = await db2.select().from(astraEntitlements).where(and14(eq17(astraEntitlements.userId, user.id), eq17(astraEntitlements.status, "active"), gt6(astraEntitlements.expiresAt, /* @__PURE__ */ new Date()))).orderBy(desc10(astraEntitlements.activatedAt));
       if (ent[0]) {
         const msLeft = ent[0].expiresAt.getTime() - Date.now();
         entitlement = { activatedAt: ent[0].activatedAt.toISOString(), expiresAt: ent[0].expiresAt.toISOString(), daysLeft: Math.max(0, Math.ceil(msLeft / 864e5)) };
@@ -13679,7 +14431,7 @@ async function promotionRoutes(app) {
     const db2 = await getDb();
     const campaign = await getActiveCampaign();
     if (!campaign) throw new ApiError("campaign_inactive", "No active Astra campaign.");
-    const codes = await db2.select().from(giftCodes).where(eq16(giftCodes.code, rawCode));
+    const codes = await db2.select().from(giftCodes).where(eq17(giftCodes.code, rawCode));
     const code = codes[0];
     if (!code) throw new ApiError("invalid_code", "This code is not valid.");
     if (code.status !== "active") throw new ApiError("invalid_code", "This code has been suspended or revoked.");
@@ -13687,7 +14439,7 @@ async function promotionRoutes(app) {
     if (code.ownerUserId && code.ownerUserId === user.id) {
       throw new ApiError("self_redemption_not_allowed", "You cannot redeem your own referral code. Share it with a friend instead.");
     }
-    const already = await db2.select().from(giftCodeRedemptions).where(and13(eq16(giftCodeRedemptions.codeId, code.id), eq16(giftCodeRedemptions.redeemerUserId, user.id)));
+    const already = await db2.select().from(giftCodeRedemptions).where(and14(eq17(giftCodeRedemptions.codeId, code.id), eq17(giftCodeRedemptions.redeemerUserId, user.id)));
     if (already.length > 0) throw new ApiError("already_redeemed", "You have already redeemed this code.");
     const maxPerCode = code.maxRedemptions ?? campaign.maxRedemptionsPerCode ?? null;
     if (!campaign.allowMultiRedeem && code.redemptionCount > 0) {
@@ -13701,7 +14453,7 @@ async function promotionRoutes(app) {
     try {
       await db2.transaction(async (tx) => {
         await tx.insert(giftCodeRedemptions).values({ campaignId: campaign.id, codeId: code.id, redeemerUserId: user.id });
-        await tx.update(giftCodes).set({ redemptionCount: sql13`${giftCodes.redemptionCount} + 1` }).where(eq16(giftCodes.id, code.id));
+        await tx.update(giftCodes).set({ redemptionCount: sql15`${giftCodes.redemptionCount} + 1` }).where(eq17(giftCodes.id, code.id));
         await tx.insert(astraEntitlements).values({ userId: user.id, campaignId: campaign.id, sourceCodeId: code.id, activatedAt, expiresAt, status: "active" });
         await tx.insert(notifications).values({
           userId: user.id,
@@ -13735,10 +14487,10 @@ async function promotionRoutes(app) {
     if (!campaign) throw new ApiError("campaign_inactive", "No active campaign.");
     const db2 = await getDb();
     const code = await getOrCreatePersonalCode(user.id, campaign.id);
-    const codes = await db2.select().from(giftCodes).where(eq16(giftCodes.code, code));
+    const codes = await db2.select().from(giftCodes).where(eq17(giftCodes.code, code));
     const codeRow = codes[0];
-    const redemptions = await db2.select({ count: sql13`count(*)::int` }).from(giftCodeRedemptions).where(eq16(giftCodeRedemptions.codeId, codeRow.id));
-    const activeCount = await db2.select({ count: sql13`count(*)::int` }).from(astraEntitlements).where(and13(eq16(astraEntitlements.sourceCodeId, codeRow.id), eq16(astraEntitlements.status, "active"), gt6(astraEntitlements.expiresAt, /* @__PURE__ */ new Date())));
+    const redemptions = await db2.select({ count: sql15`count(*)::int` }).from(giftCodeRedemptions).where(eq17(giftCodeRedemptions.codeId, codeRow.id));
+    const activeCount = await db2.select({ count: sql15`count(*)::int` }).from(astraEntitlements).where(and14(eq17(astraEntitlements.sourceCodeId, codeRow.id), eq17(astraEntitlements.status, "active"), gt6(astraEntitlements.expiresAt, /* @__PURE__ */ new Date())));
     return {
       code,
       sharePath: `/redeem?code=${code}`,
@@ -13884,13 +14636,13 @@ async function referralRoutes(app) {
 
 // apps/api/src/routes/admin.ts
 import { z as z7 } from "zod";
-import { and as and14, desc as desc10, eq as eq17, gte as gte5, sql as sql14 } from "drizzle-orm";
+import { and as and15, desc as desc11, eq as eq18, gte as gte4, sql as sql16 } from "drizzle-orm";
 async function runHealthCheck(providerId) {
   const db2 = await getDb();
-  const rows = await db2.select().from(providers).where(eq17(providers.id, providerId));
+  const rows = await db2.select().from(providers).where(eq18(providers.id, providerId));
   const provider = rows[0];
   if (!provider) throw new ApiError("not_found", "Provider not found.");
-  const creds = await db2.select().from(providerCredentials).where(eq17(providerCredentials.providerId, providerId));
+  const creds = await db2.select().from(providerCredentials).where(eq18(providerCredentials.providerId, providerId));
   const candidate = {
     linkId: "",
     providerId: provider.id,
@@ -13912,7 +14664,7 @@ async function runHealthCheck(providerId) {
   const result = await adapter.healthCheck();
   const status = result.available ? "active" : creds.length > 0 ? "degraded" : "unknown";
   await db2.insert(providerHealth).values({ providerId, available: result.available, latencyMs: result.latencyMs, successRateBp: result.available ? 1e4 : 0, errorRateBp: result.available ? 0 : 1e4, message: result.message ?? null });
-  await db2.update(providers).set({ status, healthMessage: result.message ?? null, lastHealthAt: /* @__PURE__ */ new Date(), updatedAt: /* @__PURE__ */ new Date() }).where(eq17(providers.id, providerId));
+  await db2.update(providers).set({ status, healthMessage: result.message ?? null, lastHealthAt: /* @__PURE__ */ new Date(), updatedAt: /* @__PURE__ */ new Date() }).where(eq18(providers.id, providerId));
   return { available: result.available, latencyMs: result.latencyMs, message: result.message ?? null, status };
 }
 var providerSchema = z7.object({
@@ -13968,7 +14720,7 @@ var pricingTierPatchSchema = z7.object({
 });
 async function assertPricingTier(slug2) {
   const db2 = await getDb();
-  const rows = await db2.select({ id: pricingTiers.id }).from(pricingTiers).where(eq17(pricingTiers.slug, slug2));
+  const rows = await db2.select({ id: pricingTiers.id }).from(pricingTiers).where(eq18(pricingTiers.slug, slug2));
   if (!rows[0]) throw new ApiError("invalid_request", `Unknown pricing tier '${slug2}'.`);
 }
 async function adminRoutes(app) {
@@ -13976,14 +14728,14 @@ async function adminRoutes(app) {
     await requireRole(request, ["admin", "support"]);
     const db2 = await getDb();
     const since = new Date(Date.now() - 30 * 864e5);
-    const [userCount] = await db2.select({ n: sql14`count(*)::int` }).from(users);
-    const [reqCount] = await db2.select({ n: sql14`count(*)::int` }).from(requests).where(gte5(requests.createdAt, since));
-    const revenue = await db2.select({ total: sql14`coalesce(sum(${payments.amountPaise}),0)::bigint` }).from(payments).where(eq17(payments.status, "captured"));
-    const spend = await db2.select({ total: sql14`coalesce(sum(-${walletTransactions.amountPaise}),0)::bigint` }).from(walletTransactions).where(eq17(walletTransactions.type, "usage"));
-    const balance = await db2.select({ total: sql14`coalesce(sum(${wallets.balancePaise}),0)::bigint` }).from(wallets);
-    const [redemptions] = await db2.select({ n: sql14`count(*)::int` }).from(giftCodeRedemptions);
-    const [ents] = await db2.select({ n: sql14`count(*)::int` }).from(astraEntitlements).where(gte5(astraEntitlements.expiresAt, /* @__PURE__ */ new Date()));
-    const [freeReqs] = await db2.select({ n: sql14`count(*)::int` }).from(requests).where(and14(gte5(requests.createdAt, since), eq17(requests.isFree, true)));
+    const [userCount] = await db2.select({ n: sql16`count(*)::int` }).from(users);
+    const [reqCount] = await db2.select({ n: sql16`count(*)::int` }).from(requests).where(gte4(requests.createdAt, since));
+    const revenue = await db2.select({ total: sql16`coalesce(sum(${payments.amountPaise}),0)::bigint` }).from(payments).where(eq18(payments.status, "captured"));
+    const spend = await db2.select({ total: sql16`coalesce(sum(-${walletTransactions.amountPaise}),0)::bigint` }).from(walletTransactions).where(eq18(walletTransactions.type, "usage"));
+    const balance = await db2.select({ total: sql16`coalesce(sum(${wallets.balancePaise}),0)::bigint` }).from(wallets);
+    const [redemptions] = await db2.select({ n: sql16`count(*)::int` }).from(giftCodeRedemptions);
+    const [ents] = await db2.select({ n: sql16`count(*)::int` }).from(astraEntitlements).where(gte4(astraEntitlements.expiresAt, /* @__PURE__ */ new Date()));
+    const [freeReqs] = await db2.select({ n: sql16`count(*)::int` }).from(requests).where(and15(gte4(requests.createdAt, since), eq18(requests.isFree, true)));
     return {
       users: userCount?.n ?? 0,
       requests30d: reqCount?.n ?? 0,
@@ -14000,7 +14752,7 @@ async function adminRoutes(app) {
     await requireRole(request, ["admin", "support"]);
     const q = request.query;
     const db2 = await getDb();
-    const rows = await db2.select({ r: requests, u: email(users), m: slug(models), p: slug(providers) }).from(requests).leftJoin(users, eq17(users.id, requests.userId)).leftJoin(models, eq17(models.id, requests.modelId)).leftJoin(providers, eq17(providers.id, requests.providerId)).orderBy(desc10(requests.createdAt)).limit(Math.min(Number(q.limit ?? 50), 200));
+    const rows = await db2.select({ r: requests, u: email(users), m: slug(models), p: slug(providers) }).from(requests).leftJoin(users, eq18(users.id, requests.userId)).leftJoin(models, eq18(models.id, requests.modelId)).leftJoin(providers, eq18(providers.id, requests.providerId)).orderBy(desc11(requests.createdAt)).limit(Math.min(Number(q.limit ?? 50), 200));
     return { items: rows.map((x) => ({ id: x.r.id, createdAt: x.r.createdAt.toISOString(), user: x.u, model: x.m, provider: x.p, status: x.r.status, httpStatus: x.r.httpStatus, latencyMs: x.r.latencyMs, costPaise: x.r.costPaise, tokens: x.r.totalTokens, errorCode: x.r.errorCode })) };
   });
   app.get("/admin/providers", async (request) => {
@@ -14023,7 +14775,7 @@ async function adminRoutes(app) {
     const { id } = request.params;
     const body = providerSchema.partial().partial().parse(request.body);
     const db2 = await getDb();
-    const rows = await db2.update(providers).set({ ...body, updatedAt: /* @__PURE__ */ new Date() }).where(eq17(providers.id, id)).returning();
+    const rows = await db2.update(providers).set({ ...body, updatedAt: /* @__PURE__ */ new Date() }).where(eq18(providers.id, id)).returning();
     if (!rows[0]) throw new ApiError("not_found", "Provider not found.");
     await db2.insert(auditLogs).values({ actorUserId: admin.id, action: "provider.update", targetType: "provider", targetId: id, metadata: body });
     return { provider: rows[0] };
@@ -14033,7 +14785,7 @@ async function adminRoutes(app) {
     const { id } = request.params;
     const body = z7.object({ apiKey: z7.string().min(1).max(512) }).parse(request.body);
     const db2 = await getDb();
-    const prov = await db2.select().from(providers).where(eq17(providers.id, id));
+    const prov = await db2.select().from(providers).where(eq18(providers.id, id));
     if (!prov[0]) throw new ApiError("not_found", "Provider not found.");
     const enc = encryptSecret(body.apiKey);
     await db2.insert(providerCredentials).values({ providerId: id, keyName: "default", ciphertext: enc.ciphertext, iv: enc.iv, authTag: enc.authTag, active: true }).onConflictDoUpdate({ target: [providerCredentials.providerId, providerCredentials.keyName], set: { ciphertext: enc.ciphertext, iv: enc.iv, authTag: enc.authTag, active: true } });
@@ -14048,14 +14800,14 @@ async function adminRoutes(app) {
   app.get("/admin/models", async (request) => {
     await requireRole(request, ["admin", "support"]);
     const db2 = await getDb();
-    const rows = await db2.select({ m: models, p: modelPricing, t: pricingTiers }).from(models).leftJoin(modelPricing, eq17(modelPricing.modelId, models.id)).leftJoin(pricingTiers, eq17(pricingTiers.slug, models.pricingTier)).orderBy(models.rank);
+    const rows = await db2.select({ m: models, p: modelPricing, t: pricingTiers }).from(models).leftJoin(modelPricing, eq18(modelPricing.modelId, models.id)).leftJoin(pricingTiers, eq18(pricingTiers.slug, models.pricingTier)).orderBy(models.rank);
     return { items: rows.map((r) => ({ ...r.m, pricing: r.p, tier: r.t })) };
   });
   app.post("/admin/models", async (request, reply) => {
     const admin = await requireRole(request, ["admin"]);
     const body = modelSchema.parse(request.body);
     const db2 = await getDb();
-    const exists = await db2.select({ id: models.id }).from(models).where(eq17(models.slug, body.slug));
+    const exists = await db2.select({ id: models.id }).from(models).where(eq18(models.slug, body.slug));
     if (exists[0]) throw new ApiError("invalid_request", "A model with this slug already exists.");
     const pricingTier = body.pricingTier ?? null;
     if (pricingTier) await assertPricingTier(pricingTier);
@@ -14066,7 +14818,7 @@ async function adminRoutes(app) {
     await db2.insert(modelCapabilities).values({ modelId: model.id, reasoning: body.reasoning, toolCalls: body.toolCalls, vision: body.vision, structuredOutputs: body.structuredOutputs, streaming: true, jsonMode: true });
     if (body.isFree) await db2.insert(modelLimits).values({ modelId: model.id, perMinute: 1, perHour: 30, perDay: 200, concurrency: 1, queuePriority: 5 });
     for (const link of body.links) {
-      const prov = (await db2.select().from(providers).where(eq17(providers.slug, link.providerSlug)))[0];
+      const prov = (await db2.select().from(providers).where(eq18(providers.slug, link.providerSlug)))[0];
       if (!prov) continue;
       await db2.insert(modelProviders).values({ modelId: model.id, providerId: prov.id, providerModelId: link.providerModelId, priority: link.priority, status: "active" }).onConflictDoNothing();
     }
@@ -14090,10 +14842,10 @@ async function adminRoutes(app) {
     const db2 = await getDb();
     const { inputPerMillion, outputPerMillion, pricingTier, ...modelFields } = body;
     if (pricingTier) await assertPricingTier(pricingTier);
-    const updated = await db2.update(models).set({ ...modelFields, ...pricingTier !== void 0 && { pricingTier }, updatedAt: /* @__PURE__ */ new Date() }).where(eq17(models.id, id)).returning();
+    const updated = await db2.update(models).set({ ...modelFields, ...pricingTier !== void 0 && { pricingTier }, updatedAt: /* @__PURE__ */ new Date() }).where(eq18(models.id, id)).returning();
     if (!updated[0]) throw new ApiError("not_found", "Model not found.");
     if (inputPerMillion !== void 0 || outputPerMillion !== void 0) {
-      await db2.update(modelPricing).set({ ...inputPerMillion !== void 0 && { inputPerMillion }, ...outputPerMillion !== void 0 && { outputPerMillion } }).where(eq17(modelPricing.modelId, id));
+      await db2.update(modelPricing).set({ ...inputPerMillion !== void 0 && { inputPerMillion }, ...outputPerMillion !== void 0 && { outputPerMillion } }).where(eq18(modelPricing.modelId, id));
     }
     await db2.insert(auditLogs).values({ actorUserId: admin.id, action: "model.update", targetType: "model", targetId: id, metadata: body });
     return { model: updated[0] };
@@ -14109,7 +14861,7 @@ async function adminRoutes(app) {
     const admin = await requireRole(request, ["admin"]);
     const body = pricingTierSchema.parse(request.body);
     const db2 = await getDb();
-    const exists = await db2.select({ id: pricingTiers.id }).from(pricingTiers).where(eq17(pricingTiers.slug, body.slug));
+    const exists = await db2.select({ id: pricingTiers.id }).from(pricingTiers).where(eq18(pricingTiers.slug, body.slug));
     if (exists[0]) throw new ApiError("invalid_request", "A pricing tier with this slug already exists.");
     const [tier] = await db2.insert(pricingTiers).values(body).returning();
     await db2.insert(auditLogs).values({ actorUserId: admin.id, action: "pricing_tier.create", targetType: "pricing_tier", targetId: tier.id, metadata: { slug: body.slug } });
@@ -14120,7 +14872,7 @@ async function adminRoutes(app) {
     const { id } = request.params;
     const body = pricingTierPatchSchema.parse(request.body);
     const db2 = await getDb();
-    const rows = await db2.update(pricingTiers).set({ ...body, updatedAt: /* @__PURE__ */ new Date() }).where(eq17(pricingTiers.id, id)).returning();
+    const rows = await db2.update(pricingTiers).set({ ...body, updatedAt: /* @__PURE__ */ new Date() }).where(eq18(pricingTiers.id, id)).returning();
     if (!rows[0]) throw new ApiError("not_found", "Pricing tier not found.");
     await db2.insert(auditLogs).values({ actorUserId: admin.id, action: "pricing_tier.update", targetType: "pricing_tier", targetId: id, metadata: body });
     return { tier: rows[0] };
@@ -14132,9 +14884,9 @@ async function adminRoutes(app) {
     let rows;
     if (q.q) {
       const pattern = `%${q.q.toLowerCase()}%`;
-      rows = await db2.select().from(users).where(sql14`lower(${users.email}) LIKE ${pattern}`).orderBy(desc10(users.createdAt)).limit(Math.min(Number(q.limit ?? 50), 200));
+      rows = await db2.select().from(users).where(sql16`lower(${users.email}) LIKE ${pattern}`).orderBy(desc11(users.createdAt)).limit(Math.min(Number(q.limit ?? 50), 200));
     } else {
-      rows = await db2.select().from(users).orderBy(desc10(users.createdAt)).limit(Math.min(Number(q.limit ?? 50), 200));
+      rows = await db2.select().from(users).orderBy(desc11(users.createdAt)).limit(Math.min(Number(q.limit ?? 50), 200));
     }
     return { items: rows.map((u) => ({ id: u.id, email: u.email, name: u.name, role: u.role, status: u.status, createdAt: u.createdAt.toISOString() })) };
   });
@@ -14145,7 +14897,7 @@ async function adminRoutes(app) {
     if (body.role && admin.role !== "admin") throw new ApiError("forbidden", "Only admins can change roles.");
     if (body.role && id === admin.id) throw new ApiError("invalid_request", "You cannot change your own role.");
     const db2 = await getDb();
-    const rows = await db2.update(users).set({ ...body, updatedAt: /* @__PURE__ */ new Date() }).where(eq17(users.id, id)).returning();
+    const rows = await db2.update(users).set({ ...body, updatedAt: /* @__PURE__ */ new Date() }).where(eq18(users.id, id)).returning();
     if (!rows[0]) throw new ApiError("not_found", "User not found.");
     await db2.insert(auditLogs).values({ actorUserId: admin.id, action: "user.update", targetType: "user", targetId: id, metadata: body });
     return { user: { id: rows[0].id, email: rows[0].email, status: rows[0].status, role: rows[0].role } };
@@ -14155,27 +14907,27 @@ async function adminRoutes(app) {
     const { id } = request.params;
     const body = z7.object({ amountPaise: z7.number().int().min(-1e9).max(1e9).refine((n) => n !== 0, "Amount cannot be zero"), reason: z7.string().min(3).max(200) }).parse(request.body);
     const db2 = await getDb();
-    const target = await db2.select().from(users).where(eq17(users.id, id));
+    const target = await db2.select().from(users).where(eq18(users.id, id));
     if (!target[0]) throw new ApiError("not_found", "User not found.");
     if (body.amountPaise > 0) {
       await creditWallet({ userId: id, amountPaise: body.amountPaise, type: "adjustment", reference: `admin:${admin.id}`, idempotencyKey: `adj:${admin.id}:${Date.now()}`, metadata: { reason: body.reason } });
     } else if (body.amountPaise < 0) {
       await db2.insert(walletTransactions).values({ userId: id, type: "adjustment", amountPaise: body.amountPaise, balanceAfterPaise: -1, reference: `admin:${admin.id}`, metadata: { reason: body.reason } });
-      await db2.update(wallets).set({ balancePaise: sql14`GREATEST(${wallets.balancePaise} + ${body.amountPaise}, 0)`, updatedAt: /* @__PURE__ */ new Date() }).where(eq17(wallets.userId, id));
+      await db2.update(wallets).set({ balancePaise: sql16`GREATEST(${wallets.balancePaise} + ${body.amountPaise}, 0)`, updatedAt: /* @__PURE__ */ new Date() }).where(eq18(wallets.userId, id));
     }
     await db2.insert(auditLogs).values({ actorUserId: admin.id, action: "wallet.adjust", targetType: "user", targetId: id, metadata: { amountPaise: body.amountPaise, reason: body.reason } });
-    const w = await db2.select().from(wallets).where(eq17(wallets.userId, id));
+    const w = await db2.select().from(wallets).where(eq18(wallets.userId, id));
     return { balancePaise: w[0]?.balancePaise ?? 0 };
   });
   app.get("/admin/promotions/astra", async (request) => {
     await requireRole(request, ["admin", "support"]);
     const db2 = await getDb();
-    const campaign = (await db2.select().from(astraCampaigns).orderBy(desc10(astraCampaigns.createdAt)))[0];
+    const campaign = (await db2.select().from(astraCampaigns).orderBy(desc11(astraCampaigns.createdAt)))[0];
     if (!campaign) return { campaign: null, stats: null, codes: [] };
-    const [codeCount] = await db2.select({ n: sql14`count(*)::int` }).from(giftCodes).where(eq17(giftCodes.campaignId, campaign.id));
-    const [redCount] = await db2.select({ n: sql14`count(*)::int` }).from(giftCodeRedemptions).where(eq17(giftCodeRedemptions.campaignId, campaign.id));
-    const [activeUsers] = await db2.select({ n: sql14`count(*)::int` }).from(astraEntitlements).where(and14(eq17(astraEntitlements.campaignId, campaign.id), eq17(astraEntitlements.status, "active"), gte5(astraEntitlements.expiresAt, /* @__PURE__ */ new Date())));
-    const codes = await db2.select().from(giftCodes).where(eq17(giftCodes.campaignId, campaign.id)).orderBy(desc10(giftCodes.createdAt)).limit(200);
+    const [codeCount] = await db2.select({ n: sql16`count(*)::int` }).from(giftCodes).where(eq18(giftCodes.campaignId, campaign.id));
+    const [redCount] = await db2.select({ n: sql16`count(*)::int` }).from(giftCodeRedemptions).where(eq18(giftCodeRedemptions.campaignId, campaign.id));
+    const [activeUsers] = await db2.select({ n: sql16`count(*)::int` }).from(astraEntitlements).where(and15(eq18(astraEntitlements.campaignId, campaign.id), eq18(astraEntitlements.status, "active"), gte4(astraEntitlements.expiresAt, /* @__PURE__ */ new Date())));
+    const codes = await db2.select().from(giftCodes).where(eq18(giftCodes.campaignId, campaign.id)).orderBy(desc11(giftCodes.createdAt)).limit(200);
     return {
       campaign,
       stats: { totalCodes: codeCount?.n ?? 0, totalRedemptions: redCount?.n ?? 0, activeAstraUsers: activeUsers?.n ?? 0, conversions: codeCount?.n ? Math.round((redCount?.n ?? 0) / codeCount.n * 100) : 0 },
@@ -14195,9 +14947,9 @@ async function adminRoutes(app) {
       maxRedemptionsPerCode: z7.number().int().min(1).nullable().optional()
     }).parse(request.body);
     const db2 = await getDb();
-    const campaign = (await db2.select().from(astraCampaigns).orderBy(desc10(astraCampaigns.createdAt)))[0];
+    const campaign = (await db2.select().from(astraCampaigns).orderBy(desc11(astraCampaigns.createdAt)))[0];
     if (!campaign) throw new ApiError("not_found", "No campaign configured.");
-    const rows = await db2.update(astraCampaigns).set({ ...body, endsAt: body.endsAt === null ? null : body.endsAt ? new Date(body.endsAt) : void 0, updatedAt: /* @__PURE__ */ new Date() }).where(eq17(astraCampaigns.id, campaign.id)).returning();
+    const rows = await db2.update(astraCampaigns).set({ ...body, endsAt: body.endsAt === null ? null : body.endsAt ? new Date(body.endsAt) : void 0, updatedAt: /* @__PURE__ */ new Date() }).where(eq18(astraCampaigns.id, campaign.id)).returning();
     await db2.insert(auditLogs).values({ actorUserId: admin.id, action: "campaign.update", targetType: "astra_campaign", targetId: campaign.id, metadata: body });
     await loadSettings(true);
     return { campaign: rows[0] };
@@ -14206,14 +14958,14 @@ async function adminRoutes(app) {
     const admin = await requireRole(request, ["admin"]);
     const body = z7.object({ count: z7.number().int().min(1).max(500), ownerUserId: z7.string().uuid().nullable().optional(), maxRedemptions: z7.number().int().min(1).nullable().optional() }).parse(request.body);
     const db2 = await getDb();
-    const campaign = (await db2.select().from(astraCampaigns).orderBy(desc10(astraCampaigns.createdAt)))[0];
+    const campaign = (await db2.select().from(astraCampaigns).orderBy(desc11(astraCampaigns.createdAt)))[0];
     if (!campaign) throw new ApiError("not_found", "No campaign configured.");
     const created = [];
     for (let i = 0; i < body.count; i++) {
       let code = "";
       for (let attempt = 0; attempt < 10; attempt++) {
         code = `PRO-${randomCode(6)}`;
-        const clash = await db2.select({ id: giftCodes.id }).from(giftCodes).where(eq17(giftCodes.code, code));
+        const clash = await db2.select({ id: giftCodes.id }).from(giftCodes).where(eq18(giftCodes.code, code));
         if (!clash[0]) break;
       }
       await db2.insert(giftCodes).values({ campaignId: campaign.id, code, ownerUserId: body.ownerUserId ?? null, maxRedemptions: body.maxRedemptions ?? null, status: "active" });
@@ -14227,7 +14979,7 @@ async function adminRoutes(app) {
     const { id } = request.params;
     const body = z7.object({ status: z7.enum(["active", "suspended", "revoked"]) }).parse(request.body);
     const db2 = await getDb();
-    const rows = await db2.update(giftCodes).set({ status: body.status }).where(eq17(giftCodes.id, id)).returning();
+    const rows = await db2.update(giftCodes).set({ status: body.status }).where(eq18(giftCodes.id, id)).returning();
     if (!rows[0]) throw new ApiError("not_found", "Code not found.");
     await db2.insert(auditLogs).values({ actorUserId: admin.id, action: "code.status", targetType: "gift_code", targetId: id, metadata: { status: body.status } });
     return { code: rows[0] };
@@ -14237,7 +14989,7 @@ async function adminRoutes(app) {
     const db2 = await getDb();
     const [planList, versionList] = await Promise.all([
       db2.select().from(plans).orderBy(plans.sortOrder),
-      db2.select().from(planVersions).orderBy(desc10(planVersions.version)).limit(100)
+      db2.select().from(planVersions).orderBy(desc11(planVersions.version)).limit(100)
     ]);
     return { items: planList, versions: versionList };
   };
@@ -14269,7 +15021,7 @@ async function adminRoutes(app) {
       changeReason: z7.string().max(240).default("Admin created plan")
     }).parse(request.body);
     const db2 = await getDb();
-    const existing = await db2.select({ id: plans.id }).from(plans).where(eq17(plans.slug, body.slug));
+    const existing = await db2.select({ id: plans.id }).from(plans).where(eq18(plans.slug, body.slug));
     if (existing[0]) throw new ApiError("invalid_request", `Plan '${body.slug}' already exists.`);
     const now = /* @__PURE__ */ new Date();
     const [created] = await db2.insert(plans).values({
@@ -14347,7 +15099,7 @@ async function adminRoutes(app) {
       changeReason: z7.string().max(240).optional()
     }).parse(request.body);
     const db2 = await getDb();
-    const existingRows = await db2.select().from(plans).where(eq17(plans.id, id));
+    const existingRows = await db2.select().from(plans).where(eq18(plans.id, id));
     const current = existingRows[0];
     if (!current) throw new ApiError("not_found", "Plan not found.");
     const { changeReason, ...patchFields } = body;
@@ -14358,7 +15110,7 @@ async function adminRoutes(app) {
       ...patchFields,
       version: nextVersion,
       ...commercialChanged ? { effectiveAt } : {}
-    }).where(eq17(plans.id, id)).returning();
+    }).where(eq18(plans.id, id)).returning();
     const updated = rows[0];
     if (commercialChanged) {
       await db2.insert(planVersions).values({
@@ -14390,7 +15142,7 @@ async function adminRoutes(app) {
   const listCouponsHandler = async (request) => {
     await requireRole(request, ["admin", "support"]);
     const db2 = await getDb();
-    const rows = await db2.select().from(coupons).orderBy(desc10(coupons.createdAt));
+    const rows = await db2.select().from(coupons).orderBy(desc11(coupons.createdAt));
     return {
       items: rows.map((c) => ({
         ...c,
@@ -14464,7 +15216,7 @@ async function adminRoutes(app) {
       ...body.perUserLimit !== void 0 ? { perUserLimit: body.perUserLimit } : {},
       ...body.expiresAt !== void 0 ? { expiresAt: body.expiresAt ? new Date(body.expiresAt) : null } : {},
       ...body.active !== void 0 ? { active: body.active } : {}
-    }).where(eq17(coupons.id, id)).returning();
+    }).where(eq18(coupons.id, id)).returning();
     if (!rows[0]) throw new ApiError("not_found", "Coupon not found.");
     await db2.insert(auditLogs).values({
       actorUserId: admin.id,
@@ -14487,7 +15239,7 @@ async function adminRoutes(app) {
     const { id } = request.params;
     const body = z7.object({ name: z7.string().optional(), pricePaise: z7.number().int().min(0).optional(), bonusPaise: z7.number().int().min(0).optional(), active: z7.boolean().optional() }).parse(request.body);
     const db2 = await getDb();
-    const rows = await db2.update(creditPackages).set(body).where(eq17(creditPackages.id, id)).returning();
+    const rows = await db2.update(creditPackages).set(body).where(eq18(creditPackages.id, id)).returning();
     if (!rows[0]) throw new ApiError("not_found", "Package not found.");
     await db2.insert(auditLogs).values({ actorUserId: admin.id, action: "package.update", targetType: "credit_package", targetId: id, metadata: body });
     return { package: rows[0] };
@@ -14503,7 +15255,7 @@ async function adminRoutes(app) {
     const { key } = request.params;
     const body = z7.object({ value: z7.unknown() }).parse(request.body);
     const db2 = await getDb();
-    await db2.update(systemSettings).set({ value: body.value, updatedAt: /* @__PURE__ */ new Date() }).where(eq17(systemSettings.key, key));
+    await db2.update(systemSettings).set({ value: body.value, updatedAt: /* @__PURE__ */ new Date() }).where(eq18(systemSettings.key, key));
     await db2.insert(auditLogs).values({ actorUserId: admin.id, action: "setting.update", targetType: "system_setting", targetId: key });
     await loadSettings(true);
     return { ok: true };
@@ -14513,7 +15265,7 @@ async function adminRoutes(app) {
     const { key } = request.params;
     const body = z7.object({ enabled: z7.boolean() }).parse(request.body);
     const db2 = await getDb();
-    await db2.update(featureFlags).set({ enabled: body.enabled, updatedAt: /* @__PURE__ */ new Date() }).where(eq17(featureFlags.key, key));
+    await db2.update(featureFlags).set({ enabled: body.enabled, updatedAt: /* @__PURE__ */ new Date() }).where(eq18(featureFlags.key, key));
     await db2.insert(auditLogs).values({ actorUserId: admin.id, action: "flag.update", targetType: "feature_flag", targetId: key, metadata: { enabled: body.enabled } });
     await loadSettings(true);
     return { ok: true };
@@ -14767,7 +15519,7 @@ async function adminRoutes(app) {
   const getAuditLogsHandler = async (request) => {
     await requireRole(request, ["admin"]);
     const db2 = await getDb();
-    const rows = await db2.select().from(pricingAuditLogs).orderBy(desc10(pricingAuditLogs.createdAt)).limit(100);
+    const rows = await db2.select().from(pricingAuditLogs).orderBy(desc11(pricingAuditLogs.createdAt)).limit(100);
     return {
       items: rows.map((r) => ({
         ...r,
@@ -14790,7 +15542,7 @@ async function adminRoutes(app) {
       totalTokens: requests.totalTokens,
       costPaise: requests.costPaise,
       createdAt: requests.createdAt
-    }).from(requests).where(user.role === "admin" ? void 0 : eq17(requests.userId, user.id)).orderBy(desc10(requests.createdAt)).limit(200);
+    }).from(requests).where(user.role === "admin" ? void 0 : eq18(requests.userId, user.id)).orderBy(desc11(requests.createdAt)).limit(200);
     return {
       items: rows.map((r) => ({
         ...r,
@@ -14801,7 +15553,7 @@ async function adminRoutes(app) {
   app.get("/api/billing/transactions", async (request) => {
     const user = await requireUser(request);
     const db2 = await getDb();
-    const rows = await db2.select().from(walletTransactions).where(user.role === "admin" ? void 0 : eq17(walletTransactions.userId, user.id)).orderBy(desc10(walletTransactions.createdAt)).limit(200);
+    const rows = await db2.select().from(walletTransactions).where(user.role === "admin" ? void 0 : eq18(walletTransactions.userId, user.id)).orderBy(desc11(walletTransactions.createdAt)).limit(200);
     return {
       items: rows.map((r) => ({
         ...r,
@@ -14812,7 +15564,7 @@ async function adminRoutes(app) {
   app.get("/admin/audit", async (request) => {
     await requireRole(request, ["admin"]);
     const db2 = await getDb();
-    const rows = await db2.select().from(auditLogs).orderBy(desc10(auditLogs.createdAt)).limit(200);
+    const rows = await db2.select().from(auditLogs).orderBy(desc11(auditLogs.createdAt)).limit(200);
     return { items: rows.map((a) => ({ ...a, createdAt: a.createdAt.toISOString() })) };
   });
   const getDiagnosticsHandler = async (request) => {
@@ -14824,7 +15576,7 @@ async function adminRoutes(app) {
       r: requests,
       modelSlug: models.slug,
       providerSlug: providers.slug
-    }).from(requests).leftJoin(models, eq17(models.id, requests.modelId)).leftJoin(providers, eq17(providers.id, requests.providerId)).orderBy(desc10(requests.createdAt)).limit(limit);
+    }).from(requests).leftJoin(models, eq18(models.id, requests.modelId)).leftJoin(providers, eq18(providers.id, requests.providerId)).orderBy(desc11(requests.createdAt)).limit(limit);
     const filtered = q.status ? rows.filter((row) => row.r.status === q.status) : rows;
     return {
       total: filtered.length,
@@ -14884,7 +15636,7 @@ async function adminRoutes(app) {
       providerModelId: modelProviders.providerModelId,
       priority: modelProviders.priority,
       status: modelProviders.status
-    }).from(modelProviders).innerJoin(providers, eq17(modelProviders.providerId, providers.id));
+    }).from(modelProviders).innerJoin(providers, eq18(modelProviders.providerId, providers.id));
     const freeModels = Array.isArray(map.get("DAILY_FREE_ELIGIBLE_MODELS")) ? map.get("DAILY_FREE_ELIGIBLE_MODELS") : [...DAILY_FREE_ELIGIBLE_MODELS];
     const rawPassModels = map.get("PRO_UNLIMITED_ELIGIBLE_MODELS");
     const passModels = Array.isArray(rawPassModels) && !(rawPassModels.length === 1 && rawPassModels[0] === "*") ? rawPassModels : freeModels;
@@ -14974,14 +15726,14 @@ async function adminRoutes(app) {
       });
     }
     if (body.dailyFreeEligibleModels) {
-      await db2.update(plans).set({ eligibleModels: body.dailyFreeEligibleModels }).where(eq17(plans.slug, "free"));
+      await db2.update(plans).set({ eligibleModels: body.dailyFreeEligibleModels }).where(eq18(plans.slug, "free"));
     }
     if (body.textComboPricePaise !== void 0 || body.textComboAllowancePaise !== void 0 || body.textComboEligibleModels !== void 0) {
       const comboPatch = {};
       if (body.textComboPricePaise !== void 0) comboPatch.pricePaise = body.textComboPricePaise;
       if (body.textComboAllowancePaise !== void 0) comboPatch.monthlyAllowancePaise = body.textComboAllowancePaise;
       if (body.textComboEligibleModels !== void 0) comboPatch.eligibleModels = body.textComboEligibleModels;
-      await db2.update(plans).set(comboPatch).where(eq17(plans.slug, "ai-text-combo"));
+      await db2.update(plans).set(comboPatch).where(eq18(plans.slug, "ai-text-combo"));
     }
     if (body.proUnlimitedPricePaise !== void 0 || body.proUnlimitedDurationDays !== void 0 || body.proUnlimitedEligibleModels !== void 0 || body.proFairUseRpm !== void 0 || body.proFairUseConcurrency !== void 0 || body.proFairUseDailySoftTokens !== void 0) {
       const patch = {};
@@ -14990,7 +15742,7 @@ async function adminRoutes(app) {
       if (body.proUnlimitedEligibleModels !== void 0) patch.eligibleModels = body.proUnlimitedEligibleModels;
       if (body.proFairUseRpm !== void 0) patch.freeRpm = body.proFairUseRpm;
       if (body.proFairUseConcurrency !== void 0) patch.concurrency = body.proFairUseConcurrency;
-      await db2.update(plans).set(patch).where(eq17(plans.slug, "pro-unlimited"));
+      await db2.update(plans).set(patch).where(eq18(plans.slug, "pro-unlimited"));
     }
     await loadSettings(true);
     await db2.insert(auditLogs).values({
@@ -15019,15 +15771,15 @@ async function adminRoutes(app) {
       ).min(1)
     }).parse(request.body ?? {});
     const db2 = await getDb();
-    const modelRows = await db2.select().from(models).where(eq17(models.id, id));
+    const modelRows = await db2.select().from(models).where(eq18(models.id, id));
     const model = modelRows[0];
     if (!model) throw new ApiError("not_found", "Model not found.");
     if (body.publicSlug && body.publicSlug !== model.slug) {
-      await db2.update(models).set({ slug: body.publicSlug.trim(), updatedAt: /* @__PURE__ */ new Date() }).where(eq17(models.id, id));
+      await db2.update(models).set({ slug: body.publicSlug.trim(), updatedAt: /* @__PURE__ */ new Date() }).where(eq18(models.id, id));
     }
-    await db2.delete(modelProviders).where(eq17(modelProviders.modelId, id));
+    await db2.delete(modelProviders).where(eq18(modelProviders.modelId, id));
     for (const link of body.links) {
-      const prov = (await db2.select().from(providers).where(eq17(providers.slug, link.providerSlug)))[0];
+      const prov = (await db2.select().from(providers).where(eq18(providers.slug, link.providerSlug)))[0];
       if (!prov) throw new ApiError("not_found", `Provider '${link.providerSlug}' not found.`);
       await db2.insert(modelProviders).values({
         modelId: id,
@@ -15064,7 +15816,7 @@ async function adminRoutes(app) {
         startedAt: subscriptions.startedAt,
         expiresAt: subscriptions.expiresAt,
         createdAt: subscriptions.createdAt
-      }).from(subscriptions).innerJoin(users, eq17(subscriptions.userId, users.id)).innerJoin(plans, eq17(subscriptions.planId, plans.id)).orderBy(desc10(subscriptions.createdAt)).limit(100),
+      }).from(subscriptions).innerJoin(users, eq18(subscriptions.userId, users.id)).innerJoin(plans, eq18(subscriptions.planId, plans.id)).orderBy(desc11(subscriptions.createdAt)).limit(100),
       db2.select({
         id: payments.id,
         userId: payments.userId,
@@ -15078,6 +15830,10 @@ async function adminRoutes(app) {
         discountPaise: payments.discountPaise,
         couponCode: payments.couponCode,
         failureReason: payments.failureReason,
+        purchaseType: payments.purchaseType,
+        reconcileAttempts: payments.reconcileAttempts,
+        needsReview: payments.needsReview,
+        reviewReason: payments.reviewReason,
         refundedAt: payments.refundedAt,
         refundId: payments.refundId,
         status: payments.status,
@@ -15086,7 +15842,7 @@ async function adminRoutes(app) {
         gatewayPaymentId: payments.gatewayPaymentId,
         metadata: payments.metadata,
         createdAt: payments.createdAt
-      }).from(payments).innerJoin(users, eq17(payments.userId, users.id)).orderBy(desc10(payments.createdAt)).limit(100),
+      }).from(payments).innerJoin(users, eq18(payments.userId, users.id)).orderBy(desc11(payments.createdAt)).limit(100),
       db2.select({
         userId: dailyFreeTokenUsage.userId,
         email: users.email,
@@ -15095,7 +15851,7 @@ async function adminRoutes(app) {
         tokensConsumed: dailyFreeTokenUsage.tokensConsumed,
         tokensReserved: dailyFreeTokenUsage.tokensReserved,
         updatedAt: dailyFreeTokenUsage.updatedAt
-      }).from(dailyFreeTokenUsage).innerJoin(users, eq17(dailyFreeTokenUsage.userId, users.id)).orderBy(desc10(dailyFreeTokenUsage.updatedAt)).limit(100),
+      }).from(dailyFreeTokenUsage).innerJoin(users, eq18(dailyFreeTokenUsage.userId, users.id)).orderBy(desc11(dailyFreeTokenUsage.updatedAt)).limit(100),
       db2.select({
         id: subscriptionAllowances.id,
         userId: subscriptionAllowances.userId,
@@ -15107,7 +15863,7 @@ async function adminRoutes(app) {
         tokensUsed: subscriptionAllowances.tokensUsed,
         status: subscriptionAllowances.status,
         periodEnd: subscriptionAllowances.periodEnd
-      }).from(subscriptionAllowances).innerJoin(users, eq17(subscriptionAllowances.userId, users.id)).orderBy(desc10(subscriptionAllowances.updatedAt)).limit(100)
+      }).from(subscriptionAllowances).innerJoin(users, eq18(subscriptionAllowances.userId, users.id)).orderBy(desc11(subscriptionAllowances.updatedAt)).limit(100)
     ]);
     return {
       subscriptions: subRows.map((s) => ({
@@ -15144,7 +15900,7 @@ async function adminRoutes(app) {
       reason: z7.string().max(240).default("Admin updated subscription lifecycle")
     }).parse(request.body ?? {});
     const db2 = await getDb();
-    const existing = (await db2.select().from(subscriptions).where(eq17(subscriptions.id, id)))[0];
+    const existing = (await db2.select().from(subscriptions).where(eq18(subscriptions.id, id)))[0];
     if (!existing) throw new ApiError("not_found", "Subscription not found.");
     const dbStatus = body.lifecycleStatus === "canceled" || body.lifecycleStatus === "suspended" ? "cancelled" : body.lifecycleStatus === "expired" ? "expired" : body.lifecycleStatus === "active" ? "active" : existing.status;
     const [updated] = await db2.update(subscriptions).set({
@@ -15153,7 +15909,7 @@ async function adminRoutes(app) {
       ...body.allowWalletOverage !== void 0 ? { allowWalletOverage: body.allowWalletOverage } : {},
       ...body.expiresAt !== void 0 ? { expiresAt: body.expiresAt ? new Date(body.expiresAt) : null } : {},
       ...body.lifecycleStatus === "canceled" ? { cancelledAt: /* @__PURE__ */ new Date(), cancelAtPeriodEnd: false } : {}
-    }).where(eq17(subscriptions.id, id)).returning();
+    }).where(eq18(subscriptions.id, id)).returning();
     await db2.insert(auditLogs).values({
       actorUserId: admin.id,
       action: "subscription.admin_update",
@@ -15173,7 +15929,7 @@ async function adminRoutes(app) {
       reason: z7.string().min(3).max(240).default("Admin initiated refund")
     }).parse(request.body ?? {});
     const db2 = await getDb();
-    const rows = await db2.select().from(payments).where(eq17(payments.id, id));
+    const rows = await db2.select().from(payments).where(eq18(payments.id, id));
     const payment = rows[0];
     if (!payment) throw new ApiError("not_found", "Payment not found.");
     if (payment.status === "refunded") {
@@ -15198,27 +15954,12 @@ async function adminRoutes(app) {
       const data = await rzpRes.json();
       if (data.id) refundId = data.id;
     }
-    const now = /* @__PURE__ */ new Date();
-    await db2.update(payments).set({
-      status: "refunded",
-      refundedAt: now,
+    await applyRefundForPaymentAtomic({
+      payment,
       refundId,
-      failureReason: body.reason,
-      updatedAt: now
-    }).where(eq17(payments.id, payment.id));
-    const meta = payment.metadata ?? {};
-    if (meta.kind === "wallet_topup" || meta.kind === "wallet_custom_topup" || payment.packageId) {
-      await debitWallet({
-        userId: payment.userId,
-        amountPaise: Math.min(refundPaise, Number(meta.walletCreditPaise ?? refundPaise)),
-        reference: `admin-refund:${payment.invoiceNumber}`,
-        idempotencyKey: `admin-refund:${payment.id}`,
-        metadata: { kind: "refund", paymentId: payment.id, reason: body.reason }
-      }).catch(() => null);
-    }
-    if (meta.kind === "subscription") {
-      await db2.update(subscriptions).set({ status: "cancelled", lifecycleStatus: "canceled", cancelledAt: now }).where(eq17(subscriptions.lastPaymentId, payment.id));
-    }
+      refundAmountPaise: refundPaise,
+      reason: body.reason
+    });
     await db2.insert(auditLogs).values({
       actorUserId: admin.id,
       action: "payment.refund",
@@ -15230,6 +15971,24 @@ async function adminRoutes(app) {
   };
   app.post("/admin/payments/:id/refund", refundPaymentHandler);
   app.post("/api/admin/payments/:id/refund", refundPaymentHandler);
+  const reconcileAdminPaymentHandler = async (request) => {
+    const admin = await requireRole(request, ["admin"]);
+    const { id } = request.params;
+    const db2 = await getDb();
+    const [payment] = await db2.select().from(payments).where(eq18(payments.id, id));
+    if (!payment) throw new ApiError("not_found", "Payment not found.");
+    const res = await reconcilePaymentRecord(payment, { checkRefunds: true });
+    await db2.insert(auditLogs).values({
+      actorUserId: admin.id,
+      action: "payment.admin_reconcile",
+      targetType: "payment",
+      targetId: payment.id,
+      metadata: res
+    });
+    return res;
+  };
+  app.post("/admin/payments/:id/reconcile", reconcileAdminPaymentHandler);
+  app.post("/api/admin/payments/:id/reconcile", reconcileAdminPaymentHandler);
 }
 function email(u) {
   return u.email;
@@ -15239,7 +15998,7 @@ function slug(m) {
 }
 
 // apps/api/src/routes/dashboard.ts
-import { and as and15, desc as desc11, eq as eq18, gte as gte6, sql as sql15 } from "drizzle-orm";
+import { and as and16, desc as desc12, eq as eq19, gte as gte5, sql as sql17 } from "drizzle-orm";
 import { and as and22, eq as eq22, gte as gte22 } from "drizzle-orm";
 async function dashboardRoutes(app) {
   app.get("/dashboard/overview", async (request) => {
@@ -15253,26 +16012,26 @@ async function dashboardRoutes(app) {
       getActiveSubscriptionState(user.id),
       getDailyFreeQuota(user.id)
     ]);
-    const [today] = await db2.select({ n: sql15`count(*)::int`, tokens: sql15`coalesce(sum(${requests.totalTokens}),0)::int`, cost: sql15`coalesce(sum(${requests.costPaise}),0)::bigint` }).from(requests).where(and15(eq18(requests.userId, user.id), gte6(requests.createdAt, startOfDay)));
+    const [today] = await db2.select({ n: sql17`count(*)::int`, tokens: sql17`coalesce(sum(${requests.totalTokens}),0)::int`, cost: sql17`coalesce(sum(${requests.costPaise}),0)::bigint` }).from(requests).where(and16(eq19(requests.userId, user.id), gte5(requests.createdAt, startOfDay)));
     const [monthStats] = await db2.select({
-      n: sql15`count(*)::int`,
-      tokens: sql15`coalesce(sum(${requests.totalTokens}),0)::int`,
-      cost: sql15`coalesce(sum(${requests.costPaise}),0)::bigint`,
-      avgLatencyMs: sql15`coalesce(avg(${requests.latencyMs}),0)::float`
-    }).from(requests).where(and15(eq18(requests.userId, user.id), gte6(requests.createdAt, startOfMonth)));
-    const [keys] = await db2.select({ n: sql15`count(*)::int` }).from(apiKeys).where(and15(eq18(apiKeys.userId, user.id), sql15`${apiKeys.revokedAt} IS NULL`));
+      n: sql17`count(*)::int`,
+      tokens: sql17`coalesce(sum(${requests.totalTokens}),0)::int`,
+      cost: sql17`coalesce(sum(${requests.costPaise}),0)::bigint`,
+      avgLatencyMs: sql17`coalesce(avg(${requests.latencyMs}),0)::float`
+    }).from(requests).where(and16(eq19(requests.userId, user.id), gte5(requests.createdAt, startOfMonth)));
+    const [keys] = await db2.select({ n: sql17`count(*)::int` }).from(apiKeys).where(and16(eq19(apiKeys.userId, user.id), sql17`${apiKeys.revokedAt} IS NULL`));
     const subRows = await db2.select({ plan: plans }).from(subscriptions).innerJoin(plans, eq22(subscriptions.planId, plans.id)).where(eq22(subscriptions.userId, user.id));
     const plan = subRows.find((s) => s.plan)?.plan ?? null;
-    const [freeToday] = await db2.select({ n: sql15`coalesce(sum(count),0)::int` }).from(freeUsage).where(eq22(freeUsage.userId, user.id));
+    const [freeToday] = await db2.select({ n: sql17`coalesce(sum(count),0)::int` }).from(freeUsage).where(eq22(freeUsage.userId, user.id));
     const astraRows = await db2.select().from(astraEntitlements).where(and22(eq22(astraEntitlements.userId, user.id), eq22(astraEntitlements.status, "active"), gte22(astraEntitlements.expiresAt, now)));
     const astra = astraRows[0] ?? null;
     const totalMonthRequests = monthStats?.n ?? 0;
     const modelUsageRows = await db2.select({
       id: models.slug,
-      requests: sql15`count(*)::int`,
-      tokens: sql15`coalesce(sum(${requests.totalTokens}),0)::int`,
-      costPaise: sql15`coalesce(sum(${requests.costPaise}),0)::bigint`
-    }).from(requests).leftJoin(models, eq22(models.id, requests.modelId)).where(and15(eq22(requests.userId, user.id), gte22(requests.createdAt, startOfMonth))).groupBy(models.slug).orderBy(desc11(sql15`count(*)`));
+      requests: sql17`count(*)::int`,
+      tokens: sql17`coalesce(sum(${requests.totalTokens}),0)::int`,
+      costPaise: sql17`coalesce(sum(${requests.costPaise}),0)::bigint`
+    }).from(requests).leftJoin(models, eq22(models.id, requests.modelId)).where(and16(eq22(requests.userId, user.id), gte22(requests.createdAt, startOfMonth))).groupBy(models.slug).orderBy(desc12(sql17`count(*)`));
     const PALETTE = ["#3b82f6", "#10b981", "#8b5cf6", "#f59e0b", "#06b6d4", "#ec4899", "#6366f1", "#14b8a6", "#f97316", "#84cc16"];
     const modelsList = modelUsageRows.filter((r) => r.id).map((r, idx) => ({
       id: r.id,
@@ -15289,7 +16048,7 @@ async function dashboardRoutes(app) {
       model: models.slug,
       totalTokens: requests.totalTokens,
       costPaise: requests.costPaise
-    }).from(requests).leftJoin(models, eq22(models.id, requests.modelId)).where(and15(eq22(requests.userId, user.id), gte22(requests.createdAt, since4Days)));
+    }).from(requests).leftJoin(models, eq22(models.id, requests.modelId)).where(and16(eq22(requests.userId, user.id), gte22(requests.createdAt, since4Days)));
     const monthNames = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
     const dailySeries = [];
     for (let i = daysToShow - 1; i >= 0; i--) {
@@ -15329,7 +16088,7 @@ async function dashboardRoutes(app) {
     const sinceYear = new Date(Date.now() - 365 * 864e5);
     const yearRows = await db2.select({
       createdAt: requests.createdAt
-    }).from(requests).where(and15(eq22(requests.userId, user.id), gte22(requests.createdAt, sinceYear)));
+    }).from(requests).where(and16(eq22(requests.userId, user.id), gte22(requests.createdAt, sinceYear)));
     const activeDaysMap = {};
     for (const r of yearRows) {
       const dateKey = r.createdAt.toISOString().slice(0, 10);
@@ -15369,7 +16128,7 @@ async function dashboardRoutes(app) {
     const days = Math.min(Math.max(Number(q.days ?? 7), 1), 90);
     const db2 = await getDb();
     const since = new Date(Date.now() - days * 864e5);
-    const rows = await db2.select().from(requests).where(and15(eq18(requests.userId, user.id), gte6(requests.createdAt, since)));
+    const rows = await db2.select().from(requests).where(and16(eq19(requests.userId, user.id), gte5(requests.createdAt, since)));
     const buckets2 = /* @__PURE__ */ new Map();
     for (let i = 0; i < days; i++) {
       const d = new Date(Date.now() - (days - 1 - i) * 864e5);
@@ -15391,18 +16150,18 @@ async function dashboardRoutes(app) {
     const user = await requireUser(request);
     const q = request.query;
     const db2 = await getDb();
-    const conditions = [eq18(requests.userId, user.id)];
-    if (q.status === "errors" || q.status === "error" || q.status === "failed") conditions.push(eq18(requests.status, "error"));
-    if (q.status === "success") conditions.push(eq18(requests.status, "success"));
+    const conditions = [eq19(requests.userId, user.id)];
+    if (q.status === "errors" || q.status === "error" || q.status === "failed") conditions.push(eq19(requests.status, "error"));
+    if (q.status === "success") conditions.push(eq19(requests.status, "success"));
     if (q.days) {
       const days = Math.min(Math.max(Number(q.days) || 30, 1), 365);
-      conditions.push(gte6(requests.createdAt, new Date(Date.now() - days * 864e5)));
+      conditions.push(gte5(requests.createdAt, new Date(Date.now() - days * 864e5)));
     }
     if (q.model && q.model !== "all") {
-      conditions.push(sql15`coalesce(${models.slug}, ${requests.requestedModel}, 'unknown') = ${q.model}`);
+      conditions.push(sql17`coalesce(${models.slug}, ${requests.requestedModel}, 'unknown') = ${q.model}`);
     }
-    const rows = await db2.select({ r: requests, m: models, p: providers }).from(requests).leftJoin(models, eq22(models.id, requests.modelId)).leftJoin(providers, eq22(providers.id, requests.providerId)).where(and15(...conditions)).orderBy(desc11(requests.createdAt)).limit(Math.min(Number(q.limit ?? 25), 100)).offset(Number(q.offset ?? 0));
-    const [total] = await db2.select({ n: sql15`count(*)::int` }).from(requests).leftJoin(models, eq22(models.id, requests.modelId)).where(and15(...conditions));
+    const rows = await db2.select({ r: requests, m: models, p: providers }).from(requests).leftJoin(models, eq22(models.id, requests.modelId)).leftJoin(providers, eq22(providers.id, requests.providerId)).where(and16(...conditions)).orderBy(desc12(requests.createdAt)).limit(Math.min(Number(q.limit ?? 25), 100)).offset(Number(q.offset ?? 0));
+    const [total] = await db2.select({ n: sql17`count(*)::int` }).from(requests).leftJoin(models, eq22(models.id, requests.modelId)).where(and16(...conditions));
     return {
       total: total?.n ?? 0,
       items: rows.map((x) => ({
@@ -15505,38 +16264,38 @@ async function dashboardRoutes(app) {
     const since = new Date(now.getTime() - days * 864e5);
     const [byModel, byProvider, [todayStats], [windowStats]] = await Promise.all([
       db2.select({
-        model: sql15`coalesce(${models.slug}, ${requests.requestedModel}, 'unknown')`,
-        provider: sql15`coalesce(max(${providers.slug}), 'prorouter')`,
-        n: sql15`count(*)::int`,
-        inputTokens: sql15`coalesce(sum(${requests.inputTokens}),0)::bigint`,
-        outputTokens: sql15`coalesce(sum(${requests.outputTokens}),0)::bigint`,
-        tokens: sql15`coalesce(sum(${requests.totalTokens}),0)::bigint`,
-        cost: sql15`coalesce(sum(${requests.costPaise}),0)::bigint`
-      }).from(requests).leftJoin(models, eq22(models.id, requests.modelId)).leftJoin(providers, eq22(providers.id, requests.providerId)).where(and15(eq22(requests.userId, user.id), gte22(requests.createdAt, since))).groupBy(sql15`coalesce(${models.slug}, ${requests.requestedModel}, 'unknown')`).orderBy(desc11(sql15`count(*)`)),
+        model: sql17`coalesce(${models.slug}, ${requests.requestedModel}, 'unknown')`,
+        provider: sql17`coalesce(max(${providers.slug}), 'prorouter')`,
+        n: sql17`count(*)::int`,
+        inputTokens: sql17`coalesce(sum(${requests.inputTokens}),0)::bigint`,
+        outputTokens: sql17`coalesce(sum(${requests.outputTokens}),0)::bigint`,
+        tokens: sql17`coalesce(sum(${requests.totalTokens}),0)::bigint`,
+        cost: sql17`coalesce(sum(${requests.costPaise}),0)::bigint`
+      }).from(requests).leftJoin(models, eq22(models.id, requests.modelId)).leftJoin(providers, eq22(providers.id, requests.providerId)).where(and16(eq22(requests.userId, user.id), gte22(requests.createdAt, since))).groupBy(sql17`coalesce(${models.slug}, ${requests.requestedModel}, 'unknown')`).orderBy(desc12(sql17`count(*)`)),
       db2.select({
-        provider: sql15`coalesce(${providers.slug}, 'prorouter')`,
-        n: sql15`count(*)::int`,
-        tokens: sql15`coalesce(sum(${requests.totalTokens}),0)::bigint`
-      }).from(requests).leftJoin(providers, eq22(providers.id, requests.providerId)).where(and15(eq22(requests.userId, user.id), gte22(requests.createdAt, since))).groupBy(sql15`coalesce(${providers.slug}, 'prorouter')`).orderBy(desc11(sql15`count(*)`)),
+        provider: sql17`coalesce(${providers.slug}, 'prorouter')`,
+        n: sql17`count(*)::int`,
+        tokens: sql17`coalesce(sum(${requests.totalTokens}),0)::bigint`
+      }).from(requests).leftJoin(providers, eq22(providers.id, requests.providerId)).where(and16(eq22(requests.userId, user.id), gte22(requests.createdAt, since))).groupBy(sql17`coalesce(${providers.slug}, 'prorouter')`).orderBy(desc12(sql17`count(*)`)),
       db2.select({
-        requests: sql15`count(*)::int`,
-        successCount: sql15`coalesce(sum(case when ${requests.status} = 'success' then 1 else 0 end),0)::int`,
-        failedCount: sql15`coalesce(sum(case when ${requests.status} <> 'success' then 1 else 0 end),0)::int`,
-        inputTokens: sql15`coalesce(sum(${requests.inputTokens}),0)::bigint`,
-        outputTokens: sql15`coalesce(sum(${requests.outputTokens}),0)::bigint`,
-        totalTokens: sql15`coalesce(sum(${requests.totalTokens}),0)::bigint`,
-        costPaise: sql15`coalesce(sum(${requests.costPaise}),0)::bigint`
-      }).from(requests).where(and15(eq22(requests.userId, user.id), gte22(requests.createdAt, startOfUtcDay))),
+        requests: sql17`count(*)::int`,
+        successCount: sql17`coalesce(sum(case when ${requests.status} = 'success' then 1 else 0 end),0)::int`,
+        failedCount: sql17`coalesce(sum(case when ${requests.status} <> 'success' then 1 else 0 end),0)::int`,
+        inputTokens: sql17`coalesce(sum(${requests.inputTokens}),0)::bigint`,
+        outputTokens: sql17`coalesce(sum(${requests.outputTokens}),0)::bigint`,
+        totalTokens: sql17`coalesce(sum(${requests.totalTokens}),0)::bigint`,
+        costPaise: sql17`coalesce(sum(${requests.costPaise}),0)::bigint`
+      }).from(requests).where(and16(eq22(requests.userId, user.id), gte22(requests.createdAt, startOfUtcDay))),
       db2.select({
-        requests: sql15`count(*)::int`,
-        successCount: sql15`coalesce(sum(case when ${requests.status} = 'success' then 1 else 0 end),0)::int`,
-        failedCount: sql15`coalesce(sum(case when ${requests.status} <> 'success' then 1 else 0 end),0)::int`,
-        avgLatencyMs: sql15`coalesce(avg(${requests.latencyMs}),0)::float`,
-        inputTokens: sql15`coalesce(sum(${requests.inputTokens}),0)::bigint`,
-        outputTokens: sql15`coalesce(sum(${requests.outputTokens}),0)::bigint`,
-        totalTokens: sql15`coalesce(sum(${requests.totalTokens}),0)::bigint`,
-        costPaise: sql15`coalesce(sum(${requests.costPaise}),0)::bigint`
-      }).from(requests).where(and15(eq22(requests.userId, user.id), gte22(requests.createdAt, since)))
+        requests: sql17`count(*)::int`,
+        successCount: sql17`coalesce(sum(case when ${requests.status} = 'success' then 1 else 0 end),0)::int`,
+        failedCount: sql17`coalesce(sum(case when ${requests.status} <> 'success' then 1 else 0 end),0)::int`,
+        avgLatencyMs: sql17`coalesce(avg(${requests.latencyMs}),0)::float`,
+        inputTokens: sql17`coalesce(sum(${requests.inputTokens}),0)::bigint`,
+        outputTokens: sql17`coalesce(sum(${requests.outputTokens}),0)::bigint`,
+        totalTokens: sql17`coalesce(sum(${requests.totalTokens}),0)::bigint`,
+        costPaise: sql17`coalesce(sum(${requests.costPaise}),0)::bigint`
+      }).from(requests).where(and16(eq22(requests.userId, user.id), gte22(requests.createdAt, since)))
     ]);
     return {
       byModel: byModel.map((r) => ({
@@ -15580,20 +16339,20 @@ async function dashboardRoutes(app) {
   app.get("/notifications", async (request) => {
     const user = await requireUser(request);
     const db2 = await getDb();
-    const rows = await db2.select().from(notifications).where(eq18(notifications.userId, user.id)).orderBy(desc11(notifications.createdAt)).limit(30);
+    const rows = await db2.select().from(notifications).where(eq19(notifications.userId, user.id)).orderBy(desc12(notifications.createdAt)).limit(30);
     return { items: rows.map((n) => ({ ...n, createdAt: n.createdAt.toISOString(), readAt: n.readAt?.toISOString() ?? null })) };
   });
   app.post("/notifications/read", async (request) => {
     const user = await requireUser(request);
     const db2 = await getDb();
-    await db2.update(notifications).set({ readAt: /* @__PURE__ */ new Date() }).where(and15(eq18(notifications.userId, user.id), sql15`${notifications.readAt} IS NULL`));
+    await db2.update(notifications).set({ readAt: /* @__PURE__ */ new Date() }).where(and16(eq19(notifications.userId, user.id), sql17`${notifications.readAt} IS NULL`));
     return { ok: true };
   });
   app.get("/status", async () => {
     const db2 = await getDb();
     const providerRows = await db2.select().from(providers);
-    const healthRows = await db2.select().from(providerHealth).orderBy(desc11(providerHealth.checkedAt)).limit(50);
-    const incidentRows = await db2.select().from(incidents).orderBy(desc11(incidents.startedAt)).limit(20);
+    const healthRows = await db2.select().from(providerHealth).orderBy(desc12(providerHealth.checkedAt)).limit(50);
+    const incidentRows = await db2.select().from(incidents).orderBy(desc12(incidents.startedAt)).limit(20);
     const snapshot = queueSnapshot();
     const services = [
       { name: "API", operational: true },
@@ -15623,13 +16382,13 @@ async function dashboardRoutes(app) {
 }
 
 // apps/api/src/routes/plans.ts
-import { and as and16, desc as desc12, eq as eq19, inArray as inArray4, isNull as isNull2 } from "drizzle-orm";
+import { and as and17, desc as desc13, eq as eq20, inArray as inArray4 } from "drizzle-orm";
 import { z as z8 } from "zod";
 async function planRoutes(app) {
   app.get("/plans", async () => {
     const db2 = await getDb();
     const [rows, proCfg, dailyAllowanceTokens, dailyQuotaTimezone, configuredFreeModels, usdRate] = await Promise.all([
-      db2.select().from(plans).where(eq19(plans.active, true)).orderBy(plans.sortOrder),
+      db2.select().from(plans).where(eq20(plans.active, true)).orderBy(plans.sortOrder),
       getProFairUseConfig(),
       getDailyAllowanceLimit(),
       getDailyQuotaTimezone(),
@@ -15707,22 +16466,49 @@ async function planRoutes(app) {
   app.get("/plans/:slug", async (request) => {
     const { slug: slug2 } = request.params;
     const db2 = await getDb();
-    const [p] = await db2.select().from(plans).where(eq19(plans.slug, slug2.trim().toLowerCase()));
+    const [p] = await db2.select().from(plans).where(eq20(plans.slug, slug2.trim().toLowerCase()));
     if (!p) throw new ApiError("not_found", `Plan '${slug2}' not found.`);
     return { plan: p };
   });
   app.get("/subscriptions/me", async (request) => {
     const user = await requireUser(request);
     await reconcilePendingPaymentsForUser(user.id);
-    const [subState, dailyFree, proCfg] = await Promise.all([
+    const db2 = await getDb();
+    const [subState, dailyFree, proCfg, recentSubPayments] = await Promise.all([
       getActiveSubscriptionState(user.id),
       getDailyFreeQuota(user.id),
-      getProFairUseConfig()
+      getProFairUseConfig(),
+      db2.select().from(payments).where(and17(eq20(payments.userId, user.id), eq20(payments.purchaseType, "subscription"))).orderBy(desc13(payments.createdAt)).limit(10)
     ]);
+    const latestPending = recentSubPayments.find(
+      (p) => (p.status === "created" || p.status === "authorized") && !p.creditedAt
+    );
+    const latestFailed = !latestPending && recentSubPayments[0]?.status === "failed" ? recentSubPayments[0] : null;
+    const formatSubPayment = (p) => {
+      const meta = p.metadata ?? {};
+      return {
+        paymentId: p.id,
+        invoice: p.invoiceNumber,
+        planSlug: meta.planSlug ?? null,
+        amountPaise: p.amountPaise,
+        amountFormatted: formatMoney(p.amountPaise, p.currency === "USD" ? "USD" : "INR"),
+        currency: p.currency,
+        gatewayOrderId: p.gatewayOrderId,
+        gatewayPaymentId: p.gatewayPaymentId,
+        status: p.status,
+        state: p.status === "captured" || p.creditedAt ? "fulfilled" : p.needsReview ? "needs_review" : p.status === "failed" ? "failed" : p.status === "refunded" ? "refunded" : "confirming",
+        needsReview: p.needsReview,
+        reviewReason: p.reviewReason,
+        failureReason: p.failureReason,
+        createdAt: p.createdAt.toISOString()
+      };
+    };
     return {
       subscription: subState,
       allowance: subState.allowance,
       dailyFreeQuota: dailyFree,
+      pendingPayment: latestPending ? formatSubPayment(latestPending) : latestFailed ? formatSubPayment(latestFailed) : null,
+      recentPayments: recentSubPayments.map(formatSubPayment),
       comboConfig: {
         allowancePaise: proCfg.textComboAllowancePaise,
         eligibleModels: proCfg.textComboModels,
@@ -15737,7 +16523,7 @@ async function planRoutes(app) {
       autoRenew: z8.boolean().optional()
     }).parse(request.body ?? {});
     const db2 = await getDb();
-    const rows = await db2.select().from(subscriptions).where(and16(eq19(subscriptions.userId, user.id), eq19(subscriptions.status, "active"))).orderBy(desc12(subscriptions.createdAt)).limit(1);
+    const rows = await db2.select().from(subscriptions).where(and17(eq20(subscriptions.userId, user.id), eq20(subscriptions.status, "active"))).orderBy(desc13(subscriptions.createdAt)).limit(1);
     const sub = rows[0];
     if (!sub) {
       throw new ApiError("not_found", "No active subscription found to update preferences.");
@@ -15746,7 +16532,7 @@ async function planRoutes(app) {
     if (body.allowWalletOverage !== void 0) patch.allowWalletOverage = body.allowWalletOverage;
     if (body.autoRenew !== void 0) patch.autoRenew = body.autoRenew;
     if (Object.keys(patch).length > 0) {
-      await db2.update(subscriptions).set(patch).where(eq19(subscriptions.id, sub.id));
+      await db2.update(subscriptions).set(patch).where(eq20(subscriptions.id, sub.id));
       await db2.insert(auditLogs).values({
         actorUserId: user.id,
         action: "subscription.preferences.update",
@@ -15787,75 +16573,55 @@ async function planRoutes(app) {
       razorpayOrderId: z8.string().min(4),
       razorpaySignature: z8.string().min(10)
     }).parse(request.body);
-    const secret = env.razorpayKeySecret;
-    if (!secret) {
-      throw new ApiError("provider_unavailable", "Razorpay verification is not configured.");
-    }
-    const valid = verifyRazorpaySignature({
-      orderId: body.razorpayOrderId,
-      paymentId: body.razorpayPaymentId,
-      signature: body.razorpaySignature,
-      secret
-    });
-    if (!valid) {
-      throw new ApiError("forbidden", "Payment verification failed: invalid signature.");
-    }
-    const db2 = await getDb();
-    const paymentRows = await db2.select().from(payments).where(eq19(payments.id, body.paymentId));
-    const payment = paymentRows[0];
-    if (!payment) {
-      throw new ApiError("not_found", "Payment record not found.");
-    }
-    if (payment.userId !== user.id) {
-      throw new ApiError("forbidden", "Payment belongs to another user.");
-    }
-    if (payment.gatewayOrderId && payment.gatewayOrderId !== body.razorpayOrderId) {
-      throw new ApiError("forbidden", "Order ID mismatch for payment record.");
-    }
-    const meta = payment.metadata ?? {};
-    const planSlug = meta.planSlug || "ai-text-combo";
-    if (payment.status === "captured" || payment.creditedAt) {
-      const subState = await getActiveSubscriptionState(user.id);
-      return reply.send({ success: true, status: "already_activated", subscription: subState });
-    }
-    const claimed = await db2.update(payments).set({
-      status: "captured",
-      gatewayPaymentId: body.razorpayPaymentId,
-      failureReason: null,
-      creditedAt: /* @__PURE__ */ new Date(),
-      updatedAt: /* @__PURE__ */ new Date()
-    }).where(and16(eq19(payments.id, payment.id), isNull2(payments.creditedAt))).returning();
-    if (claimed.length === 0) {
-      const subState = await getActiveSubscriptionState(user.id);
-      return reply.send({ success: true, status: "already_activated", subscription: subState });
-    }
-    const activated = await activateSubscriptionForPayment({
+    const res = await verifyCheckoutAndReconcile({
       userId: user.id,
-      planSlug,
-      paymentId: payment.id,
-      gatewayOrderId: body.razorpayOrderId,
-      gatewayPaymentId: body.razorpayPaymentId,
-      durationDays: meta.durationDays,
-      autoRenew: meta.autoRenew,
-      allowWalletOverage: meta.allowWalletOverage,
-      couponId: meta.couponId ?? null,
-      discountPaise: meta.discountPaise ?? 0
+      paymentId: body.paymentId,
+      expectedPurchaseType: "subscription",
+      razorpayPaymentId: body.razorpayPaymentId,
+      razorpayOrderId: body.razorpayOrderId,
+      razorpaySignature: body.razorpaySignature
     });
-    eventHub.publish(user.id, "payment.completed", {
-      paymentId: payment.id,
-      invoice: payment.invoiceNumber,
-      amountPaise: payment.amountPaise,
-      amountFormatted: formatMoney(payment.amountPaise),
-      gateway: "razorpay",
-      planSlug: activated.planSlug
-    });
+    if (res.state === "failed") {
+      throw new ApiError("provider_error", res.failureReason || "Razorpay reported subscription payment failed.");
+    }
+    const subState = await getActiveSubscriptionState(user.id);
+    if (res.state === "confirming") {
+      return reply.send({
+        success: true,
+        confirming: true,
+        state: "confirming",
+        status: res.status,
+        paymentId: res.paymentId,
+        subscription: subState
+      });
+    }
     return reply.send({
       success: true,
-      status: "activated",
-      subscriptionId: activated.subscriptionId,
-      planSlug: activated.planSlug,
-      expiresAt: activated.expiresAt.toISOString()
+      confirming: false,
+      state: res.state,
+      status: res.state === "already_fulfilled" ? "already_activated" : "activated",
+      subscriptionId: subState.subscriptionId,
+      planSlug: res.planSlug ?? subState.planSlug,
+      expiresAt: res.expiresAt ?? subState.expiresAt,
+      subscription: subState
     });
+  });
+  app.post("/subscriptions/payments/:id/sync", async (request) => {
+    const user = await requireUser(request);
+    const { id } = request.params;
+    const db2 = await getDb();
+    const [payment] = await db2.select().from(payments).where(eq20(payments.id, id));
+    if (!payment || payment.userId !== user.id) {
+      throw new ApiError("not_found", "Subscription payment not found.");
+    }
+    const res = await reconcilePaymentRecord(payment, { checkRefunds: true });
+    const subState = await getActiveSubscriptionState(user.id);
+    return {
+      ...res,
+      ok: true,
+      subscription: subState,
+      paymentId: payment.id
+    };
   });
   app.post("/subscriptions/cancel", async (request, reply) => {
     const user = await requireUser(request);
@@ -15863,7 +16629,7 @@ async function planRoutes(app) {
       immediate: z8.boolean().optional()
     }).parse(request.body ?? {});
     const db2 = await getDb();
-    const rows = await db2.select().from(subscriptions).where(eq19(subscriptions.userId, user.id)).orderBy(desc12(subscriptions.createdAt));
+    const rows = await db2.select().from(subscriptions).where(eq20(subscriptions.userId, user.id)).orderBy(desc13(subscriptions.createdAt));
     const current = rows[0];
     if (!current || current.status !== "active") {
       throw new ApiError("not_found", "No active subscription found to cancel.");
@@ -15874,7 +16640,7 @@ async function planRoutes(app) {
       autoRenew: false,
       cancelledAt: now,
       ...body.immediate ? { status: "cancelled", lifecycleStatus: "canceled", expiresAt: now } : {}
-    }).where(eq19(subscriptions.id, current.id));
+    }).where(eq20(subscriptions.id, current.id));
     eventHub.publish(user.id, "subscription.cancelled", {
       subscriptionId: current.id,
       immediate: Boolean(body.immediate),
@@ -15914,7 +16680,7 @@ async function planRoutes(app) {
 
 // apps/api/src/routes/usage.ts
 import { z as z9 } from "zod";
-import { and as and17, desc as desc13, eq as eq20, gte as gte7, lte, sql as sql16 } from "drizzle-orm";
+import { and as and18, desc as desc14, eq as eq21, gte as gte6, lte as lte2, sql as sql18 } from "drizzle-orm";
 var usageQuery = z9.object({
   limit: z9.coerce.number().int().min(1).max(100).default(50),
   offset: z9.coerce.number().int().min(0).default(0),
@@ -15927,7 +16693,7 @@ async function usageRoutes(app) {
   app.get("/v1/account/balance", async (request) => {
     const auth = await authenticateRequest(request);
     const db2 = await getDb();
-    const rows = await db2.select().from(wallets).where(eq20(wallets.userId, auth.user.id));
+    const rows = await db2.select().from(wallets).where(eq21(wallets.userId, auth.user.id));
     const wallet = rows[0];
     const balancePaise = wallet?.balancePaise ?? 0;
     const [subscription, dailyFreeQuota] = await Promise.all([
@@ -15954,18 +16720,18 @@ async function usageRoutes(app) {
     const auth = await authenticateRequest(request);
     const q = usageQuery.parse(request.query);
     const db2 = await getDb();
-    const conditions = [eq20(requests.userId, auth.user.id)];
-    if (q.model) conditions.push(eq20(models.slug, q.model));
-    if (q.status) conditions.push(eq20(requests.status, q.status));
-    if (q.from) conditions.push(gte7(requests.createdAt, new Date(q.from)));
-    if (q.to) conditions.push(lte(requests.createdAt, new Date(q.to)));
-    const where = and17(...conditions);
-    const totalRows = await db2.select({ n: sql16`count(*)::int` }).from(requests).leftJoin(models, eq20(models.id, requests.modelId)).where(where);
+    const conditions = [eq21(requests.userId, auth.user.id)];
+    if (q.model) conditions.push(eq21(models.slug, q.model));
+    if (q.status) conditions.push(eq21(requests.status, q.status));
+    if (q.from) conditions.push(gte6(requests.createdAt, new Date(q.from)));
+    if (q.to) conditions.push(lte2(requests.createdAt, new Date(q.to)));
+    const where = and18(...conditions);
+    const totalRows = await db2.select({ n: sql18`count(*)::int` }).from(requests).leftJoin(models, eq21(models.id, requests.modelId)).where(where);
     const rows = await db2.select({
       request: requests,
       modelSlug: models.slug,
       providerSlug: providers.slug
-    }).from(requests).leftJoin(models, eq20(models.id, requests.modelId)).leftJoin(providers, eq20(providers.id, requests.providerId)).where(where).orderBy(desc13(requests.createdAt)).limit(q.limit).offset(q.offset);
+    }).from(requests).leftJoin(models, eq21(models.id, requests.modelId)).leftJoin(providers, eq21(providers.id, requests.providerId)).where(where).orderBy(desc14(requests.createdAt)).limit(q.limit).offset(q.offset);
     return {
       object: "list",
       data: rows.map(toUsageRecord),
@@ -15978,7 +16744,7 @@ async function usageRoutes(app) {
     const auth = await authenticateRequest(request);
     const params = z9.object({ request_id: z9.string().min(1) }).parse(request.params);
     const db2 = await getDb();
-    const rows = await db2.select({ request: requests, modelSlug: models.slug, providerSlug: providers.slug }).from(requests).leftJoin(models, eq20(models.id, requests.modelId)).leftJoin(providers, eq20(providers.id, requests.providerId)).where(and17(eq20(requests.id, params.request_id), eq20(requests.userId, auth.user.id)));
+    const rows = await db2.select({ request: requests, modelSlug: models.slug, providerSlug: providers.slug }).from(requests).leftJoin(models, eq21(models.id, requests.modelId)).leftJoin(providers, eq21(providers.id, requests.providerId)).where(and18(eq21(requests.id, params.request_id), eq21(requests.userId, auth.user.id)));
     const row = rows[0];
     if (!row) throw new ApiError("not_found", "Usage record not found.");
     return { ...toUsageRecord(row), route: row.request.route, queue_wait_ms: row.request.queueWaitMs };
@@ -16219,6 +16985,23 @@ try {
         ).then(() => {
           console.log("[prorouter] Initial provider health checks finished.");
         });
+        let recoveryBusy = false;
+        const triggerSweep = () => {
+          if (recoveryBusy) return;
+          recoveryBusy = true;
+          void runRazorpayRecoveryBatch({ limit: 10 }).then((res) => {
+            if (res.scanned > 0) {
+              console.log("[prorouter] Payment reconciliation sweep:", JSON.stringify(res));
+            }
+          }).catch((err) => {
+            console.warn("[prorouter] Payment reconciliation warning:", err?.message || err);
+          }).finally(() => {
+            recoveryBusy = false;
+          });
+        };
+        triggerSweep();
+        const timer = setInterval(triggerSweep, 6e4);
+        timer.unref?.();
       }
     } catch (e) {
       const msg = e?.cause?.message || e?.message || String(e);

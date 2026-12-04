@@ -27,6 +27,7 @@ import {
   type ProFairUsePolicy,
 } from "@pro/shared";
 import { checkRateLimit } from "./ratelimit.js";
+import { ensureRazorpayOrderForPayment } from "./razorpay-reconciler.js";
 import { getNumber, getSetting } from "./settings.js";
 import { getDailyQuotaTimezone } from "./daily-entitlement.js";
 import { getUsdToInrRate } from "./pricing.js";
@@ -638,25 +639,33 @@ export function verifyRazorpayWebhookSignature(params: {
 }
 
 /**
- * Idempotently activate, renew, upgrade, or downgrade a user's subscription for a verified payment.
- * Creates the period's separate `subscription_allowances` metered pool for metered plans.
+ * Transactional inner activation helper so fulfillment and `payments.creditedAt`
+ * commit inside ONE PostgreSQL transaction.
  */
-export async function activateSubscriptionForPayment(params: {
-  userId: string;
+export async function activateSubscriptionInTx(
+  tx: any,
+  params: {
+    userId: string;
+    planSlug: string;
+    paymentId: string;
+    gatewayOrderId?: string | null;
+    gatewayPaymentId?: string | null;
+    gatewaySubscriptionId?: string | null;
+    durationDays?: number;
+    autoRenew?: boolean;
+    allowWalletOverage?: boolean;
+    couponId?: string | null;
+    discountPaise?: number;
+  },
+): Promise<{
+  subscriptionId: string;
   planSlug: string;
-  paymentId: string;
-  gatewayOrderId?: string | null;
-  gatewayPaymentId?: string | null;
-  gatewaySubscriptionId?: string | null;
-  durationDays?: number;
-  autoRenew?: boolean;
-  allowWalletOverage?: boolean;
-  couponId?: string | null;
-  discountPaise?: number;
-}): Promise<{ subscriptionId: string; planSlug: string; expiresAt: Date }> {
-  const db = await getDb();
+  planName: string;
+  expiresAt: Date;
+  monthlyAllowancePaise: number;
+}> {
   const targetSlug = params.planSlug.replace("-usd", "");
-  const planRows = await db.select().from(plans).where(eq(plans.slug, targetSlug));
+  const planRows = await tx.select().from(plans).where(eq(plans.slug, targetSlug));
   const planRow = planRows[0];
   if (!planRow) {
     throw new ApiError("not_found", `Subscription plan '${targetSlug}' not found.`);
@@ -669,7 +678,7 @@ export async function activateSubscriptionForPayment(params: {
     (targetSlug === "pro-unlimited" ? proCfg.durationDays : 30);
   const now = new Date();
 
-  const existing = await db
+  const existing = await tx
     .select()
     .from(subscriptions)
     .where(eq(subscriptions.userId, params.userId))
@@ -688,7 +697,7 @@ export async function activateSubscriptionForPayment(params: {
 
   let subId: string;
   if (current) {
-    await db
+    await tx
       .update(subscriptions)
       .set({
         planId: planRow.id,
@@ -711,7 +720,7 @@ export async function activateSubscriptionForPayment(params: {
       .where(eq(subscriptions.id, current.id));
     subId = current.id;
   } else {
-    const [inserted] = await db
+    const [inserted] = await tx
       .insert(subscriptions)
       .values({
         userId: params.userId,
@@ -734,7 +743,6 @@ export async function activateSubscriptionForPayment(params: {
     subId = inserted!.id;
   }
 
-  // Expire prior active period allowance pools on plan change and provision fresh monthly budget
   const budgetPaise =
     targetSlug === "ai-text-combo"
       ? proCfg.textComboAllowancePaise
@@ -742,14 +750,14 @@ export async function activateSubscriptionForPayment(params: {
 
   if (budgetPaise > 0) {
     if (!isSamePlanRenewal) {
-      await db
+      await tx
         .update(subscriptionAllowances)
         .set({ status: "expired", updatedAt: now })
         .where(and(eq(subscriptionAllowances.userId, params.userId), eq(subscriptionAllowances.status, "active")))
         .catch(() => {});
     }
     const eligibleForPool = targetSlug === "ai-text-combo" ? proCfg.textComboModels : (planRow.eligibleModels ?? []);
-    await db.insert(subscriptionAllowances).values({
+    await tx.insert(subscriptionAllowances).values({
       subscriptionId: subId,
       userId: params.userId,
       planSlug: planRow.slug,
@@ -765,7 +773,7 @@ export async function activateSubscriptionForPayment(params: {
   }
 
   if (params.couponId) {
-    await db
+    await tx
       .insert(couponRedemptions)
       .values({
         couponId: params.couponId,
@@ -774,22 +782,51 @@ export async function activateSubscriptionForPayment(params: {
         discountAppliedPaise: params.discountPaise ?? 0,
       })
       .catch(() => {});
-    await db
+    await tx
       .update(coupons)
       .set({ usedCount: sql`${coupons.usedCount} + 1` })
       .where(eq(coupons.id, params.couponId))
       .catch(() => {});
   }
 
-  eventHub.publish(params.userId, "subscription.activated", {
+  return {
     subscriptionId: subId,
     planSlug: planRow.slug,
     planName: planRow.name,
-    expiresAt: expiresAt.toISOString(),
+    expiresAt,
     monthlyAllowancePaise: budgetPaise,
+  };
+}
+
+/**
+ * Idempotently activate, renew, upgrade, or downgrade a user's subscription for a verified payment.
+ * Creates the period's separate `subscription_allowances` metered pool for metered plans.
+ */
+export async function activateSubscriptionForPayment(params: {
+  userId: string;
+  planSlug: string;
+  paymentId: string;
+  gatewayOrderId?: string | null;
+  gatewayPaymentId?: string | null;
+  gatewaySubscriptionId?: string | null;
+  durationDays?: number;
+  autoRenew?: boolean;
+  allowWalletOverage?: boolean;
+  couponId?: string | null;
+  discountPaise?: number;
+}): Promise<{ subscriptionId: string; planSlug: string; expiresAt: Date }> {
+  const db = await getDb();
+  const res = await db.transaction(async (tx: any) => activateSubscriptionInTx(tx, params));
+
+  eventHub.publish(params.userId, "subscription.activated", {
+    subscriptionId: res.subscriptionId,
+    planSlug: res.planSlug,
+    planName: res.planName,
+    expiresAt: res.expiresAt.toISOString(),
+    monthlyAllowancePaise: res.monthlyAllowancePaise,
   });
 
-  return { subscriptionId: subId, planSlug: planRow.slug, expiresAt };
+  return { subscriptionId: res.subscriptionId, planSlug: res.planSlug, expiresAt: res.expiresAt };
 }
 
 export async function createProCheckoutOrder(params: {
@@ -860,15 +897,32 @@ export async function createProCheckoutOrder(params: {
   if (params.idempotencyKey) {
     const existing = await db.select().from(payments).where(eq(payments.idempotencyKey, params.idempotencyKey));
     if (existing[0]) {
+      const existingPayment = existing[0];
+      let orderId = existingPayment.gatewayOrderId;
+      if (!orderId && env.razorpayKeyId && env.razorpayKeySecret) {
+        const ensured = await ensureRazorpayOrderForPayment({
+          payment: existingPayment,
+          checkExistingReceiptFirst: true,
+          notes: {
+            prorouter_payment_id: existingPayment.id,
+            prorouter_flow: "subscription",
+            plan_slug: plan.slug,
+            user_id: params.userId,
+          },
+          fetchImpl: params.fetchImpl,
+        });
+        orderId = ensured.gatewayOrderId;
+      }
       return {
-        paymentId: existing[0].id,
-        invoice: existing[0].invoiceNumber,
-        amountPaise: existing[0].amountPaise,
-        currency: existing[0].currency,
+        paymentId: existingPayment.id,
+        invoice: existingPayment.invoiceNumber,
+        amountPaise: existingPayment.amountPaise,
+        currency: existingPayment.currency,
         gateway: "razorpay",
-        gatewayOrderId: existing[0].gatewayOrderId,
+        gatewayOrderId: orderId,
         keyId: env.razorpayKeyId,
         planSlug: plan.slug,
+        durationDays: plan.durationDays || 30,
       };
     }
   }
@@ -888,6 +942,7 @@ export async function createProCheckoutOrder(params: {
       userId: params.userId,
       packageId: null,
       gateway: "razorpay",
+      purchaseType: "subscription",
       amountPaise: amountMinor,
       currency,
       baseAmountMinor: amountMinor,
@@ -896,6 +951,7 @@ export async function createProCheckoutOrder(params: {
       discountPaise: couponDiscountPaise,
       couponCode: normalizedCouponCode,
       status: "created",
+      nextReconcileAt: new Date(Date.now() + 30_000),
       idempotencyKey: params.idempotencyKey ?? null,
       invoiceNumber: invoice,
       metadata: {
@@ -913,38 +969,16 @@ export async function createProCheckoutOrder(params: {
     })
     .returning();
 
-  const auth = Buffer.from(`${env.razorpayKeyId}:${env.razorpayKeySecret}`).toString("base64");
-  const fetcher = params.fetchImpl ?? fetch;
-  const res = await fetcher("https://api.razorpay.com/v1/orders", {
-    method: "POST",
-    headers: { authorization: `Basic ${auth}`, "content-type": "application/json" },
-    body: JSON.stringify({
-      amount: amountMinor,
-      currency,
-      receipt: invoice,
-      payment_capture: 1,
-      notes: {
-        prorouter_payment_id: payment!.id,
-        prorouter_flow: "subscription",
-        plan_slug: plan.slug,
-        user_id: params.userId,
-      },
-    }),
+  const { gatewayOrderId } = await ensureRazorpayOrderForPayment({
+    payment: payment!,
+    notes: {
+      prorouter_payment_id: payment!.id,
+      prorouter_flow: "subscription",
+      plan_slug: plan.slug,
+      user_id: params.userId,
+    },
+    fetchImpl: params.fetchImpl,
   });
-  if (!res.ok) {
-    const detail = await res.text().catch(() => "");
-    await db
-      .update(payments)
-      .set({ status: "failed", failureReason: detail.slice(0, 200), updatedAt: new Date() })
-      .where(eq(payments.id, payment!.id))
-      .catch(() => {});
-    throw new ApiError("provider_error", `Payment gateway error: ${detail.slice(0, 200)}`);
-  }
-  const order = (await res.json()) as { id: string };
-  await db
-    .update(payments)
-    .set({ gatewayOrderId: order.id, updatedAt: new Date() })
-    .where(eq(payments.id, payment!.id));
 
   return {
     paymentId: payment!.id,
@@ -954,7 +988,7 @@ export async function createProCheckoutOrder(params: {
     amountFormatted: currency === "USD" ? `$${(amountMinor / 100).toFixed(2)}` : formatMoney(amountMinor),
     currency,
     gateway: "razorpay",
-    gatewayOrderId: order.id,
+    gatewayOrderId,
     keyId: env.razorpayKeyId,
     planSlug: plan.slug,
     durationDays,

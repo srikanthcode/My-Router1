@@ -1,0 +1,1252 @@
+import { createHmac, timingSafeEqual } from "node:crypto";
+import { and, asc, desc, eq, inArray, isNull, lte, or, sql } from "drizzle-orm";
+import {
+  auditLogs,
+  couponRedemptions,
+  coupons,
+  getDb,
+  payments,
+  plans,
+  subscriptions,
+} from "@pro/database";
+import { ApiError, env, formatMoney } from "@pro/shared";
+import { eventHub } from "./events.js";
+import { getUsdToInrRate } from "./pricing.js";
+import { activateSubscriptionInTx } from "./subscription.js";
+import { creditWalletInTx, debitWithinTx } from "./wallet.js";
+
+export type CaptureMode = "auto" | "manual";
+
+export interface RazorpayPaymentObject {
+  id: string;
+  order_id?: string | null;
+  status: string;
+  amount: number;
+  amount_refunded?: number;
+  currency?: string;
+  captured?: boolean;
+  error_code?: string | null;
+  error_description?: string | null;
+  error_reason?: string | null;
+}
+
+export interface ReconcileResult {
+  ok: boolean;
+  state: "fulfilled" | "already_fulfilled" | "confirming" | "failed" | "refunded" | "needs_review";
+  synced: boolean;
+  status: string;
+  amountPaise: number;
+  paymentId: string;
+  gatewayOrderId: string | null;
+  gatewayPaymentId: string | null;
+  failureReason?: string | null;
+  needsReview?: boolean;
+  reviewReason?: string | null;
+  retryScheduled?: boolean;
+  retryAfterMs?: number;
+  planSlug?: string;
+  expiresAt?: string;
+}
+
+const BACKOFF_MS = [30_000, 120_000, 300_000, 900_000, 1_800_000, 3_600_000, 10_800_000, 21_600_000];
+const MAX_RECONCILE_ATTEMPTS = 12;
+const MAX_UNRESOLVED_AGE_MS = 24 * 3600_000;
+
+function computeNextRetryAt(attempts: number, retryAfterHeaderSec?: number): Date {
+  const idx = Math.min(Math.max(0, attempts), BACKOFF_MS.length - 1);
+  const backoff = BACKOFF_MS[idx]!;
+  const delayMs = retryAfterHeaderSec && retryAfterHeaderSec > 0 ? Math.max(backoff, retryAfterHeaderSec * 1000) : backoff;
+  return new Date(Date.now() + delayMs);
+}
+
+function getRazorpayAuthHeader(): string {
+  if (!env.razorpayKeyId || !env.razorpayKeySecret) {
+    throw new ApiError(
+      "provider_unavailable",
+      "Razorpay API credentials are not configured on the backend.",
+    );
+  }
+  return `Basic ${Buffer.from(`${env.razorpayKeyId}:${env.razorpayKeySecret}`).toString("base64")}`;
+}
+
+export function getConfiguredCaptureMode(): CaptureMode {
+  return env.razorpayCaptureMode === "manual" ? "manual" : "auto";
+}
+
+function formatFailureReason(item: RazorpayPaymentObject): string {
+  const msg = item.error_reason
+    ? `[${item.error_reason}] ${item.error_description || ""}`.trim()
+    : item.error_description || "Payment failed at gateway.";
+  return msg.slice(0, 200);
+}
+
+async function lookupOrderIdByReceipt(
+  receipt: string,
+  authHeader: string,
+  fetchImpl: typeof fetch,
+): Promise<string | null> {
+  try {
+    const res = await fetchImpl(
+      `https://api.razorpay.com/v1/orders?receipt=${encodeURIComponent(receipt)}&count=5`,
+      {
+        method: "GET",
+        headers: { authorization: authHeader },
+        signal: AbortSignal.timeout(8000),
+      },
+    );
+    if (!res.ok) return null;
+    const data = (await res.json()) as { items?: Array<{ id?: string; receipt?: string }> };
+    const matched = (data?.items ?? []).find((o) => o.receipt === receipt && o.id);
+    return matched?.id ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Ensures the stored purchase row has a Razorpay order ID created server-side.
+ * If a previous creation timed out ambiguously (gatewayOrderId is NULL), checks
+ * Razorpay by unique `receipt` (invoiceNumber) before creating another order.
+ */
+export async function ensureRazorpayOrderForPayment(params: {
+  payment: typeof payments.$inferSelect;
+  notes: Record<string, string>;
+  checkExistingReceiptFirst?: boolean;
+  captureMode?: CaptureMode;
+  fetchImpl?: typeof fetch;
+}): Promise<{ gatewayOrderId: string }> {
+  const { payment, notes } = params;
+  const fetchImpl = params.fetchImpl ?? fetch;
+  if (payment.gatewayOrderId) {
+    return { gatewayOrderId: payment.gatewayOrderId };
+  }
+
+  const authHeader = getRazorpayAuthHeader();
+  const db = await getDb();
+
+  // Reconcile ambiguous prior timeout via receipt lookup only when retrying an existing record
+  if (params.checkExistingReceiptFirst) {
+    const priorOrderId = await lookupOrderIdByReceipt(payment.invoiceNumber, authHeader, fetchImpl);
+    if (priorOrderId) {
+      await db
+        .update(payments)
+        .set({
+          gatewayOrderId: priorOrderId,
+          nextReconcileAt: payment.nextReconcileAt ?? new Date(Date.now() + 30_000),
+          updatedAt: new Date(),
+        })
+        .where(eq(payments.id, payment.id));
+      return { gatewayOrderId: priorOrderId };
+    }
+  }
+
+  const captureMode = params.captureMode ?? getConfiguredCaptureMode();
+  let res: Response;
+  try {
+    res = await fetchImpl("https://api.razorpay.com/v1/orders", {
+      method: "POST",
+      headers: { authorization: authHeader, "content-type": "application/json" },
+      body: JSON.stringify({
+        amount: Number(payment.amountPaise),
+        currency: (payment.currency || "INR").toUpperCase(),
+        receipt: payment.invoiceNumber,
+        payment_capture: captureMode === "manual" ? 0 : 1,
+        notes,
+      }),
+      signal: AbortSignal.timeout(10_000),
+    });
+  } catch (networkErr: any) {
+    // Ambiguous network timeout: check if Razorpay created the order right before disconnecting
+    const recoveredOrderId = await lookupOrderIdByReceipt(payment.invoiceNumber, authHeader, fetchImpl);
+    if (recoveredOrderId) {
+      await db
+        .update(payments)
+        .set({
+          gatewayOrderId: recoveredOrderId,
+          nextReconcileAt: new Date(Date.now() + 30_000),
+          updatedAt: new Date(),
+        })
+        .where(eq(payments.id, payment.id));
+      return { gatewayOrderId: recoveredOrderId };
+    }
+    throw new ApiError(
+      "provider_error",
+      `Payment gateway timed out creating order: ${networkErr?.message || "network timeout"}. Please retry.`,
+    );
+  }
+
+  if (!res.ok) {
+    const text = await res.text().catch(() => "");
+    if (res.status >= 500 || res.status === 429) {
+      const recoveredOrderId = await lookupOrderIdByReceipt(payment.invoiceNumber, authHeader, fetchImpl);
+      if (recoveredOrderId) {
+        await db
+          .update(payments)
+          .set({
+            gatewayOrderId: recoveredOrderId,
+            nextReconcileAt: new Date(Date.now() + 30_000),
+            updatedAt: new Date(),
+          })
+          .where(eq(payments.id, payment.id));
+        return { gatewayOrderId: recoveredOrderId };
+      }
+      throw new ApiError("provider_error", `Payment gateway temporarily unavailable (${res.status}). Retry safely.`);
+    }
+    await db
+      .update(payments)
+      .set({
+        status: "failed",
+        failureReason: text.slice(0, 200),
+        nextReconcileAt: null,
+        updatedAt: new Date(),
+      })
+      .where(eq(payments.id, payment.id))
+      .catch(() => {});
+    throw new ApiError("provider_error", `Payment gateway rejected this amount/order: ${text.slice(0, 200)}`);
+  }
+
+  const order = (await res.json()) as { id: string };
+  await db
+    .update(payments)
+    .set({
+      gatewayOrderId: order.id,
+      nextReconcileAt: new Date(Date.now() + 30_000),
+      updatedAt: new Date(),
+    })
+    .where(eq(payments.id, payment.id));
+
+  return { gatewayOrderId: order.id };
+}
+
+/**
+ * Atomically records fulfillment AND credits the wallet or activates the subscription
+ * inside ONE single PostgreSQL transaction. Enforces both purchase-level uniqueness
+ * (`credited_at IS NULL`) and Razorpay payment ID uniqueness (`payments_gateway_payment_uq`).
+ */
+export async function fulfillCapturedPaymentAtomic(params: {
+  payment: typeof payments.$inferSelect;
+  gatewayPaymentId: string;
+  duplicateCaptureReason?: string | null;
+}): Promise<{
+  alreadyCredited: boolean;
+  status: "captured" | "already_credited" | "activated";
+  amountPaise: number;
+  planSlug?: string;
+  expiresAt?: string;
+}> {
+  const { payment, gatewayPaymentId } = params;
+  const db = await getDb();
+  const paymentMeta = (payment.metadata ?? {}) as {
+    flow?: string;
+    bonusPaise?: number;
+    walletCreditMinor?: number;
+    couponId?: string | null;
+    discountPaise?: number;
+    currency?: string;
+    packageSlug?: string;
+    planSlug?: string;
+    durationDays?: number;
+    autoRenew?: boolean;
+    allowWalletOverage?: boolean;
+  };
+  const isSubscription = payment.purchaseType === "subscription" || paymentMeta.flow === "subscription";
+
+  let txResult: {
+    alreadyCredited: boolean;
+    kind: "subscription" | "wallet";
+    amountPaise: number;
+    newBalancePaise?: number;
+    planSlug?: string;
+    planName?: string;
+    subscriptionId?: string;
+    monthlyAllowancePaise?: number;
+    expiresAt?: Date;
+  };
+
+  try {
+    txResult = await db.transaction(async (tx: any) => {
+      const now = new Date();
+      const claimed = await tx
+        .update(payments)
+        .set({
+          status: "captured",
+          gatewayPaymentId,
+          failureReason: null,
+          creditedAt: now,
+          lastReconciledAt: now,
+          nextReconcileAt: null,
+          ...(params.duplicateCaptureReason
+            ? {
+                needsReview: true,
+                reviewReason: params.duplicateCaptureReason.slice(0, 300),
+              }
+            : {}),
+          updatedAt: now,
+        })
+        .where(and(eq(payments.id, payment.id), isNull(payments.creditedAt)))
+        .returning();
+
+      if (claimed.length === 0) {
+        return {
+          alreadyCredited: true,
+          kind: isSubscription ? ("subscription" as const) : ("wallet" as const),
+          amountPaise: Number(payment.amountPaise),
+        };
+      }
+
+      if (isSubscription) {
+        const activated = await activateSubscriptionInTx(tx, {
+          userId: payment.userId,
+          planSlug: paymentMeta.planSlug || "ai-text-combo",
+          paymentId: payment.id,
+          gatewayOrderId: payment.gatewayOrderId,
+          gatewayPaymentId,
+          durationDays: paymentMeta.durationDays,
+          autoRenew: paymentMeta.autoRenew,
+          allowWalletOverage: paymentMeta.allowWalletOverage,
+          couponId: paymentMeta.couponId ?? null,
+          discountPaise: paymentMeta.discountPaise ?? payment.discountPaise ?? 0,
+        });
+        return {
+          alreadyCredited: false,
+          kind: "subscription" as const,
+          amountPaise: Number(payment.amountPaise),
+          planSlug: activated.planSlug,
+          planName: activated.planName,
+          subscriptionId: activated.subscriptionId,
+          monthlyAllowancePaise: activated.monthlyAllowancePaise,
+          expiresAt: activated.expiresAt,
+        };
+      }
+
+      const bonus = Number(paymentMeta.bonusPaise ?? 0);
+      const isUSD = (payment.currency || paymentMeta.currency) === "USD";
+      const baseCredit = Number(payment.baseAmountMinor) > 0 ? Number(payment.baseAmountMinor) : Number(payment.amountPaise);
+      const rawCreditMinor = Number(paymentMeta.walletCreditMinor ?? baseCredit + bonus);
+      const usdRate = await getUsdToInrRate();
+      const totalCredit = isUSD ? Math.round(rawCreditMinor * usdRate) : rawCreditMinor;
+
+      const creditRes = await creditWalletInTx(tx, {
+        userId: payment.userId,
+        amountPaise: totalCredit,
+        type: "topup",
+        reference: payment.invoiceNumber,
+        idempotencyKey: `pay:${payment.id}`,
+        metadata: {
+          paymentId: payment.id,
+          gatewayPaymentId,
+          bonus,
+          baseAmountMinor: baseCredit,
+          taxPaise: Number(payment.taxPaise ?? 0),
+          gatewayFeePaise: Number(payment.gatewayFeePaise ?? 0),
+          discountPaise: Number(payment.discountPaise ?? 0),
+        },
+      });
+
+      if (!creditRes.deduped && paymentMeta.couponId) {
+        await tx
+          .insert(couponRedemptions)
+          .values({
+            couponId: paymentMeta.couponId,
+            userId: payment.userId,
+            paymentId: payment.id,
+            discountAppliedPaise: Number(payment.discountPaise ?? 0),
+          })
+          .catch(() => {});
+        await tx
+          .update(coupons)
+          .set({ usedCount: sql`${coupons.usedCount} + 1` })
+          .where(eq(coupons.id, paymentMeta.couponId))
+          .catch(() => {});
+      }
+
+      return {
+        alreadyCredited: creditRes.deduped,
+        kind: "wallet" as const,
+        amountPaise: totalCredit,
+        newBalancePaise: creditRes.balancePaise,
+      };
+    });
+  } catch (err: any) {
+    const code = err?.code || err?.cause?.code || "";
+    const msg = String(err?.message || err?.cause?.message || "");
+    if (code === "23505" || msg.includes("payments_gateway_payment_uq") || msg.includes("UNIQUE")) {
+      // Another purchase already claimed this Razorpay payment_id; flag current record cleanly instead of crediting twice
+      await db
+        .update(payments)
+        .set({
+          needsReview: true,
+          reviewReason: `Duplicate gateway payment ID detected (${gatewayPaymentId}). Fulfillment aborted to prevent double credit.`,
+          nextReconcileAt: null,
+          updatedAt: new Date(),
+        })
+        .where(eq(payments.id, payment.id))
+        .catch(() => {});
+      return {
+        alreadyCredited: true,
+        status: "already_credited",
+        amountPaise: Number(payment.amountPaise),
+      };
+    }
+    throw err;
+  }
+
+  if (txResult.alreadyCredited) {
+    return {
+      alreadyCredited: true,
+      status: "already_credited",
+      amountPaise: txResult.amountPaise,
+    };
+  }
+
+  if (txResult.kind === "subscription") {
+    eventHub.publish(payment.userId, "subscription.activated", {
+      subscriptionId: txResult.subscriptionId,
+      planSlug: txResult.planSlug,
+      planName: txResult.planName,
+      expiresAt: txResult.expiresAt!.toISOString(),
+      monthlyAllowancePaise: txResult.monthlyAllowancePaise,
+    });
+    eventHub.publish(payment.userId, "payment.completed", {
+      paymentId: payment.id,
+      invoice: payment.invoiceNumber,
+      amountPaise: txResult.amountPaise,
+      amountFormatted: formatMoney(txResult.amountPaise),
+      gateway: "razorpay",
+      planSlug: txResult.planSlug,
+    });
+    return {
+      alreadyCredited: false,
+      status: "activated",
+      amountPaise: txResult.amountPaise,
+      planSlug: txResult.planSlug,
+      expiresAt: txResult.expiresAt!.toISOString(),
+    };
+  }
+
+  eventHub.publish(payment.userId, "wallet.balance.updated", {
+    balancePaise: txResult.newBalancePaise ?? 0,
+    balanceFormatted: formatMoney(txResult.newBalancePaise ?? 0),
+    currency: "INR",
+  });
+  eventHub.publish(payment.userId, "ledger.entry.created", {
+    type: "topup",
+    amountPaise: txResult.amountPaise,
+    balanceAfterPaise: txResult.newBalancePaise ?? 0,
+    reference: payment.invoiceNumber,
+  });
+  eventHub.publish(payment.userId, "payment.completed", {
+    paymentId: payment.id,
+    invoice: payment.invoiceNumber,
+    amountPaise: txResult.amountPaise,
+    amountFormatted: formatMoney(txResult.amountPaise),
+    gateway: "razorpay",
+  });
+
+  return {
+    alreadyCredited: false,
+    status: "captured",
+    amountPaise: txResult.amountPaise,
+  };
+}
+
+/**
+ * Reconciles provider-side refunds idempotently inside a single transaction
+ * without requiring webhooks.
+ */
+export async function applyRefundForPaymentAtomic(params: {
+  payment: typeof payments.$inferSelect;
+  refundId: string;
+  refundAmountPaise: number;
+  reason: string;
+}): Promise<{ idempotent: boolean; paymentId: string; refundId: string }> {
+  const { payment, refundId, refundAmountPaise, reason } = params;
+  const db = await getDb();
+
+  const res = await db.transaction(async (tx: any) => {
+    const now = new Date();
+    const updated = await tx
+      .update(payments)
+      .set({
+        status: "refunded",
+        refundedAt: now,
+        refundId,
+        failureReason: reason.slice(0, 200),
+        nextReconcileAt: null,
+        updatedAt: now,
+      })
+      .where(and(eq(payments.id, payment.id), eq(payments.status, "captured")))
+      .returning();
+
+    if (updated.length === 0) {
+      return { idempotent: true };
+    }
+
+    const meta = (payment.metadata ?? {}) as Record<string, unknown>;
+    const isSubscription = payment.purchaseType === "subscription" || meta.flow === "subscription";
+
+    if (isSubscription) {
+      await tx
+        .update(subscriptions)
+        .set({ status: "cancelled", lifecycleStatus: "canceled", autoRenew: false, cancelledAt: now })
+        .where(eq(subscriptions.lastPaymentId, payment.id));
+    } else {
+      const creditMinor = Number(meta.walletCreditMinor ?? payment.baseAmountMinor ?? refundAmountPaise);
+      const isUSD = (payment.currency || meta.currency) === "USD";
+      const usdRate = isUSD ? await getUsdToInrRate() : 1;
+      const inrClawback = isUSD ? Math.round(creditMinor * usdRate) : creditMinor;
+      const clampedRefund = Math.min(refundAmountPaise, inrClawback);
+      if (clampedRefund > 0) {
+        await debitWithinTx(tx, {
+          userId: payment.userId,
+          amountPaise: clampedRefund,
+          type: "refund",
+          reference: `refund:${payment.invoiceNumber}`,
+          idempotencyKey: `refund:${payment.id}:${refundId}`,
+          metadata: { kind: "razorpay_refund", paymentId: payment.id, refundId, reason },
+        });
+      }
+    }
+
+    await tx.insert(auditLogs).values({
+      actorUserId: payment.userId,
+      action: "payment.refund_reconciled",
+      targetType: "payment",
+      targetId: payment.id,
+      metadata: { refundAmountPaise, refundId, reason } as Record<string, unknown>,
+    });
+
+    return { idempotent: false };
+  });
+
+  if (!res.idempotent) {
+    eventHub.publish(payment.userId, "payment.refunded", {
+      paymentId: payment.id,
+      invoice: payment.invoiceNumber,
+      refundId,
+      refundAmountPaise,
+    });
+  }
+
+  return { idempotent: res.idempotent, paymentId: payment.id, refundId };
+}
+
+/**
+ * Single reusable reconciliation routine for a stored purchase record.
+ * Never triggers a new customer debit; verifies Razorpay server state, enforces
+ * order/amount/currency match, respects configured capture mode, handles multi-attempt
+ * orders, and persists retry progress in PostgreSQL.
+ */
+export async function reconcilePaymentRecord(
+  paymentOrId: typeof payments.$inferSelect | string,
+  options: {
+    hintedPaymentId?: string | null;
+    captureMode?: CaptureMode;
+    respectBackoff?: boolean;
+    checkRefunds?: boolean;
+    fetchImpl?: typeof fetch;
+  } = {},
+): Promise<ReconcileResult> {
+  const db = await getDb();
+  const payment =
+    typeof paymentOrId === "string"
+      ? (await db.select().from(payments).where(eq(payments.id, paymentOrId)))[0]
+      : (await db.select().from(payments).where(eq(payments.id, paymentOrId.id)))[0] ?? paymentOrId;
+
+  if (!payment) {
+    throw new ApiError("not_found", "Payment purchase record not found.");
+  }
+
+  const fetchImpl = options.fetchImpl ?? fetch;
+  const captureMode = options.captureMode ?? getConfiguredCaptureMode();
+
+  if (payment.status === "refunded") {
+    return {
+      ok: true,
+      state: "refunded",
+      synced: false,
+      status: "refunded",
+      amountPaise: Number(payment.amountPaise),
+      paymentId: payment.id,
+      gatewayOrderId: payment.gatewayOrderId,
+      gatewayPaymentId: payment.gatewayPaymentId,
+      failureReason: payment.failureReason,
+    };
+  }
+
+  if ((payment.status === "captured" || payment.creditedAt) && !options.checkRefunds) {
+    return {
+      ok: true,
+      state: "already_fulfilled",
+      synced: false,
+      status: "captured",
+      amountPaise: Number(payment.amountPaise),
+      paymentId: payment.id,
+      gatewayOrderId: payment.gatewayOrderId,
+      gatewayPaymentId: payment.gatewayPaymentId,
+      needsReview: payment.needsReview,
+      reviewReason: payment.reviewReason,
+    };
+  }
+
+  if (payment.gateway !== "razorpay") {
+    return {
+      ok: true,
+      state: payment.status === "failed" ? "failed" : "confirming",
+      synced: false,
+      status: payment.status,
+      amountPaise: Number(payment.amountPaise),
+      paymentId: payment.id,
+      gatewayOrderId: payment.gatewayOrderId,
+      gatewayPaymentId: payment.gatewayPaymentId,
+      failureReason: payment.failureReason,
+    };
+  }
+
+  if (
+    options.respectBackoff &&
+    payment.nextReconcileAt &&
+    payment.nextReconcileAt.getTime() > Date.now()
+  ) {
+    return {
+      ok: true,
+      state: "confirming",
+      synced: false,
+      status: payment.status,
+      amountPaise: Number(payment.amountPaise),
+      paymentId: payment.id,
+      gatewayOrderId: payment.gatewayOrderId,
+      gatewayPaymentId: payment.gatewayPaymentId,
+      retryScheduled: true,
+      retryAfterMs: payment.nextReconcileAt.getTime() - Date.now(),
+    };
+  }
+
+  if (!env.razorpayKeyId || !env.razorpayKeySecret) {
+    return {
+      ok: false,
+      state: payment.status === "failed" ? "failed" : "confirming",
+      synced: false,
+      status: payment.status,
+      amountPaise: Number(payment.amountPaise),
+      paymentId: payment.id,
+      gatewayOrderId: payment.gatewayOrderId,
+      gatewayPaymentId: payment.gatewayPaymentId,
+      failureReason: payment.failureReason,
+    };
+  }
+
+  const authHeader = getRazorpayAuthHeader();
+  const now = new Date();
+  const nextAttemptNumber = Number(payment.reconcileAttempts ?? 0) + 1;
+
+  // Recover missing gatewayOrderId via unique receipt lookup if checkout timed out
+  let orderId = payment.gatewayOrderId;
+  if (!orderId) {
+    orderId = await lookupOrderIdByReceipt(payment.invoiceNumber, authHeader, fetchImpl);
+    if (orderId) {
+      await db
+        .update(payments)
+        .set({ gatewayOrderId: orderId, updatedAt: now })
+        .where(eq(payments.id, payment.id));
+    } else {
+      const expired = Date.now() - payment.createdAt.getTime() > MAX_UNRESOLVED_AGE_MS || nextAttemptNumber >= MAX_RECONCILE_ATTEMPTS;
+      const retryAt = expired ? null : computeNextRetryAt(nextAttemptNumber);
+      await db
+        .update(payments)
+        .set({
+          reconcileAttempts: nextAttemptNumber,
+          lastReconciledAt: now,
+          nextReconcileAt: retryAt,
+          ...(expired
+            ? {
+                needsReview: true,
+                reviewReason: "Razorpay order ID never completed creation after reconciliation window.",
+              }
+            : {}),
+          updatedAt: now,
+        })
+        .where(eq(payments.id, payment.id));
+      return {
+        ok: true,
+        state: expired ? "needs_review" : "confirming",
+        synced: false,
+        status: payment.status,
+        amountPaise: Number(payment.amountPaise),
+        paymentId: payment.id,
+        gatewayOrderId: null,
+        gatewayPaymentId: payment.gatewayPaymentId,
+        needsReview: expired,
+        retryScheduled: !expired,
+        retryAfterMs: retryAt ? retryAt.getTime() - Date.now() : undefined,
+      };
+    }
+  }
+
+  // Optional external refund sync for already captured payments
+  if ((payment.status === "captured" || payment.creditedAt) && options.checkRefunds && payment.gatewayPaymentId) {
+    try {
+      const pRes = await fetchImpl(
+        `https://api.razorpay.com/v1/payments/${encodeURIComponent(payment.gatewayPaymentId)}`,
+        { method: "GET", headers: { authorization: authHeader }, signal: AbortSignal.timeout(8000) },
+      );
+      if (pRes.ok) {
+        const pObj = (await pRes.json()) as RazorpayPaymentObject;
+        if (pObj.status === "refunded" || Number(pObj.amount_refunded ?? 0) >= Number(payment.amountPaise)) {
+          const rfndRes = await applyRefundForPaymentAtomic({
+            payment,
+            refundId: `rzp_sync_${pObj.id}`,
+            refundAmountPaise: Number(pObj.amount_refunded ?? payment.amountPaise),
+            reason: "Provider refund reconciled via Razorpay API",
+          });
+          return {
+            ok: true,
+            state: "refunded",
+            synced: !rfndRes.idempotent,
+            status: "refunded",
+            amountPaise: Number(payment.amountPaise),
+            paymentId: payment.id,
+            gatewayOrderId: orderId,
+            gatewayPaymentId: payment.gatewayPaymentId,
+          };
+        }
+      }
+    } catch {
+      /* ignore transient check errors on already captured payment */
+    }
+    return {
+      ok: true,
+      state: "already_fulfilled",
+      synced: false,
+      status: "captured",
+      amountPaise: Number(payment.amountPaise),
+      paymentId: payment.id,
+      gatewayOrderId: orderId,
+      gatewayPaymentId: payment.gatewayPaymentId,
+    };
+  }
+
+  let items: RazorpayPaymentObject[] = [];
+  let rateLimitedRetrySec: number | undefined;
+  let upstreamTransientFailure = false;
+
+  try {
+    const orderPayRes = await fetchImpl(
+      `https://api.razorpay.com/v1/orders/${encodeURIComponent(orderId)}/payments`,
+      {
+        method: "GET",
+        headers: { authorization: authHeader },
+        signal: AbortSignal.timeout(8000),
+      },
+    );
+
+    if (orderPayRes.status === 429) {
+      const ra = Number(orderPayRes.headers.get("retry-after") || "60");
+      rateLimitedRetrySec = Number.isFinite(ra) && ra > 0 ? ra : 60;
+      upstreamTransientFailure = true;
+    } else if (!orderPayRes.ok) {
+      upstreamTransientFailure = orderPayRes.status >= 500;
+    } else {
+      const data = (await orderPayRes.json()) as { items?: RazorpayPaymentObject[] };
+      items = Array.isArray(data?.items) ? data.items : [];
+    }
+  } catch {
+    upstreamTransientFailure = true;
+  }
+
+  // Fallback check: only needed if caller supplied an explicit hintedPaymentId missing from /orders/{id}/payments
+  const hintedId = options.hintedPaymentId;
+  if (!upstreamTransientFailure && hintedId && !items.some((i) => i.id === hintedId)) {
+    try {
+      const payRes = await fetchImpl(`https://api.razorpay.com/v1/payments/${encodeURIComponent(hintedId)}`, {
+        method: "GET",
+        headers: { authorization: authHeader },
+        signal: AbortSignal.timeout(8000),
+      });
+      if (payRes.status === 429 && items.length === 0) {
+        const ra = Number(payRes.headers.get("retry-after") || "60");
+        rateLimitedRetrySec = Number.isFinite(ra) && ra > 0 ? ra : 60;
+        upstreamTransientFailure = true;
+      } else if (payRes.ok) {
+        const single = (await payRes.json()) as RazorpayPaymentObject;
+        if (single.order_id && single.order_id !== orderId) {
+          await db
+            .update(payments)
+            .set({
+              needsReview: true,
+              reviewReason: `Order mismatch: Razorpay payment ${single.id} belongs to ${single.order_id}, expected ${orderId}.`,
+              nextReconcileAt: null,
+              updatedAt: now,
+            })
+            .where(eq(payments.id, payment.id));
+          return {
+            ok: false,
+            state: "needs_review",
+            synced: false,
+            status: payment.status,
+            amountPaise: Number(payment.amountPaise),
+            paymentId: payment.id,
+            gatewayOrderId: orderId,
+            gatewayPaymentId: single.id,
+            needsReview: true,
+            reviewReason: `Order mismatch: Razorpay payment ${single.id} does not belong to order ${orderId}.`,
+          };
+        }
+        items.push(single);
+      } else if (payRes.status >= 500 && items.length === 0) {
+        upstreamTransientFailure = true;
+      }
+    } catch {
+      if (items.length === 0) upstreamTransientFailure = true;
+    }
+  }
+
+  if (upstreamTransientFailure) {
+    const expired = Date.now() - payment.createdAt.getTime() > MAX_UNRESOLVED_AGE_MS || nextAttemptNumber >= MAX_RECONCILE_ATTEMPTS;
+    const retryAt = expired ? null : computeNextRetryAt(nextAttemptNumber, rateLimitedRetrySec);
+    await db
+      .update(payments)
+      .set({
+        reconcileAttempts: nextAttemptNumber,
+        lastReconciledAt: now,
+        nextReconcileAt: retryAt,
+        ...(expired
+          ? {
+              needsReview: true,
+              reviewReason: "Razorpay reconciliation timed out or hit rate limits across max retries.",
+            }
+          : {}),
+        updatedAt: now,
+      })
+      .where(eq(payments.id, payment.id));
+    return {
+      ok: true,
+      state: expired ? "needs_review" : "confirming",
+      synced: false,
+      status: payment.status,
+      amountPaise: Number(payment.amountPaise),
+      paymentId: payment.id,
+      gatewayOrderId: orderId,
+      gatewayPaymentId: payment.gatewayPaymentId,
+      needsReview: expired,
+      retryScheduled: !expired,
+      retryAfterMs: retryAt ? retryAt.getTime() - Date.now() : undefined,
+    };
+  }
+
+  const expectedAmount = Number(payment.amountPaise);
+  const expectedCurrency = (payment.currency || "INR").toUpperCase();
+  const matchesPurchase = (p: RazorpayPaymentObject) =>
+    Number(p.amount) === expectedAmount &&
+    (!p.currency || p.currency.toUpperCase() === expectedCurrency) &&
+    (!p.order_id || p.order_id === orderId);
+
+  // Flag amount/currency mismatches immediately without crediting
+  const mismatchedSuccess = items.find((i) => (i.status === "captured" || i.status === "authorized") && !matchesPurchase(i));
+  if (mismatchedSuccess) {
+    const reason = `Amount/currency/order mismatch: expected ${expectedAmount} ${expectedCurrency} on ${orderId}, got ${mismatchedSuccess.amount} ${mismatchedSuccess.currency || "?"} on ${mismatchedSuccess.order_id || orderId} (${mismatchedSuccess.id}).`;
+    await db
+      .update(payments)
+      .set({
+        needsReview: true,
+        reviewReason: reason.slice(0, 300),
+        gatewayPaymentId: mismatchedSuccess.id,
+        reconcileAttempts: nextAttemptNumber,
+        lastReconciledAt: now,
+        nextReconcileAt: null,
+        updatedAt: now,
+      })
+      .where(eq(payments.id, payment.id));
+    return {
+      ok: false,
+      state: "needs_review",
+      synced: false,
+      status: payment.status,
+      amountPaise: expectedAmount,
+      paymentId: payment.id,
+      gatewayOrderId: orderId,
+      gatewayPaymentId: mismatchedSuccess.id,
+      needsReview: true,
+      reviewReason: reason,
+    };
+  }
+
+  const validCaptured = items.filter((i) => i.status === "captured" && matchesPurchase(i));
+  if (validCaptured.length > 0) {
+    const primary = validCaptured[0]!;
+    const duplicateReason =
+      validCaptured.length > 1
+        ? `Duplicate captured Razorpay payments detected for order ${orderId}: ${validCaptured.map((c) => c.id).join(", ")}. Fulfilled once.`
+        : null;
+
+    const fin = await fulfillCapturedPaymentAtomic({
+      payment,
+      gatewayPaymentId: primary.id,
+      duplicateCaptureReason: duplicateReason,
+    });
+
+    return {
+      ok: true,
+      state: fin.alreadyCredited ? "already_fulfilled" : "fulfilled",
+      synced: !fin.alreadyCredited,
+      status: "captured",
+      amountPaise: fin.amountPaise,
+      paymentId: payment.id,
+      gatewayOrderId: orderId,
+      gatewayPaymentId: primary.id,
+      needsReview: Boolean(duplicateReason),
+      reviewReason: duplicateReason,
+      planSlug: fin.planSlug,
+      expiresAt: fin.expiresAt,
+    };
+  }
+
+  const validAuthorized = items.filter((i) => i.status === "authorized" && matchesPurchase(i));
+  if (validAuthorized.length > 0) {
+    const authItem = validAuthorized[0]!;
+    if (captureMode === "auto") {
+      try {
+        const capRes = await fetchImpl(
+          `https://api.razorpay.com/v1/payments/${encodeURIComponent(authItem.id)}/capture`,
+          {
+            method: "POST",
+            headers: { authorization: authHeader, "content-type": "application/json" },
+            body: JSON.stringify({
+              amount: expectedAmount,
+              currency: expectedCurrency,
+            }),
+            signal: AbortSignal.timeout(8000),
+          },
+        );
+        if (capRes.ok) {
+          const capObj = (await capRes.json().catch(() => ({}))) as Partial<RazorpayPaymentObject>;
+          if (!capObj.status || capObj.status === "captured") {
+            const fin = await fulfillCapturedPaymentAtomic({
+              payment,
+              gatewayPaymentId: authItem.id,
+            });
+            return {
+              ok: true,
+              state: fin.alreadyCredited ? "already_fulfilled" : "fulfilled",
+              synced: !fin.alreadyCredited,
+              status: "captured",
+              amountPaise: fin.amountPaise,
+              paymentId: payment.id,
+              gatewayOrderId: orderId,
+              gatewayPaymentId: authItem.id,
+              planSlug: fin.planSlug,
+              expiresAt: fin.expiresAt,
+            };
+          }
+        } else {
+          const errText = await capRes.text().catch(() => "");
+          if (errText.toLowerCase().includes("already been captured")) {
+            const fin = await fulfillCapturedPaymentAtomic({
+              payment,
+              gatewayPaymentId: authItem.id,
+            });
+            return {
+              ok: true,
+              state: fin.alreadyCredited ? "already_fulfilled" : "fulfilled",
+              synced: !fin.alreadyCredited,
+              status: "captured",
+              amountPaise: fin.amountPaise,
+              paymentId: payment.id,
+              gatewayOrderId: orderId,
+              gatewayPaymentId: authItem.id,
+              planSlug: fin.planSlug,
+              expiresAt: fin.expiresAt,
+            };
+          }
+        }
+      } catch {
+        /* capture timeout -> stay in authorized confirming state and schedule retry */
+      }
+    }
+
+    // Either manual capture mode, or auto-capture timed out transiently -> persist "authorized" ("Confirming payment")
+    const expired = Date.now() - payment.createdAt.getTime() > MAX_UNRESOLVED_AGE_MS || nextAttemptNumber >= MAX_RECONCILE_ATTEMPTS;
+    const retryAt = expired ? null : computeNextRetryAt(nextAttemptNumber);
+    await db
+      .update(payments)
+      .set({
+        status: "authorized",
+        gatewayPaymentId: authItem.id,
+        reconcileAttempts: nextAttemptNumber,
+        lastReconciledAt: now,
+        nextReconcileAt: retryAt,
+        ...(expired
+          ? {
+              needsReview: true,
+              reviewReason: `Authorized payment ${authItem.id} remained uncaptured past reconciliation window.`,
+            }
+          : {}),
+        updatedAt: now,
+      })
+      .where(and(eq(payments.id, payment.id), isNull(payments.creditedAt)))
+      .catch(() => {});
+
+    return {
+      ok: true,
+      state: expired ? "needs_review" : "confirming",
+      synced: false,
+      status: "authorized",
+      amountPaise: expectedAmount,
+      paymentId: payment.id,
+      gatewayOrderId: orderId,
+      gatewayPaymentId: authItem.id,
+      needsReview: expired,
+      retryScheduled: !expired,
+      retryAfterMs: retryAt ? retryAt.getTime() - Date.now() : undefined,
+    };
+  }
+
+  const refundedItem = items.find((i) => i.status === "refunded");
+  if (refundedItem) {
+    const rfndRes = await applyRefundForPaymentAtomic({
+      payment,
+      refundId: `rzp_refund_${refundedItem.id}`,
+      refundAmountPaise: Number(refundedItem.amount_refunded ?? expectedAmount),
+      reason: "Refund detected on Razorpay order",
+    });
+    return {
+      ok: true,
+      state: "refunded",
+      synced: !rfndRes.idempotent,
+      status: "refunded",
+      amountPaise: expectedAmount,
+      paymentId: payment.id,
+      gatewayOrderId: orderId,
+      gatewayPaymentId: refundedItem.id,
+    };
+  }
+
+  const hasInFlightCreated = items.some((i) => i.status === "created");
+  const latestFailed = items.find((i) => i.status === "failed");
+  if (latestFailed && !hasInFlightCreated) {
+    const reasonText = formatFailureReason(latestFailed);
+    await db
+      .update(payments)
+      .set({
+        status: "failed",
+        gatewayPaymentId: latestFailed.id,
+        failureReason: reasonText,
+        reconcileAttempts: nextAttemptNumber,
+        lastReconciledAt: now,
+        nextReconcileAt: null,
+        updatedAt: now,
+      })
+      .where(and(eq(payments.id, payment.id), isNull(payments.creditedAt)))
+      .catch(() => {});
+    return {
+      ok: true,
+      state: "failed",
+      synced: payment.status !== "failed",
+      status: "failed",
+      amountPaise: expectedAmount,
+      paymentId: payment.id,
+      gatewayOrderId: orderId,
+      gatewayPaymentId: latestFailed.id,
+      failureReason: reasonText,
+    };
+  }
+
+  // No payment attempt or payment is still "created" on Razorpay -> "Confirming payment" + schedule retry
+  const expired = Date.now() - payment.createdAt.getTime() > MAX_UNRESOLVED_AGE_MS || nextAttemptNumber >= MAX_RECONCILE_ATTEMPTS;
+  const flaggedReview = Boolean(payment.needsReview || expired);
+  const retryAt = flaggedReview ? null : computeNextRetryAt(nextAttemptNumber);
+  await db
+    .update(payments)
+    .set({
+      reconcileAttempts: nextAttemptNumber,
+      lastReconciledAt: now,
+      nextReconcileAt: retryAt,
+      ...(expired && !payment.needsReview
+        ? {
+            needsReview: true,
+            reviewReason: `Order ${orderId} remained unresolved after ${nextAttemptNumber} checks.`,
+          }
+        : {}),
+      updatedAt: now,
+    })
+    .where(eq(payments.id, payment.id))
+    .catch(() => {});
+
+  return {
+    ok: !payment.needsReview,
+    state: flaggedReview ? "needs_review" : "confirming",
+    synced: false,
+    status: payment.status,
+    amountPaise: expectedAmount,
+    paymentId: payment.id,
+    gatewayOrderId: orderId,
+    gatewayPaymentId: payment.gatewayPaymentId,
+    failureReason: payment.failureReason,
+    needsReview: flaggedReview,
+    reviewReason: payment.reviewReason,
+    retryScheduled: !flaggedReview,
+    retryAfterMs: retryAt ? retryAt.getTime() - Date.now() : undefined,
+  };
+}
+
+/**
+ * Verifies Checkout HMAC signature against server-stored `gatewayOrderId` and
+ * then runs full server-side verification & fulfillment through `reconcilePaymentRecord`.
+ */
+export async function verifyCheckoutAndReconcile(params: {
+  userId: string;
+  paymentId: string;
+  expectedPurchaseType?: "wallet_topup" | "subscription";
+  razorpayPaymentId: string;
+  razorpayOrderId: string;
+  razorpaySignature: string;
+  captureMode?: CaptureMode;
+  fetchImpl?: typeof fetch;
+}): Promise<ReconcileResult> {
+  const secret = env.razorpayKeySecret;
+  if (!secret) {
+    throw new ApiError("provider_unavailable", "Razorpay payment verification is not configured.");
+  }
+
+  const db = await getDb();
+  const [payment] = await db.select().from(payments).where(eq(payments.id, params.paymentId));
+  if (!payment) {
+    throw new ApiError("not_found", "Payment record not found.");
+  }
+  if (payment.userId !== params.userId) {
+    throw new ApiError("forbidden", "Payment belongs to another user.");
+  }
+  if (params.expectedPurchaseType) {
+    const meta = (payment.metadata ?? {}) as { flow?: string };
+    const actualType = payment.purchaseType === "subscription" || meta.flow === "subscription" ? "subscription" : "wallet_topup";
+    if (actualType !== params.expectedPurchaseType) {
+      throw new ApiError("invalid_request", `Purchase ${payment.id} is a ${actualType} purchase.`);
+    }
+  }
+  if (!payment.gatewayOrderId) {
+    throw new ApiError("forbidden", "Payment order ID was not initialized on server.");
+  }
+  if (payment.gatewayOrderId !== params.razorpayOrderId) {
+    throw new ApiError("forbidden", "Payment verification failed: order ID mismatch.");
+  }
+
+  const expectedSig = createHmac("sha256", secret)
+    .update(`${payment.gatewayOrderId}|${params.razorpayPaymentId}`)
+    .digest("hex");
+  const expectedBuf = Buffer.from(expectedSig, "utf8");
+  const receivedBuf = Buffer.from(params.razorpaySignature, "utf8");
+  if (expectedBuf.length !== receivedBuf.length || !timingSafeEqual(expectedBuf, receivedBuf)) {
+    throw new ApiError("forbidden", "Payment verification failed: invalid signature.");
+  }
+
+  const result = await reconcilePaymentRecord(payment, {
+    hintedPaymentId: params.razorpayPaymentId,
+    captureMode: params.captureMode,
+    fetchImpl: params.fetchImpl,
+  });
+
+  if (result.state === "needs_review") {
+    throw new ApiError("forbidden", result.reviewReason || "Payment flagged for manual verification.");
+  }
+
+  return result;
+}
+
+/**
+ * Reconciles a user's recent pending Razorpay purchases on dashboard read.
+ */
+export async function reconcilePendingPaymentsForUser(userId: string, fetchImpl?: typeof fetch): Promise<void> {
+  if (process.env.VITEST && !fetchImpl) return;
+  if (!env.razorpayKeyId || !env.razorpayKeySecret) return;
+  try {
+    const db = await getDb();
+    const cutoff = new Date(Date.now() - 48 * 3600_000);
+    const pending = await db
+      .select()
+      .from(payments)
+      .where(
+        and(
+          eq(payments.userId, userId),
+          eq(payments.gateway, "razorpay"),
+          inArray(payments.status, ["created", "authorized"]),
+          isNull(payments.creditedAt),
+          sql`${payments.createdAt} >= ${cutoff}`,
+        ),
+      )
+      .orderBy(desc(payments.createdAt))
+      .limit(5);
+
+    if (pending.length === 0) return;
+    for (const p of pending) {
+      await reconcilePaymentRecord(p, { fetchImpl }).catch(() => null);
+    }
+  } catch {
+    /* best-effort on dashboard read */
+  }
+}
+
+/**
+ * Bounded unattended recovery job for scheduled execution (Render Cron Job + API interval).
+ * Respects PostgreSQL `next_reconcile_at` backoff and Razorpay 429 rate limits.
+ */
+export async function runRazorpayRecoveryBatch(options: {
+  limit?: number;
+  captureMode?: CaptureMode;
+  fetchImpl?: typeof fetch;
+} = {}): Promise<{
+  scanned: number;
+  fulfilled: number;
+  failed: number;
+  confirming: number;
+  needsReview: number;
+  rateLimited: boolean;
+}> {
+  if (!env.razorpayKeyId || !env.razorpayKeySecret) {
+    return { scanned: 0, fulfilled: 0, failed: 0, confirming: 0, needsReview: 0, rateLimited: false };
+  }
+  const db = await getDb();
+  const limit = Math.max(1, Math.min(options.limit ?? 20, 50));
+  const now = new Date();
+
+  const due = await db
+    .select()
+    .from(payments)
+    .where(
+      and(
+        eq(payments.gateway, "razorpay"),
+        inArray(payments.status, ["created", "authorized"]),
+        isNull(payments.creditedAt),
+        eq(payments.needsReview, false),
+        or(isNull(payments.nextReconcileAt), lte(payments.nextReconcileAt, now)),
+      ),
+    )
+    .orderBy(asc(payments.createdAt))
+    .limit(limit);
+
+  let fulfilled = 0;
+  let failed = 0;
+  let confirming = 0;
+  let needsReview = 0;
+  let rateLimited = false;
+
+  for (const row of due) {
+    const res = await reconcilePaymentRecord(row, {
+      captureMode: options.captureMode,
+      respectBackoff: true,
+      fetchImpl: options.fetchImpl,
+    }).catch(() => null);
+
+    if (!res) continue;
+    if (res.state === "fulfilled" || res.state === "already_fulfilled") fulfilled += 1;
+    else if (res.state === "failed") failed += 1;
+    else if (res.state === "needs_review") needsReview += 1;
+    else confirming += 1;
+
+    if (res.retryAfterMs && res.retryAfterMs >= 60_000 && res.state === "confirming") {
+      // Back off remaining batch gently when rate limited
+      rateLimited = true;
+    }
+  }
+
+  return { scanned: due.length, fulfilled, failed, confirming, needsReview, rateLimited };
+}

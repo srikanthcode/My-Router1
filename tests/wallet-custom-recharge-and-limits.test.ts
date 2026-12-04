@@ -186,11 +186,30 @@ describe("Custom ₹1+ Wallet Recharge, Coupons, Receipts, Limits, Refunds & Adm
     });
     expect(couponRes.statusCode).toBe(200);
 
-    // Mock global fetch temporarily only for Razorpay orders API while preserving other requests
+    // Mock global fetch temporarily only for Razorpay orders & order-payments APIs
     const origFetch = globalThis.fetch;
     vi.stubGlobal("fetch", (async (url: string | URL, init?: RequestInit) => {
-      if (String(url).includes("api.razorpay.com/v1/orders")) {
-        return new Response(JSON.stringify({ id: "order_rzp_custom_100" }), { status: 200 });
+      const target = String(url);
+      if (target === "https://api.razorpay.com/v1/orders") {
+        const parsed = init?.body ? JSON.parse(String(init.body)) : {};
+        const orderId = parsed.amount === 1000 ? "order_rzp_custom_fail_10" : "order_rzp_custom_100";
+        return new Response(JSON.stringify({ id: orderId }), { status: 200 });
+      }
+      if (target === "https://api.razorpay.com/v1/orders/order_rzp_custom_100/payments") {
+        return new Response(
+          JSON.stringify({
+            items: [
+              {
+                id: "pay_rzp_custom_1",
+                order_id: "order_rzp_custom_100",
+                status: "captured",
+                amount: 100,
+                currency: "INR",
+              },
+            ],
+          }),
+          { status: 200 },
+        );
       }
       return origFetch(url, init);
     }) as typeof fetch);

@@ -2,6 +2,7 @@ import { buildApp } from "./app.js";
 import { env } from "@pro/shared";
 import { getDb, providers, runMigrations, seedDatabase, setDbMigrationStatus } from "@pro/database";
 import { runHealthCheck } from "./routes/admin.js";
+import { runRazorpayRecoveryBatch } from "./lib/razorpay-reconciler.js";
 
 try {
   const app = await buildApp();
@@ -28,6 +29,28 @@ try {
         ).then(() => {
           console.log("[prorouter] Initial provider health checks finished.");
         });
+
+        // In-process recovery sweep while web service is awake (Render Cron handles idle periods)
+        let recoveryBusy = false;
+        const triggerSweep = () => {
+          if (recoveryBusy) return;
+          recoveryBusy = true;
+          void runRazorpayRecoveryBatch({ limit: 10 })
+            .then((res) => {
+              if (res.scanned > 0) {
+                console.log("[prorouter] Payment reconciliation sweep:", JSON.stringify(res));
+              }
+            })
+            .catch((err) => {
+              console.warn("[prorouter] Payment reconciliation warning:", err?.message || err);
+            })
+            .finally(() => {
+              recoveryBusy = false;
+            });
+        };
+        triggerSweep();
+        const timer = setInterval(triggerSweep, 60_000);
+        timer.unref?.();
       }
     } catch (e: any) {
       const msg = e?.cause?.message || e?.message || String(e);

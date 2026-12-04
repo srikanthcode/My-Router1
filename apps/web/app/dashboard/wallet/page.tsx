@@ -76,6 +76,9 @@ interface PackageItem {
 interface Payment {
     id: string;
     invoice: string;
+    purchaseType?: string;
+    planSlug?: string | null;
+    packageSlug?: string | null;
     amountPaise: number;
     baseAmountMinor?: number;
     taxPaise?: number;
@@ -83,8 +86,14 @@ interface Payment {
     currency?: string;
     amountFormatted: string;
     gateway: string;
+    gatewayOrderId?: string | null;
+    gatewayPaymentId?: string | null;
     status: string;
+    state?: "fulfilled" | "confirming" | "failed" | "refunded" | "needs_review";
+    needsReview?: boolean;
+    reviewReason?: string | null;
     failureReason?: string | null;
+    creditedAt?: string | null;
     createdAt: string;
 }
 
@@ -421,7 +430,7 @@ function WalletContent() {
                 settledByPoll = true;
                 stopPolling();
                 setCheckoutState("PAYMENT_CONFIRMED");
-                toast.push(`Payment successful! ${params.expectedCreditDisplay} added to your wallet.`, "success");
+                toast.push(`Wallet credited! ${params.expectedCreditDisplay} added to your wallet.`, "success");
                 setReceipt({
                     invoice: res.invoice,
                     paymentId: res.paymentId,
@@ -457,11 +466,17 @@ function WalletContent() {
                     if (settledByPoll) return;
                     try {
                         setCheckoutState("VERIFYING");
-                        let verified = false;
+                        let settledConfirmed = false;
+                        let stillConfirming = false;
                         let lastErr: unknown = null;
                         for (let attempt = 0; attempt < 3; attempt++) {
                             try {
-                                await api("/wallet/verify", {
+                                const verifyRes = await api<{
+                                    success: boolean;
+                                    confirming?: boolean;
+                                    state?: string;
+                                    status: string;
+                                }>("/wallet/verify", {
                                     method: "POST",
                                     body: {
                                         paymentId: res.paymentId,
@@ -470,7 +485,16 @@ function WalletContent() {
                                         razorpaySignature: response.razorpay_signature,
                                     },
                                 });
-                                verified = true;
+                                if (verifyRes.confirming || verifyRes.state === "confirming") {
+                                    stillConfirming = true;
+                                } else if (
+                                    verifyRes.status === "captured" ||
+                                    verifyRes.status === "already_credited" ||
+                                    verifyRes.state === "fulfilled" ||
+                                    verifyRes.state === "already_fulfilled"
+                                ) {
+                                    settledConfirmed = true;
+                                }
                                 break;
                             } catch (err) {
                                 lastErr = err;
@@ -481,24 +505,36 @@ function WalletContent() {
                             }
                         }
 
-                        if (!verified) {
-                            const syncRes = await api<{ status: string }>(`/wallet/payments/${res.paymentId}/sync`, { method: "POST" }).catch(() => null);
-                            if (syncRes?.status === "captured") {
-                                verified = true;
+                        if (!settledConfirmed && !stillConfirming) {
+                            const syncRes = await api<{ status: string; state?: string }>(`/wallet/payments/${res.paymentId}/sync`, { method: "POST" }).catch(() => null);
+                            if (syncRes?.status === "captured" || syncRes?.state === "fulfilled" || syncRes?.state === "already_fulfilled") {
+                                settledConfirmed = true;
+                            } else if (syncRes?.state === "confirming") {
+                                stillConfirming = true;
                             }
                         }
 
-                        if (!verified) {
-                            throw lastErr instanceof Error ? lastErr : new Error("Payment verification failed.");
+                        if (settledConfirmed) {
+                            await handleConfirmedState(response.razorpay_payment_id, response.razorpay_order_id);
+                            return;
                         }
 
-                        await handleConfirmedState(response.razorpay_payment_id, response.razorpay_order_id);
+                        if (stillConfirming || (!lastErr || !(lastErr instanceof ApiError) || lastErr.status >= 500)) {
+                            setCheckoutState("VERIFYING");
+                            toast.push(`Confirming payment (ref: ${res.invoice}). Click Check payment status if it takes more than a few seconds.`, "info");
+                            await Promise.all([load(), refresh()]);
+                            setBusy(false);
+                            setActiveSlug(null);
+                            return;
+                        }
+
+                        throw lastErr;
                     } catch (verifyErr) {
                         setCheckoutState("FAILED");
                         toast.push(
                             verifyErr instanceof ApiError
-                                ? `${verifyErr.message} Use Sync Status below if money was debited.`
-                                : "Payment verification timed out. Click Sync Status below to credit.",
+                                ? `${verifyErr.message} Use Check payment status below if money was debited.`
+                                : "Confirming payment timed out. Click Check payment status below to update.",
                             "error",
                         );
                         await load();
@@ -577,6 +613,13 @@ function WalletContent() {
     }
 
     async function checkoutCustomAmount() {
+        const activePending = payments.find(
+            (p) => (p.status === "created" || p.status === "authorized") && !p.creditedAt && (p.purchaseType ?? "wallet_topup") !== "subscription",
+        );
+        if (activePending) {
+            toast.push(`Confirming payment ${activePending.invoice}. Click Check payment status first before starting another attempt.`, "info");
+            return;
+        }
         if (!quote || quoteError) {
             toast.push(quoteError || "Enter a valid amount (minimum ₹1 / $1).", "error");
             return;
@@ -597,6 +640,13 @@ function WalletContent() {
     }
 
     async function checkoutPackage(pkg: PackageItem) {
+        const activePending = payments.find(
+            (p) => (p.status === "created" || p.status === "authorized") && !p.creditedAt && (p.purchaseType ?? "wallet_topup") !== "subscription",
+        );
+        if (activePending) {
+            toast.push(`Confirming payment ${activePending.invoice}. Click Check payment status first before starting another attempt.`, "info");
+            return;
+        }
         await runRazorpayOrder({
             checkoutBody: {
                 packageSlug: pkg.slug,
@@ -614,18 +664,28 @@ function WalletContent() {
     async function syncPaymentStatus(paymentId: string) {
         setSyncingPaymentId(paymentId);
         try {
-            const res = await api<{ synced: boolean; status: string; failureReason?: string | null }>(
+            const res = await api<{
+                synced: boolean;
+                state?: string;
+                status: string;
+                failureReason?: string | null;
+                reviewReason?: string | null;
+            }>(
                 `/wallet/payments/${paymentId}/sync`,
                 { method: "POST" },
             );
             if (res.status === "captured") {
-                toast.push(res.synced ? "Payment confirmed and wallet credited!" : "Payment already credited.", "success");
+                toast.push(res.synced ? "Wallet credited! Balance updated." : "Wallet already credited for this purchase.", "success");
+            } else if (res.state === "confirming" || res.status === "authorized" || res.status === "created") {
+                toast.push("Confirming payment with Razorpay. Check again in a few moments.", "info");
+            } else if (res.state === "needs_review") {
+                toast.push(res.reviewReason || "Payment flagged for review.", "error");
             } else {
-                toast.push(res.failureReason ? `Status: ${res.status} (${res.failureReason})` : `Current Razorpay status: ${res.status}`, "info");
+                toast.push(res.failureReason ? `Payment ${res.status}: ${res.failureReason}` : `Current Razorpay status: ${res.status}`, "info");
             }
             await Promise.all([load(), refresh()]);
         } catch (e) {
-            toast.push(e instanceof ApiError ? e.message : "Could not sync payment status.", "error");
+            toast.push(e instanceof ApiError ? e.message : "Could not check payment status.", "error");
         } finally {
             setSyncingPaymentId(null);
         }
@@ -710,6 +770,9 @@ function WalletContent() {
                 const quotaConsumed = dailyQuota?.tokensConsumedToday ?? 0;
                 const quotaPct = Math.min(100, Math.round((quotaConsumed / quotaTotal) * 100));
                 const quickAmounts = currency === "USD" ? QUICK_RECHARGE_USD : QUICK_RECHARGE_INR;
+                const pendingWalletPayment = payments.find(
+                    (p) => (p.status === "created" || p.status === "authorized") && !p.creditedAt && (p.purchaseType ?? "wallet_topup") !== "subscription",
+                );
 
                 return (
                     <div className="fade-up space-y-6 pb-12">
@@ -744,6 +807,33 @@ function WalletContent() {
                                 </button>
                             </div>
                         </div>
+
+                        {pendingWalletPayment && (
+                            <Card className="border-warn/50 bg-warn/10 p-4 flex flex-wrap items-center justify-between gap-3">
+                                <div className="space-y-1 text-xs">
+                                    <div className="flex flex-wrap items-center gap-2">
+                                        <Badge tone="neutral">Confirming payment</Badge>
+                                        <span className="font-mono font-semibold text-fg">
+                                            Ref: {pendingWalletPayment.invoice}
+                                        </span>
+                                        <span className="font-mono text-mut">{pendingWalletPayment.amountFormatted}</span>
+                                    </div>
+                                    <p className="text-mut">
+                                        Purchase ID <span className="font-mono text-fg">{pendingWalletPayment.id}</span>
+                                        {pendingWalletPayment.gatewayOrderId ? ` · Order ${pendingWalletPayment.gatewayOrderId}` : ""}.
+                                        Check status before starting a new attempt to avoid paying twice.
+                                    </p>
+                                </div>
+                                <Button
+                                    size="sm"
+                                    variant="secondary"
+                                    loading={syncingPaymentId === pendingWalletPayment.id}
+                                    onClick={() => void syncPaymentStatus(pendingWalletPayment.id)}
+                                >
+                                    <RefreshCw className="size-3.5 mr-1.5" /> Check payment status
+                                </Button>
+                            </Card>
+                        )}
 
                         {wallet.limits?.lowBalanceWarning && (
                             <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-warn/40 bg-warn/10 px-4 py-3 text-xs text-fg">
@@ -953,12 +1043,14 @@ function WalletContent() {
                                     <Button
                                         className="w-full"
                                         loading={(busy && activeSlug === "custom-recharge") || quoteLoading}
-                                        disabled={busy || quoteLoading || Boolean(quoteError) || !quote}
+                                        disabled={busy || Boolean(pendingWalletPayment) || quoteLoading || Boolean(quoteError) || !quote}
                                         onClick={() => void checkoutCustomAmount()}
                                     >
-                                        {activeSlug === "custom-recharge" && checkoutState === "VERIFYING"
-                                            ? "Verifying Payment..."
-                                            : `Pay ${quote?.totalPayableFormatted ?? "Now"} via Razorpay`}
+                                        {pendingWalletPayment
+                                            ? "Confirming pending payment..."
+                                            : activeSlug === "custom-recharge" && checkoutState === "VERIFYING"
+                                                ? "Confirming payment..."
+                                                : `Pay ${quote?.totalPayableFormatted ?? "Now"} via Razorpay`}
                                     </Button>
                                 </div>
                             </div>
@@ -1059,11 +1151,11 @@ function WalletContent() {
                                             <Button
                                                 className="mt-4 w-full"
                                                 size="sm"
-                                                disabled={busy && activeSlug !== p.slug}
+                                                disabled={(busy && activeSlug !== p.slug) || Boolean(pendingWalletPayment)}
                                                 loading={busy && activeSlug === p.slug}
                                                 onClick={() => void checkoutPackage(p)}
                                             >
-                                                Buy {p.priceFormatted}
+                                                {pendingWalletPayment ? "Confirming pending payment" : `Buy ${p.priceFormatted}`}
                                             </Button>
                                         </Card>
                                     ))}
@@ -1142,26 +1234,35 @@ function WalletContent() {
                                                     <td className="whitespace-nowrap px-3 py-2.5 font-mono tabular-nums">{p.amountFormatted}</td>
                                                     <td className="px-3 py-2.5">
                                                         <div className="flex flex-col items-start gap-0.5">
-                                                            <Badge tone={p.status === "captured" ? "good" : p.status === "failed" || p.status === "refunded" ? "bad" : "neutral"}>
-                                                                {p.status}
+                                                            <Badge tone={p.status === "captured" ? "good" : p.status === "failed" || p.status === "refunded" || p.needsReview ? "bad" : "neutral"}>
+                                                                {p.status === "captured"
+                                                                    ? p.purchaseType === "subscription"
+                                                                        ? "Plan active"
+                                                                        : "Wallet credited"
+                                                                    : p.status === "created" || p.status === "authorized"
+                                                                        ? "Confirming payment"
+                                                                        : p.status}
                                                             </Badge>
-                                                            {p.failureReason && (
-                                                                <span className="max-w-[260px] truncate text-[11px] text-bad/80" title={p.failureReason}>
-                                                                    {p.failureReason}
+                                                            {(p.failureReason || p.reviewReason) && (
+                                                                <span
+                                                                    className="max-w-[260px] truncate text-[11px] text-bad/80"
+                                                                    title={p.reviewReason || p.failureReason || ""}
+                                                                >
+                                                                    {p.reviewReason || p.failureReason}
                                                                 </span>
                                                             )}
                                                         </div>
                                                     </td>
                                                     <td className="whitespace-nowrap px-3 py-2.5 text-mut">{timeAgo(p.createdAt)}</td>
                                                     <td className="whitespace-nowrap px-5 py-2.5 text-right space-x-1">
-                                                        {(p.status === "created" || p.status === "authorized") && (
+                                                        {(p.status === "created" || p.status === "authorized" || p.status === "failed" || p.needsReview) && (
                                                             <Button
                                                                 size="sm"
                                                                 variant="secondary"
                                                                 loading={syncingPaymentId === p.id}
                                                                 onClick={() => void syncPaymentStatus(p.id)}
                                                             >
-                                                                <RefreshCw className="size-3 mr-1" /> Sync Status
+                                                                <RefreshCw className="size-3 mr-1" /> Check payment status
                                                             </Button>
                                                         )}
                                                         <Button size="sm" variant="ghost" onClick={() => void openStoredReceipt(p.id)}>

@@ -5,6 +5,7 @@ import { astraCampaigns, astraEntitlements, auditLogs, coupons, couponRedemption
 import { ApiError, DAILY_FREE_ELIGIBLE_MODELS, DAILY_QUOTA_TIMEZONE, PRO_UNLIMITED_DURATION_DAYS, PRO_UNLIMITED_PRICE_PAISE, PRO_UNLIMITED_PRICE_USD_CENTS, encryptSecret, env, formatMoney, randomCode, calculateModelPricing, calculateTokenPrice, DEFAULT_USD_TO_INR_DISPLAY_RATE, isStrictlyPromotionalEligible } from "@pro/shared";
 import { requireRole, requireUser } from "../lib/auth.js";
 import { creditWallet, debitWallet } from "../lib/wallet.js";
+import { applyRefundForPaymentAtomic, reconcilePaymentRecord } from "../lib/razorpay-reconciler.js";
 import { getAdapter } from "../lib/pipeline.js";
 import { getNumber, loadSettings } from "../lib/settings.js";
 import { ProviderHealthMonitor, ModelProfileRegistry, IntelligentModelRouter, ModelCatalogService } from "@pro/routing";
@@ -1401,6 +1402,10 @@ export async function adminRoutes(app: FastifyInstance) {
           discountPaise: payments.discountPaise,
           couponCode: payments.couponCode,
           failureReason: payments.failureReason,
+          purchaseType: payments.purchaseType,
+          reconcileAttempts: payments.reconcileAttempts,
+          needsReview: payments.needsReview,
+          reviewReason: payments.reviewReason,
           refundedAt: payments.refundedAt,
           refundId: payments.refundId,
           status: payments.status,
@@ -1564,35 +1569,12 @@ export async function adminRoutes(app: FastifyInstance) {
       if (data.id) refundId = data.id;
     }
 
-    const now = new Date();
-    await db
-      .update(payments)
-      .set({
-        status: "refunded",
-        refundedAt: now,
-        refundId,
-        failureReason: body.reason,
-        updatedAt: now,
-      })
-      .where(eq(payments.id, payment.id));
-
-    const meta = (payment.metadata ?? {}) as Record<string, unknown>;
-    if (meta.kind === "wallet_topup" || meta.kind === "wallet_custom_topup" || payment.packageId) {
-      await debitWallet({
-        userId: payment.userId,
-        amountPaise: Math.min(refundPaise, Number(meta.walletCreditPaise ?? refundPaise)),
-        reference: `admin-refund:${payment.invoiceNumber}`,
-        idempotencyKey: `admin-refund:${payment.id}`,
-        metadata: { kind: "refund", paymentId: payment.id, reason: body.reason },
-      }).catch(() => null);
-    }
-
-    if (meta.kind === "subscription") {
-      await db
-        .update(subscriptions)
-        .set({ status: "cancelled", lifecycleStatus: "canceled", cancelledAt: now })
-        .where(eq(subscriptions.lastPaymentId, payment.id));
-    }
+    await applyRefundForPaymentAtomic({
+      payment,
+      refundId,
+      refundAmountPaise: refundPaise,
+      reason: body.reason,
+    });
 
     await db.insert(auditLogs).values({
       actorUserId: admin.id,
@@ -1606,6 +1588,25 @@ export async function adminRoutes(app: FastifyInstance) {
   };
   app.post("/admin/payments/:id/refund", refundPaymentHandler);
   app.post("/api/admin/payments/:id/refund", refundPaymentHandler);
+
+  const reconcileAdminPaymentHandler = async (request: any) => {
+    const admin = await requireRole(request, ["admin"]);
+    const { id } = request.params as { id: string };
+    const db = await getDb();
+    const [payment] = await db.select().from(payments).where(eq(payments.id, id));
+    if (!payment) throw new ApiError("not_found", "Payment not found.");
+    const res = await reconcilePaymentRecord(payment, { checkRefunds: true });
+    await db.insert(auditLogs).values({
+      actorUserId: admin.id,
+      action: "payment.admin_reconcile",
+      targetType: "payment",
+      targetId: payment.id,
+      metadata: res as unknown as Record<string, unknown>,
+    });
+    return res;
+  };
+  app.post("/admin/payments/:id/reconcile", reconcileAdminPaymentHandler);
+  app.post("/api/admin/payments/:id/reconcile", reconcileAdminPaymentHandler);
 }
 
 // small helpers for typed column refs in select

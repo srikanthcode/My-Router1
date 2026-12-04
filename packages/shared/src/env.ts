@@ -68,6 +68,7 @@ export const env = {
 
   razorpayKeyId: str("RAZORPAY_KEY_ID"),
   razorpayKeySecret: str("RAZORPAY_KEY_SECRET"),
+  razorpayCaptureMode: (str("RAZORPAY_CAPTURE_MODE", "auto").toLowerCase() === "manual" ? "manual" : "auto") as "auto" | "manual",
   razorpayWebhookSecret: str("RAZORPAY_WEBHOOK_SECRET"),
   stripeSecretKey: str("STRIPE_SECRET_KEY"),
   stripeWebhookSecret: str("STRIPE_WEBHOOK_SECRET"),

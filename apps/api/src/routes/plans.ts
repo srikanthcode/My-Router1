@@ -7,14 +7,16 @@ import { requireUser } from "../lib/auth.js";
 import { getDailyAllowanceLimit, getDailyFreeQuota, getDailyQuotaTimezone, getConfiguredFreeModels } from "../lib/daily-entitlement.js";
 import { getUsdToInrRate } from "../lib/pricing.js";
 import {
-  activateSubscriptionForPayment,
   createProCheckoutOrder,
   getActiveSubscriptionState,
   getProFairUseConfig,
-  verifyRazorpaySignature,
 } from "../lib/subscription.js";
 import { eventHub } from "../lib/events.js";
-import { reconcilePendingPaymentsForUser } from "./wallet.js";
+import {
+  reconcilePaymentRecord,
+  reconcilePendingPaymentsForUser,
+  verifyCheckoutAndReconcile,
+} from "../lib/razorpay-reconciler.js";
 
 /**
  * Public plan catalogue + subscription lifecycle endpoints (§23, §46).
@@ -124,15 +126,57 @@ export async function planRoutes(app: FastifyInstance) {
   app.get("/subscriptions/me", async (request) => {
     const user = await requireUser(request);
     await reconcilePendingPaymentsForUser(user.id);
-    const [subState, dailyFree, proCfg] = await Promise.all([
+    const db = await getDb();
+    const [subState, dailyFree, proCfg, recentSubPayments] = await Promise.all([
       getActiveSubscriptionState(user.id),
       getDailyFreeQuota(user.id),
       getProFairUseConfig(),
+      db
+        .select()
+        .from(payments)
+        .where(and(eq(payments.userId, user.id), eq(payments.purchaseType, "subscription")))
+        .orderBy(desc(payments.createdAt))
+        .limit(10),
     ]);
+    const latestPending = recentSubPayments.find(
+      (p) => (p.status === "created" || p.status === "authorized") && !p.creditedAt,
+    );
+    const latestFailed = !latestPending && recentSubPayments[0]?.status === "failed" ? recentSubPayments[0] : null;
+    const formatSubPayment = (p: typeof payments.$inferSelect) => {
+      const meta = (p.metadata ?? {}) as { planSlug?: string };
+      return {
+        paymentId: p.id,
+        invoice: p.invoiceNumber,
+        planSlug: meta.planSlug ?? null,
+        amountPaise: p.amountPaise,
+        amountFormatted: formatMoney(p.amountPaise, p.currency === "USD" ? "USD" : "INR"),
+        currency: p.currency,
+        gatewayOrderId: p.gatewayOrderId,
+        gatewayPaymentId: p.gatewayPaymentId,
+        status: p.status,
+        state:
+          p.status === "captured" || p.creditedAt
+            ? "fulfilled"
+            : p.needsReview
+              ? "needs_review"
+              : p.status === "failed"
+                ? "failed"
+                : p.status === "refunded"
+                  ? "refunded"
+                  : "confirming",
+        needsReview: p.needsReview,
+        reviewReason: p.reviewReason,
+        failureReason: p.failureReason,
+        createdAt: p.createdAt.toISOString(),
+      };
+    };
+
     return {
       subscription: subState,
       allowance: subState.allowance,
       dailyFreeQuota: dailyFree,
+      pendingPayment: latestPending ? formatSubPayment(latestPending) : latestFailed ? formatSubPayment(latestFailed) : null,
+      recentPayments: recentSubPayments.map(formatSubPayment),
       comboConfig: {
         allowancePaise: proCfg.textComboAllowancePaise,
         eligibleModels: proCfg.textComboModels,
@@ -217,98 +261,59 @@ export async function planRoutes(app: FastifyInstance) {
       })
       .parse(request.body);
 
-    const secret = env.razorpayKeySecret;
-    if (!secret) {
-      throw new ApiError("provider_unavailable", "Razorpay verification is not configured.");
-    }
-
-    const valid = verifyRazorpaySignature({
-      orderId: body.razorpayOrderId,
-      paymentId: body.razorpayPaymentId,
-      signature: body.razorpaySignature,
-      secret,
-    });
-    if (!valid) {
-      throw new ApiError("forbidden", "Payment verification failed: invalid signature.");
-    }
-
-    const db = await getDb();
-    const paymentRows = await db.select().from(payments).where(eq(payments.id, body.paymentId));
-    const payment = paymentRows[0];
-    if (!payment) {
-      throw new ApiError("not_found", "Payment record not found.");
-    }
-    if (payment.userId !== user.id) {
-      throw new ApiError("forbidden", "Payment belongs to another user.");
-    }
-    if (payment.gatewayOrderId && payment.gatewayOrderId !== body.razorpayOrderId) {
-      throw new ApiError("forbidden", "Order ID mismatch for payment record.");
-    }
-
-    const meta =
-      (payment.metadata as
-        | {
-          planSlug?: string;
-          durationDays?: number;
-          autoRenew?: boolean;
-          allowWalletOverage?: boolean;
-          couponId?: string | null;
-          discountPaise?: number;
-        }
-        | undefined) ?? {};
-    const planSlug = meta.planSlug || "ai-text-combo";
-
-    if (payment.status === "captured" || payment.creditedAt) {
-      const subState = await getActiveSubscriptionState(user.id);
-      return reply.send({ success: true, status: "already_activated", subscription: subState });
-    }
-
-    const claimed = await db
-      .update(payments)
-      .set({
-        status: "captured",
-        gatewayPaymentId: body.razorpayPaymentId,
-        failureReason: null,
-        creditedAt: new Date(),
-        updatedAt: new Date(),
-      })
-      .where(and(eq(payments.id, payment.id), isNull(payments.creditedAt)))
-      .returning();
-
-    if (claimed.length === 0) {
-      const subState = await getActiveSubscriptionState(user.id);
-      return reply.send({ success: true, status: "already_activated", subscription: subState });
-    }
-
-    const activated = await activateSubscriptionForPayment({
+    const res = await verifyCheckoutAndReconcile({
       userId: user.id,
-      planSlug,
-      paymentId: payment.id,
-      gatewayOrderId: body.razorpayOrderId,
-      gatewayPaymentId: body.razorpayPaymentId,
-      durationDays: meta.durationDays,
-      autoRenew: meta.autoRenew,
-      allowWalletOverage: meta.allowWalletOverage,
-      couponId: meta.couponId ?? null,
-      discountPaise: meta.discountPaise ?? 0,
+      paymentId: body.paymentId,
+      expectedPurchaseType: "subscription",
+      razorpayPaymentId: body.razorpayPaymentId,
+      razorpayOrderId: body.razorpayOrderId,
+      razorpaySignature: body.razorpaySignature,
     });
 
-    eventHub.publish(user.id, "payment.completed", {
-      paymentId: payment.id,
-      invoice: payment.invoiceNumber,
-      amountPaise: payment.amountPaise,
-      amountFormatted: formatMoney(payment.amountPaise),
-      gateway: "razorpay",
-      planSlug: activated.planSlug,
-    });
+    if (res.state === "failed") {
+      throw new ApiError("provider_error", res.failureReason || "Razorpay reported subscription payment failed.");
+    }
+
+    const subState = await getActiveSubscriptionState(user.id);
+    if (res.state === "confirming") {
+      return reply.send({
+        success: true,
+        confirming: true,
+        state: "confirming",
+        status: res.status,
+        paymentId: res.paymentId,
+        subscription: subState,
+      });
+    }
 
     return reply.send({
       success: true,
-      status: "activated",
-      subscriptionId: activated.subscriptionId,
-      planSlug: activated.planSlug,
-      expiresAt: activated.expiresAt.toISOString(),
+      confirming: false,
+      state: res.state,
+      status: res.state === "already_fulfilled" ? "already_activated" : "activated",
+      subscriptionId: subState.subscriptionId,
+      planSlug: res.planSlug ?? subState.planSlug,
+      expiresAt: res.expiresAt ?? subState.expiresAt,
+      subscription: subState,
     });
+  });
+
+  app.post("/subscriptions/payments/:id/sync", async (request) => {
+    const user = await requireUser(request);
+    const { id } = request.params as { id: string };
+    const db = await getDb();
+    const [payment] = await db.select().from(payments).where(eq(payments.id, id));
+    if (!payment || payment.userId !== user.id) {
+      throw new ApiError("not_found", "Subscription payment not found.");
+    }
+    const res = await reconcilePaymentRecord(payment, { checkRefunds: true });
+    const subState = await getActiveSubscriptionState(user.id);
+    return {
+      ...res,
+      ok: true,
+      subscription: subState,
+      paymentId: payment.id,
+    };
   });
 
   app.post("/subscriptions/cancel", async (request, reply) => {

@@ -22,6 +22,8 @@ services:
         value: 1000000
       - key: PRO_UNLIMITED_PRICE_PAISE
         value: 10000
+      - key: RAZORPAY_CAPTURE_MODE
+        value: auto
       - key: AUTH_SECRET
         sync: false
       - key: ENCRYPTION_KEY
@@ -31,8 +33,6 @@ services:
       - key: RAZORPAY_KEY_ID
         sync: false
       - key: RAZORPAY_KEY_SECRET
-        sync: false
-      - key: RAZORPAY_WEBHOOK_SECRET
         sync: false
       - key: PROVIDER_PROROUTER_GATEWAY_API_KEY
         sync: false
@@ -45,4 +45,31 @@ services:
       - key: OPENAI_API_KEY
         sync: false
       - key: ANTHROPIC_API_KEY
+        sync: false
+
+  # Unattended webhook-free Razorpay recovery scheduler (runs even when web service is idle)
+  - type: cron
+    name: prorouter-payment-reconciler
+    runtime: node
+    schedule: "*/2 * * * *"
+    buildCommand: npm ci && npm run build
+    startCommand: npm run reconcile:payments:prod
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: LOG_LEVEL
+        value: info
+      - key: RAZORPAY_CAPTURE_MODE
+        value: auto
+      - key: RAZORPAY_RECONCILE_BATCH_SIZE
+        value: 25
+      - key: AUTH_SECRET
+        sync: false
+      - key: ENCRYPTION_KEY
+        sync: false
+      - key: DATABASE_URL
+        sync: false
+      - key: RAZORPAY_KEY_ID
+        sync: false
+      - key: RAZORPAY_KEY_SECRET
         sync: false

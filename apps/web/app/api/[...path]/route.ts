@@ -71,7 +71,7 @@ async function proxyRequest(req: NextRequest, path: string[]) {
       req.method === "POST" &&
       (subpath === "wallet/verify" ||
         subpath === "subscriptions/verify" ||
-        /^wallet\/payments\/[^/]+\/sync$/i.test(subpath));
+        /^(wallet|subscriptions)\/payments\/[^/]+\/sync$/i.test(subpath));
     const maxAttempts = req.method === "GET" || req.method === "HEAD" || isIdempotentVerifyOrSync ? 2 : 1;
 
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {

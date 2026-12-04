@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
 import http from "node:http";
@@ -269,22 +269,48 @@ describe("Free Plan 1M/Day Quota, Key Isolation, & ₹199 AI Text Combo Subscrip
     });
     expect(badVerify.statusCode).toBe(403);
 
-    // Valid signature activates subscription + ₹100 allowance pool
+    // Valid signature + authoritative Razorpay payment check activates subscription + ₹100 allowance pool
     const validSig = createHmac("sha256", process.env.RAZORPAY_KEY_SECRET!)
       .update("order_rzp_combo_199|pay_combo_1")
       .digest("hex");
 
-    const okVerify = await app.inject({
-      method: "POST",
-      url: "/subscriptions/verify",
-      headers: { cookie: comboUserCookie },
-      payload: {
-        paymentId: order.paymentId,
-        razorpayPaymentId: "pay_combo_1",
-        razorpayOrderId: "order_rzp_combo_199",
-        razorpaySignature: validSig,
-      },
-    });
+    const origFetch = globalThis.fetch;
+    vi.stubGlobal("fetch", (async (url: string | URL, init?: RequestInit) => {
+      if (String(url) === "https://api.razorpay.com/v1/orders/order_rzp_combo_199/payments") {
+        return new Response(
+          JSON.stringify({
+            items: [
+              {
+                id: "pay_combo_1",
+                order_id: "order_rzp_combo_199",
+                status: "captured",
+                amount: 19900,
+                currency: "INR",
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      return origFetch(url, init);
+    }) as typeof fetch);
+
+    let okVerify: any;
+    try {
+      okVerify = await app.inject({
+        method: "POST",
+        url: "/subscriptions/verify",
+        headers: { cookie: comboUserCookie },
+        payload: {
+          paymentId: order.paymentId,
+          razorpayPaymentId: "pay_combo_1",
+          razorpayOrderId: "order_rzp_combo_199",
+          razorpaySignature: validSig,
+        },
+      });
+    } finally {
+      vi.unstubAllGlobals();
+    }
     expect(okVerify.statusCode).toBe(200);
     expect(okVerify.json().status).toBe("activated");
     expect(okVerify.json().planSlug).toBe("ai-text-combo");

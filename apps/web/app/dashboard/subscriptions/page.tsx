@@ -80,6 +80,22 @@ interface SubscriptionMeResponse {
       policySummary: string;
     };
   };
+  pendingPayment?: {
+    paymentId: string;
+    invoice: string;
+    planSlug: string | null;
+    amountPaise: number;
+    amountFormatted: string;
+    currency: string;
+    gatewayOrderId: string | null;
+    gatewayPaymentId: string | null;
+    status: string;
+    state: "fulfilled" | "confirming" | "failed" | "refunded" | "needs_review";
+    needsReview?: boolean;
+    reviewReason?: string | null;
+    failureReason?: string | null;
+    createdAt: string;
+  } | null;
 }
 
 function loadRazorpayScript(): Promise<boolean> {
@@ -131,6 +147,7 @@ function SubscriptionsContent() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [busyPlanSlug, setBusyPlanSlug] = useState<string | null>(null);
+  const [syncingPaymentId, setSyncingPaymentId] = useState<string | null>(null);
   const [savingPref, setSavingPref] = useState(false);
   const [canceling, setCanceling] = useState(false);
   const [couponCode, setCouponCode] = useState((searchParams.get("coupon") || "").trim().toUpperCase());
@@ -205,8 +222,39 @@ function SubscriptionsContent() {
       })
       : fallbackPlans;
 
+  async function syncSubPaymentStatus(paymentId: string) {
+    setSyncingPaymentId(paymentId);
+    try {
+      const res = await api<{
+        synced: boolean;
+        state?: string;
+        status: string;
+        failureReason?: string | null;
+        reviewReason?: string | null;
+      }>(`/subscriptions/payments/${paymentId}/sync`, { method: "POST" });
+      if (res.status === "captured") {
+        toast.push(res.synced ? "Plan active! Subscription activated." : "Plan already active for this payment.", "success");
+      } else if (res.state === "confirming" || res.status === "created" || res.status === "authorized") {
+        toast.push("Confirming payment with Razorpay. Check again in a few moments.", "info");
+      } else if (res.state === "needs_review") {
+        toast.push(res.reviewReason || "Payment flagged for manual verification.", "error");
+      } else {
+        toast.push(res.failureReason ? `Payment ${res.status}: ${res.failureReason}` : `Current Razorpay status: ${res.status}`, "info");
+      }
+      await Promise.all([refresh(), loadAll()]);
+    } catch (err) {
+      toast.push(err instanceof ApiError ? err.message : "Could not check subscription payment status.", "error");
+    } finally {
+      setSyncingPaymentId(null);
+    }
+  }
+
   async function checkoutPlan(plan: PlanSummary) {
     if (busyPlanSlug) return;
+    if (subData?.pendingPayment && subData.pendingPayment.state === "confirming") {
+      toast.push(`Confirming payment ${subData.pendingPayment.invoice}. Check payment status first before paying again.`, "info");
+      return;
+    }
     setBusyPlanSlug(plan.slug);
     let pollTimer: ReturnType<typeof setInterval> | null = null;
     const stopPolling = () => {
@@ -256,7 +304,7 @@ function SubscriptionsContent() {
         if (settled) return;
         settled = true;
         stopPolling();
-        toast.push(`${plan.name} activated!`, "success");
+        toast.push(`Plan active! ${plan.name} has been activated.`, "success");
         await Promise.all([refresh(), loadAll()]);
         setBusyPlanSlug(null);
       };
@@ -277,11 +325,17 @@ function SubscriptionsContent() {
           stopPolling();
           if (settled) return;
           try {
-            let verified = false;
+            let activatedConfirmed = false;
+            let stillConfirming = false;
             let lastErr: unknown = null;
             for (let attempt = 0; attempt < 3; attempt++) {
               try {
-                await api("/subscriptions/verify", {
+                const verifyRes = await api<{
+                  success: boolean;
+                  confirming?: boolean;
+                  state?: string;
+                  status: string;
+                }>("/subscriptions/verify", {
                   method: "POST",
                   body: {
                     paymentId: orderRes.paymentId,
@@ -290,7 +344,17 @@ function SubscriptionsContent() {
                     razorpaySignature: response.razorpay_signature,
                   },
                 });
-                verified = true;
+                if (verifyRes.confirming || verifyRes.state === "confirming") {
+                  stillConfirming = true;
+                } else if (
+                  verifyRes.status === "activated" ||
+                  verifyRes.status === "already_activated" ||
+                  verifyRes.status === "captured" ||
+                  verifyRes.state === "fulfilled" ||
+                  verifyRes.state === "already_fulfilled"
+                ) {
+                  activatedConfirmed = true;
+                }
                 break;
               } catch (err) {
                 lastErr = err;
@@ -300,21 +364,30 @@ function SubscriptionsContent() {
                 await new Promise((r) => setTimeout(r, 900));
               }
             }
-            if (!verified) {
-              const syncRes = await api<{ status: string }>(`/wallet/payments/${orderRes.paymentId}/sync`, { method: "POST" }).catch(() => null);
-              if (syncRes?.status === "captured") {
-                verified = true;
+            if (!activatedConfirmed && !stillConfirming) {
+              const syncRes = await api<{ status: string; state?: string }>(`/subscriptions/payments/${orderRes.paymentId}/sync`, { method: "POST" }).catch(() => null);
+              if (syncRes?.status === "captured" || syncRes?.state === "fulfilled" || syncRes?.state === "already_fulfilled") {
+                activatedConfirmed = true;
+              } else if (syncRes?.state === "confirming") {
+                stillConfirming = true;
               }
             }
-            if (!verified) {
-              throw lastErr instanceof Error ? lastErr : new Error("Payment verification failed.");
+            if (activatedConfirmed) {
+              await confirmActivation();
+              return;
             }
-            await confirmActivation();
+            if (stillConfirming || (!lastErr || !(lastErr instanceof ApiError) || lastErr.status >= 500)) {
+              toast.push(`Confirming payment (ref: ${orderRes.invoice}). Click Check payment status if delayed.`, "info");
+              await Promise.all([refresh(), loadAll()]);
+              setBusyPlanSlug(null);
+              return;
+            }
+            throw lastErr;
           } catch (verifyErr) {
             toast.push(
               verifyErr instanceof ApiError
-                ? `${verifyErr.message} Refresh in a few seconds if money was debited.`
-                : "Payment verification timed out. Refreshing subscription status...",
+                ? `${verifyErr.message} Use Check payment status if money was debited.`
+                : "Confirming payment timed out. Click Check payment status below to update.",
               "error",
             );
             await Promise.all([refresh(), loadAll()]);
@@ -327,14 +400,15 @@ function SubscriptionsContent() {
             stopPolling();
             if (settled) return;
             try {
-              const syncRes = await api<{ status: string }>(`/wallet/payments/${orderRes.paymentId}/sync`, { method: "POST" });
-              if (syncRes.status === "captured") {
+              const syncRes = await api<{ status: string; state?: string }>(`/subscriptions/payments/${orderRes.paymentId}/sync`, { method: "POST" });
+              if (syncRes.status === "captured" || syncRes.state === "fulfilled" || syncRes.state === "already_fulfilled") {
                 await confirmActivation();
                 return;
               }
             } catch {
               /* ignore if unpaid cancel */
             }
+            await loadAll();
             setBusyPlanSlug(null);
           },
         },
@@ -347,7 +421,8 @@ function SubscriptionsContent() {
       rzp.on("payment.failed", async (failRes: any) => {
         stopPolling();
         toast.push(failRes?.error?.description || "Subscription payment failed. Please try another method.", "error");
-        await api(`/wallet/payments/${orderRes.paymentId}/sync`, { method: "POST" }).catch(() => { });
+        await api(`/subscriptions/payments/${orderRes.paymentId}/sync`, { method: "POST" }).catch(() => { });
+        await loadAll();
         setBusyPlanSlug(null);
       });
       rzp.open();
@@ -359,9 +434,9 @@ function SubscriptionsContent() {
           stopPolling();
           return;
         }
-        void api<{ status: string }>(`/wallet/payments/${orderRes.paymentId}/sync`, { method: "POST" })
+        void api<{ status: string; state?: string }>(`/subscriptions/payments/${orderRes.paymentId}/sync`, { method: "POST" })
           .then((syncRes) => {
-            if (syncRes?.status === "captured" && !settled) {
+            if ((syncRes?.status === "captured" || syncRes?.state === "fulfilled") && !settled) {
               void confirmActivation();
             }
           })
@@ -458,6 +533,46 @@ function SubscriptionsContent() {
         </Card>
       )}
 
+      {subData?.pendingPayment && (subData.pendingPayment.state === "confirming" || subData.pendingPayment.state === "needs_review" || subData.pendingPayment.state === "failed") && (
+        <Card
+          className={cx(
+            "flex flex-wrap items-center justify-between gap-3 p-4 text-xs",
+            subData.pendingPayment.state === "confirming"
+              ? "border-warn/50 bg-warn/10"
+              : "border-bad/40 bg-bad/5",
+          )}
+        >
+          <div className="space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <Badge tone={subData.pendingPayment.state === "confirming" ? "neutral" : "bad"}>
+                {subData.pendingPayment.state === "confirming"
+                  ? "Confirming payment"
+                  : subData.pendingPayment.state === "needs_review"
+                    ? "Needs review"
+                    : "Previous payment failed"}
+              </Badge>
+              <span className="font-mono font-semibold text-fg">Ref: {subData.pendingPayment.invoice}</span>
+              <span className="font-mono text-mut">{subData.pendingPayment.amountFormatted}</span>
+            </div>
+            <p className="text-mut">
+              Purchase ID <span className="font-mono text-fg">{subData.pendingPayment.paymentId}</span>
+              {subData.pendingPayment.gatewayOrderId ? ` · Order ${subData.pendingPayment.gatewayOrderId}` : ""}.{" "}
+              {subData.pendingPayment.reviewReason ||
+                subData.pendingPayment.failureReason ||
+                "Confirm status before starting another payment so you are not charged twice."}
+            </p>
+          </div>
+          <Button
+            size="sm"
+            variant="secondary"
+            loading={syncingPaymentId === subData.pendingPayment.paymentId}
+            onClick={() => void syncSubPaymentStatus(subData.pendingPayment!.paymentId)}
+          >
+            <RefreshCw className="size-3.5 mr-1.5" /> Check payment status
+          </Button>
+        </Card>
+      )}
+
       {loadError && (
         <Card className="flex flex-wrap items-center justify-between gap-3 border-bad/40 p-4 text-sm text-bad">
           <div className="flex items-center gap-2">
@@ -487,8 +602,8 @@ function SubscriptionsContent() {
               <div className="space-y-1.5">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="font-mono text-[11px] uppercase tracking-wider text-mut2">Active Plan</span>
-                  <Badge tone={sub?.hasSubscription ? "accent" : "good"}>
-                    {sub?.hasSubscription ? `${sub.planName} · ${sub.lifecycleStatus || sub.status}` : "Free Daily Tier"}
+                  <Badge tone={sub?.hasSubscription ? "good" : "neutral"}>
+                    {sub?.hasSubscription ? `Plan active · ${sub.planName}` : "Free Daily Tier"}
                   </Badge>
                   {sub?.lockedPricePaise != null && (
                     <Badge tone="neutral">Locked Rate: {formatINR(sub.lockedPricePaise)}</Badge>
@@ -710,10 +825,14 @@ function SubscriptionsContent() {
                       <Button
                         className="w-full"
                         loading={busyPlanSlug === p.slug}
-                        disabled={Boolean(busyPlanSlug)}
+                        disabled={Boolean(busyPlanSlug) || subData?.pendingPayment?.state === "confirming"}
                         onClick={() => void checkoutPlan(p)}
                       >
-                        {isCurrent ? `Renew / Extend ${p.name} (${p.priceFormatted})` : `Activate ${p.name} (${p.priceFormatted})`}
+                        {subData?.pendingPayment?.state === "confirming"
+                          ? "Confirming pending payment..."
+                          : isCurrent
+                            ? `Renew / Extend ${p.name} (${p.priceFormatted})`
+                            : `Activate ${p.name} (${p.priceFormatted})`}
                       </Button>
                     )}
                   </div>

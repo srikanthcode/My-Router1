@@ -17,6 +17,47 @@ async function ensureWallet(tx: any, userId: string) {
 }
 
 /**
+ * Execute wallet credit inside an existing DB transaction so callers can update
+ * purchase/fulfillment tables atomically in the exact same transaction.
+ */
+export async function creditWalletInTx(
+  tx: any,
+  params: CreditParams,
+): Promise<{ balancePaise: number; transactionId: string; deduped: boolean }> {
+  if (params.amountPaise <= 0) throw new ApiError("invalid_request", "Credit amount must be positive");
+  if (params.idempotencyKey) {
+    const existing = await tx
+      .select()
+      .from(walletTransactions)
+      .where(eq(walletTransactions.idempotencyKey, params.idempotencyKey));
+    if (existing.length > 0) {
+      const w = await tx.select().from(wallets).where(eq(wallets.userId, params.userId));
+      return { balancePaise: w[0]?.balancePaise ?? 0, transactionId: existing[0].id, deduped: true };
+    }
+  }
+  await ensureWallet(tx, params.userId);
+  const [row] = await tx
+    .update(wallets)
+    .set({ balancePaise: sql`${wallets.balancePaise} + ${params.amountPaise}`, updatedAt: new Date() })
+    .where(eq(wallets.userId, params.userId))
+    .returning();
+  const balance = row.balancePaise;
+  const [txRow] = await tx
+    .insert(walletTransactions)
+    .values({
+      userId: params.userId,
+      type: params.type,
+      amountPaise: params.amountPaise,
+      balanceAfterPaise: balance,
+      reference: params.reference,
+      idempotencyKey: params.idempotencyKey,
+      metadata: params.metadata ?? {},
+    })
+    .returning();
+  return { balancePaise: balance, transactionId: txRow.id, deduped: false };
+}
+
+/**
  * Credit a wallet inside a DB transaction with an immutable ledger entry (§48).
  * Idempotency-Key prevents double-crediting (§55).
  * Automatically broadcasts real-time wallet updates.
@@ -26,38 +67,7 @@ export async function creditWallet(
 ): Promise<{ balancePaise: number; transactionId: string; deduped: boolean }> {
   if (params.amountPaise <= 0) throw new ApiError("invalid_request", "Credit amount must be positive");
   const db = await getDb();
-  const res = await db.transaction(async (tx: any) => {
-    if (params.idempotencyKey) {
-      const existing = await tx
-        .select()
-        .from(walletTransactions)
-        .where(eq(walletTransactions.idempotencyKey, params.idempotencyKey));
-      if (existing.length > 0) {
-        const w = await tx.select().from(wallets).where(eq(wallets.userId, params.userId));
-        return { balancePaise: w[0]?.balancePaise ?? 0, transactionId: existing[0].id, deduped: true };
-      }
-    }
-    await ensureWallet(tx, params.userId);
-    const [row] = await tx
-      .update(wallets)
-      .set({ balancePaise: sql`${wallets.balancePaise} + ${params.amountPaise}`, updatedAt: new Date() })
-      .where(eq(wallets.userId, params.userId))
-      .returning();
-    const balance = row.balancePaise;
-    const [txRow] = await tx
-      .insert(walletTransactions)
-      .values({
-        userId: params.userId,
-        type: params.type,
-        amountPaise: params.amountPaise,
-        balanceAfterPaise: balance,
-        reference: params.reference,
-        idempotencyKey: params.idempotencyKey,
-        metadata: params.metadata ?? {},
-      })
-      .returning();
-    return { balancePaise: balance, transactionId: txRow.id, deduped: false };
-  });
+  const res = await db.transaction(async (tx: any) => creditWalletInTx(tx, params));
 
   if (!res.deduped) {
     eventHub.publish(params.userId, "wallet.balance.updated", {
@@ -79,17 +89,17 @@ export async function creditWallet(
 export interface DebitParams {
   userId: string;
   amountPaise: number;
+  type?: "usage" | "refund" | "adjustment";
   reference?: string;
   idempotencyKey?: string;
   metadata?: Record<string, unknown>;
 }
 
 /**
- * Debit usage inside an existing transaction. The wallet row is locked so the
- * recorded deduction always matches the actual balance change, even under
- * concurrent requests.
+ * Debit usage or refund clawback inside an existing transaction. The wallet row
+ * is locked so the recorded deduction always matches the actual balance change.
  */
-async function debitWithinTx(
+export async function debitWithinTx(
   tx: any,
   params: DebitParams,
 ): Promise<{
@@ -138,7 +148,7 @@ async function debitWithinTx(
     .insert(walletTransactions)
     .values({
       userId: params.userId,
-      type: "usage",
+      type: params.type ?? "usage",
       amountPaise: -deducted,
       balanceAfterPaise: balance,
       reference: params.reference,
@@ -587,5 +597,5 @@ export async function recordApiKeySpend(apiKeyId: string | null | undefined, amo
       lastUsedAt: new Date(),
     })
     .where(eq(apiKeys.id, apiKeyId))
-    .catch(() => {});
+    .catch(() => { });
 }

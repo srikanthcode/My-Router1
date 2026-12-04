@@ -1,16 +1,25 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
-import { and, desc, eq, gte, inArray, isNull, sql } from "drizzle-orm";
-import { couponRedemptions, coupons, creditPackages, getDb, payments, paymentWebhooks, walletTransactions, plans, subscriptions, users } from "@pro/database";
+import { and, desc, eq, isNull, sql } from "drizzle-orm";
+import { couponRedemptions, coupons, creditPackages, getDb, payments, paymentWebhooks, walletTransactions, subscriptions, users } from "@pro/database";
 import { ApiError, env, formatMoney } from "@pro/shared";
 import { requireUser, resolveSessionUser } from "../lib/auth.js";
-import { creditWallet, getBalance, getWalletFinancialSummary, updateWalletLimits } from "../lib/wallet.js";
-import { getFlag, getNumber } from "../lib/settings.js";
+import { getBalance, getWalletFinancialSummary, updateWalletLimits } from "../lib/wallet.js";
+import { getNumber } from "../lib/settings.js";
 import { getUsdToInrRate } from "../lib/pricing.js";
 import { checkRateLimit } from "../lib/ratelimit.js";
-import { eventHub } from "../lib/events.js";
 import { activateSubscriptionForPayment } from "../lib/subscription.js";
+import {
+  applyRefundForPaymentAtomic,
+  ensureRazorpayOrderForPayment,
+  fulfillCapturedPaymentAtomic,
+  reconcilePaymentRecord,
+  reconcilePendingPaymentsForUser,
+  verifyCheckoutAndReconcile,
+} from "../lib/razorpay-reconciler.js";
+
+export { reconcilePaymentRecord as reconcileSinglePaymentWithRazorpay, reconcilePendingPaymentsForUser };
 
 const SUPPORTED_PAYMENT_METHODS_INR = [
   { id: "upi", label: "UPI (GPay, PhonePe, Paytm, BHIM)", supported: true },
@@ -110,291 +119,6 @@ async function computeRechargeBreakdown(params: {
     walletCreditMinor,
     currency: params.currency,
   };
-}
-
-/**
- * Credits wallet (or activates subscription) once for a verified/captured Razorpay payment.
- * Safe against concurrent /wallet/verify, webhooks, and order reconciliation.
- */
-async function finalizeCapturedPayment(params: {
-  payment: typeof payments.$inferSelect;
-  gatewayPaymentId: string | null;
-}) {
-  const db = await getDb();
-  const payment = params.payment;
-
-  if (payment.status === "captured" || payment.creditedAt) {
-    return { alreadyCredited: true, status: "already_credited" as const, amountPaise: Number(payment.amountPaise) };
-  }
-
-  const paymentMeta = (payment.metadata ?? {}) as {
-    flow?: string;
-    bonusPaise?: number;
-    walletCreditMinor?: number;
-    couponId?: string;
-    currency?: string;
-    packageSlug?: string;
-    planSlug?: string;
-    durationDays?: number;
-  };
-
-  if (paymentMeta.flow === "subscription") {
-    const claimed = await db
-      .update(payments)
-      .set({
-        status: "captured",
-        gatewayPaymentId: params.gatewayPaymentId ?? payment.gatewayPaymentId,
-        creditedAt: new Date(),
-        updatedAt: new Date(),
-      })
-      .where(and(eq(payments.id, payment.id), isNull(payments.creditedAt)))
-      .returning();
-
-    if (claimed.length === 0) {
-      return { alreadyCredited: true, status: "already_credited" as const, amountPaise: Number(payment.amountPaise) };
-    }
-
-    const activated = await activateSubscriptionForPayment({
-      userId: payment.userId,
-      planSlug: paymentMeta.planSlug || "ai-text-combo",
-      paymentId: payment.id,
-      gatewayOrderId: payment.gatewayOrderId,
-      gatewayPaymentId: params.gatewayPaymentId,
-      durationDays: paymentMeta.durationDays,
-    });
-
-    eventHub.publish(payment.userId, "payment.completed", {
-      paymentId: payment.id,
-      invoice: payment.invoiceNumber,
-      amountPaise: Number(payment.amountPaise),
-      amountFormatted: formatMoney(Number(payment.amountPaise)),
-      gateway: "razorpay",
-      planSlug: activated.planSlug,
-    });
-
-    return {
-      alreadyCredited: false,
-      status: "activated" as const,
-      amountPaise: Number(payment.amountPaise),
-      planSlug: activated.planSlug,
-      expiresAt: activated.expiresAt.toISOString(),
-    };
-  }
-
-  const bonus = Number(paymentMeta.bonusPaise ?? 0);
-  const isUSD = (payment.currency || paymentMeta.currency) === "USD";
-  const baseCredit = Number(payment.baseAmountMinor) > 0 ? Number(payment.baseAmountMinor) : Number(payment.amountPaise);
-  const rawCreditMinor = Number(paymentMeta.walletCreditMinor ?? baseCredit + bonus);
-  const usdRate = await getUsdToInrRate();
-  const totalCredit = isUSD ? Math.round(rawCreditMinor * usdRate) : rawCreditMinor;
-
-  const creditRes = await creditWallet({
-    userId: payment.userId,
-    amountPaise: totalCredit,
-    type: "topup",
-    reference: payment.invoiceNumber,
-    idempotencyKey: `pay:${payment.id}`,
-    metadata: {
-      paymentId: payment.id,
-      gatewayPaymentId: params.gatewayPaymentId,
-      bonus,
-      baseAmountMinor: baseCredit,
-      taxPaise: Number(payment.taxPaise ?? 0),
-      gatewayFeePaise: Number(payment.gatewayFeePaise ?? 0),
-      discountPaise: Number(payment.discountPaise ?? 0),
-    },
-  });
-
-  await db
-    .update(payments)
-    .set({
-      status: "captured",
-      gatewayPaymentId: params.gatewayPaymentId ?? payment.gatewayPaymentId,
-      failureReason: null,
-      creditedAt: new Date(),
-      updatedAt: new Date(),
-    })
-    .where(and(eq(payments.id, payment.id), isNull(payments.creditedAt)));
-
-  if (!creditRes.deduped && paymentMeta.couponId) {
-    await db
-      .insert(couponRedemptions)
-      .values({
-        couponId: paymentMeta.couponId,
-        userId: payment.userId,
-        paymentId: payment.id,
-        discountAppliedPaise: Number(payment.discountPaise ?? 0),
-      })
-      .catch(() => { });
-    await db
-      .update(coupons)
-      .set({ usedCount: sql`${coupons.usedCount} + 1` })
-      .where(eq(coupons.id, paymentMeta.couponId))
-      .catch(() => { });
-  }
-
-  const planSlug = paymentMeta.packageSlug;
-  if (planSlug && (planSlug === "builder" || planSlug === "pro" || planSlug === "builder-usd" || planSlug === "pro-usd")) {
-    const targetSlug = planSlug.replace("-usd", "");
-    const planRows = await db.select().from(plans).where(eq(plans.slug, targetSlug));
-    const planRow = planRows[0];
-    if (planRow) {
-      const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
-      const existingSub = await db.select().from(subscriptions).where(eq(subscriptions.userId, payment.userId));
-      if (existingSub.length > 0) {
-        await db
-          .update(subscriptions)
-          .set({ planId: planRow.id, status: "active", startedAt: new Date(), expiresAt })
-          .where(eq(subscriptions.userId, payment.userId));
-      } else {
-        await db.insert(subscriptions).values({
-          userId: payment.userId,
-          planId: planRow.id,
-          status: "active",
-          startedAt: new Date(),
-          expiresAt,
-        });
-      }
-    }
-  }
-
-  if (!creditRes.deduped) {
-    eventHub.publish(payment.userId, "payment.completed", {
-      paymentId: payment.id,
-      invoice: payment.invoiceNumber,
-      amountPaise: totalCredit,
-      amountFormatted: formatMoney(totalCredit),
-      gateway: "razorpay",
-    });
-  }
-
-  return {
-    alreadyCredited: creditRes.deduped,
-    status: creditRes.deduped ? ("already_credited" as const) : ("captured" as const),
-    amountPaise: totalCredit,
-  };
-}
-
-/**
- * Queries Razorpay directly for the authoritative payment state on a gateway order.
- * Auto-captures authorized UPI/card payments when needed and credits the user's wallet.
- */
-export async function reconcileSinglePaymentWithRazorpay(
-  payment: typeof payments.$inferSelect,
-  fetchImpl: typeof fetch = fetch,
-): Promise<{ synced: boolean; status: string; amountPaise: number; failureReason?: string | null }> {
-  if (payment.status === "captured" || payment.creditedAt) {
-    return { synced: false, status: "captured", amountPaise: Number(payment.amountPaise) };
-  }
-  if (payment.status === "refunded" || payment.gateway !== "razorpay" || !payment.gatewayOrderId) {
-    return { synced: false, status: payment.status, amountPaise: Number(payment.amountPaise), failureReason: payment.failureReason };
-  }
-  if (!env.razorpayKeyId || !env.razorpayKeySecret) {
-    return { synced: false, status: payment.status, amountPaise: Number(payment.amountPaise), failureReason: payment.failureReason };
-  }
-
-  const auth = Buffer.from(`${env.razorpayKeyId}:${env.razorpayKeySecret}`).toString("base64");
-  const db = await getDb();
-
-  const orderPayRes = await fetchImpl(`https://api.razorpay.com/v1/orders/${encodeURIComponent(payment.gatewayOrderId)}/payments`, {
-    method: "GET",
-    headers: { authorization: `Basic ${auth}` },
-    signal: AbortSignal.timeout(8000),
-  });
-
-  if (!orderPayRes.ok) {
-    return { synced: false, status: payment.status, amountPaise: Number(payment.amountPaise) };
-  }
-
-  const data = (await orderPayRes.json()) as {
-    items?: Array<{
-      id: string;
-      status: string;
-      amount: number;
-      currency: string;
-      error_description?: string | null;
-      error_reason?: string | null;
-    }>;
-  };
-  const items = Array.isArray(data?.items) ? data.items : [];
-
-  const capturedItem = items.find((i) => i.status === "captured");
-  if (capturedItem) {
-    const fin = await finalizeCapturedPayment({ payment, gatewayPaymentId: capturedItem.id });
-    return { synced: !fin.alreadyCredited, status: "captured", amountPaise: fin.amountPaise };
-  }
-
-  const authorizedItem = items.find((i) => i.status === "authorized");
-  if (authorizedItem) {
-    const capRes = await fetchImpl(`https://api.razorpay.com/v1/payments/${encodeURIComponent(authorizedItem.id)}/capture`, {
-      method: "POST",
-      headers: { authorization: `Basic ${auth}`, "content-type": "application/json" },
-      body: JSON.stringify({
-        amount: authorizedItem.amount || Number(payment.amountPaise),
-        currency: authorizedItem.currency || payment.currency || "INR",
-      }),
-      signal: AbortSignal.timeout(8000),
-    });
-    if (capRes.ok) {
-      const fin = await finalizeCapturedPayment({ payment, gatewayPaymentId: authorizedItem.id });
-      return { synced: !fin.alreadyCredited, status: "captured", amountPaise: fin.amountPaise };
-    }
-    const errText = await capRes.text().catch(() => "");
-    // If capture returned already captured, finalize anyway
-    if (errText.toLowerCase().includes("already been captured")) {
-      const fin = await finalizeCapturedPayment({ payment, gatewayPaymentId: authorizedItem.id });
-      return { synced: !fin.alreadyCredited, status: "captured", amountPaise: fin.amountPaise };
-    }
-  }
-
-  const hasInFlight = items.some((i) => i.status === "created");
-  const latestFailed = items.find((i) => i.status === "failed");
-  if (latestFailed && !hasInFlight) {
-    const reasonText = latestFailed.error_reason
-      ? `[${latestFailed.error_reason}] ${latestFailed.error_description || ""}`.trim()
-      : latestFailed.error_description || "Payment failed at gateway.";
-    await db
-      .update(payments)
-      .set({
-        status: "failed",
-        gatewayPaymentId: latestFailed.id,
-        failureReason: reasonText.slice(0, 200),
-        updatedAt: new Date(),
-      })
-      .where(and(eq(payments.id, payment.id), isNull(payments.creditedAt)))
-      .catch(() => { });
-    return { synced: true, status: "failed", amountPaise: Number(payment.amountPaise), failureReason: reasonText.slice(0, 200) };
-  }
-
-  return { synced: false, status: payment.status, amountPaise: Number(payment.amountPaise), failureReason: payment.failureReason };
-}
-
-export async function reconcilePendingPaymentsForUser(userId: string): Promise<void> {
-  if (process.env.VITEST) return;
-  if (!env.razorpayKeyId || !env.razorpayKeySecret) return;
-  try {
-    const db = await getDb();
-    const cutoff = new Date(Date.now() - 48 * 3600_000);
-    const pending = await db
-      .select()
-      .from(payments)
-      .where(
-        and(
-          eq(payments.userId, userId),
-          eq(payments.gateway, "razorpay"),
-          inArray(payments.status, ["created", "authorized"]),
-          isNull(payments.creditedAt),
-          gte(payments.createdAt, cutoff),
-        ),
-      )
-      .orderBy(desc(payments.createdAt))
-      .limit(5);
-
-    if (pending.length === 0) return;
-    await Promise.allSettled(pending.map((p) => reconcileSinglePaymentWithRazorpay(p).catch(() => null)));
-  } catch {
-    /* reconciliation is best-effort and must never break /wallet or /payments reads */
-  }
 }
 
 export async function walletRoutes(app: FastifyInstance) {
@@ -520,8 +244,9 @@ export async function walletRoutes(app: FastifyInstance) {
   });
 
   /**
-   * Create a checkout for a credit package (§46). The wallet is credited ONLY
-   * by verified webhook — never on frontend success.
+   * Create a wallet recharge purchase & Razorpay order server-side before Checkout.
+   * Uses idempotency keys + receipt lookup to recover ambiguous timeouts cleanly
+   * without duplicate charges, and never requires webhooks to credit.
    */
   app.post("/wallet/checkout", async (request, reply) => {
     const user = await requireUser(request);
@@ -582,6 +307,15 @@ export async function walletRoutes(app: FastifyInstance) {
       const existing = await db.select().from(payments).where(eq(payments.idempotencyKey, body.idempotencyKey));
       if (existing.length > 0) {
         const p = existing[0]!;
+        let orderId = p.gatewayOrderId;
+        if (!orderId && env.razorpayKeyId && env.razorpayKeySecret) {
+          const ensured = await ensureRazorpayOrderForPayment({
+            payment: p,
+            checkExistingReceiptFirst: true,
+            notes: { uno_payment_id: p.id, currency: p.currency, flow: "wallet_recharge" },
+          });
+          orderId = ensured.gatewayOrderId;
+        }
         return reply.send({
           paymentId: p.id,
           invoice: p.invoiceNumber,
@@ -592,9 +326,11 @@ export async function walletRoutes(app: FastifyInstance) {
           discountPaise: p.discountPaise,
           currency: p.currency,
           status: p.status,
+          purchaseType: p.purchaseType,
           gateway: p.gateway,
-          gatewayOrderId: p.gatewayOrderId,
+          gatewayOrderId: orderId,
           keyId: env.razorpayKeyId,
+          supportedMethods: selectedCurrency === "USD" ? SUPPORTED_PAYMENT_METHODS_USD : SUPPORTED_PAYMENT_METHODS_INR,
         });
       }
     }
@@ -616,6 +352,7 @@ export async function walletRoutes(app: FastifyInstance) {
       userId: user.id,
       packageId: dbPkg ? dbPkg.id : null,
       gateway: "razorpay",
+      purchaseType: "wallet_topup",
       amountPaise: breakdown.payableMinor,
       currency: selectedCurrency,
       baseAmountMinor: breakdown.baseAmountMinor,
@@ -624,9 +361,11 @@ export async function walletRoutes(app: FastifyInstance) {
       discountPaise: breakdown.discountPaise,
       couponCode: breakdown.couponCode,
       status: "created",
+      nextReconcileAt: new Date(Date.now() + 30_000),
       idempotencyKey: body.idempotencyKey ?? null,
       invoiceNumber: invoice,
       metadata: {
+        flow: "wallet_recharge",
         bonusPaise: breakdown.bonusPaise,
         walletCreditMinor: breakdown.walletCreditMinor,
         packageSlug: slugLabel,
@@ -637,26 +376,11 @@ export async function walletRoutes(app: FastifyInstance) {
     }).returning();
     const payment = paymentRows[0]!;
 
-    // Create Razorpay order server-side for the exact validated payableMinor.
-    const auth = Buffer.from(`${env.razorpayKeyId}:${env.razorpayKeySecret}`).toString("base64");
-    const res = await fetch("https://api.razorpay.com/v1/orders", {
-      method: "POST",
-      headers: { authorization: `Basic ${auth}`, "content-type": "application/json" },
-      body: JSON.stringify({
-        amount: breakdown.payableMinor,
-        currency: selectedCurrency,
-        receipt: invoice,
-        payment_capture: 1,
-        notes: { uno_payment_id: payment.id, currency: selectedCurrency, flow: "wallet_recharge" },
-      }),
+    const { gatewayOrderId } = await ensureRazorpayOrderForPayment({
+      payment,
+      notes: { uno_payment_id: payment.id, currency: selectedCurrency, flow: "wallet_recharge" },
     });
-    if (!res.ok) {
-      const text = await res.text();
-      await db.update(payments).set({ status: "failed", failureReason: text.slice(0, 200), updatedAt: new Date() }).where(eq(payments.id, payment.id)).catch(() => { });
-      throw new ApiError("provider_error", `Payment gateway rejected this amount/order: ${text.slice(0, 200)}`);
-    }
-    const order = (await res.json()) as { id: string };
-    await db.update(payments).set({ gatewayOrderId: order.id, updatedAt: new Date() }).where(eq(payments.id, payment.id));
+
     return reply.send({
       paymentId: payment.id,
       invoice,
@@ -668,17 +392,18 @@ export async function walletRoutes(app: FastifyInstance) {
       bonusPaise: breakdown.bonusPaise,
       walletCreditMinor: breakdown.walletCreditMinor,
       currency: selectedCurrency,
+      purchaseType: "wallet_topup",
       gateway: "razorpay",
-      gatewayOrderId: order.id,
+      gatewayOrderId,
       keyId: env.razorpayKeyId,
       supportedMethods: selectedCurrency === "USD" ? SUPPORTED_PAYMENT_METHODS_USD : SUPPORTED_PAYMENT_METHODS_INR,
     });
   });
 
   /**
-   * Client-side Razorpay payment verification (§46).
-   * Verifies the cryptographic HMAC SHA-256 signature generated by Razorpay
-   * upon successful customer checkout and credits the wallet immediately.
+   * Webhook-free Checkout verification: validates stored order_id + HMAC signature,
+   * fetches authoritative Razorpay payment state, enforces amount/currency/order match,
+   * respects capture mode, and commits credit inside a single PostgreSQL transaction.
    */
   app.post("/wallet/verify", async (request, reply) => {
     const user = await requireUser(request);
@@ -689,45 +414,31 @@ export async function walletRoutes(app: FastifyInstance) {
       razorpaySignature: z.string(),
     }).parse(request.body);
 
-    const secret = env.razorpayKeySecret;
-    if (!secret) {
-      throw new ApiError("provider_unavailable", "Payment verification is not configured.");
-    }
-    const expected = createHmac("sha256", secret)
-      .update(`${body.razorpayOrderId}|${body.razorpayPaymentId}`)
-      .digest("hex");
+    const res = await verifyCheckoutAndReconcile({
+      userId: user.id,
+      paymentId: body.paymentId,
+      expectedPurchaseType: "wallet_topup",
+      razorpayPaymentId: body.razorpayPaymentId,
+      razorpayOrderId: body.razorpayOrderId,
+      razorpaySignature: body.razorpaySignature,
+    });
 
-    const expectedBuf = Buffer.from(expected, "utf8");
-    const receivedBuf = Buffer.from(body.razorpaySignature, "utf8");
-    if (expectedBuf.length !== receivedBuf.length || !timingSafeEqual(expectedBuf, receivedBuf)) {
-      throw new ApiError("forbidden", "Payment verification failed: invalid signature.");
-    }
-
-    const db = await getDb();
-    const paymentRows = await db.select().from(payments).where(eq(payments.id, body.paymentId));
-    const payment = paymentRows[0];
-    if (!payment) {
-      throw new ApiError("not_found", "Payment record not found.");
+    if (res.state === "failed") {
+      throw new ApiError("provider_error", res.failureReason || "Razorpay reported payment failed.");
     }
 
-    if (payment.userId !== user.id) {
-      throw new ApiError("forbidden", "Payment belongs to another user.");
-    }
-    if (payment.gatewayOrderId && payment.gatewayOrderId !== body.razorpayOrderId) {
-      throw new ApiError("forbidden", "Payment verification failed: order ID mismatch.");
-    }
-
-    if (payment.status === "captured" || payment.creditedAt) {
-      return reply.send({ success: true, status: "already_credited", paymentId: payment.id, invoice: payment.invoiceNumber });
-    }
-
-    const fin = await finalizeCapturedPayment({ payment, gatewayPaymentId: body.razorpayPaymentId });
+    const balancePaise = await getBalance(user.id);
     return reply.send({
       success: true,
-      status: fin.status,
-      amountPaise: fin.amountPaise,
-      paymentId: payment.id,
-      ...(fin.planSlug ? { planSlug: fin.planSlug, expiresAt: fin.expiresAt } : {}),
+      confirming: res.state === "confirming",
+      state: res.state,
+      status: res.state === "already_fulfilled" ? "already_credited" : res.status,
+      amountPaise: res.amountPaise,
+      balancePaise,
+      balanceFormatted: formatMoney(balancePaise),
+      paymentId: res.paymentId,
+      gatewayPaymentId: res.gatewayPaymentId,
+      gatewayOrderId: res.gatewayOrderId,
     });
   });
 
@@ -738,9 +449,15 @@ export async function walletRoutes(app: FastifyInstance) {
     const rows = await db.select().from(payments).where(eq(payments.id, id));
     const payment = rows[0];
     if (!payment || payment.userId !== user.id) throw new ApiError("not_found", "Payment not found.");
-    const res = await reconcileSinglePaymentWithRazorpay(payment);
+    const res = await reconcilePaymentRecord(payment, { checkRefunds: true });
     const balancePaise = await getBalance(user.id);
-    return { ok: true, ...res, balancePaise, balanceFormatted: formatMoney(balancePaise), paymentId: payment.id };
+    return {
+      ...res,
+      ok: true,
+      balancePaise,
+      balanceFormatted: formatMoney(balancePaise),
+      paymentId: payment.id,
+    };
   });
 
   /**
@@ -788,28 +505,40 @@ export async function walletRoutes(app: FastifyInstance) {
     });
 
     if (event.event === "payment.failed" && orderId) {
-      await db
-        .update(payments)
-        .set({
-          status: "failed",
-          gatewayPaymentId: paymentEntity?.id ?? null,
-          failureReason: paymentEntity?.error_description ?? "Payment failed at gateway.",
-          updatedAt: new Date(),
-        })
-        .where(eq(payments.gatewayOrderId, orderId));
+      const pendingRows = await db
+        .select()
+        .from(payments)
+        .where(and(eq(payments.gatewayOrderId, orderId), isNull(payments.creditedAt)))
+        .orderBy(desc(payments.createdAt))
+        .limit(1);
+      if (pendingRows[0]) {
+        await db
+          .update(payments)
+          .set({
+            status: "failed",
+            gatewayPaymentId: paymentEntity?.id ?? pendingRows[0].gatewayPaymentId,
+            failureReason: paymentEntity?.error_description ?? "Payment failed at gateway.",
+            nextReconcileAt: null,
+            updatedAt: new Date(),
+          })
+          .where(and(eq(payments.id, pendingRows[0].id), isNull(payments.creditedAt)));
+      }
       return reply.send({ status: "failure_recorded" });
     }
 
     if ((event.event === "refund.processed" || event.event === "refund.created") && refundEntity?.payment_id) {
-      await db
-        .update(payments)
-        .set({
-          status: "refunded",
-          refundId: refundEntity.id ?? null,
-          refundedAt: new Date(),
-          updatedAt: new Date(),
-        })
+      const refundedRows = await db
+        .select()
+        .from(payments)
         .where(eq(payments.gatewayPaymentId, refundEntity.payment_id));
+      if (refundedRows[0]) {
+        await applyRefundForPaymentAtomic({
+          payment: refundedRows[0],
+          refundId: refundEntity.id ?? `rzp_refund_${refundEntity.payment_id}`,
+          refundAmountPaise: Number(refundEntity.amount ?? refundedRows[0].amountPaise),
+          reason: "Refund webhook processed",
+        });
+      }
       return reply.send({ status: "refund_recorded" });
     }
 
@@ -850,16 +579,15 @@ export async function walletRoutes(app: FastifyInstance) {
       return reply.send({ status: "already_credited" });
     }
 
-    if (event.event === "payment.authorized" && paymentEntity?.id && env.razorpayKeyId && env.razorpayKeySecret) {
-      const auth = Buffer.from(`${env.razorpayKeyId}:${env.razorpayKeySecret}`).toString("base64");
-      await fetch(`https://api.razorpay.com/v1/payments/${encodeURIComponent(paymentEntity.id)}/capture`, {
-        method: "POST",
-        headers: { authorization: `Basic ${auth}`, "content-type": "application/json" },
-        body: JSON.stringify({ amount: Number(payment.amountPaise), currency: payment.currency || "INR" }),
-      }).catch(() => null);
+    if (event.event === "payment.authorized") {
+      const rec = await reconcilePaymentRecord(payment, { hintedPaymentId: paymentEntity?.id ?? null });
+      return reply.send({ status: rec.state === "fulfilled" || rec.state === "already_fulfilled" ? "credited" : "confirming" });
     }
 
-    const fin = await finalizeCapturedPayment({ payment, gatewayPaymentId: paymentEntity?.id ?? null });
+    const fin = await fulfillCapturedPaymentAtomic({
+      payment,
+      gatewayPaymentId: paymentEntity?.id ?? payment.gatewayPaymentId ?? `rzp_${payment.id}`,
+    });
     return reply.send({ status: fin.status === "activated" ? "subscription_activated" : fin.alreadyCredited ? "already_credited" : "credited" });
   };
 
@@ -937,20 +665,42 @@ export async function walletRoutes(app: FastifyInstance) {
     const db = await getDb();
     const rows = await db.select().from(payments).where(eq(payments.userId, user.id)).orderBy(desc(payments.createdAt)).limit(50);
     return {
-      items: rows.map((p) => ({
-        id: p.id,
-        invoice: p.invoiceNumber,
-        amountPaise: p.amountPaise,
-        baseAmountMinor: p.baseAmountMinor,
-        taxPaise: p.taxPaise,
-        discountPaise: p.discountPaise,
-        currency: p.currency,
-        amountFormatted: formatMoney(p.amountPaise, p.currency === "USD" ? "USD" : "INR"),
-        gateway: p.gateway,
-        status: p.status,
-        failureReason: p.failureReason,
-        createdAt: p.createdAt.toISOString(),
-      })),
+      items: rows.map((p) => {
+        const meta = (p.metadata ?? {}) as { flow?: string; packageSlug?: string; planSlug?: string };
+        const state =
+          p.status === "captured" || p.creditedAt
+            ? "fulfilled"
+            : p.needsReview
+              ? "needs_review"
+              : p.status === "failed"
+                ? "failed"
+                : p.status === "refunded"
+                  ? "refunded"
+                  : "confirming";
+        return {
+          id: p.id,
+          invoice: p.invoiceNumber,
+          purchaseType: p.purchaseType || (meta.flow === "subscription" ? "subscription" : "wallet_topup"),
+          planSlug: meta.planSlug ?? null,
+          packageSlug: meta.packageSlug ?? null,
+          amountPaise: p.amountPaise,
+          baseAmountMinor: p.baseAmountMinor,
+          taxPaise: p.taxPaise,
+          discountPaise: p.discountPaise,
+          currency: p.currency,
+          amountFormatted: formatMoney(p.amountPaise, p.currency === "USD" ? "USD" : "INR"),
+          gateway: p.gateway,
+          gatewayOrderId: p.gatewayOrderId,
+          gatewayPaymentId: p.gatewayPaymentId,
+          status: p.status,
+          state,
+          needsReview: p.needsReview,
+          reviewReason: p.reviewReason,
+          failureReason: p.failureReason,
+          creditedAt: p.creditedAt ? p.creditedAt.toISOString() : null,
+          createdAt: p.createdAt.toISOString(),
+        };
+      }),
     };
   });
 }

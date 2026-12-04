@@ -1,3 +1,4 @@
+import { sql } from "drizzle-orm";
 import {
   bigint,
   boolean,
@@ -247,6 +248,12 @@ export const payments = pgTable(
     discountPaise: bigint("discount_paise", { mode: "number" }).notNull().default(0),
     couponCode: text("coupon_code"),
     failureReason: text("failure_reason"),
+    purchaseType: text("purchase_type").notNull().default("wallet_topup"),
+    reconcileAttempts: integer("reconcile_attempts").notNull().default(0),
+    lastReconciledAt: timestamp("last_reconciled_at", { withTimezone: true, mode: "date" }),
+    nextReconcileAt: timestamp("next_reconcile_at", { withTimezone: true, mode: "date" }),
+    needsReview: boolean("needs_review").notNull().default(false),
+    reviewReason: text("review_reason"),
     refundedAt: timestamp("refunded_at", { withTimezone: true, mode: "date" }),
     refundId: text("refund_id"),
     status: paymentStatusEnum("status").notNull().default("created"),
@@ -260,8 +267,10 @@ export const payments = pgTable(
   (t) => [
     uniqueIndex("payments_idem_uq").on(t.idempotencyKey),
     uniqueIndex("payments_invoice_uq").on(t.invoiceNumber),
+    uniqueIndex("payments_gateway_payment_uq").on(t.gatewayPaymentId).where(sql`${t.gatewayPaymentId} IS NOT NULL`),
     index("payments_user_idx").on(t.userId),
     index("payments_gateway_order_idx").on(t.gatewayOrderId),
+    index("payments_reconcile_idx").on(t.gateway, t.status, t.nextReconcileAt),
   ],
 );
 

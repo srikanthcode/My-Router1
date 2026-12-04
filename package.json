@@ -13,6 +13,8 @@
     "build": "node scripts/build.mjs",
     "start": "node --max-old-space-size=192 --expose-gc scripts/start-prod.mjs",
     "start:api": "node --max-old-space-size=192 --expose-gc scripts/start-prod.mjs",
+    "reconcile:payments": "tsx apps/api/src/scripts/reconcile-payments.ts",
+    "reconcile:payments:prod": "node --max-old-space-size=128 dist/reconcile-payments.mjs",
     "db:generate": "npx --yes drizzle-kit@0.31.11 generate",
     "db:migrate": "tsx packages/database/src/migrate.ts",
     "db:seed": "tsx packages/database/src/seed.ts",
