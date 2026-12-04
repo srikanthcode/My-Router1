@@ -4,6 +4,7 @@ import { z } from "zod";
 import { ApiError, DEFAULT_USD_TO_INR_DISPLAY_RATE, calculateModelPricing, isStrictlyPromotionalEligible } from "@pro/shared";
 import { getDb, requests, users } from "@pro/database";
 import { getProviderDetail, getModelDetail, listModels, listProviders } from "../lib/catalog.js";
+import { getNumber } from "../lib/settings.js";
 import { ModelCatalogService, ModelProfileRegistry } from "@pro/routing";
 
 function truthy(v: unknown): boolean {
@@ -134,7 +135,7 @@ export async function catalogRoutes(app: FastifyInstance) {
       sort: q.sort || "rank",
     });
 
-    const displayRate = DEFAULT_USD_TO_INR_DISPLAY_RATE;
+    const displayRate = await getNumber("USD_TO_INR_RATE", DEFAULT_USD_TO_INR_DISPLAY_RATE);
 
     const pricingItems = res.items.map((m) => {
       const inputUsd = m.customerPricingUsd?.inputPerMillion ?? 0;
@@ -150,7 +151,7 @@ export async function catalogRoutes(app: FastifyInstance) {
         category: m.category,
         pricingStatus: m.pricingStatus ?? "approved",
         isPromotional: isPromo,
-        promoDurationHours: isPromo ? 48 : 0,
+        promoDurationHours: 0,
         upstreamCostUsd: m.upstreamCostUsd ?? null,
         customerPricingUsd: {
           inputPerMillion: inputUsd,

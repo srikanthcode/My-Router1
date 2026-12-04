@@ -76,6 +76,14 @@ export default function AdminPage() {
     dailyFreeTokensPerModel: 1_000_000,
     dailyFreeEligibleModels: "deepseek-v4.1-flash,qwen3.8-27b",
     dailyQuotaTimezone: "Asia/Kolkata",
+    walletMinTopupPaise: 100,
+    walletMaxTopupPaise: 10_000_000,
+    walletTaxPercent: 0,
+    gatewayFeePercent: 0,
+    usdToInrRate: 85,
+    textComboPricePaise: 19900,
+    textComboAllowancePaise: 10000,
+    textComboEligibleModels: "gpt-oss-20b,ling-3.1-flash,deepseek-v4.1-flash,qwen3.8-27b",
     proUnlimitedPricePaise: 10000,
     proUnlimitedPriceUsdCents: 100,
     proUnlimitedDurationDays: 15,
@@ -84,6 +92,32 @@ export default function AdminPage() {
     proFairUseConcurrency: 8,
     proFairUseDailySoftTokens: 25_000_000,
   });
+  const [adminPlans, setAdminPlans] = useState<Array<{
+    id: string;
+    slug: string;
+    name: string;
+    pricePaise: number;
+    monthlyAllowancePaise: number;
+    durationDays: number;
+    version: number;
+    active: boolean;
+    eligibleModels: string[];
+  }>>([]);
+  const [adminCoupons, setAdminCoupons] = useState<Array<{
+    id: string;
+    code: string;
+    description: string;
+    discountType: string;
+    discountValue: number;
+    minOrderPaise: number;
+    appliesTo: string;
+    usedCount: number;
+    active: boolean;
+  }>>([]);
+  const [newCouponCode, setNewCouponCode] = useState("");
+  const [newCouponType, setNewCouponType] = useState<"percent" | "fixed_paise" | "bonus_paise">("percent");
+  const [newCouponVal, setNewCouponVal] = useState(10);
+  const [creatingCoupon, setCreatingCoupon] = useState(false);
   const [catalogModels, setCatalogModels] = useState<Array<{
     id: string;
     slug: string;
@@ -92,7 +126,7 @@ export default function AdminPage() {
     providers: Array<{ linkId: string; providerSlug: string; providerName: string; providerModelId: string; priority: number; status: string }>;
   }>>([]);
   const [billingOverview, setBillingOverview] = useState<{
-    subscriptions: Array<{ id: string; email: string; planName: string; status: string; startedAt: string; expiresAt: string | null }>;
+    subscriptions: Array<{ id: string; email: string; planName: string; status: string; lifecycleStatus?: string; startedAt: string; expiresAt: string | null }>;
     payments: Array<{ id: string; email: string; invoice: string; amountPaise: number; status: string; gatewayOrderId: string | null; metadata?: Record<string, unknown>; createdAt: string }>;
     quotas: Array<{ userId: string; email: string; modelSlug: string; dayKey: string; tokensConsumed: number; tokensReserved: number }>;
   }>({ subscriptions: [], payments: [], quotas: [] });
@@ -164,6 +198,14 @@ export default function AdminPage() {
       dailyAllowanceTokens?: number;
       dailyFreeEligibleModels?: string[];
       dailyQuotaTimezone?: string;
+      walletMinTopupPaise?: number;
+      walletMaxTopupPaise?: number;
+      walletTaxPercent?: number;
+      gatewayFeePercent?: number;
+      usdToInrRate?: number;
+      textComboPricePaise?: number;
+      textComboAllowancePaise?: number;
+      textComboEligibleModels?: string[];
       proUnlimitedPricePaise?: number;
       proUnlimitedPriceUsdCents?: number;
       proUnlimitedDurationDays?: number;
@@ -171,6 +213,7 @@ export default function AdminPage() {
       proFairUseRpm?: number;
       proFairUseConcurrency?: number;
       proFairUseDailySoftTokens?: number;
+      plans?: typeof adminPlans;
       catalogModels?: typeof catalogModels;
     }>("/admin/billing/config")
       .then((cfg) => {
@@ -181,10 +224,21 @@ export default function AdminPage() {
         const passCsv = Array.isArray(cfg.proUnlimitedEligibleModels)
           ? cfg.proUnlimitedEligibleModels.join(",")
           : freeCsv;
+        const comboCsv = Array.isArray(cfg.textComboEligibleModels)
+          ? cfg.textComboEligibleModels.join(",")
+          : "gpt-oss-20b,ling-3.1-flash,deepseek-v4.1-flash,qwen3.8-27b";
         setBillingCfg({
           dailyFreeTokensPerModel: cfg.dailyAllowanceTokens ?? cfg.dailyFreeTokensPerModel ?? 1_000_000,
           dailyFreeEligibleModels: freeCsv,
           dailyQuotaTimezone: cfg.dailyQuotaTimezone ?? "Asia/Kolkata",
+          walletMinTopupPaise: cfg.walletMinTopupPaise ?? 100,
+          walletMaxTopupPaise: cfg.walletMaxTopupPaise ?? 10_000_000,
+          walletTaxPercent: cfg.walletTaxPercent ?? 0,
+          gatewayFeePercent: cfg.gatewayFeePercent ?? 0,
+          usdToInrRate: cfg.usdToInrRate ?? 85,
+          textComboPricePaise: cfg.textComboPricePaise ?? 19900,
+          textComboAllowancePaise: cfg.textComboAllowancePaise ?? 10000,
+          textComboEligibleModels: comboCsv,
           proUnlimitedPricePaise: cfg.proUnlimitedPricePaise ?? 10000,
           proUnlimitedPriceUsdCents: cfg.proUnlimitedPriceUsdCents ?? 100,
           proUnlimitedDurationDays: cfg.proUnlimitedDurationDays ?? 15,
@@ -193,6 +247,7 @@ export default function AdminPage() {
           proFairUseConcurrency: cfg.proFairUseConcurrency ?? 8,
           proFairUseDailySoftTokens: cfg.proFairUseDailySoftTokens ?? 25_000_000,
         });
+        if (Array.isArray(cfg.plans)) setAdminPlans(cfg.plans);
         if (Array.isArray(cfg.catalogModels)) {
           setCatalogModels(cfg.catalogModels);
           const first = cfg.catalogModels[0];
@@ -208,6 +263,11 @@ export default function AdminPage() {
     api<typeof billingOverview>("/admin/billing/overview")
       .then((ov) => {
         if (ov && Array.isArray(ov.subscriptions)) setBillingOverview(ov);
+      })
+      .catch(() => { });
+    api<{ items?: typeof adminCoupons }>("/admin/coupons")
+      .then((res) => {
+        if (Array.isArray(res?.items)) setAdminCoupons(res.items);
       })
       .catch(() => { });
     // Attempt to load live overview if available
@@ -371,7 +431,7 @@ export default function AdminPage() {
               activeTab === "promotions" ? "bg-accent text-accent-ink font-semibold shadow-xs" : "text-mut hover:text-fg"
             )}
           >
-            Free Models &amp; Pass Scope
+            Free Tier &amp; Combo Scope
           </button>
           <button
             onClick={() => setActiveTab("diagnostics")}
@@ -380,7 +440,7 @@ export default function AdminPage() {
               activeTab === "diagnostics" ? "bg-accent text-accent-ink font-semibold shadow-xs" : "text-mut hover:text-fg"
             )}
           >
-            Diagnostics & Plans
+            Plans, Coupons &amp; Billing
           </button>
         </div>
       </div>
@@ -849,35 +909,53 @@ export default function AdminPage() {
         </div>
       )}
 
-      {/* ── TAB 5: FREE MODELS & PASS ELIGIBILITY OVERVIEW ── */}
+      {/* ── TAB 5: FREE MODELS & AI TEXT COMBO SCOPE OVERVIEW ── */}
       {activeTab === "promotions" && (
         <div className="space-y-6">
           <Card className="p-5 space-y-4">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2 text-accent">
                 <Sparkles className="size-5" />
-                <h2 className="text-sm font-semibold text-fg">Active Daily Free Allowance &amp; 15-Day Pass Models</h2>
+                <h2 className="text-sm font-semibold text-fg">Active Free Allowance &amp; ₹199 AI Text Combo Models</h2>
               </div>
               <Badge tone="good">Live Enforced</Badge>
             </div>
 
             <p className="text-xs text-mut leading-relaxed">
               The Free Plan provides <strong className="text-fg">{billingCfg.dailyFreeTokensPerModel.toLocaleString()} tokens/day</strong> (resetting in <strong className="text-fg">{billingCfg.dailyQuotaTimezone}</strong>), and the{" "}
-              <strong className="text-fg">{billingCfg.proUnlimitedDurationDays}-Day Unlimited Pass (₹{Math.round(billingCfg.proUnlimitedPricePaise / 100)} / ${(billingCfg.proUnlimitedPriceUsdCents / 100).toFixed(0)})</strong> removes that cap strictly for the designated eligible models configured in <strong className="text-fg">Diagnostics &amp; Plans</strong>.
+              <strong className="text-fg">AI Text Combo (₹{Math.round(billingCfg.textComboPricePaise / 100)}/mo)</strong> bundles a{" "}
+              <strong className="text-fg">₹{Math.round(billingCfg.textComboAllowancePaise / 100)} metered allowance</strong> across 4 verified tool-capable models.
             </p>
 
-            <div className="rounded-xl border border-line bg-panel p-4">
-              <h3 className="text-xs font-semibold text-fg">Currently Designated Models</h3>
-              <div className="mt-3 grid gap-3 sm:grid-cols-2">
-                {billingCfg.dailyFreeEligibleModels.split(",").map((s) => s.trim()).filter(Boolean).map((slug, idx) => (
-                  <div key={slug} className="rounded-lg border border-accent/30 bg-accent/5 p-3 flex items-center justify-between">
-                    <div>
-                      <div className="text-xs font-semibold text-fg">Designated Model #{idx + 1}</div>
-                      <div className="font-mono text-[11px] text-accent">{slug}</div>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div className="rounded-xl border border-line bg-panel p-4">
+                <h3 className="text-xs font-semibold text-fg">Daily Free Models</h3>
+                <div className="mt-3 space-y-2">
+                  {billingCfg.dailyFreeEligibleModels.split(",").map((s) => s.trim()).filter(Boolean).map((slug, idx) => (
+                    <div key={slug} className="rounded-lg border border-good/30 bg-good/5 p-3 flex items-center justify-between">
+                      <div>
+                        <div className="text-xs font-semibold text-fg">Free Model #{idx + 1}</div>
+                        <div className="font-mono text-[11px] text-accent">{slug}</div>
+                      </div>
+                      <Badge tone="free">1M / Day Free</Badge>
                     </div>
-                    <Badge tone="free">Free + 15-Day Pass</Badge>
-                  </div>
-                ))}
+                  ))}
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-line bg-panel p-4">
+                <h3 className="text-xs font-semibold text-fg">AI Text Combo Models ({billingCfg.textComboEligibleModels.split(",").filter(Boolean).length})</h3>
+                <div className="mt-3 space-y-2">
+                  {billingCfg.textComboEligibleModels.split(",").map((s) => s.trim()).filter(Boolean).map((slug, idx) => (
+                    <div key={slug} className="rounded-lg border border-accent/30 bg-accent/5 p-3 flex items-center justify-between">
+                      <div>
+                        <div className="text-xs font-semibold text-fg">Combo Slot #{idx + 1}</div>
+                        <div className="font-mono text-[11px] text-accent">{slug}</div>
+                      </div>
+                      <Badge tone="accent">Tool-Capable</Badge>
+                    </div>
+                  ))}
+                </div>
               </div>
             </div>
           </Card>
@@ -887,7 +965,7 @@ export default function AdminPage() {
         <div className="space-y-6">
           <Card className="p-5 space-y-4">
             <div className="flex items-center justify-between">
-              <h2 className="text-sm font-semibold text-fg">Free Plan &amp; 15-Day Unlimited Pass Configuration</h2>
+              <h2 className="text-sm font-semibold text-fg">Wallet Top-Up Rules, Combo Plan &amp; Free Tier Config</h2>
               <Badge tone="accent">Live Backend Settings</Badge>
             </div>
             <div className="grid gap-4 sm:grid-cols-3">
@@ -900,10 +978,10 @@ export default function AdminPage() {
                 />
               </div>
               <div>
-                <label className="text-xs font-medium text-mut">15-Day Pass Models (2 CSV slugs)</label>
+                <label className="text-xs font-medium text-mut">AI Text Combo Models (CSV)</label>
                 <Input
-                  value={billingCfg.proUnlimitedEligibleModels}
-                  onChange={(e) => setBillingCfg((p) => ({ ...p, proUnlimitedEligibleModels: e.target.value }))}
+                  value={billingCfg.textComboEligibleModels}
+                  onChange={(e) => setBillingCfg((p) => ({ ...p, textComboEligibleModels: e.target.value }))}
                   className="mt-1 font-mono text-xs"
                 />
               </div>
@@ -917,66 +995,77 @@ export default function AdminPage() {
                 />
               </div>
               <div>
-                <label className="text-xs font-medium text-mut">Daily Reset Timezone</label>
+                <label className="text-xs font-medium text-mut">Wallet Min Top-Up (Paise, ₹1 = 100)</label>
                 <Input
-                  value={billingCfg.dailyQuotaTimezone}
-                  onChange={(e) => setBillingCfg((p) => ({ ...p, dailyQuotaTimezone: e.target.value }))}
+                  type="number"
+                  value={billingCfg.walletMinTopupPaise}
+                  onChange={(e) => setBillingCfg((p) => ({ ...p, walletMinTopupPaise: Number(e.target.value) }))}
                   className="mt-1 font-mono text-xs"
                 />
               </div>
               <div>
-                <label className="text-xs font-medium text-mut">Pass Price INR (Paise, ₹100 = 10000)</label>
+                <label className="text-xs font-medium text-mut">Wallet Tax % / Gateway Fee %</label>
+                <div className="mt-1 flex gap-2">
+                  <Input
+                    type="number"
+                    step="0.1"
+                    value={billingCfg.walletTaxPercent}
+                    onChange={(e) => setBillingCfg((p) => ({ ...p, walletTaxPercent: Number(e.target.value) }))}
+                    className="font-mono text-xs"
+                  />
+                  <Input
+                    type="number"
+                    step="0.1"
+                    value={billingCfg.gatewayFeePercent}
+                    onChange={(e) => setBillingCfg((p) => ({ ...p, gatewayFeePercent: Number(e.target.value) }))}
+                    className="font-mono text-xs"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="text-xs font-medium text-mut">USD → INR Policy Rate</label>
                 <Input
                   type="number"
-                  value={billingCfg.proUnlimitedPricePaise}
-                  onChange={(e) => setBillingCfg((p) => ({ ...p, proUnlimitedPricePaise: Number(e.target.value) }))}
+                  step="0.5"
+                  value={billingCfg.usdToInrRate}
+                  onChange={(e) => setBillingCfg((p) => ({ ...p, usdToInrRate: Number(e.target.value) }))}
                   className="mt-1 font-mono text-xs"
                 />
               </div>
               <div>
-                <label className="text-xs font-medium text-mut">Pass Price USD (Cents, $1 = 100)</label>
+                <label className="text-xs font-medium text-mut">AI Text Combo Price (Paise, ₹199 = 19900)</label>
                 <Input
                   type="number"
-                  value={billingCfg.proUnlimitedPriceUsdCents}
-                  onChange={(e) => setBillingCfg((p) => ({ ...p, proUnlimitedPriceUsdCents: Number(e.target.value) }))}
+                  value={billingCfg.textComboPricePaise}
+                  onChange={(e) => setBillingCfg((p) => ({ ...p, textComboPricePaise: Number(e.target.value) }))}
                   className="mt-1 font-mono text-xs"
                 />
               </div>
               <div>
-                <label className="text-xs font-medium text-mut">Pass Duration (Days)</label>
+                <label className="text-xs font-medium text-mut">AI Text Combo Allowance (Paise, ₹100 = 10000)</label>
                 <Input
                   type="number"
-                  value={billingCfg.proUnlimitedDurationDays}
-                  onChange={(e) => setBillingCfg((p) => ({ ...p, proUnlimitedDurationDays: Number(e.target.value) }))}
+                  value={billingCfg.textComboAllowancePaise}
+                  onChange={(e) => setBillingCfg((p) => ({ ...p, textComboAllowancePaise: Number(e.target.value) }))}
                   className="mt-1 font-mono text-xs"
                 />
               </div>
               <div>
-                <label className="text-xs font-medium text-mut">Fair-Use RPM</label>
-                <Input
-                  type="number"
-                  value={billingCfg.proFairUseRpm}
-                  onChange={(e) => setBillingCfg((p) => ({ ...p, proFairUseRpm: Number(e.target.value) }))}
-                  className="mt-1 font-mono text-xs"
-                />
-              </div>
-              <div>
-                <label className="text-xs font-medium text-mut">Fair-Use Concurrency</label>
-                <Input
-                  type="number"
-                  value={billingCfg.proFairUseConcurrency}
-                  onChange={(e) => setBillingCfg((p) => ({ ...p, proFairUseConcurrency: Number(e.target.value) }))}
-                  className="mt-1 font-mono text-xs"
-                />
-              </div>
-              <div>
-                <label className="text-xs font-medium text-mut">Daily Anti-Abuse Soft Cap (Tokens)</label>
-                <Input
-                  type="number"
-                  value={billingCfg.proFairUseDailySoftTokens}
-                  onChange={(e) => setBillingCfg((p) => ({ ...p, proFairUseDailySoftTokens: Number(e.target.value) }))}
-                  className="mt-1 font-mono text-xs"
-                />
+                <label className="text-xs font-medium text-mut">Fair-Use RPM / Concurrency</label>
+                <div className="mt-1 flex gap-2">
+                  <Input
+                    type="number"
+                    value={billingCfg.proFairUseRpm}
+                    onChange={(e) => setBillingCfg((p) => ({ ...p, proFairUseRpm: Number(e.target.value) }))}
+                    className="font-mono text-xs"
+                  />
+                  <Input
+                    type="number"
+                    value={billingCfg.proFairUseConcurrency}
+                    onChange={(e) => setBillingCfg((p) => ({ ...p, proFairUseConcurrency: Number(e.target.value) }))}
+                    className="font-mono text-xs"
+                  />
+                </div>
               </div>
             </div>
             <div className="flex justify-end">
@@ -986,23 +1075,27 @@ export default function AdminPage() {
                   setSavingBillingCfg(true);
                   try {
                     const freeModels = billingCfg.dailyFreeEligibleModels.split(",").map((s) => s.trim()).filter(Boolean).slice(0, 2);
-                    const passModels = billingCfg.proUnlimitedEligibleModels.split(",").map((s) => s.trim()).filter(Boolean).slice(0, 2);
+                    const comboModels = billingCfg.textComboEligibleModels.split(",").map((s) => s.trim()).filter(Boolean);
                     await api("/admin/billing/config", {
                       method: "PUT",
                       body: {
                         dailyFreeEligibleModels: freeModels,
                         dailyAllowanceTokens: billingCfg.dailyFreeTokensPerModel,
                         dailyQuotaTimezone: billingCfg.dailyQuotaTimezone,
-                        proUnlimitedPricePaise: billingCfg.proUnlimitedPricePaise,
-                        proUnlimitedPriceUsdCents: billingCfg.proUnlimitedPriceUsdCents,
-                        proUnlimitedDurationDays: billingCfg.proUnlimitedDurationDays,
-                        proUnlimitedEligibleModels: passModels.length > 0 ? passModels : freeModels,
+                        walletMinTopupPaise: billingCfg.walletMinTopupPaise,
+                        walletMaxTopupPaise: billingCfg.walletMaxTopupPaise,
+                        walletTaxPercent: billingCfg.walletTaxPercent,
+                        gatewayFeePercent: billingCfg.gatewayFeePercent,
+                        usdToInrRate: billingCfg.usdToInrRate,
+                        textComboPricePaise: billingCfg.textComboPricePaise,
+                        textComboAllowancePaise: billingCfg.textComboAllowancePaise,
+                        textComboEligibleModels: comboModels,
                         proFairUseRpm: billingCfg.proFairUseRpm,
                         proFairUseConcurrency: billingCfg.proFairUseConcurrency,
                         proFairUseDailySoftTokens: billingCfg.proFairUseDailySoftTokens,
                       },
                     });
-                    toast.push("Plan, quota & 15-day pass configuration saved.", "success");
+                    toast.push("Wallet, quota & AI Text Combo configuration saved.", "success");
                   } catch {
                     toast.push("Failed to save configuration.", "error");
                   } finally {
@@ -1010,9 +1103,140 @@ export default function AdminPage() {
                   }
                 }}
               >
-                {savingBillingCfg ? "Saving..." : "Save Plan & Pass Settings"}
+                {savingBillingCfg ? "Saving..." : "Save Billing Configuration"}
               </Button>
             </div>
+          </Card>
+
+          {/* Database-Driven Plan & Version Editor */}
+          <Card className="p-5 space-y-4">
+            <div className="flex items-center justify-between">
+              <h2 className="text-sm font-semibold text-fg">Plans &amp; Versioned Pricing Ledger ({adminPlans.length})</h2>
+              <Badge tone="neutral">Price changes create immutable versions</Badge>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead>
+                  <tr className="border-b border-line font-mono text-mut2">
+                    <th className="py-2 pr-3">Plan</th>
+                    <th className="py-2 pr-3">Price (₹)</th>
+                    <th className="py-2 pr-3">Allowance (₹)</th>
+                    <th className="py-2 pr-3">Version</th>
+                    <th className="py-2 pr-3">Status</th>
+                    <th className="py-2 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-line font-mono">
+                  {adminPlans.map((p) => (
+                    <tr key={p.id}>
+                      <td className="py-2 pr-3 text-fg">{p.name} ({p.slug})</td>
+                      <td className="py-2 pr-3 text-fg">{formatINR(p.pricePaise)}</td>
+                      <td className="py-2 pr-3 text-accent">{formatINR(p.monthlyAllowancePaise)}</td>
+                      <td className="py-2 pr-3 text-mut">v{p.version}</td>
+                      <td className="py-2 pr-3">
+                        <Badge tone={p.active ? "good" : "neutral"}>{p.active ? "active" : "archived"}</Badge>
+                      </td>
+                      <td className="py-2 text-right space-x-2">
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={async () => {
+                            const nextActive = !p.active;
+                            try {
+                              await api(`/admin/plans/${p.id}`, {
+                                method: "PATCH",
+                                body: { active: nextActive, changeReason: `Toggled active -> ${nextActive}` },
+                              });
+                              setAdminPlans((prev) => prev.map((x) => (x.id === p.id ? { ...x, active: nextActive } : x)));
+                              toast.push(`Plan ${p.slug} marked ${nextActive ? "active" : "inactive"}.`, "success");
+                            } catch {
+                              toast.push("Failed to update plan.", "error");
+                            }
+                          }}
+                        >
+                          {p.active ? "Disable" : "Enable"}
+                        </Button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </Card>
+
+          {/* Coupons Manager */}
+          <Card className="p-5 space-y-4">
+            <div className="flex items-center justify-between">
+              <h2 className="text-sm font-semibold text-fg">Coupons &amp; Promotional Credits ({adminCoupons.length})</h2>
+              <Badge tone="accent">Wallet &amp; Subscriptions</Badge>
+            </div>
+            <div className="flex flex-wrap gap-2 items-end">
+              <div>
+                <label className="text-[11px] text-mut">Code</label>
+                <Input value={newCouponCode} onChange={(e) => setNewCouponCode(e.target.value.toUpperCase())} placeholder="LAUNCH20" className="mt-1 w-36 font-mono text-xs uppercase" />
+              </div>
+              <div>
+                <label className="text-[11px] text-mut">Type</label>
+                <select value={newCouponType} onChange={(e) => setNewCouponType(e.target.value as "percent" | "fixed_paise" | "bonus_paise")} className="mt-1 h-9 rounded-lg border border-line2 bg-panel2 px-2.5 text-xs text-fg">
+                  <option value="percent">% Discount</option>
+                  <option value="fixed_paise">Fixed Paise Off</option>
+                  <option value="bonus_paise">Bonus Paise Credit</option>
+                </select>
+              </div>
+              <div>
+                <label className="text-[11px] text-mut">Value ({newCouponType === "percent" ? "%" : "paise"})</label>
+                <Input type="number" min={1} value={newCouponVal} onChange={(e) => setNewCouponVal(Number(e.target.value))} className="mt-1 w-28 font-mono text-xs" />
+              </div>
+              <Button
+                size="sm"
+                loading={creatingCoupon}
+                onClick={async () => {
+                  if (!newCouponCode.trim()) return;
+                  setCreatingCoupon(true);
+                  try {
+                    const res = await api<{ coupon: typeof adminCoupons[0] }>("/admin/coupons", {
+                      method: "POST",
+                      body: { code: newCouponCode.trim(), discountType: newCouponType, discountValue: newCouponVal },
+                    });
+                    setAdminCoupons((prev) => [res.coupon, ...prev]);
+                    setNewCouponCode("");
+                    toast.push(`Coupon ${res.coupon.code} created.`, "success");
+                  } catch (e) {
+                    toast.push(e instanceof ApiError ? e.message : "Failed to create coupon.", "error");
+                  } finally {
+                    setCreatingCoupon(false);
+                  }
+                }}
+              >
+                Create Coupon
+              </Button>
+            </div>
+            {adminCoupons.length > 0 && (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs font-mono">
+                  <thead>
+                    <tr className="border-b border-line text-mut2">
+                      <th className="py-2 pr-3">Code</th>
+                      <th className="py-2 pr-3">Type / Value</th>
+                      <th className="py-2 pr-3">Uses</th>
+                      <th className="py-2">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-line">
+                    {adminCoupons.map((c) => (
+                      <tr key={c.id}>
+                        <td className="py-2 pr-3 text-fg font-semibold">{c.code}</td>
+                        <td className="py-2 pr-3 text-accent">{c.discountType} · {c.discountValue}</td>
+                        <td className="py-2 pr-3 text-mut">{c.usedCount}</td>
+                        <td className="py-2">
+                          <Badge tone={c.active ? "good" : "neutral"}>{c.active ? "active" : "disabled"}</Badge>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </Card>
 
           {catalogModels.length > 0 && (
@@ -1140,7 +1364,32 @@ export default function AdminPage() {
                         <td className="py-2 pr-3 text-fg tabular-nums">
                           {p.metadata?.currency === "USD" ? `$${(p.amountPaise / 100).toFixed(2)}` : formatINR(p.amountPaise)}
                         </td>
-                        <td className="py-2"><Badge tone={p.status === "captured" ? "good" : p.status === "failed" ? "bad" : "neutral"}>{p.status}</Badge></td>
+                        <td className="py-2 flex items-center gap-2">
+                          <Badge tone={p.status === "captured" ? "good" : p.status === "failed" || p.status === "refunded" ? "bad" : "neutral"}>{p.status}</Badge>
+                          {p.status === "captured" && (
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                try {
+                                  await api(`/admin/payments/${p.id}/refund`, {
+                                    method: "POST",
+                                    body: { reason: "Admin console refund" },
+                                  });
+                                  setBillingOverview((prev) => ({
+                                    ...prev,
+                                    payments: prev.payments.map((x) => (x.id === p.id ? { ...x, status: "refunded" } : x)),
+                                  }));
+                                  toast.push(`Refund recorded for ${p.invoice}.`, "success");
+                                } catch (e) {
+                                  toast.push(e instanceof ApiError ? e.message : "Refund failed.", "error");
+                                }
+                              }}
+                              className="cursor-pointer rounded border border-bad/40 px-1.5 py-0.5 text-[10px] text-bad hover:bg-bad/10"
+                            >
+                              Refund
+                            </button>
+                          )}
+                        </td>
                       </tr>
                     ))}
                   </tbody>

@@ -311,10 +311,21 @@ export async function listProviders(): Promise<ProviderDto[]> {
   const db = await getDb();
   const providerRows = await db.select().from(providers);
   const linkRows = await db.select().from(modelProviders);
+  const healthRows = await db.select().from(providerHealth).orderBy(desc(providerHealth.checkedAt)).limit(500);
   return providerRows
     .map((p) => {
       const links = linkRows.filter((l) => l.providerId === p.id);
       const modelCount = new Set(links.map((l) => l.modelId)).size;
+      const pHealth = healthRows.filter((h) => h.providerId === p.id);
+      const uptimePercent =
+        pHealth.length > 0
+          ? Number(((pHealth.filter((h) => h.available).length / pHealth.length) * 100).toFixed(1))
+          : null;
+      const latencies = pHealth.map((h) => h.latencyMs).filter((ms): ms is number => typeof ms === "number" && ms > 0);
+      const avgLatencyMs =
+        latencies.length > 0
+          ? Math.round(latencies.reduce((sum, ms) => sum + ms, 0) / latencies.length)
+          : null;
       return {
         id: p.id,
         slug: p.slug,
@@ -322,8 +333,8 @@ export async function listProviders(): Promise<ProviderDto[]> {
         region: p.region,
         status: p.status,
         modelCount,
-        uptimePercent: p.status === "active" ? 99.9 : null,
-        avgLatencyMs: null,
+        uptimePercent,
+        avgLatencyMs,
         throughputTps: null,
         priority: p.priority,
         supportedCapabilities: p.capabilities,

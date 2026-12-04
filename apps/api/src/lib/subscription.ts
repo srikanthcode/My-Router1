@@ -1,6 +1,17 @@
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
-import { and, desc, eq, sql } from "drizzle-orm";
-import { getDb, payments, plans, requests, subscriptions } from "@pro/database";
+import { and, desc, eq, gt, sql } from "drizzle-orm";
+import {
+  allowanceReservations,
+  couponRedemptions,
+  coupons,
+  getDb,
+  notifications,
+  payments,
+  plans,
+  requests,
+  subscriptionAllowances,
+  subscriptions,
+} from "@pro/database";
 import {
   ApiError,
   DAILY_FREE_ELIGIBLE_MODELS,
@@ -18,16 +29,36 @@ import {
 import { checkRateLimit } from "./ratelimit.js";
 import { getNumber, getSetting } from "./settings.js";
 import { getDailyQuotaTimezone } from "./daily-entitlement.js";
+import { getUsdToInrRate } from "./pricing.js";
 import { eventHub } from "./events.js";
+
+export interface AllowanceSummary {
+  allowanceId: string;
+  budgetPaise: number;
+  usedPaise: number;
+  reservedPaise: number;
+  remainingPaise: number;
+  tokensUsed: number;
+  status: string;
+  exhausted: boolean;
+  periodStart: string;
+  periodEnd: string;
+}
 
 export interface ActiveSubscriptionInfo {
   hasSubscription: boolean;
+  subscriptionId: string | null;
   planSlug: string;
   planName: string;
+  billingMode: string;
   isProUnlimited: boolean;
+  hasMeteredAllowance: boolean;
   isRecurring: boolean;
+  autoRenew: boolean;
+  allowWalletOverage: boolean;
   durationDays: number;
   status: string;
+  lifecycleStatus: string;
   expiresAt: string | null;
   startedAt: string | null;
   cancelAtPeriodEnd: boolean;
@@ -37,21 +68,35 @@ export interface ActiveSubscriptionInfo {
   concurrency: number;
   queuePriority: number;
   eligibleModels: string[];
+  monthlyAllowancePaise: number;
+  allowance: AllowanceSummary | null;
   fairUsePolicy: ProFairUsePolicy;
 }
 
-const PRO_PLAN_SLUGS = new Set(["pro-unlimited", "pro", "ultra"]);
+const LEGACY_UNLIMITED_SLUGS = new Set(["pro-unlimited", "ultra"]);
+const METERED_PLAN_SLUGS = new Set(["starter", "ai-text-combo", "developer", "pro"]);
 
 export async function getProFairUseConfig(): Promise<{
   pricePaise: number;
   priceUsdCents: number;
   durationDays: number;
   eligibleModels: string[];
+  textComboAllowancePaise: number;
+  textComboModels: string[];
   fairUse: ProFairUsePolicy;
 }> {
   const pricePaise = await getNumber("PRO_UNLIMITED_PRICE_PAISE", PRO_UNLIMITED_PRICE_PAISE);
   const priceUsdCents = await getNumber("PRO_UNLIMITED_PRICE_USD_CENTS", PRO_UNLIMITED_PRICE_USD_CENTS);
   const durationDays = await getNumber("PRO_UNLIMITED_DURATION_DAYS", PRO_UNLIMITED_DURATION_DAYS);
+  const textComboAllowancePaise = await getNumber("TEXT_COMBO_ALLOWANCE_PAISE", 10000);
+  const defaultComboModels = ["deepseek-v4.1-flash", "qwen3.8-27b", "gpt-oss-20b", "ling-3.1-flash"];
+  const rawCombo = await getSetting<unknown>("TEXT_COMBO_ELIGIBLE_MODELS", defaultComboModels);
+  const textComboModels = Array.isArray(rawCombo)
+    ? rawCombo.map((m) => String(m).trim().toLowerCase()).filter(Boolean)
+    : typeof rawCombo === "string"
+      ? rawCombo.split(",").map((m) => m.trim().toLowerCase()).filter(Boolean)
+      : defaultComboModels;
+
   const defaultFree = await getSetting<unknown>("DAILY_FREE_ELIGIBLE_MODELS", [...DAILY_FREE_ELIGIBLE_MODELS]);
   const fallbackTwo = Array.isArray(defaultFree)
     ? defaultFree.map((m) => String(m).trim().toLowerCase()).filter(Boolean).slice(0, 2)
@@ -64,7 +109,6 @@ export async function getProFairUseConfig(): Promise<{
       ? rawEligible.split(",").map((m) => m.trim().toLowerCase()).filter(Boolean)
       : fallbackTwo;
 
-  // Never allow wildcard "*" unless explicitly intended? Wait: our 15-day pass applies ONLY to the 2 designated models.
   if (eligibleModels.length === 0 || (eligibleModels.length === 1 && eligibleModels[0] === "*")) {
     eligibleModels = fallbackTwo.length > 0 ? fallbackTwo : [...DAILY_FREE_ELIGIBLE_MODELS];
   }
@@ -81,20 +125,23 @@ export async function getProFairUseConfig(): Promise<{
     priceUsdCents,
     durationDays,
     eligibleModels: eligibleModels.slice(0, 2),
+    textComboAllowancePaise,
+    textComboModels: textComboModels.length > 0 ? textComboModels : defaultComboModels,
     fairUse: {
       rpmLimit,
       concurrencyLimit,
       dailySoftTokenCap,
       maxContextTokens: DEFAULT_PRO_FAIR_USE_POLICY.maxContextTokens,
       maxOutputTokens: DEFAULT_PRO_FAIR_USE_POLICY.maxOutputTokens,
-      policySummary: `Unlimited eligible usage on the 2 designated AI models for ${durationDays} days under fair-use safeguards: ${rpmLimit} req/min, ${concurrencyLimit} concurrent streams, upstream rate limits, and automated anti-abuse protection.`,
+      policySummary: `Metered monthly usage allowance per plan terms under fair-use safeguards (${rpmLimit} req/min, ${concurrencyLimit} concurrent streams).`,
     },
   };
 }
 
 /**
- * Resolve the user's authoritative active subscription state from the DB.
- * Automatically transitions expired subscriptions so stale rows never grant access.
+ * Resolves the user's authoritative active subscription state from Postgres.
+ * Expired subscriptions automatically transition cleanly WITHOUT deleting keys or wallet funds.
+ * Preserves grandfathered subscriptions even when retired from new public checkout.
  */
 export async function getActiveSubscriptionState(userId: string): Promise<ActiveSubscriptionInfo> {
   const db = await getDb();
@@ -110,16 +157,32 @@ export async function getActiveSubscriptionState(userId: string): Promise<Active
   let matched: (typeof rows)[number] | undefined;
 
   for (const row of rows) {
-    if (row.sub.status === "expired" || row.sub.status === "cancelled") continue;
+    const lc = row.sub.lifecycleStatus || row.sub.status;
+    if (
+      row.sub.status === "expired" ||
+      row.sub.status === "cancelled" ||
+      lc === "expired" ||
+      lc === "canceled" ||
+      lc === "cancelled" ||
+      lc === "suspended" ||
+      lc === "pending"
+    ) {
+      continue;
+    }
     if (row.sub.expiresAt && row.sub.expiresAt <= now) {
       await db
         .update(subscriptions)
-        .set({ status: "expired" })
+        .set({ status: "expired", lifecycleStatus: "expired" })
         .where(eq(subscriptions.id, row.sub.id))
+        .catch(() => {});
+      await db
+        .update(subscriptionAllowances)
+        .set({ status: "expired", updatedAt: now })
+        .where(and(eq(subscriptionAllowances.subscriptionId, row.sub.id), eq(subscriptionAllowances.status, "active")))
         .catch(() => {});
       continue;
     }
-    if (row.plan.active && (row.sub.status === "active" || row.sub.status === "trialing")) {
+    if (row.sub.status === "active" || row.sub.lifecycleStatus === "active") {
       matched = row;
       break;
     }
@@ -130,12 +193,18 @@ export async function getActiveSubscriptionState(userId: string): Promise<Active
     const freePlan = freePlanRows[0];
     return {
       hasSubscription: false,
+      subscriptionId: null,
       planSlug: "free",
       planName: freePlan?.name ?? "Free",
+      billingMode: "daily_free_tokens",
       isProUnlimited: false,
+      hasMeteredAllowance: false,
       isRecurring: false,
+      autoRenew: false,
+      allowWalletOverage: false,
       durationDays: 1,
       status: "free",
+      lifecycleStatus: "active",
       expiresAt: null,
       startedAt: null,
       cancelAtPeriodEnd: false,
@@ -144,27 +213,67 @@ export async function getActiveSubscriptionState(userId: string): Promise<Active
       freeRpd: freePlan?.freeRpd ?? 2000,
       concurrency: freePlan?.concurrency ?? 2,
       queuePriority: freePlan?.queuePriority ?? 10,
-      eligibleModels: Array.isArray(freePlan?.eligibleModels) && freePlan.eligibleModels.length > 0
-        ? freePlan.eligibleModels
-        : [...DAILY_FREE_ELIGIBLE_MODELS],
+      eligibleModels:
+        Array.isArray(freePlan?.eligibleModels) && freePlan.eligibleModels.length > 0
+          ? freePlan.eligibleModels
+          : [...DAILY_FREE_ELIGIBLE_MODELS],
+      monthlyAllowancePaise: 0,
+      allowance: null,
       fairUsePolicy: proCfg.fairUse,
     };
   }
 
-  const isProUnlimited = PRO_PLAN_SLUGS.has(matched.plan.slug);
+  const slug = matched.plan.slug;
+  const isProUnlimited = LEGACY_UNLIMITED_SLUGS.has(slug) || matched.plan.billingMode === "legacy_pass";
+  const hasMeteredAllowance =
+    !isProUnlimited &&
+    (METERED_PLAN_SLUGS.has(slug) || matched.plan.monthlyAllowancePaise > 0) &&
+    slug !== "free";
+
   const rawPlanEligible =
-    Array.isArray(matched.plan.eligibleModels) && matched.plan.eligibleModels.length > 0
-      ? matched.plan.eligibleModels
-      : proCfg.eligibleModels;
+    slug === "ai-text-combo"
+      ? proCfg.textComboModels
+      : Array.isArray(matched.plan.eligibleModels) && matched.plan.eligibleModels.length > 0
+        ? matched.plan.eligibleModels
+        : isProUnlimited
+          ? proCfg.eligibleModels
+          : ["*"];
+
   const planEligible =
-    rawPlanEligible.length === 1 && rawPlanEligible[0] === "*"
+    isProUnlimited && rawPlanEligible.length === 1 && rawPlanEligible[0] === "*"
       ? proCfg.eligibleModels
       : rawPlanEligible;
 
+  let allowanceSummary: AllowanceSummary | null = null;
+  if (hasMeteredAllowance) {
+    const allowRows = await db
+      .select()
+      .from(subscriptionAllowances)
+      .where(eq(subscriptionAllowances.subscriptionId, matched.sub.id))
+      .orderBy(desc(subscriptionAllowances.createdAt))
+      .limit(1);
+    const a = allowRows[0];
+    if (a) {
+      const remaining = Math.max(0, Number(a.budgetPaise) - Number(a.usedPaise) - Number(a.reservedPaise));
+      allowanceSummary = {
+        allowanceId: a.id,
+        budgetPaise: Number(a.budgetPaise),
+        usedPaise: Number(a.usedPaise),
+        reservedPaise: Number(a.reservedPaise),
+        remainingPaise: remaining,
+        tokensUsed: Number(a.tokensUsed ?? 0),
+        status: a.status,
+        exhausted: remaining <= 0 || a.status === "exhausted",
+        periodStart: a.periodStart.toISOString(),
+        periodEnd: a.periodEnd.toISOString(),
+      };
+    }
+  }
+
   const planFairUse = matched.plan.fairUsePolicy as Partial<ProFairUsePolicy> | undefined;
   const mergedFairUse: ProFairUsePolicy = {
-    rpmLimit: Number(planFairUse?.rpmLimit ?? proCfg.fairUse.rpmLimit),
-    concurrencyLimit: Number(planFairUse?.concurrencyLimit ?? proCfg.fairUse.concurrencyLimit),
+    rpmLimit: Number(planFairUse?.rpmLimit ?? matched.plan.freeRpm ?? proCfg.fairUse.rpmLimit),
+    concurrencyLimit: Number(planFairUse?.concurrencyLimit ?? matched.plan.concurrency ?? proCfg.fairUse.concurrencyLimit),
     dailySoftTokenCap: Number(planFairUse?.dailySoftTokenCap ?? proCfg.fairUse.dailySoftTokenCap),
     maxContextTokens: Number(planFairUse?.maxContextTokens ?? proCfg.fairUse.maxContextTokens),
     maxOutputTokens: Number(planFairUse?.maxOutputTokens ?? proCfg.fairUse.maxOutputTokens),
@@ -173,12 +282,18 @@ export async function getActiveSubscriptionState(userId: string): Promise<Active
 
   return {
     hasSubscription: true,
-    planSlug: matched.plan.slug,
-    planName: matched.plan.slug === "pro-unlimited" ? "15-Day Unlimited Pass" : matched.plan.name,
+    subscriptionId: matched.sub.id,
+    planSlug: slug,
+    planName: slug === "pro-unlimited" ? "15-Day Unlimited Pass (Legacy)" : matched.plan.name,
+    billingMode: matched.plan.billingMode || (isProUnlimited ? "legacy_pass" : "metered_allowance"),
     isProUnlimited,
-    isRecurring: false,
-    durationDays: proCfg.durationDays,
+    hasMeteredAllowance,
+    isRecurring: Boolean(matched.sub.autoRenew),
+    autoRenew: Boolean(matched.sub.autoRenew),
+    allowWalletOverage: Boolean(matched.sub.allowWalletOverage),
+    durationDays: matched.plan.durationDays || 30,
     status: matched.sub.status,
+    lifecycleStatus: matched.sub.lifecycleStatus || matched.sub.status,
     expiresAt: matched.sub.expiresAt ? matched.sub.expiresAt.toISOString() : null,
     startedAt: matched.sub.startedAt.toISOString(),
     cancelAtPeriodEnd: matched.sub.cancelAtPeriodEnd,
@@ -188,8 +303,27 @@ export async function getActiveSubscriptionState(userId: string): Promise<Active
     concurrency: mergedFairUse.concurrencyLimit,
     queuePriority: matched.plan.queuePriority,
     eligibleModels: planEligible,
+    monthlyAllowancePaise: Number(allowanceSummary?.budgetPaise ?? matched.plan.monthlyAllowancePaise ?? 0),
+    allowance: allowanceSummary,
     fairUsePolicy: mergedFairUse,
   };
+}
+
+export function isModelCoveredByPlan(modelSlug: string, eligibleModels: string[]): boolean {
+  if (!eligibleModels || eligibleModels.length === 0) return false;
+  const cleanEligible = eligibleModels.map((m) => m.trim().toLowerCase()).filter(Boolean);
+  if (cleanEligible.includes("*")) return true;
+  if (resolveDailyFreeEligibleId(modelSlug, cleanEligible) !== null) return true;
+  const normalized = modelSlug.trim().toLowerCase();
+  return cleanEligible.some((entry) => {
+    return (
+      entry === normalized ||
+      entry === `prorouter/${normalized}` ||
+      `prorouter/${entry}` === normalized ||
+      normalized.endsWith(`/${entry}`) ||
+      entry.endsWith(`/${normalized}`)
+    );
+  });
 }
 
 export function isModelCoveredByProUnlimited(modelSlug: string, eligibleModels: string[]): boolean {
@@ -198,21 +332,233 @@ export function isModelCoveredByProUnlimited(modelSlug: string, eligibleModels: 
   if (cleanEligible.length === 0 || (cleanEligible.length === 1 && cleanEligible[0] === "*")) {
     return resolveDailyFreeEligibleId(modelSlug, DAILY_FREE_ELIGIBLE_MODELS) !== null;
   }
-  if (resolveDailyFreeEligibleId(modelSlug, cleanEligible) !== null) {
-    return true;
-  }
-  const normalized = modelSlug.trim().toLowerCase();
-  return cleanEligible.some((entry) => {
-    return entry === normalized || entry === `prorouter/${normalized}` || `prorouter/${entry}` === normalized;
-  });
+  return isModelCoveredByPlan(modelSlug, cleanEligible);
 }
 
 /**
- * Enforce fair-use protections for active Pro Unlimited subscribers:
- * 1. Account-wide RPM burst guard (across all user API keys)
- * 2. Context/max_tokens ceiling check
- * 3. Daily anti-abuse token cap check (tracked in SQL across all keys)
+ * Concurrency-safe reservation against a subscription's metered monthly allowance pool.
+ * Uses FOR UPDATE row lock so concurrent streams never overspend the allowance.
  */
+export async function reserveSubscriptionAllowance(params: {
+  allowanceId: string;
+  userId: string;
+  requestId: string;
+  amountPaise: number;
+  timeoutMs?: number;
+}): Promise<{
+  reservedPaise: number;
+  spilloverPaise: number;
+  remainingPaise: number;
+  budgetPaise: number;
+}> {
+  const db = await getDb();
+  const est = Math.max(0, Math.round(params.amountPaise));
+  const expiresAt = new Date(Date.now() + (params.timeoutMs ?? 5 * 60_000));
+
+  return db.transaction(async (tx: any) => {
+    const locked = await tx
+      .select()
+      .from(subscriptionAllowances)
+      .where(and(eq(subscriptionAllowances.id, params.allowanceId), eq(subscriptionAllowances.userId, params.userId)))
+      .for("update");
+    const row = locked[0];
+    if (!row || row.status === "expired" || row.periodEnd <= new Date()) {
+      return { reservedPaise: 0, spilloverPaise: est, remainingPaise: 0, budgetPaise: Number(row?.budgetPaise ?? 0) };
+    }
+
+    // Reap expired stale active reservations lazily inside this lock
+    const activeResRows = await tx
+      .select({ amount: allowanceReservations.amountPaise })
+      .from(allowanceReservations)
+      .where(
+        and(
+          eq(allowanceReservations.allowanceId, params.allowanceId),
+          eq(allowanceReservations.status, "active"),
+          gt(allowanceReservations.expiresAt, new Date()),
+        ),
+      );
+    const activeSum = activeResRows.reduce((s: number, r: { amount: number }) => s + Number(r.amount), 0);
+    const budget = Number(row.budgetPaise);
+    const used = Number(row.usedPaise);
+    const remainingBefore = Math.max(0, budget - used - activeSum);
+    const reservedPaise = Math.min(remainingBefore, est);
+    const spilloverPaise = Math.max(0, est - reservedPaise);
+
+    if (reservedPaise > 0) {
+      await tx
+        .insert(allowanceReservations)
+        .values({
+          allowanceId: params.allowanceId,
+          userId: params.userId,
+          requestId: params.requestId,
+          amountPaise: reservedPaise,
+          status: "active",
+          expiresAt,
+        })
+        .onConflictDoNothing({ target: allowanceReservations.requestId });
+
+      await tx
+        .update(subscriptionAllowances)
+        .set({
+          reservedPaise: activeSum + reservedPaise,
+          updatedAt: new Date(),
+        })
+        .where(eq(subscriptionAllowances.id, params.allowanceId));
+    }
+
+    return {
+      reservedPaise,
+      spilloverPaise,
+      remainingPaise: Math.max(0, remainingBefore - reservedPaise),
+      budgetPaise: budget,
+    };
+  });
+}
+
+export async function settleSubscriptionAllowance(params: {
+  allowanceId: string;
+  userId: string;
+  requestId: string;
+  actualAmountPaise: number;
+  tokensUsed: number;
+}): Promise<{
+  allowanceDeductedPaise: number;
+  spilloverPaidPaise: number;
+  exhaustedNow: boolean;
+}> {
+  const db = await getDb();
+  const actual = Math.max(0, Math.round(params.actualAmountPaise));
+
+  const res = await db.transaction(async (tx: any) => {
+    const resRows = await tx
+      .select()
+      .from(allowanceReservations)
+      .where(eq(allowanceReservations.requestId, params.requestId))
+      .for("update");
+    const reservation = resRows[0];
+    if (reservation && reservation.status !== "active") {
+      return {
+        allowanceDeductedPaise: Number(reservation.settledPaise ?? 0),
+        spilloverPaidPaise: Math.max(0, actual - Number(reservation.settledPaise ?? 0)),
+        exhaustedNow: false,
+        planSlug: "",
+        notifyExhausted: false,
+      };
+    }
+
+    const allowRows = await tx
+      .select()
+      .from(subscriptionAllowances)
+      .where(eq(subscriptionAllowances.id, params.allowanceId))
+      .for("update");
+    const allowance = allowRows[0];
+    if (!allowance) {
+      return {
+        allowanceDeductedPaise: 0,
+        spilloverPaidPaise: actual,
+        exhaustedNow: false,
+        planSlug: "",
+        notifyExhausted: false,
+      };
+    }
+
+    const reservedAmt = Number(reservation?.amountPaise ?? 0);
+    const budget = Number(allowance.budgetPaise);
+    const currentUsed = Number(allowance.usedPaise);
+    const availablePlusReserved = Math.max(0, budget - currentUsed);
+    const deducted = Math.min(actual, availablePlusReserved);
+    const newUsed = currentUsed + deducted;
+    const newReserved = Math.max(0, Number(allowance.reservedPaise) - reservedAmt);
+    const remainingAfter = Math.max(0, budget - newUsed);
+    const isExhausted = remainingAfter <= 0;
+    const notifyExhausted = isExhausted && !allowance.exhaustedNotifiedAt;
+
+    await tx
+      .update(subscriptionAllowances)
+      .set({
+        usedPaise: newUsed,
+        reservedPaise: newReserved,
+        tokensUsed: Number(allowance.tokensUsed ?? 0) + Math.max(0, params.tokensUsed),
+        status: isExhausted ? "exhausted" : "active",
+        ...(notifyExhausted ? { exhaustedNotifiedAt: new Date() } : {}),
+        updatedAt: new Date(),
+      })
+      .where(eq(subscriptionAllowances.id, params.allowanceId));
+
+    if (reservation) {
+      await tx
+        .update(allowanceReservations)
+        .set({ status: "settled", settledPaise: deducted, updatedAt: new Date() })
+        .where(eq(allowanceReservations.id, reservation.id));
+    }
+
+    return {
+      allowanceDeductedPaise: deducted,
+      spilloverPaidPaise: Math.max(0, actual - deducted),
+      exhaustedNow: isExhausted,
+      planSlug: allowance.planSlug,
+      notifyExhausted,
+    };
+  });
+
+  if (res.notifyExhausted) {
+    await db
+      .insert(notifications)
+      .values({
+        userId: params.userId,
+        type: "subscription_allowance_exhausted",
+        title: "Monthly Plan Allowance Exhausted",
+        body: `Your ${res.planSlug || "monthly"} usage allowance has been fully used for this period. Authorize wallet overage or add prepaid credits to continue.`,
+        href: "/dashboard/subscriptions",
+      })
+      .catch(() => {});
+  }
+
+  return {
+    allowanceDeductedPaise: res.allowanceDeductedPaise,
+    spilloverPaidPaise: res.spilloverPaidPaise,
+    exhaustedNow: res.exhaustedNow,
+  };
+}
+
+export async function releaseSubscriptionAllowance(params: {
+  allowanceId: string;
+  userId: string;
+  requestId: string;
+}): Promise<void> {
+  const db = await getDb();
+  await db
+    .transaction(async (tx: any) => {
+      const resRows = await tx
+        .select()
+        .from(allowanceReservations)
+        .where(
+          and(
+            eq(allowanceReservations.requestId, params.requestId),
+            eq(allowanceReservations.userId, params.userId),
+            eq(allowanceReservations.status, "active"),
+          ),
+        )
+        .for("update");
+      const reservation = resRows[0];
+      if (!reservation) return;
+
+      await tx
+        .update(allowanceReservations)
+        .set({ status: "released", updatedAt: new Date() })
+        .where(eq(allowanceReservations.id, reservation.id));
+
+      await tx
+        .update(subscriptionAllowances)
+        .set({
+          reservedPaise: sql`GREATEST(${subscriptionAllowances.reservedPaise} - ${reservation.amountPaise}, 0)`,
+          updatedAt: new Date(),
+        })
+        .where(eq(subscriptionAllowances.id, params.allowanceId));
+    })
+    .catch(() => {});
+}
+
 export async function checkProFairUse(params: {
   userId: string;
   fairUse: ProFairUsePolicy;
@@ -223,7 +569,7 @@ export async function checkProFairUse(params: {
   if (!rpm.allowed) {
     throw new ApiError(
       "rate_limit_exceeded",
-      `Pro Unlimited fair-use RPM limit reached (${params.fairUse.rpmLimit} requests/min). Retry in ${rpm.retryAfterSec}s.`,
+      `Plan fair-use RPM limit reached (${params.fairUse.rpmLimit} requests/min). Retry in ${rpm.retryAfterSec}s.`,
       { retryAfter: rpm.retryAfterSec },
     );
   }
@@ -231,7 +577,7 @@ export async function checkProFairUse(params: {
   if (params.estimatedInputTokens > params.fairUse.maxContextTokens) {
     throw new ApiError(
       "invalid_request",
-      `Request context (${params.estimatedInputTokens} tokens) exceeds Pro Unlimited fair-use context guardrail (${params.fairUse.maxContextTokens} tokens).`,
+      `Request context (${params.estimatedInputTokens} tokens) exceeds fair-use context guardrail (${params.fairUse.maxContextTokens} tokens).`,
     );
   }
 
@@ -248,12 +594,12 @@ export async function checkProFairUse(params: {
 
   const dailyTokensUsed = Number(agg[0]?.tokens ?? 0);
   const softCap = params.fairUse.dailySoftTokenCap;
-  const hardAntiAbuseCap = softCap * 2; // hard stop only for runaway automated abuse
+  const hardAntiAbuseCap = softCap * 2;
 
   if (dailyTokensUsed >= hardAntiAbuseCap) {
     throw new ApiError(
       "free_quota_exceeded",
-      `15-Day Unlimited Pass daily fair-use anti-abuse threshold reached (${(dailyTokensUsed / 1_000_000).toFixed(1)}M tokens used today). Resets daily at midnight ${timezone}.`,
+      `Daily fair-use anti-abuse threshold reached (${(dailyTokensUsed / 1_000_000).toFixed(1)}M tokens used today). Resets daily at midnight ${timezone}.`,
       { retryAfter: 3600 },
     );
   }
@@ -292,8 +638,8 @@ export function verifyRazorpayWebhookSignature(params: {
 }
 
 /**
- * Idempotently activate or renew a user's subscription for a verified payment.
- * Safe against concurrent webhook + client verify calls.
+ * Idempotently activate, renew, upgrade, or downgrade a user's subscription for a verified payment.
+ * Creates the period's separate `subscription_allowances` metered pool for metered plans.
  */
 export async function activateSubscriptionForPayment(params: {
   userId: string;
@@ -303,6 +649,10 @@ export async function activateSubscriptionForPayment(params: {
   gatewayPaymentId?: string | null;
   gatewaySubscriptionId?: string | null;
   durationDays?: number;
+  autoRenew?: boolean;
+  allowWalletOverage?: boolean;
+  couponId?: string | null;
+  discountPaise?: number;
 }): Promise<{ subscriptionId: string; planSlug: string; expiresAt: Date }> {
   const db = await getDb();
   const targetSlug = params.planSlug.replace("-usd", "");
@@ -312,8 +662,11 @@ export async function activateSubscriptionForPayment(params: {
     throw new ApiError("not_found", `Subscription plan '${targetSlug}' not found.`);
   }
 
-  const configDuration = await getNumber("PRO_UNLIMITED_DURATION_DAYS", PRO_UNLIMITED_DURATION_DAYS);
-  const durationDays = params.durationDays ?? configDuration;
+  const proCfg = await getProFairUseConfig();
+  const durationDays =
+    params.durationDays ??
+    planRow.durationDays ??
+    (targetSlug === "pro-unlimited" ? proCfg.durationDays : 30);
   const now = new Date();
 
   const existing = await db
@@ -323,11 +676,14 @@ export async function activateSubscriptionForPayment(params: {
     .orderBy(desc(subscriptions.createdAt));
 
   const current = existing[0];
-  // If renewing an active non-expired subscription, extend from current expiry
-  const baseStart =
-    current && current.status === "active" && current.expiresAt && current.expiresAt > now && current.planId === planRow.id
-      ? current.expiresAt
-      : now;
+  const isSamePlanRenewal =
+    current &&
+    current.status === "active" &&
+    current.expiresAt &&
+    current.expiresAt > now &&
+    current.planId === planRow.id;
+
+  const baseStart = isSamePlanRenewal && current.expiresAt ? current.expiresAt : now;
   const expiresAt = new Date(baseStart.getTime() + durationDays * 24 * 60 * 60 * 1000);
 
   let subId: string;
@@ -337,6 +693,7 @@ export async function activateSubscriptionForPayment(params: {
       .set({
         planId: planRow.id,
         status: "active",
+        lifecycleStatus: "active",
         gateway: "razorpay",
         gatewayOrderId: params.gatewayOrderId ?? current.gatewayOrderId,
         gatewaySubscriptionId: params.gatewaySubscriptionId ?? current.gatewaySubscriptionId,
@@ -344,7 +701,11 @@ export async function activateSubscriptionForPayment(params: {
         cancelAtPeriodEnd: false,
         cancelledAt: null,
         renewedAt: now,
-        startedAt: current.status === "active" ? current.startedAt : now,
+        autoRenew: params.autoRenew ?? current.autoRenew ?? false,
+        allowWalletOverage: params.allowWalletOverage ?? current.allowWalletOverage ?? false,
+        planVersion: planRow.version ?? 1,
+        lockedPricePaise: planRow.pricePaise,
+        startedAt: isSamePlanRenewal ? current.startedAt : now,
         expiresAt,
       })
       .where(eq(subscriptions.id, current.id));
@@ -356,11 +717,16 @@ export async function activateSubscriptionForPayment(params: {
         userId: params.userId,
         planId: planRow.id,
         status: "active",
+        lifecycleStatus: "active",
         gateway: "razorpay",
         gatewayOrderId: params.gatewayOrderId ?? null,
         gatewaySubscriptionId: params.gatewaySubscriptionId ?? null,
         lastPaymentId: params.paymentId,
         cancelAtPeriodEnd: false,
+        autoRenew: Boolean(params.autoRenew),
+        allowWalletOverage: Boolean(params.allowWalletOverage),
+        planVersion: planRow.version ?? 1,
+        lockedPricePaise: planRow.pricePaise,
         startedAt: now,
         expiresAt,
       })
@@ -368,11 +734,59 @@ export async function activateSubscriptionForPayment(params: {
     subId = inserted!.id;
   }
 
+  // Expire prior active period allowance pools on plan change and provision fresh monthly budget
+  const budgetPaise =
+    targetSlug === "ai-text-combo"
+      ? proCfg.textComboAllowancePaise
+      : Number(planRow.monthlyAllowancePaise ?? 0);
+
+  if (budgetPaise > 0) {
+    if (!isSamePlanRenewal) {
+      await db
+        .update(subscriptionAllowances)
+        .set({ status: "expired", updatedAt: now })
+        .where(and(eq(subscriptionAllowances.userId, params.userId), eq(subscriptionAllowances.status, "active")))
+        .catch(() => {});
+    }
+    const eligibleForPool = targetSlug === "ai-text-combo" ? proCfg.textComboModels : (planRow.eligibleModels ?? []);
+    await db.insert(subscriptionAllowances).values({
+      subscriptionId: subId,
+      userId: params.userId,
+      planSlug: planRow.slug,
+      periodStart: isSamePlanRenewal && current?.expiresAt ? current.expiresAt : now,
+      periodEnd: expiresAt,
+      budgetPaise,
+      usedPaise: 0,
+      reservedPaise: 0,
+      tokensUsed: 0,
+      eligibleModels: eligibleForPool,
+      status: "active",
+    });
+  }
+
+  if (params.couponId) {
+    await db
+      .insert(couponRedemptions)
+      .values({
+        couponId: params.couponId,
+        userId: params.userId,
+        paymentId: params.paymentId,
+        discountAppliedPaise: params.discountPaise ?? 0,
+      })
+      .catch(() => {});
+    await db
+      .update(coupons)
+      .set({ usedCount: sql`${coupons.usedCount} + 1` })
+      .where(eq(coupons.id, params.couponId))
+      .catch(() => {});
+  }
+
   eventHub.publish(params.userId, "subscription.activated", {
     subscriptionId: subId,
     planSlug: planRow.slug,
     planName: planRow.name,
     expiresAt: expiresAt.toISOString(),
+    monthlyAllowancePaise: budgetPaise,
   });
 
   return { subscriptionId: subId, planSlug: planRow.slug, expiresAt };
@@ -382,15 +796,21 @@ export async function createProCheckoutOrder(params: {
   userId: string;
   planSlug?: string;
   currency?: "INR" | "USD";
+  couponCode?: string;
+  autoRenew?: boolean;
+  allowWalletOverage?: boolean;
   idempotencyKey?: string;
   fetchImpl?: typeof fetch;
 }) {
   const db = await getDb();
-  const requestedSlug = (params.planSlug || "pro-unlimited").trim().toLowerCase();
+  const requestedSlug = (params.planSlug || "ai-text-combo").trim().toLowerCase();
   const planRows = await db.select().from(plans).where(eq(plans.slug, requestedSlug));
   const plan = planRows[0];
   if (!plan || !plan.active) {
-    throw new ApiError("not_found", `Subscription plan '${requestedSlug}' not found.`);
+    throw new ApiError("not_found", `Subscription plan '${requestedSlug}' not found or unavailable.`);
+  }
+  if (plan.isCustom) {
+    throw new ApiError("invalid_request", "Business plan uses custom invoicing. Submit a Business inquiry instead.");
   }
   if (plan.pricePaise <= 0) {
     throw new ApiError("invalid_request", "The Free plan requires no payment checkout.");
@@ -398,9 +818,44 @@ export async function createProCheckoutOrder(params: {
 
   const currency = params.currency ?? "INR";
   const proCfg = await getProFairUseConfig();
-  const effectiveInrPaise = requestedSlug === "pro-unlimited" ? proCfg.pricePaise : plan.pricePaise;
-  const effectiveUsdCents = requestedSlug === "pro-unlimited" ? proCfg.priceUsdCents : Math.max(100, Math.round(plan.pricePaise / 100));
-  const amountMinor = currency === "USD" ? effectiveUsdCents : effectiveInrPaise;
+  let effectiveInrPaise = plan.pricePaise;
+  if (requestedSlug === "pro-unlimited") {
+    effectiveInrPaise = proCfg.pricePaise;
+  }
+
+  let couponDiscountPaise = 0;
+  let couponId: string | null = null;
+  let normalizedCouponCode: string | null = null;
+  if (params.couponCode?.trim()) {
+    const code = params.couponCode.trim().toUpperCase();
+    const cRows = await db.select().from(coupons).where(eq(coupons.code, code));
+    const c = cRows[0];
+    const now = new Date();
+    if (!c || !c.active) throw new ApiError("invalid_request", `Coupon '${code}' is invalid or inactive.`);
+    if (c.expiresAt && c.expiresAt <= now) throw new ApiError("invalid_request", `Coupon '${code}' has expired.`);
+    if (c.appliesTo !== "all" && c.appliesTo !== "subscription") {
+      throw new ApiError("invalid_request", `Coupon '${code}' is not valid for subscriptions.`);
+    }
+    if (effectiveInrPaise < c.minOrderPaise) {
+      throw new ApiError("invalid_request", `Coupon '${code}' requires minimum ${formatMoney(c.minOrderPaise)}.`);
+    }
+    if (c.discountType === "percent") {
+      couponDiscountPaise = Math.max(0, Math.min(effectiveInrPaise - 100, Math.floor((effectiveInrPaise * c.discountValue) / 100)));
+    } else if (c.discountType === "fixed_paise") {
+      couponDiscountPaise = Math.max(0, Math.min(effectiveInrPaise - 100, c.discountValue));
+    }
+    couponId = c.id;
+    normalizedCouponCode = c.code;
+  }
+
+  const netInrPaise = Math.max(100, effectiveInrPaise - couponDiscountPaise);
+  const usdRate = await getUsdToInrRate();
+  const amountMinor =
+    currency === "USD"
+      ? requestedSlug === "pro-unlimited"
+        ? proCfg.priceUsdCents
+        : Math.max(100, Math.ceil(netInrPaise / usdRate))
+      : netInrPaise;
 
   if (params.idempotencyKey) {
     const existing = await db.select().from(payments).where(eq(payments.idempotencyKey, params.idempotencyKey));
@@ -409,7 +864,7 @@ export async function createProCheckoutOrder(params: {
         paymentId: existing[0].id,
         invoice: existing[0].invoiceNumber,
         amountPaise: existing[0].amountPaise,
-        currency,
+        currency: existing[0].currency,
         gateway: "razorpay",
         gatewayOrderId: existing[0].gatewayOrderId,
         keyId: env.razorpayKeyId,
@@ -426,6 +881,7 @@ export async function createProCheckoutOrder(params: {
   }
 
   const invoice = `SUB-${Date.now().toString(36).toUpperCase()}-${randomUUID().slice(0, 4).toUpperCase()}`;
+  const durationDays = plan.durationDays || 30;
   const [payment] = await db
     .insert(payments)
     .values({
@@ -433,6 +889,12 @@ export async function createProCheckoutOrder(params: {
       packageId: null,
       gateway: "razorpay",
       amountPaise: amountMinor,
+      currency,
+      baseAmountMinor: amountMinor,
+      taxPaise: 0,
+      gatewayFeePaise: 0,
+      discountPaise: couponDiscountPaise,
+      couponCode: normalizedCouponCode,
       status: "created",
       idempotencyKey: params.idempotencyKey ?? null,
       invoiceNumber: invoice,
@@ -441,9 +903,12 @@ export async function createProCheckoutOrder(params: {
         planSlug: plan.slug,
         planId: plan.id,
         currency,
-        durationDays: proCfg.durationDays,
-        nonRecurring: true,
-        eligibleModels: proCfg.eligibleModels,
+        durationDays,
+        autoRenew: Boolean(params.autoRenew),
+        allowWalletOverage: Boolean(params.allowWalletOverage),
+        couponId,
+        discountPaise: couponDiscountPaise,
+        monthlyAllowancePaise: plan.slug === "ai-text-combo" ? proCfg.textComboAllowancePaise : plan.monthlyAllowancePaise,
       },
     })
     .returning();
@@ -467,6 +932,11 @@ export async function createProCheckoutOrder(params: {
   });
   if (!res.ok) {
     const detail = await res.text().catch(() => "");
+    await db
+      .update(payments)
+      .set({ status: "failed", failureReason: detail.slice(0, 200), updatedAt: new Date() })
+      .where(eq(payments.id, payment!.id))
+      .catch(() => {});
     throw new ApiError("provider_error", `Payment gateway error: ${detail.slice(0, 200)}`);
   }
   const order = (await res.json()) as { id: string };
@@ -479,11 +949,13 @@ export async function createProCheckoutOrder(params: {
     paymentId: payment!.id,
     invoice,
     amountPaise: amountMinor,
+    discountPaise: couponDiscountPaise,
     amountFormatted: currency === "USD" ? `$${(amountMinor / 100).toFixed(2)}` : formatMoney(amountMinor),
     currency,
     gateway: "razorpay",
     gatewayOrderId: order.id,
     keyId: env.razorpayKeyId,
     planSlug: plan.slug,
+    durationDays,
   };
 }

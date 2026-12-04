@@ -11,6 +11,7 @@ import {
   modelPricing,
   modelProviders,
   models,
+  planVersions,
   plans,
   pricingTiers,
   providerCredentials,
@@ -76,9 +77,15 @@ export async function seedDatabase(closeAtEnd = false): Promise<void> {
     { key: "PRO_UNLIMITED_PRICE_USD_CENTS", value: 100, description: "15-Day Unlimited Pass price in USD cents ($1.00 = 100)" },
     { key: "PRO_UNLIMITED_DURATION_DAYS", value: 15, description: "15-Day Unlimited Pass active duration in days (one-time, non-recurring)" },
     { key: "PRO_UNLIMITED_ELIGIBLE_MODELS", value: ["deepseek-v4.1-flash", "qwen3.8-27b"], description: "Two designated canonical models eligible for the 15-Day Unlimited Pass" },
-    { key: "PRO_FAIR_USE_RPM", value: 60, description: "15-Day Unlimited Pass fair-use requests per minute" },
-    { key: "PRO_FAIR_USE_CONCURRENCY", value: 8, description: "15-Day Unlimited Pass fair-use concurrent stream limit" },
-    { key: "PRO_FAIR_USE_DAILY_SOFT_TOKENS", value: 25000000, description: "15-Day Unlimited Pass fair-use daily anti-abuse soft token threshold" },
+    { key: "PRO_FAIR_USE_RPM", value: 60, description: "Default high-tier fair-use requests per minute" },
+    { key: "PRO_FAIR_USE_CONCURRENCY", value: 8, description: "Default high-tier concurrent stream limit" },
+    { key: "PRO_FAIR_USE_DAILY_SOFT_TOKENS", value: 25000000, description: "Anti-abuse daily soft token threshold" },
+    { key: "WALLET_MIN_TOPUP_PAISE", value: 100, description: "Minimum custom wallet recharge amount in paise (₹1 = 100)" },
+    { key: "WALLET_MAX_TOPUP_PAISE", value: 10000000, description: "Maximum custom wallet recharge amount in paise (₹1,00,000 = 10000000)" },
+    { key: "WALLET_TAX_PERCENT", value: 0, description: "Applicable GST/tax percentage displayed cleanly at checkout" },
+    { key: "GATEWAY_FEE_PERCENT", value: 0, description: "Payment gateway processing fee percentage displayed transparently at checkout" },
+    { key: "TEXT_COMBO_ALLOWANCE_PAISE", value: 10000, description: "Shared monthly metered allowance in paise for the ₹199 AI Text Combo (₹100 = 10000)" },
+    { key: "TEXT_COMBO_ELIGIBLE_MODELS", value: ["deepseek-v4.1-flash", "qwen3.8-27b", "gpt-oss-20b", "ling-3.1-flash"], description: "Four admin-selected AI text models included in the ₹199 AI Text Combo" },
   ];
   await db.insert(systemSettings).values(settings).onConflictDoNothing({ target: systemSettings.key });
 
@@ -101,48 +108,238 @@ export async function seedDatabase(closeAtEnd = false): Promise<void> {
   await db.insert(featureFlags).values(flags).onConflictDoNothing({ target: featureFlags.key });
 
   // ── Plans (§23) — all values admin-configurable ────────────────────────
-  const planSeeds = [
+  const planSeeds: Array<{
+    slug: string;
+    name: string;
+    tagline: string;
+    pricePaise: number;
+    period: string;
+    durationDays: number;
+    monthlyAllowancePaise: number;
+    monthlyTokenLimit?: number | null;
+    isCustom?: boolean;
+    billingMode: string;
+    freeRpm: number;
+    freeRph: number;
+    freeRpd: number;
+    concurrency: number;
+    queuePriority: number;
+    sortOrder: number;
+    active: boolean;
+    eligibleModels: string[];
+    fairUsePolicy: Record<string, unknown>;
+    features: string[];
+  }> = [
     {
       slug: "free",
       name: "Free",
-      tagline: "1,000,000 free tokens every day across 2 selected AI models.",
+      tagline: "1,000,000 free tokens every day across 2 designated models.",
       pricePaise: 0,
       period: "day",
+      durationDays: 1,
+      monthlyAllowancePaise: 0,
+      monthlyTokenLimit: 1_000_000,
+      billingMode: "daily_free_tokens",
       freeRpm: 10,
       freeRph: 200,
       freeRpd: 2000,
       concurrency: 2,
       queuePriority: 10,
       sortOrder: 10,
+      active: true,
       eligibleModels: ["deepseek-v4.1-flash", "qwen3.8-27b"],
       fairUsePolicy: {
         dailyAllowanceTokens: 1_000_000,
         timezone: "Asia/Kolkata",
         rpmLimit: 10,
         concurrencyLimit: 2,
-        policySummary: "1,000,000 free tokens/day across two selected AI models (resets 00:00 IST Asia/Kolkata), enforced at account level across all API keys.",
+        policySummary: "1,000,000 free tokens/day across designated free models (resets 00:00 IST Asia/Kolkata), enforced per account across all keys.",
       },
       features: [
-        "1,000,000 free tokens per day",
-        "Access to two selected AI models",
-        "OpenAI-compatible API access & streaming",
-        "Chat Playground & Usage analytics",
-        "Automatic daily reset (Asia/Kolkata IST)",
-        "No payment or recurring subscription required",
+        "₹0 — zero payment required",
+        "1,000,000 free daily tokens on designated free models",
+        "Basic OpenAI & Anthropic compatible API access",
+        "Chat Playground access & standard rate limits",
+        "Abuse protection & IST midnight reset",
       ],
     },
     {
+      slug: "starter",
+      name: "Starter",
+      tagline: "Economical monthly plan for indie builders and quick prototypes.",
+      pricePaise: 4900,
+      period: "month",
+      durationDays: 30,
+      monthlyAllowancePaise: 2500, // ₹25 transparent monthly usage allowance
+      monthlyTokenLimit: null,
+      billingMode: "metered_allowance",
+      freeRpm: 20,
+      freeRph: 400,
+      freeRpd: 4000,
+      concurrency: 4,
+      queuePriority: 7,
+      sortOrder: 20,
+      active: true,
+      eligibleModels: ["deepseek-v4.1-flash", "qwen3.8-27b", "gpt-oss-20b"],
+      fairUsePolicy: {
+        monthlyAllowancePaise: 2500,
+        rpmLimit: 20,
+        concurrencyLimit: 4,
+        policySummary: "Includes ₹25 monthly metered inference allowance across Starter models (valid 30 days). Optional wallet overage requires explicit user consent.",
+      },
+      features: [
+        "₹49/month · ₹25 included monthly metered allowance",
+        "Access to DeepSeek V4.1 Flash, Qwen 3.8 27B & GPT OSS 20B",
+        "API key & Chat Playground access",
+        "20 req/min rate limit · 4 concurrent streams",
+        "Basic analytics & standard support",
+      ],
+    },
+    {
+      slug: "ai-text-combo",
+      name: "ProRouter AI Text Combo",
+      tagline: "Access four powerful AI text models with one affordable monthly plan.",
+      pricePaise: 19900,
+      period: "month",
+      durationDays: 30,
+      monthlyAllowancePaise: 10000, // ₹100 transparent metered monthly allowance
+      monthlyTokenLimit: null,
+      billingMode: "metered_allowance",
+      freeRpm: 40,
+      freeRph: 1200,
+      freeRpd: 12000,
+      concurrency: 6,
+      queuePriority: 4,
+      sortOrder: 30,
+      active: true,
+      eligibleModels: ["deepseek-v4.1-flash", "qwen3.8-27b", "gpt-oss-20b", "ling-3.1-flash"],
+      fairUsePolicy: {
+        monthlyAllowancePaise: 10000,
+        rpmLimit: 40,
+        concurrencyLimit: 6,
+        policySummary: "Includes ₹100 shared metered monthly usage allowance across 4 approved text models for 30 days. Stops cleanly at exhaustion unless wallet overage is authorized.",
+      },
+      features: [
+        "₹199/month · ₹100 shared metered allowance across 4 models",
+        "DeepSeek V4.1 Flash, Qwen 3.8 27B, GPT OSS 20B & Ling 3.1 Flash",
+        "Verified providers with streaming & native tool calling",
+        "Coding assistant, API keys & Playground access",
+        "Live remaining allowance, renewal alerts & opt-in wallet overage",
+      ],
+    },
+    {
+      slug: "developer",
+      name: "Developer",
+      tagline: "Expanded catalog access and higher monthly metered allowance for daily coding.",
+      pricePaise: 49900,
+      period: "month",
+      durationDays: 30,
+      monthlyAllowancePaise: 30000, // ₹300 transparent metered allowance
+      monthlyTokenLimit: null,
+      billingMode: "metered_allowance",
+      freeRpm: 60,
+      freeRph: 2000,
+      freeRpd: 25000,
+      concurrency: 8,
+      queuePriority: 3,
+      sortOrder: 40,
+      active: true,
+      eligibleModels: ["*"],
+      fairUsePolicy: {
+        monthlyAllowancePaise: 30000,
+        rpmLimit: 60,
+        concurrencyLimit: 8,
+        policySummary: "Includes ₹300 monthly metered inference allowance across catalog models (valid 30 days) with 60 RPM & coding-agent support.",
+      },
+      features: [
+        "₹499/month · ₹300 included monthly metered allowance",
+        "Expanded frontier catalog model selection",
+        "Up to 20 API keys with per-key spend limits",
+        "Coding agent native tool calling & advanced analytics",
+        "60 req/min rate limit · 8 concurrent streams",
+      ],
+    },
+    {
+      slug: "pro",
+      name: "Pro",
+      tagline: "High-throughput production tier with ₹650 monthly allowance & priority routing.",
+      pricePaise: 99900,
+      period: "month",
+      durationDays: 30,
+      monthlyAllowancePaise: 65000, // ₹650 transparent metered allowance
+      monthlyTokenLimit: null,
+      billingMode: "metered_allowance",
+      freeRpm: 120,
+      freeRph: 5000,
+      freeRpd: 50000,
+      concurrency: 12,
+      queuePriority: 1,
+      sortOrder: 50,
+      active: true,
+      eligibleModels: ["*"],
+      fairUsePolicy: {
+        monthlyAllowancePaise: 65000,
+        rpmLimit: 120,
+        concurrencyLimit: 12,
+        policySummary: "Includes ₹650 monthly metered usage allowance across catalog models (valid 30 days), priority routing, and high concurrency.",
+      },
+      features: [
+        "₹999/month · ₹650 included monthly metered allowance",
+        "Broader catalog model access & priority routing",
+        "Advanced request monitoring & diagnostic inspector",
+        "120 req/min rate limit · 12 concurrent streams",
+        "Multi-key governance & opt-in wallet overage",
+      ],
+    },
+    {
+      slug: "business",
+      name: "Business",
+      tagline: "Custom usage budgets, organization billing, and dedicated SLAs for teams.",
+      pricePaise: 0,
+      period: "custom",
+      durationDays: 30,
+      monthlyAllowancePaise: 0,
+      monthlyTokenLimit: null,
+      isCustom: true,
+      billingMode: "custom_contract",
+      freeRpm: 300,
+      freeRph: 15000,
+      freeRpd: 200000,
+      concurrency: 32,
+      queuePriority: 1,
+      sortOrder: 60,
+      active: true,
+      eligibleModels: ["*"],
+      fairUsePolicy: {
+        rpmLimit: 300,
+        concurrencyLimit: 32,
+        policySummary: "Custom organization budget, consolidated invoicing, dedicated rate limits, and enterprise support.",
+      },
+      features: [
+        "Custom Pricing & monthly usage budgets",
+        "Team management & organization-level billing",
+        "Custom rate limits & centralized API key policies",
+        "Consolidated GST invoices & enterprise support",
+      ],
+    },
+    // Legacy pass preserved inactive for new signups without revoking existing subscribers
+    {
       slug: "pro-unlimited",
-      name: "15-Day Unlimited Pass",
-      tagline: "15 Days. Two Premium AI Models. Unlimited Usage.",
+      name: "15-Day Unlimited Pass (Legacy)",
+      tagline: "Legacy 15-day pass (grandfathered for active pass holders).",
       pricePaise: 10000,
       period: "15 days",
+      durationDays: 15,
+      monthlyAllowancePaise: 0,
+      monthlyTokenLimit: null,
+      billingMode: "legacy_pass",
       freeRpm: 60,
       freeRph: 1500,
       freeRpd: 20000,
       concurrency: 8,
       queuePriority: 1,
-      sortOrder: 20,
+      sortOrder: 999,
+      active: false,
       eligibleModels: ["deepseek-v4.1-flash", "qwen3.8-27b"],
       fairUsePolicy: {
         rpmLimit: 60,
@@ -150,63 +347,49 @@ export async function seedDatabase(closeAtEnd = false): Promise<void> {
         dailySoftTokenCap: 25_000_000,
         maxContextTokens: 262_144,
         maxOutputTokens: 32_768,
-        policySummary: "Unlimited eligible usage on the 2 designated AI models for 15 days under fair-use safeguards (60 RPM, 8 concurrent streams, upstream rate limits, and automated anti-abuse prevention).",
+        policySummary: "Legacy 15-day pass fair-use guardrails for existing active subscribers.",
       },
-      features: [
-        "15-day access from payment confirmation",
-        "₹100 (India) or $1 (International) one-time payment",
-        "Unlimited eligible requests & responses on the 2 selected models",
-        "Removes the 1,000,000 daily token cap on eligible models",
-        "OpenAI-compatible API, streaming & Chat Playground",
-        "No automatic recurring subscription",
-      ],
-    },
-    {
-      slug: "builder",
-      name: "Builder",
-      tagline: "Legacy pay-as-you-go boost tier.",
-      pricePaise: 99900,
-      freeRpm: 30,
-      freeRph: 500,
-      freeRpd: 5000,
-      concurrency: 5,
-      queuePriority: 20,
-      sortOrder: 30,
-      eligibleModels: ["*"],
-      fairUsePolicy: { rpmLimit: 30, concurrencyLimit: 5 },
-      features: ["Higher rate limits (30 req/min)", "High-priority queue routing", "Pay-as-you-go balance rollover", "Multiple API keys"],
-    },
-    {
-      slug: "pro",
-      name: "Pro",
-      tagline: "Pro Unlimited & priority developer access.",
-      pricePaise: 10000,
-      freeRpm: 60,
-      freeRph: 1500,
-      freeRpd: 20000,
-      concurrency: 8,
-      queuePriority: 2,
-      sortOrder: 40,
-      eligibleModels: ["*"],
-      fairUsePolicy: {
-        rpmLimit: 60,
-        concurrencyLimit: 8,
-        dailySoftTokenCap: 25_000_000,
-        policySummary: "Unlimited token access subject to fair-use guardrails (60 RPM, 8 concurrent streams, 25M soft daily cap).",
-      },
-      features: ["₹100/month Pro Unlimited", "Ultra-high rate limits (60 req/min)", "Priority routing", "Reasoning & tool calling support"],
+      features: ["Grandfathered 15-day pass for active holders"],
     },
   ];
   for (const p of planSeeds) {
-    await db
+    const [upsertedPlan] = await db
       .insert(plans)
-      .values({ ...p, currency: "INR", period: "month", active: true })
+      .values({
+        slug: p.slug,
+        name: p.name,
+        tagline: p.tagline,
+        pricePaise: p.pricePaise,
+        currency: "INR",
+        period: p.period,
+        durationDays: p.durationDays,
+        monthlyAllowancePaise: p.monthlyAllowancePaise,
+        monthlyTokenLimit: p.monthlyTokenLimit ?? null,
+        isCustom: p.isCustom ?? false,
+        billingMode: p.billingMode,
+        freeRpm: p.freeRpm,
+        freeRph: p.freeRph,
+        freeRpd: p.freeRpd,
+        concurrency: p.concurrency,
+        queuePriority: p.queuePriority,
+        features: p.features,
+        eligibleModels: p.eligibleModels,
+        fairUsePolicy: p.fairUsePolicy,
+        sortOrder: p.sortOrder,
+        active: p.active,
+      })
       .onConflictDoUpdate({
         target: plans.slug,
         set: {
           name: p.name,
           tagline: p.tagline,
           pricePaise: p.pricePaise,
+          period: p.period,
+          durationDays: p.durationDays,
+          monthlyAllowancePaise: p.monthlyAllowancePaise,
+          monthlyTokenLimit: p.monthlyTokenLimit ?? null,
+          isCustom: p.isCustom ?? false,
+          billingMode: p.billingMode,
           freeRpm: p.freeRpm,
           freeRph: p.freeRph,
           freeRpd: p.freeRpd,
@@ -216,9 +399,32 @@ export async function seedDatabase(closeAtEnd = false): Promise<void> {
           eligibleModels: p.eligibleModels,
           fairUsePolicy: p.fairUsePolicy,
           sortOrder: p.sortOrder,
-          active: true,
+          active: p.active,
         },
-      });
+      })
+      .returning();
+
+    if (upsertedPlan && p.active) {
+      const existingVersions = await db
+        .select({ id: planVersions.id })
+        .from(planVersions)
+        .where(eq(planVersions.planId, upsertedPlan.id))
+        .limit(1);
+      if (existingVersions.length === 0) {
+        await db.insert(planVersions).values({
+          planId: upsertedPlan.id,
+          version: upsertedPlan.version ?? 1,
+          name: upsertedPlan.name,
+          tagline: upsertedPlan.tagline,
+          pricePaise: upsertedPlan.pricePaise,
+          monthlyAllowancePaise: upsertedPlan.monthlyAllowancePaise,
+          durationDays: upsertedPlan.durationDays,
+          eligibleModels: upsertedPlan.eligibleModels,
+          fairUsePolicy: upsertedPlan.fairUsePolicy,
+          changeReason: "Seeded default plan version",
+        });
+      }
+    }
   }
 
   // ── Credit packages (§20) ──────────────────────────────────────────────

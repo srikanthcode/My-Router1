@@ -2,21 +2,82 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { Check, ChevronDown, Clock, ShieldCheck } from "lucide-react";
-import { Badge } from "@/components/ui";
+import {
+  ArrowRight,
+  Building2,
+  Check,
+  ChevronDown,
+  Cpu,
+  ShieldCheck,
+  Sparkles,
+  Wallet,
+} from "lucide-react";
+import { Badge, Button, Card, Input, Modal, useToast } from "@/components/ui";
 import { cx } from "@/lib/api";
 import {
-  DEFAULT_PACKAGES_INR,
-  DEFAULT_PACKAGES_USD,
+  DEFAULT_PLANS,
+  DEFAULT_PLANS_USD,
   type PlanModelDetail,
   type PlansApiResponse,
+  type PlanSummary,
 } from "@/lib/server-api";
 
+interface RechargeQuoteResponse {
+  supported: boolean;
+  reason?: string;
+  currency: "INR" | "USD";
+  baseAmountMinor: number;
+  baseFormatted: string;
+  discountPaise: number;
+  bonusPaise: number;
+  taxPercent: number;
+  taxPaise: number;
+  gatewayFeePercent: number;
+  gatewayFeePaise: number;
+  totalPayableMinor: number;
+  totalPayableFormatted: string;
+  walletCreditMinor: number;
+  walletCreditFormatted: string;
+  walletCreditPaise: number;
+  usdToInrRate: number;
+  couponCode: string | null;
+  supportedPaymentMethods: Array<{ id: string; label: string; supported: boolean }>;
+}
+
+const QUICK_AMOUNTS_INR = [1, 5, 10, 20, 50, 100, 200, 500, 1000];
+const QUICK_AMOUNTS_USD = [1, 2, 5, 10, 25, 50];
+
+const DEFAULT_COMBO_MODELS: PlanModelDetail[] = [
+  { slug: "gpt-oss-20b", name: "GPT-OSS 20B", status: "active" },
+  { slug: "ling-3.1-flash", name: "Ling 3.1 Flash", status: "active" },
+  { slug: "deepseek-v4.1-flash", name: "DeepSeek V4.1 Flash", status: "active" },
+  { slug: "qwen3.8-27b", name: "Qwen3.8-27B", status: "active" },
+];
+
 export function PricingContent({ initialPlans }: { initialPlans: PlansApiResponse | null }) {
+  const toast = useToast();
   const [currency, setCurrency] = useState<"INR" | "USD">("INR");
   const [plansData, setPlansData] = useState<PlansApiResponse | null>(initialPlans);
   const [signedIn, setSignedIn] = useState(false);
   const [openFaq, setOpenFaq] = useState<number | null>(0);
+
+  // Custom recharge calculator state (starts at ₹1 in INR or $1 in USD)
+  const [customRupeesInput, setCustomRupeesInput] = useState("1");
+  const [couponInput, setCouponInput] = useState("");
+  const [appliedCoupon, setAppliedCoupon] = useState("");
+  const [quote, setQuote] = useState<RechargeQuoteResponse | null>(null);
+  const [quoteError, setQuoteError] = useState<string | null>(null);
+  const [quoteLoading, setQuoteLoading] = useState(false);
+
+  // Business custom plan inquiry modal state
+  const [inquiryOpen, setInquiryOpen] = useState(false);
+  const [inquirySubmitting, setInquirySubmitting] = useState(false);
+  const [inquiryDone, setInquiryDone] = useState(false);
+  const [inqName, setInqName] = useState("");
+  const [inqEmail, setInqEmail] = useState("");
+  const [inqCompany, setInqCompany] = useState("");
+  const [inqBudget, setInqBudget] = useState("₹25,000+ / month");
+  const [inqUseCase, setInqUseCase] = useState("");
 
   useEffect(() => {
     fetch("/api/plans", { cache: "no-store" })
@@ -24,128 +85,193 @@ export function PricingContent({ initialPlans }: { initialPlans: PlansApiRespons
       .then((d: PlansApiResponse | null) => {
         if (d?.items?.length) setPlansData(d);
       })
-      .catch(() => { });
+      .catch(() => {});
 
     fetch("/api/auth/me", { credentials: "include" })
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
         if (d?.user) setSignedIn(true);
       })
-      .catch(() => { });
+      .catch(() => {});
   }, []);
+
+  // Fetch live recharge quote whenever amount, currency, or coupon changes
+  useEffect(() => {
+    const num = Number(customRupeesInput);
+    if (!Number.isFinite(num) || num <= 0) {
+      setQuote(null);
+      setQuoteError("Enter at least ₹1 (or $1 in USD mode).");
+      return;
+    }
+    const minor = Math.round(num * 100);
+    if (minor < 100) {
+      setQuote(null);
+      setQuoteError(`Minimum custom recharge is ${currency === "USD" ? "$1.00" : "₹1.00"}.`);
+      return;
+    }
+
+    const ctrl = new AbortController();
+    setQuoteLoading(true);
+    setQuoteError(null);
+    const qs = new URLSearchParams({
+      amountPaise: String(minor),
+      currency,
+      ...(appliedCoupon ? { couponCode: appliedCoupon } : {}),
+    });
+
+    fetch(`/api/wallet/recharge/quote?${qs.toString()}`, {
+      cache: "no-store",
+      signal: ctrl.signal,
+    })
+      .then(async (r) => {
+        const body = await r.json().catch(() => ({}));
+        if (!r.ok) {
+          throw new Error(body?.error?.message || "Could not calculate recharge quote.");
+        }
+        return body as RechargeQuoteResponse;
+      })
+      .then((q) => {
+        setQuote(q);
+        setQuoteError(q.supported === false ? q.reason || "Amount is outside gateway limits." : null);
+      })
+      .catch((err: unknown) => {
+        if ((err as { name?: string })?.name === "AbortError") return;
+        setQuote(null);
+        setQuoteError(err instanceof Error ? err.message : "Could not calculate recharge quote.");
+      })
+      .finally(() => setQuoteLoading(false));
+
+    return () => ctrl.abort();
+  }, [customRupeesInput, currency, appliedCoupon]);
 
   const cfg = plansData?.config;
   const dailyAllowance = cfg?.dailyAllowanceTokens ?? 1_000_000;
   const quotaTimezone = cfg?.dailyQuotaTimezone ?? "Asia/Kolkata";
-  const passDurationDays = cfg?.passDurationDays ?? 15;
-  const passInrRupees = Math.round((cfg?.passPricePaise ?? 10000) / 100);
-  const passUsdDollars = ((cfg?.passPriceUsdCents ?? 100) / 100).toFixed(
-    (cfg?.passPriceUsdCents ?? 100) % 100 === 0 ? 0 : 2,
-  );
-  const passPriceLabel = currency === "USD" ? `$${passUsdDollars}` : `₹${passInrRupees}`;
-  const freePriceLabel = currency === "USD" ? "$0" : "₹0";
+  const usdRate = cfg?.usdToInrRate ?? 85;
 
   const freeModels: PlanModelDetail[] =
     cfg?.freeEligibleModelDetails && cfg.freeEligibleModelDetails.length > 0
       ? cfg.freeEligibleModelDetails
       : (cfg?.freeEligibleModels ?? ["deepseek-v4.1-flash", "qwen3.8-27b"]).map((slug) => ({
-        slug,
-        name: slug,
-        status: "active",
-      }));
+          slug,
+          name: slug,
+          status: "active",
+        }));
 
-  const passModels: PlanModelDetail[] =
-    cfg?.passEligibleModelDetails && cfg.passEligibleModelDetails.length > 0
-      ? cfg.passEligibleModelDetails
-      : freeModels;
+  const comboModels: PlanModelDetail[] =
+    cfg?.textComboModelDetails && cfg.textComboModelDetails.length > 0
+      ? cfg.textComboModelDetails
+      : DEFAULT_COMBO_MODELS;
 
-  const modelNamesText = passModels.map((m) => m.name || m.slug).join(" and ");
-  const packages = currency === "USD" ? DEFAULT_PACKAGES_USD.slice(0, 4) : DEFAULT_PACKAGES_INR.slice(0, 4);
+  const fallbackPlans = currency === "USD" ? DEFAULT_PLANS_USD : DEFAULT_PLANS;
+  const plans: PlanSummary[] =
+    plansData?.items && plansData.items.length > 0
+      ? plansData.items.map((p) => {
+          if (currency === "USD") {
+            const usdCents = p.priceUsdCents ?? (p.pricePaise > 0 ? Math.max(100, Math.ceil(p.pricePaise / usdRate)) : 0);
+            return {
+              ...p,
+              currency: "USD",
+              priceFormatted: p.isCustom ? "Custom" : usdCents === 0 ? "$0" : `$${(usdCents / 100).toFixed(usdCents % 100 === 0 ? 0 : 2)}`,
+            };
+          }
+          return p;
+        })
+      : fallbackPlans;
 
-  const rpmLimit = cfg?.fairUsePolicy?.rpmLimit ?? 60;
-  const concurrencyLimit = cfg?.fairUsePolicy?.concurrencyLimit ?? 8;
+  const comboPlan = plans.find((p) => p.slug === "ai-text-combo") ?? fallbackPlans.find((p) => p.slug === "ai-text-combo")!;
+  const comboAllowanceRupees = Math.round((comboPlan.monthlyAllowancePaise ?? cfg?.textComboAllowancePaise ?? 10000) / 100);
+  const freeModelNames = freeModels.map((m) => m.name || m.slug).join(" and ");
 
-  const comparisonRows = [
-    { feature: "Price", free: "₹0", pass: `₹${passInrRupees} / $${passUsdDollars}` },
-    { feature: "Duration", free: "Ongoing (daily reset)", pass: `${passDurationDays} Days` },
-    { feature: "Selected AI Models", free: `${freeModels.length} designated models`, pass: `Same ${passModels.length} designated models` },
-    { feature: "Token Allowance", free: `${(dailyAllowance / 1_000_000).toFixed(0)}M Tokens / Day`, pass: "No standard daily token cap" },
-    { feature: "Eligible Requests", free: "Within daily token allowance", pass: "Unlimited within fair use" },
-    { feature: "Eligible Responses", free: "Within daily token allowance", pass: "Unlimited within fair use" },
-    { feature: "OpenAI-Compatible API Key", free: "Included", pass: "Included" },
-    { feature: "Streaming & Tool Calling", free: "Included", pass: "Included" },
-    { feature: "Chat Playground", free: "Included", pass: "Included" },
-    { feature: "Usage Analytics", free: "Included", pass: "Included" },
-    { feature: "Billing Type", free: "No payment required", pass: "One-time payment" },
-    { feature: "Auto-Renewal", free: "No", pass: "No recurring subscription" },
-  ];
+  const quickButtons = currency === "USD" ? QUICK_AMOUNTS_USD : QUICK_AMOUNTS_INR;
+  const parsedMajor = Number(customRupeesInput);
+  const validRechargeMajor = Number.isFinite(parsedMajor) && parsedMajor >= 1;
+  const walletDeepLink = `/dashboard/wallet?customAmount=${validRechargeMajor ? parsedMajor : 1}&currency=${currency}${
+    appliedCoupon ? `&coupon=${encodeURIComponent(appliedCoupon)}` : ""
+  }`;
 
   const faqItems = [
     {
+      q: "Can I really start pay-as-you-go with just ₹1?",
+      a: "Yes. ProRouter supports custom prepaid wallet recharges starting from ₹1 (100 paise) in INR via Razorpay UPI, RuPay, cards, or NetBanking. Your wallet balance never expires and is billed per million tokens consumed.",
+    },
+    {
+      q: "How does the ₹199 ProRouter AI Text Combo plan work?",
+      a: `The ₹199/month AI Text Combo grants priority access (60 RPM, 8 concurrent streams) and a ₹${comboAllowanceRupees} metered monthly usage pool shared across 4 flagship text models: GPT-OSS 20B, Ling 3.1 Flash, DeepSeek V4.1 Flash, and Qwen3.8-27B — with full native tool calling.`,
+    },
+    {
+      q: "What happens if my ₹199 combo allowance finishes before the 30-day cycle ends?",
+      a: "By default, wallet overage is OFF so you are never charged unexpectedly. Requests stop cleanly with a clear limit message, and you can either opt in to Pay-As-You-Go Wallet Overage in Dashboard -> Subscriptions or recharge your wallet.",
+    },
+    {
       q: "How do the 1 million free daily tokens work?",
-      a: `Every registered user receives ${dailyAllowance.toLocaleString()} free tokens per day shared across ${modelNamesText}. Usage is tracked server-side per account across all your API keys, Playground sessions, and devices.`,
+      a: `Every registered user gets ${dailyAllowance.toLocaleString()} free tokens per day shared across ${freeModelNames}. Usage is tracked per user account across all API keys and resets automatically at midnight (${quotaTimezone}).`,
     },
     {
-      q: "When does the daily free allowance reset?",
-      a: `Daily free allowances reset automatically at midnight (${quotaTimezone} / IST). Unused daily tokens do not roll over to the next day, and logging out or generating additional API keys cannot reset the daily quota.`,
+      q: "What is the difference between Prepaid Wallet Credits and Monthly Subscriptions?",
+      a: "Prepaid Wallet Credits work across every model in the catalog and never expire. Monthly Subscriptions bundle higher RPM, queue priority, and a separate metered monthly allowance pool on eligible models for a 30-day period.",
     },
     {
-      q: "Which AI models are included?",
-      a: `Both the Free Daily Plan and the ${passDurationDays}-Day Unlimited Pass currently include two admin-configured AI models: ${modelNamesText}. You can see the active model IDs directly on this page and in your Dashboard.`,
-    },
-    {
-      q: `What does the ₹${passInrRupees} / $${passUsdDollars} ${passDurationDays}-Day Unlimited Pass include?`,
-      a: `Pay ₹${passInrRupees} (India) or $${passUsdDollars} (International) once to remove the standard ${dailyAllowance.toLocaleString()} daily token cap for ${passDurationDays} days on the same two eligible AI models, with priority routing, API key access, streaming, and Chat Playground.`,
-    },
-    {
-      q: "Does the 15-Day Pass automatically renew or charge recurring fees?",
-      a: "No. It is strictly a one-time payment for 15 days from payment confirmation. There are no recurring subscriptions and no automatic charges.",
-    },
-    {
-      q: "Are all models in the catalog included in the 15-Day Pass?",
-      a: `No. Only the two designated AI models (${modelNamesText}) are eligible under the ${passDurationDays}-Day Unlimited Pass. Other frontier models in the catalog are billed transparently per token from your prepaid wallet.`,
-    },
-    {
-      q: "What does unlimited usage mean and what technical limits apply?",
-      a: `Your standard 1M daily token cap is removed on the two eligible models. To ensure service reliability and upstream provider compliance, normal fair-use safeguards apply (${rpmLimit} requests/min, ${concurrencyLimit} concurrent streams, upstream rate limits, and automated abuse prevention).`,
-    },
-    {
-      q: "What happens when the 15-Day Pass expires?",
-      a: `When your ${passDurationDays}-day window ends, your account automatically returns to the Free Plan (${dailyAllowance.toLocaleString()} free tokens/day) without losing any API keys, logs, or remaining wallet balance.`,
-    },
-    {
-      q: "How do I use other premium models on ProRouter?",
-      a: "Add pay-as-you-go wallet credits anytime from your Wallet page in INR or USD. Prepaid wallet credits never expire and cover any model in the catalog.",
-    },
-    {
-      q: "How are payments verified and what if a payment fails?",
-      a: "Payments are processed via Razorpay with cryptographic HMAC SHA-256 verification and idempotent activation. Cancelled or failed checkouts never activate duplicate passes or debit your account silently.",
+      q: "Are there silent price changes or forced auto-renewals?",
+      a: "No. Your purchased period stays locked at the exact price, duration, and allowance active at checkout. Auto-renewal and wallet overage remain explicit opt-in toggles inside your subscription settings.",
     },
   ];
 
+  async function submitBusinessInquiry(e: React.FormEvent) {
+    e.preventDefault();
+    if (!inqName.trim() || !inqEmail.trim() || !inqUseCase.trim()) {
+      toast.push("Please fill in your name, work email, and workload details.", "error");
+      return;
+    }
+    setInquirySubmitting(true);
+    try {
+      const res = await fetch("/api/subscriptions/business-inquiry", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: inqName.trim(),
+          email: inqEmail.trim(),
+          company: inqCompany.trim(),
+          expectedMonthlyBudget: inqBudget.trim(),
+          useCase: inqUseCase.trim(),
+        }),
+      });
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        throw new Error(body?.error?.message || "Failed to submit inquiry.");
+      }
+      setInquiryDone(true);
+      toast.push("Business inquiry received. Our team will respond via email.", "success");
+    } catch (err) {
+      toast.push(err instanceof Error ? err.message : "Could not send inquiry.", "error");
+    } finally {
+      setInquirySubmitting(false);
+    }
+  }
+
   return (
-    <div className="mx-auto max-w-6xl px-4 py-12 sm:px-6 lg:py-16">
-      {/* Section A — Hero */}
-      <section className="mx-auto max-w-3xl text-center">
-        <div className="inline-flex items-center gap-2 rounded-full border border-line bg-panel px-3 py-1 font-mono text-[11px] font-medium uppercase tracking-wider text-mut">
-          <span>Pricing</span>
-          <span className="text-line2">·</span>
-          <span>INR &amp; USD</span>
+    <div className="mx-auto max-w-6xl px-4 py-14 sm:px-6">
+      {/* 1. Hero Section */}
+      <header className="mx-auto max-w-3xl text-center">
+        <div className="mb-3 inline-flex items-center gap-2 rounded-full border border-line bg-panel px-3 py-1 font-mono text-[11px] uppercase tracking-[0.14em] text-accent">
+          <Sparkles className="size-3.5" aria-hidden="true" />
+          <span>Transparent Token Infrastructure</span>
         </div>
-        <h1 className="mt-5 text-3xl font-semibold tracking-tight text-fg sm:text-4xl lg:text-[42px] lg:leading-[1.12]">
-          Simple, Transparent AI API Pricing
+        <h1 className="text-3xl font-semibold tracking-tight text-fg sm:text-5xl">
+          Powerful AI Models. Flexible Pricing.
         </h1>
-        <p className="mx-auto mt-4 max-w-2xl text-[15px] leading-relaxed text-mut sm:text-base">
-          Start building with {(dailyAllowance / 1_000_000).toFixed(0)} million free tokens every day. Need more? Unlock
-          unlimited access to two selected AI models for {passDurationDays} days for just ₹{passInrRupees}.
+        <p className="mt-4 text-base leading-relaxed text-mut sm:text-lg">
+          Start free with 1M daily tokens, recharge your wallet from{" "}
+          <strong className="font-semibold text-fg">₹1</strong>, or unlock 4 flagship models for{" "}
+          <strong className="font-semibold text-fg">₹199/month</strong>.
         </p>
 
-        {/* Currency Selector */}
-        <div className="mt-7 flex flex-col items-center gap-2">
+        {/* Currency Switcher + Quick Jump CTAs */}
+        <div className="mt-7 flex flex-wrap items-center justify-center gap-3">
           <div
+            className="inline-flex items-center rounded-lg border border-line bg-panel p-1"
             role="group"
             aria-label="Billing currency"
-            className="inline-flex items-center rounded-lg border border-line bg-panel p-1"
           >
             <button
               type="button"
@@ -165,271 +291,452 @@ export function PricingContent({ initialPlans }: { initialPlans: PlansApiRespons
                 currency === "USD" ? "bg-accent text-accent-ink" : "text-mut hover:text-fg",
               )}
             >
-              International · $ USD
+              Global · $ USD
             </button>
           </div>
-          <span className="text-[12px] text-mut2">
-            {currency === "INR"
-              ? "UPI, RuPay, NetBanking & Cards via Razorpay"
-              : "International Cards (Visa, Mastercard, Amex) via Razorpay"}
-          </span>
-        </div>
-      </section>
 
-      {/* Section B — Two Primary Pricing Cards */}
-      <section className="mx-auto mt-10 grid max-w-4xl gap-6 md:grid-cols-2">
-        {/* Card 1: FREE */}
-        <div className="flex flex-col rounded-2xl border border-line bg-panel p-7">
-          <div className="flex items-center justify-between gap-2">
-            <span className="font-mono text-xs font-semibold uppercase tracking-wider text-mut">
-              Free
-            </span>
-            <Badge tone="neutral">Daily Quota</Badge>
-          </div>
-
-          <div className="mt-4 flex items-baseline gap-2">
-            <span className="font-mono text-4xl font-semibold tracking-tight text-fg tabular-nums">
-              {freePriceLabel}
-            </span>
-            <span className="text-sm text-mut2">Completely Free</span>
-          </div>
-          <p className="mt-1.5 font-mono text-xs font-medium text-accent">
-            1 Million Tokens / Day
-          </p>
-          <p className="mt-3 text-[13.5px] leading-relaxed text-mut">
-            Get free access to two selected AI models with a daily allowance of 1 million tokens per account.
-          </p>
-
-          {/* Dynamic Eligible Model Pills */}
-          <div className="mt-4 rounded-xl border border-line bg-ink2/60 p-3">
-            <div className="font-mono text-[10px] uppercase tracking-wider text-mut2">
-              Included AI Models ({freeModels.length})
-            </div>
-            <div className="mt-2 flex flex-wrap gap-1.5">
-              {freeModels.map((m) => (
-                <Link
-                  key={m.slug}
-                  href={`/models/${m.slug}`}
-                  className="inline-flex items-center rounded-md border border-line2 bg-panel px-2 py-1 font-mono text-[11px] text-fg transition-colors hover:border-accent/40 hover:text-accent"
-                >
-                  {m.name}
-                </Link>
-              ))}
-            </div>
-          </div>
-
-          <ul className="mt-6 flex-1 space-y-2.5 border-t border-line pt-5 text-[13.5px] text-mut">
-            {[
-              "1,000,000 free tokens per day",
-              "Access to two selected AI models",
-              "OpenAI-compatible API access & streaming",
-              "Chat Playground & Usage analytics",
-              `Automatic daily reset (${quotaTimezone} IST)`,
-              "No payment required · No recurring fees",
-            ].map((item) => (
-              <li key={item} className="flex items-start gap-2.5">
-                <Check className="mt-0.5 size-4 shrink-0 text-accent" strokeWidth={2} />
-                <span>{item}</span>
-              </li>
-            ))}
-          </ul>
-
-          <Link
-            href={signedIn ? "/dashboard/keys" : "/signup"}
-            className="mt-7 inline-flex h-11 w-full items-center justify-center rounded-lg border border-line2 bg-panel2 px-5 text-sm font-medium text-fg transition-colors hover:border-accent/50 hover:text-accent"
+          <a
+            href="#custom-recharge"
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-line2 bg-panel px-4 text-xs font-medium text-fg transition-colors hover:border-accent/50 hover:text-accent"
           >
-            Get Started Free
-          </Link>
-        </div>
+            <Wallet className="size-3.5 text-accent" />
+            <span>Pay-As-You-Go from {currency === "USD" ? "$1" : "₹1"}</span>
+          </a>
 
-        {/* Card 2: 15-DAY UNLIMITED PASS */}
-        <div className="flex flex-col rounded-2xl border border-accent/55 bg-panel p-7">
-          <div className="flex items-center justify-between gap-2">
-            <span className="font-mono text-xs font-semibold uppercase tracking-wider text-fg">
-              15-Day Unlimited Pass
-            </span>
-            <Badge tone="accent">Recommended · One-Time</Badge>
-          </div>
-
-          <div className="mt-4 flex items-baseline gap-2.5">
-            <span className="font-mono text-4xl font-semibold tracking-tight text-fg tabular-nums">
-              {passPriceLabel}
-            </span>
-            <span className="text-xs font-mono text-mut2">
-              / {currency === "INR" ? `$${passUsdDollars} Global` : `₹${passInrRupees} India`}
-            </span>
-          </div>
-          <p className="mt-1.5 font-mono text-xs font-medium text-accent">
-            {passDurationDays} Days · Two Premium AI Models · Unlimited Usage
-          </p>
-          <p className="mt-3 text-[13.5px] leading-relaxed text-mut">
-            Need more than the daily free allowance? Unlock unlimited eligible usage on the same two AI models for{" "}
-            {passDurationDays} days with one simple payment.
-          </p>
-
-          {/* Dynamic Eligible Model Pills */}
-          <div className="mt-4 rounded-xl border border-line bg-ink2/60 p-3">
-            <div className="font-mono text-[10px] uppercase tracking-wider text-mut2">
-              Eligible Pass Models ({passModels.length})
-            </div>
-            <div className="mt-2 flex flex-wrap gap-1.5">
-              {passModels.map((m) => (
-                <Link
-                  key={m.slug}
-                  href={`/models/${m.slug}`}
-                  className="inline-flex items-center rounded-md border border-line2 bg-panel px-2 py-1 font-mono text-[11px] text-fg transition-colors hover:border-accent/40 hover:text-accent"
-                >
-                  {m.name}
-                </Link>
-              ))}
-            </div>
-          </div>
-
-          <ul className="mt-6 flex-1 space-y-2.5 border-t border-line pt-5 text-[13.5px] text-mut">
-            {[
-              `${passDurationDays}-day access from payment confirmation`,
-              "No standard 1,000,000 daily token cap on eligible models",
-              "Unlimited eligible requests & responses",
-              "API key access, streaming & Chat Playground",
-              "Usage analytics & priority request handling",
-              "One-time payment — no automatic recurring subscription",
-            ].map((item) => (
-              <li key={item} className="flex items-start gap-2.5">
-                <Check className="mt-0.5 size-4 shrink-0 text-accent" strokeWidth={2} />
-                <span>{item}</span>
-              </li>
-            ))}
-          </ul>
-
-          <Link
-            href={`/dashboard/subscriptions?plan=pro-unlimited&currency=${currency}`}
-            className="mt-7 inline-flex h-11 w-full items-center justify-center rounded-lg bg-accent px-5 text-sm font-medium text-accent-ink transition-colors hover:bg-accent2"
+          <a
+            href="#ai-text-combo"
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-accent px-4 text-xs font-medium text-accent-ink transition-colors hover:bg-accent2"
           >
-            Unlock {passDurationDays} Days ({passPriceLabel})
-          </Link>
+            <span>Explore ₹199 Combo</span>
+            <ArrowRight className="size-3.5" />
+          </a>
         </div>
-      </section>
+      </header>
 
-      {/* Transparent Fair-Use & Eligibility Notice */}
-      <div className="mx-auto mt-6 flex max-w-4xl items-start gap-3 rounded-xl border border-line bg-panel px-4 py-3 text-[12.5px] leading-relaxed text-mut">
-        <ShieldCheck className="mt-0.5 size-4 shrink-0 text-accent" aria-hidden="true" />
-        <p>
-          <strong className="font-medium text-fg">Fair-Use &amp; Model Scope:</strong> The {passDurationDays}-Day
-          Unlimited Pass removes the standard 1M daily token allowance specifically for the two selected models shown
-          above, subject to fair-use safeguards ({rpmLimit} RPM, {concurrencyLimit} concurrent streams, upstream
-          provider rate limits, and automated abuse prevention). All other catalog models use pay-as-you-go wallet
-          credits.
-        </p>
-      </div>
+      {/* 2. Pay Only for What You Use — Custom Recharge Widget (₹1 Minimum) */}
+      <section id="custom-recharge" className="mt-14 scroll-mt-20">
+        <div className="rounded-2xl border border-line bg-panel p-6 sm:p-8">
+          <div className="grid gap-8 lg:grid-cols-12 lg:items-start">
+            <div className="lg:col-span-7 space-y-5">
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Badge tone="accent">Pay Only for What You Use</Badge>
+                  <span className="font-mono text-xs text-mut2">Minimum top-up: {currency === "USD" ? "$1" : "₹1"}</span>
+                </div>
+                <h2 className="mt-2.5 text-2xl font-semibold tracking-tight text-fg">
+                  Custom Prepaid Wallet Recharge
+                </h2>
+                <p className="mt-1.5 text-[14px] leading-relaxed text-mut">
+                  Start with as little as {currency === "USD" ? "$1" : "₹1"}. Add any amount to your ProRouter wallet and
+                  access AI models with transparent, per-token billing and permanent credit rollover.
+                </p>
+              </div>
 
-      {/* Section C — Free vs Paid Comparison */}
-      <section className="mx-auto mt-16 max-w-4xl">
-        <div className="mb-6 text-center">
-          <h2 className="text-2xl font-semibold tracking-tight text-fg">Free vs. 15-Day Unlimited Pass</h2>
-          <p className="mt-1.5 text-sm text-mut">Side-by-side breakdown of quotas, models, and billing behavior.</p>
-        </div>
-        <div className="overflow-x-auto rounded-2xl border border-line bg-panel">
-          <table className="w-full min-w-[540px] border-collapse text-left text-[13.5px]">
-            <thead>
-              <tr className="border-b border-line bg-ink2/60">
-                <th className="px-5 py-3.5 font-medium text-fg">Feature</th>
-                <th className="px-5 py-3.5 font-medium text-fg">Free</th>
-                <th className="px-5 py-3.5 font-medium text-accent">15-Day Pass</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-line">
-              {comparisonRows.map((row) => (
-                <tr key={row.feature} className="transition-colors hover:bg-white/[0.03]">
-                  <td className="px-5 py-3 font-medium text-fg">{row.feature}</td>
-                  <td className="px-5 py-3 text-mut">{row.free}</td>
-                  <td className="px-5 py-3 text-fg">{row.pass}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </section>
+              {/* Quick Select Buttons */}
+              <div>
+                <div className="mb-2 text-xs font-medium text-mut">Quick Select Amount ({currency})</div>
+                <div className="flex flex-wrap gap-2">
+                  {quickButtons.map((amt) => {
+                    const active = Number(customRupeesInput) === amt;
+                    return (
+                      <button
+                        key={amt}
+                        type="button"
+                        onClick={() => setCustomRupeesInput(String(amt))}
+                        className={cx(
+                          "cursor-pointer rounded-lg border px-3.5 py-2 font-mono text-xs font-semibold transition-colors tabular-nums",
+                          active
+                            ? "border-accent bg-accent/15 text-accent"
+                            : "border-line2 bg-ink2/60 text-fg hover:border-accent/40 hover:text-accent",
+                        )}
+                      >
+                        {currency === "USD" ? `$${amt}` : `₹${amt.toLocaleString("en-IN")}`}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
 
-      {/* Section D — How It Works */}
-      <section className="mx-auto mt-16 max-w-4xl">
-        <div className="mb-6 text-center">
-          <h2 className="text-2xl font-semibold tracking-tight text-fg">How It Works</h2>
-          <p className="mt-1.5 text-sm text-mut">Start building in under two minutes with an OpenAI-compatible key.</p>
-        </div>
-        <div className="grid gap-4 md:grid-cols-3">
-          {[
-            {
-              step: "01",
-              title: "Create an account & API key",
-              body: "Sign up free and generate an API key from your dashboard to call /v1/chat/completions or use the Playground.",
-            },
-            {
-              step: "02",
-              title: "Use 1M free tokens every day",
-              body: `Your account gets ${(dailyAllowance / 1_000_000).toFixed(0)} million free tokens every day across ${freeModels.length} selected AI models, resetting at midnight IST.`,
-            },
-            {
-              step: "03",
-              title: `Unlock ${passDurationDays} days anytime`,
-              body: `Pay ₹${passInrRupees} or $${passUsdDollars} once for ${passDurationDays} days of unlimited eligible usage without daily token caps or auto-renewal.`,
-            },
-          ].map((item) => (
-            <div key={item.step} className="rounded-xl border border-line bg-panel p-5">
-              <div className="font-mono text-xs font-semibold text-accent">STEP {item.step}</div>
-              <h3 className="mt-2 text-[15px] font-semibold text-fg">{item.title}</h3>
-              <p className="mt-1.5 text-[13px] leading-relaxed text-mut">{item.body}</p>
+              {/* Custom Input & Optional Coupon */}
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div>
+                  <label htmlFor="pricing-custom-amount" className="text-xs font-medium text-mut">
+                    Custom Amount ({currency === "USD" ? "USD $" : "INR ₹"})
+                  </label>
+                  <div className="relative mt-1">
+                    <span className="pointer-events-none absolute inset-y-0 left-3 flex items-center font-mono text-sm text-mut2">
+                      {currency === "USD" ? "$" : "₹"}
+                    </span>
+                    <input
+                      id="pricing-custom-amount"
+                      type="number"
+                      min={1}
+                      step="1"
+                      value={customRupeesInput}
+                      onChange={(e) => setCustomRupeesInput(e.target.value)}
+                      className="h-10 w-full rounded-lg border border-line2 bg-ink2/60 pl-7 pr-3 font-mono text-sm text-fg focus:border-accent focus:outline-none"
+                      placeholder="1"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label htmlFor="pricing-coupon" className="text-xs font-medium text-mut">
+                    Promo / Coupon Code (Optional)
+                  </label>
+                  <div className="mt-1 flex gap-2">
+                    <Input
+                      id="pricing-coupon"
+                      value={couponInput}
+                      onChange={(e) => setCouponInput(e.target.value.toUpperCase())}
+                      placeholder="e.g. LAUNCH20"
+                      className="font-mono text-xs uppercase"
+                    />
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      type="button"
+                      onClick={() => setAppliedCoupon(couponInput.trim().toUpperCase())}
+                    >
+                      Apply
+                    </Button>
+                  </div>
+                </div>
+              </div>
+
+              {/* Payment Method Badges */}
+              <div className="rounded-xl border border-line bg-ink2/40 p-3.5">
+                <div className="text-[11px] font-mono uppercase tracking-wider text-mut2">
+                  Supported Razorpay Payment Methods
+                </div>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  {(quote?.supportedPaymentMethods ??
+                    (currency === "INR"
+                      ? [
+                          { id: "upi", label: "UPI (GPay, PhonePe, Paytm, BHIM)", supported: true },
+                          { id: "rupay", label: "RuPay Debit Cards", supported: true },
+                          { id: "card", label: "Debit & Credit Cards", supported: true },
+                          { id: "netbanking", label: "NetBanking", supported: true },
+                        ]
+                      : [{ id: "card", label: "International Cards (Visa, Mastercard, Amex)", supported: true }])
+                  ).map((m) => (
+                    <span
+                      key={m.id}
+                      className="inline-flex items-center gap-1.5 rounded-md border border-line2 bg-panel px-2.5 py-1 text-[11.5px] text-mut"
+                    >
+                      <Check className="size-3 text-good" />
+                      {m.label}
+                    </span>
+                  ))}
+                </div>
+              </div>
             </div>
-          ))}
+
+            {/* Live Recharge Summary */}
+            <div className="lg:col-span-5 rounded-xl border border-line2 bg-ink2/60 p-5 space-y-4">
+              <div className="flex items-center justify-between border-b border-line pb-3">
+                <span className="font-mono text-xs font-semibold uppercase tracking-wider text-fg">
+                  Live Recharge Summary
+                </span>
+                <Badge tone={quoteError ? "bad" : "good"}>
+                  {quoteLoading ? "Calculating..." : quoteError ? "Check Amount" : "Ready"}
+                </Badge>
+              </div>
+
+              {quoteError ? (
+                <div className="rounded-lg border border-bad/30 bg-bad/10 p-3 text-xs text-bad">{quoteError}</div>
+              ) : (
+                <dl className="space-y-2.5 text-[13px]">
+                  <div className="flex justify-between">
+                    <dt className="text-mut">Selected Recharge</dt>
+                    <dd className="font-mono font-semibold text-fg">
+                      {quote?.baseFormatted ?? `${currency === "USD" ? "$" : "₹"}${validRechargeMajor ? parsedMajor : 1}`}
+                    </dd>
+                  </div>
+                  <div className="flex justify-between">
+                    <dt className="text-mut">Tax ({quote?.taxPercent ?? 0}%)</dt>
+                    <dd className="font-mono text-fg">
+                      {quote ? (currency === "USD" ? `$${(quote.taxPaise / 100).toFixed(2)}` : `₹${(quote.taxPaise / 100).toFixed(2)}`) : "₹0.00"}
+                    </dd>
+                  </div>
+                  <div className="flex justify-between">
+                    <dt className="text-mut">Gateway Fee ({quote?.gatewayFeePercent ?? 0}%)</dt>
+                    <dd className="font-mono text-fg">
+                      {quote ? (currency === "USD" ? `$${(quote.gatewayFeePaise / 100).toFixed(2)}` : `₹${(quote.gatewayFeePaise / 100).toFixed(2)}`) : "₹0.00"}
+                    </dd>
+                  </div>
+                  {(quote?.discountPaise ?? 0) > 0 && (
+                    <div className="flex justify-between text-good">
+                      <dt>Coupon Discount ({quote?.couponCode})</dt>
+                      <dd className="font-mono">-₹{(quote!.discountPaise / 100).toFixed(2)}</dd>
+                    </div>
+                  )}
+                  {(quote?.bonusPaise ?? 0) > 0 && (
+                    <div className="flex justify-between text-accent">
+                      <dt>Bonus Credits</dt>
+                      <dd className="font-mono">+₹{(quote!.bonusPaise / 100).toFixed(2)}</dd>
+                    </div>
+                  )}
+                  <div className="border-t border-line pt-2.5 flex justify-between text-sm font-semibold">
+                    <dt className="text-fg">Payable Amount</dt>
+                    <dd className="font-mono text-fg">{quote?.totalPayableFormatted ?? `${currency === "USD" ? "$" : "₹"}${validRechargeMajor ? parsedMajor : 1}`}</dd>
+                  </div>
+                  <div className="flex justify-between text-sm font-semibold">
+                    <dt className="text-accent">Wallet Credit Added</dt>
+                    <dd className="font-mono text-good">
+                      {quote?.walletCreditFormatted ?? `${currency === "USD" ? "$" : "₹"}${validRechargeMajor ? parsedMajor : 1}`}
+                    </dd>
+                  </div>
+                </dl>
+              )}
+
+              <Link
+                href={signedIn ? walletDeepLink : `/login?next=${encodeURIComponent(walletDeepLink)}`}
+                className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-lg bg-accent px-5 text-sm font-medium text-accent-ink transition-colors hover:bg-accent2"
+              >
+                <span>
+                  {signedIn ? `Recharge ${quote?.baseFormatted ?? `₹${validRechargeMajor ? parsedMajor : 1}`} Now` : "Sign In to Recharge Wallet"}
+                </span>
+                <ArrowRight className="size-4" />
+              </Link>
+              <p className="text-[11px] text-center text-mut2">
+                Instant Razorpay server-verified credit · Unused balance never expires
+              </p>
+            </div>
+          </div>
         </div>
       </section>
 
-      {/* Secondary Section — Prepaid Pay-As-You-Go Wallet Packs for All Other Catalog Models */}
-      <section className="mx-auto mt-16 max-w-4xl rounded-2xl border border-line bg-panel p-6 sm:p-7">
-        <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
-          <div>
-            <div className="flex items-center gap-2 font-mono text-[11px] uppercase tracking-wider text-mut2">
-              <Clock className="size-3.5 text-accent" />
-              <span>Pay-As-You-Go Wallet Credits</span>
+      {/* 3. Featured Four-Model Combo Plan (₹199/mo) */}
+      <section id="ai-text-combo" className="mt-14 scroll-mt-20">
+        <div className="rounded-2xl border border-accent/50 bg-panel p-6 sm:p-8">
+          <div className="flex flex-col gap-6 lg:flex-row lg:items-start lg:justify-between">
+            <div className="max-w-2xl space-y-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <Badge tone="accent">Featured Value Plan</Badge>
+                <span className="rounded-full border border-good/30 bg-good/10 px-2.5 py-0.5 font-mono text-[11px] text-good">
+                  Tool Calling Ready · Paid Grade Providers
+                </span>
+              </div>
+              <h2 className="text-2xl font-semibold tracking-tight text-fg sm:text-3xl">
+                ProRouter AI Text Combo — {comboPlan.priceFormatted}/month
+              </h2>
+              <p className="text-[14px] leading-relaxed text-mut">
+                Get unified API, Playground, and coding-agent access to four high-capability text models with a{" "}
+                <strong className="text-fg">₹{comboAllowanceRupees} metered monthly usage allowance</strong> per 30-day
+                billing period, 60 RPM priority throughput, and 8 concurrent streams.
+              </p>
+
+              {/* 4 Combo Model Cards */}
+              <div className="grid gap-2.5 pt-2 sm:grid-cols-2">
+                {comboModels.map((m) => (
+                  <Link
+                    key={m.slug}
+                    href={`/models/${m.slug}`}
+                    className="flex items-center justify-between rounded-xl border border-line2 bg-ink2/60 px-3.5 py-2.5 transition-colors hover:border-accent/50"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <Cpu className="size-4 shrink-0 text-accent" />
+                      <div className="min-w-0">
+                        <div className="truncate text-xs font-semibold text-fg">{m.name}</div>
+                        <div className="truncate font-mono text-[11px] text-mut2">{m.slug}</div>
+                      </div>
+                    </div>
+                    <Badge tone="good">Included</Badge>
+                  </Link>
+                ))}
+              </div>
             </div>
-            <h2 className="mt-1 text-lg font-semibold text-fg">Need access to other frontier models?</h2>
-            <p className="mt-1 text-[13px] text-mut">
-              Add non-expiring wallet credits in {currency} to run any other model in the catalog at transparent per-token
-              pricing.
+
+            {/* Right CTA & Metering Summary */}
+            <div className="w-full lg:w-80 shrink-0 rounded-xl border border-line2 bg-ink2/70 p-5 space-y-4">
+              <div>
+                <div className="font-mono text-[11px] uppercase tracking-wider text-mut2">30-Day Combo Pass</div>
+                <div className="mt-1 flex items-baseline gap-2">
+                  <span className="font-mono text-3xl font-semibold text-fg tabular-nums">{comboPlan.priceFormatted}</span>
+                  <span className="text-xs text-mut2">/ 30 days</span>
+                </div>
+                <div className="mt-1 text-xs font-medium text-accent">
+                  Includes ₹{comboAllowanceRupees} metered model allowance
+                </div>
+              </div>
+
+              <ul className="space-y-2 border-t border-line pt-3 text-xs text-mut">
+                {comboPlan.features.slice(0, 4).map((f) => (
+                  <li key={f} className="flex items-start gap-2">
+                    <Check className="mt-0.5 size-3.5 shrink-0 text-accent" />
+                    <span>{f}</span>
+                  </li>
+                ))}
+              </ul>
+
+              <Link
+                href={
+                  signedIn
+                    ? `/dashboard/subscriptions?plan=ai-text-combo&currency=${currency}`
+                    : `/login?next=${encodeURIComponent(`/dashboard/subscriptions?plan=ai-text-combo&currency=${currency}`)}`
+                }
+                className="inline-flex h-11 w-full items-center justify-center rounded-lg bg-accent px-5 text-sm font-medium text-accent-ink transition-colors hover:bg-accent2"
+              >
+                Activate AI Text Combo ({comboPlan.priceFormatted})
+              </Link>
+            </div>
+          </div>
+
+          <div className="mt-6 flex items-start gap-2.5 rounded-xl border border-line bg-ink2/40 px-4 py-3 text-xs leading-relaxed text-mut">
+            <ShieldCheck className="mt-0.5 size-4 shrink-0 text-accent" />
+            <p>
+              <strong className="font-medium text-fg">Metered Usage &amp; Zero-Surprise Policy:</strong> Requests on
+              these 4 models deduct transparently at token cost from your ₹{comboAllowanceRupees} monthly allowance first.
+              Once exhausted, wallet overage is strictly <strong className="text-fg">opt-in</strong> — your prepaid wallet
+              is never touched unless you enable overage in Subscription Preferences.
             </p>
           </div>
-          <Link
-            href={`/dashboard/wallet?currency=${currency}`}
-            className="inline-flex h-9 shrink-0 items-center justify-center rounded-lg border border-line2 px-4 text-xs font-medium text-fg transition-colors hover:border-accent/50 hover:text-accent"
-          >
-            Open Wallet
-          </Link>
-        </div>
-
-        <div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          {packages.map((pkg) => (
-            <Link
-              key={pkg.slug}
-              href={`/dashboard/wallet?package=${pkg.slug}&currency=${currency}`}
-              className="flex flex-col justify-between rounded-xl border border-line bg-ink2/50 p-4 transition-colors hover:border-accent/40"
-            >
-              <div>
-                <div className="text-xs font-medium text-mut">{pkg.name}</div>
-                <div className="mt-1 font-mono text-xl font-semibold text-fg tabular-nums">{pkg.priceFormatted}</div>
-              </div>
-              <div className="mt-2 text-[11.5px] text-mut2">
-                {pkg.bonusPaise > 0 ? `Includes ${pkg.totalFormatted} total credits` : "100% wallet credit"}
-              </div>
-            </Link>
-          ))}
         </div>
       </section>
 
-      {/* Section E — FAQ */}
+      {/* 4. All Monthly Plans Comparison Grid */}
+      <section className="mt-16">
+        <div className="mb-8 text-center">
+          <h2 className="text-2xl font-semibold tracking-tight text-fg sm:text-3xl">Compare Monthly Plans</h2>
+          <p className="mt-2 text-sm text-mut">
+            Transparent tiers stored in our pricing ledger — choose Free, Pay-As-You-Go, Combo, or Scale.
+          </p>
+        </div>
+
+        <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+          {plans.map((p) => {
+            const isCombo = p.slug === "ai-text-combo";
+            const isCustom = Boolean(p.isCustom || p.slug === "business");
+            const isFree = p.slug === "free";
+
+            return (
+              <Card
+                key={p.slug}
+                className={cx(
+                  "flex flex-col p-6 transition-colors",
+                  isCombo ? "border-accent/60 bg-panel" : "border-line bg-panel hover:border-line2",
+                )}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-mono text-xs font-semibold uppercase tracking-wider text-fg">{p.name}</span>
+                  {isCombo ? (
+                    <Badge tone="accent">Popular Combo</Badge>
+                  ) : isFree ? (
+                    <Badge tone="good">Free Forever</Badge>
+                  ) : isCustom ? (
+                    <Badge tone="neutral">Enterprise</Badge>
+                  ) : (
+                    <Badge tone="neutral">30 Days</Badge>
+                  )}
+                </div>
+
+                <div className="mt-3 flex items-baseline gap-2">
+                  <span className="font-mono text-3xl font-semibold tracking-tight text-fg tabular-nums">
+                    {p.priceFormatted}
+                  </span>
+                  {!isCustom && <span className="text-xs text-mut2">/ {p.period}</span>}
+                </div>
+
+                <p className="mt-2 text-[13px] leading-relaxed text-mut">{p.tagline}</p>
+
+                <dl className="mt-4 grid grid-cols-3 gap-2 rounded-lg border border-line bg-ink2/50 p-2.5 text-center font-mono text-[11px]">
+                  <div>
+                    <dt className="text-mut2">RPM</dt>
+                    <dd className="font-semibold text-fg">{p.freeRpm}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-mut2">Streams</dt>
+                    <dd className="font-semibold text-fg">{p.concurrency}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-mut2">Allowance</dt>
+                    <dd className="font-semibold text-accent">
+                      {isFree
+                        ? "1M/day"
+                        : (p.monthlyAllowancePaise ?? 0) > 0
+                          ? `₹${Math.round((p.monthlyAllowancePaise ?? 0) / 100)}`
+                          : isCustom
+                            ? "Custom"
+                            : "Wallet"}
+                    </dd>
+                  </div>
+                </dl>
+
+                <ul className="mt-4 flex-1 space-y-2 border-t border-line pt-4 text-xs text-mut">
+                  {p.features.map((f) => (
+                    <li key={f} className="flex items-start gap-2">
+                      <Check className="mt-0.5 size-3.5 shrink-0 text-accent" />
+                      <span>{f}</span>
+                    </li>
+                  ))}
+                </ul>
+
+                <div className="mt-6">
+                  {isFree ? (
+                    <Link
+                      href={signedIn ? "/dashboard" : "/signup"}
+                      className="inline-flex h-10 w-full items-center justify-center rounded-lg border border-line2 bg-panel2 px-4 text-xs font-medium text-fg transition-colors hover:border-accent/50 hover:text-accent"
+                    >
+                      {signedIn ? "Go to Dashboard" : "Start Free"}
+                    </Link>
+                  ) : isCustom ? (
+                    <Button variant="secondary" className="w-full" onClick={() => { setInquiryDone(false); setInquiryOpen(true); }}>
+                      <Building2 className="size-3.5 mr-1.5" />
+                      Contact Sales
+                    </Button>
+                  ) : (
+                    <Link
+                      href={
+                        signedIn
+                          ? `/dashboard/subscriptions?plan=${p.slug}&currency=${currency}`
+                          : `/login?next=${encodeURIComponent(`/dashboard/subscriptions?plan=${p.slug}&currency=${currency}`)}`
+                      }
+                      className={cx(
+                        "inline-flex h-10 w-full items-center justify-center rounded-lg px-4 text-xs font-medium transition-colors",
+                        isCombo
+                          ? "bg-accent text-accent-ink hover:bg-accent2"
+                          : "border border-line2 bg-panel2 text-fg hover:border-accent/50 hover:text-accent",
+                      )}
+                    >
+                      Select {p.name} ({p.priceFormatted})
+                    </Link>
+                  )}
+                </div>
+              </Card>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* 5. Billing Transparency: Wallet vs Subscription */}
+      <section className="mt-16 grid gap-4 md:grid-cols-2">
+        <Card className="p-6 space-y-2">
+          <div className="font-mono text-xs uppercase tracking-wider text-accent">Prepaid Wallet Credits</div>
+          <h3 className="text-lg font-semibold text-fg">Pay-As-You-Go Balance (₹1 Minimum)</h3>
+          <p className="text-[13.5px] leading-relaxed text-mut">
+            Wallet credits are added via custom top-up or preset credit packs and never expire. Every paid API request
+            calculates actual input, cached input, output, and reasoning tokens down to integer paise precision.
+          </p>
+        </Card>
+
+        <Card className="p-6 space-y-2">
+          <div className="font-mono text-xs uppercase tracking-wider text-accent">Monthly Plan Allowances</div>
+          <h3 className="text-lg font-semibold text-fg">Metered Bucket + Explicit Overage Control</h3>
+          <p className="text-[13.5px] leading-relaxed text-mut">
+            Plans like <strong className="text-fg">AI Text Combo (₹199)</strong> create a dedicated allowance ledger
+            bucket (₹{comboAllowanceRupees}) separate from your prepaid wallet. Your wallet is untouched while allowance
+            remains, and overage is opt-in.
+          </p>
+        </Card>
+      </section>
+
+      {/* 6. FAQ Accordion */}
       <section className="mx-auto mt-16 max-w-4xl">
         <div className="mb-6 text-center">
           <h2 className="text-2xl font-semibold tracking-tight text-fg">Frequently Asked Questions</h2>
           <p className="mt-1.5 text-sm text-mut">
-            Clear answers on daily quotas, pass rules, model scope, and Razorpay billing.
+            Clear answers on ₹1 wallet recharges, the ₹199 AI Text Combo, daily free tokens, and overage safety.
           </p>
         </div>
         <div className="divide-y divide-line rounded-2xl border border-line bg-panel">
@@ -448,9 +755,7 @@ export function PricingContent({ initialPlans }: { initialPlans: PlansApiRespons
                     className={cx("size-4 shrink-0 text-mut transition-transform duration-200", isOpen && "rotate-180")}
                   />
                 </button>
-                {isOpen && (
-                  <div className="px-5 pb-4 text-[13.5px] leading-relaxed text-mut">{item.a}</div>
-                )}
+                {isOpen && <div className="px-5 pb-4 text-[13.5px] leading-relaxed text-mut">{item.a}</div>}
               </div>
             );
           })}
@@ -458,7 +763,7 @@ export function PricingContent({ initialPlans }: { initialPlans: PlansApiRespons
       </section>
 
       <p className="mt-10 text-center text-[12.5px] text-mut2">
-        Prices exclude applicable taxes. See{" "}
+        All transactions are verified server-side via Razorpay. See our{" "}
         <Link href="/refund" className="text-accent hover:underline">
           refund policy
         </Link>{" "}
@@ -468,6 +773,61 @@ export function PricingContent({ initialPlans }: { initialPlans: PlansApiRespons
         </Link>
         .
       </p>
+
+      {/* Business Custom Plan Inquiry Modal */}
+      <Modal open={inquiryOpen} onClose={() => setInquiryOpen(false)} title="Business Custom Plan Inquiry">
+        {inquiryDone ? (
+          <div className="space-y-4">
+            <div className="rounded-xl border border-good/30 bg-good/10 p-4 text-sm text-good">
+              Thank you! Your inquiry has been logged for our team. We will contact you at{" "}
+              <span className="font-mono font-semibold">{inqEmail}</span>.
+            </div>
+            <Button className="w-full" onClick={() => setInquiryOpen(false)}>
+              Close
+            </Button>
+          </div>
+        ) : (
+          <form onSubmit={submitBusinessInquiry} className="space-y-3.5">
+            <div>
+              <label className="text-xs font-medium text-mut">Full Name</label>
+              <Input value={inqName} onChange={(e) => setInqName(e.target.value)} placeholder="Alex Sharma" className="mt-1" required />
+            </div>
+            <div>
+              <label className="text-xs font-medium text-mut">Work Email</label>
+              <Input type="email" value={inqEmail} onChange={(e) => setInqEmail(e.target.value)} placeholder="alex@company.com" className="mt-1" required />
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div>
+                <label className="text-xs font-medium text-mut">Company</label>
+                <Input value={inqCompany} onChange={(e) => setInqCompany(e.target.value)} placeholder="Acme AI" className="mt-1" />
+              </div>
+              <div>
+                <label className="text-xs font-medium text-mut">Estimated Monthly Spend</label>
+                <Input value={inqBudget} onChange={(e) => setInqBudget(e.target.value)} className="mt-1" />
+              </div>
+            </div>
+            <div>
+              <label className="text-xs font-medium text-mut">Use Case &amp; Required Models / RPM</label>
+              <textarea
+                rows={3}
+                value={inqUseCase}
+                onChange={(e) => setInqUseCase(e.target.value)}
+                placeholder="Tell us your target throughput, preferred models, and billing requirements..."
+                className="mt-1 w-full rounded-lg border border-line2 bg-ink2/60 p-3 text-xs text-fg focus:border-accent focus:outline-none"
+                required
+              />
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <Button type="button" variant="ghost" onClick={() => setInquiryOpen(false)}>
+                Cancel
+              </Button>
+              <Button type="submit" loading={inquirySubmitting}>
+                Submit Inquiry
+              </Button>
+            </div>
+          </form>
+        )}
+      </Modal>
     </div>
   );
 }

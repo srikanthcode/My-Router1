@@ -83,7 +83,7 @@ const faqs = [
   },
   {
     q: "What happens if an upstream AI provider goes down?",
-    a: "ProRouter's intelligent routing engine detects degradation or HTTP errors instantly and seamlessly re-routes your request to the next healthy provider for that model tier, ensuring 99.99% uptime for your production applications.",
+    a: "ProRouter's intelligent routing engine detects degradation or HTTP errors and automatically re-routes your request to the next healthy provider configured for that model tier, keeping your production applications resilient.",
   },
   {
     q: "How am I billed for tokens and models?",
@@ -101,7 +101,7 @@ const features = [
   { t: "Unified INR Wallet", b: "One wallet in Indian Rupees (₹) with UPI, cards, immutable transactions, and zero currency conversion fees.", href: "/pricing", icon: KeyRound },
   { t: "Real-Time Telemetry", b: "Live visibility into requests, tokens, spend, time-to-first-token (TTFT), and model performance metrics.", href: "/dashboard", icon: ChartColumn },
   { t: "Secure API Keys", b: "Granular keys with expiration dates, spending limits, model allowlists, and immediate rotation.", href: "/dashboard/keys", icon: KeyRound },
-  { t: "System Health & Uptime", b: "Transparent uptime monitoring across 15+ providers with live latency checks and incident history.", href: "/status", icon: Activity },
+  { t: "System Health & Uptime", b: "Transparent status monitoring across configured upstream providers with health checks, latency metrics, and incident history.", href: "/status", icon: Activity },
 ];
 
 function CodeWindow({ filename, code }: { filename: string; code: string }) {
@@ -189,7 +189,7 @@ export default async function LandingPage() {
           <LiveNetworkStats initialStats={initialStats} />
 
           <div className="mt-10 flex flex-wrap items-center justify-center gap-x-8 gap-y-3 text-[13px] text-mut2">
-            {["OpenAI SDK Compatible", "Streaming Token SSE", "Zero-Downtime Fallback", "Coding Agent Native Tools", "INR Wallet (UPI/Cards)", "Sub-200ms Latency"].map((f) => (
+            {["OpenAI SDK Compatible", "Streaming Token SSE", "Automatic Provider Failover", "Coding Agent Native Tools", "₹1+ INR Wallet (UPI/Cards)", "Token-Accurate Billing"].map((f) => (
               <span key={f} className="flex items-center gap-1.5">
                 <span className="size-1 rounded-full bg-accent" aria-hidden="true" />
                 {f}

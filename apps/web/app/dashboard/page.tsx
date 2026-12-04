@@ -57,8 +57,17 @@ interface OverviewTelemetry {
     eligibleModels?: string[];
   };
   subscription?: {
+    hasSubscription?: boolean;
     planSlug: string;
     planName: string;
+    lifecycleStatus?: string;
+    hasMeteredAllowance?: boolean;
+    allowance?: {
+      budgetPaise: number;
+      usedPaise: number;
+      remainingPaise: number;
+      tokensUsed: number;
+    } | null;
     isProUnlimited: boolean;
     startedAt: string | null;
     expiresAt: string | null;
@@ -406,21 +415,31 @@ export default function DashboardOverviewPage() {
         </Card>
       )}
 
-      {/* Active Plan & Daily 1M Quota Banner */}
+      {/* Active Plan, Metered Allowance & Daily 1M Quota Banner */}
       <Card className="p-5">
         <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
           <div className="space-y-1">
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <span className="font-mono text-[11px] uppercase tracking-wider text-mut2">Active Entitlement</span>
-              <Badge tone={sub?.isProUnlimited ? "accent" : "good"}>
-                {sub?.isProUnlimited ? "15-Day Unlimited Pass" : "Free Daily Plan · 1M / Day"}
+              <Badge tone={sub?.hasSubscription ? "accent" : "good"}>
+                {sub?.hasSubscription ? sub.planName : "Free Daily Plan · 1M / Day"}
               </Badge>
             </div>
-            {sub?.isProUnlimited ? (
+            {sub?.allowance ? (
               <p className="text-xs text-mut">
-                Unlimited eligible usage on{" "}
+                Metered pool:{" "}
+                <strong className="font-mono text-fg">
+                  ₹{(sub.allowance.remainingPaise / 100).toFixed(2)}
+                </strong>{" "}
+                remaining of ₹{(sub.allowance.budgetPaise / 100).toFixed(2)} · Models:{" "}
+                <span className="font-mono text-fg">{(sub.eligibleModels || []).join(", ")}</span>
+                {sub.expiresAt && ` · Ends ${new Date(sub.expiresAt).toLocaleDateString("en-IN")}`}
+              </p>
+            ) : sub?.isProUnlimited ? (
+              <p className="text-xs text-mut">
+                Active pass on{" "}
                 <span className="font-mono text-fg">{(sub.eligibleModels || []).join(", ")}</span>{" "}
-                {sub.expiresAt && `· Expires ${new Date(sub.expiresAt).toLocaleDateString("en-IN")}`} · Non-recurring
+                {sub.expiresAt && `· Expires ${new Date(sub.expiresAt).toLocaleDateString("en-IN")}`}
               </p>
             ) : (
               <p className="text-xs text-mut">
@@ -432,26 +451,43 @@ export default function DashboardOverviewPage() {
               </p>
             )}
           </div>
-          <Link
-            href="/dashboard/subscriptions"
-            className={cx(
-              "inline-flex h-9 shrink-0 items-center justify-center rounded-lg px-4 text-xs font-medium transition-colors",
-              sub?.isProUnlimited
-                ? "border border-line2 text-fg hover:border-accent/50 hover:text-accent"
-                : "bg-accent text-accent-ink hover:bg-accent2",
-            )}
-          >
-            {sub?.isProUnlimited ? "Manage Pass" : "Unlock 15-Day Pass (₹100 / $1)"}
-          </Link>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <Link
+              href="/dashboard/wallet"
+              className="inline-flex h-9 items-center justify-center rounded-lg border border-line2 px-3.5 text-xs font-medium text-fg transition-colors hover:border-accent/50 hover:text-accent"
+            >
+              Recharge from ₹1
+            </Link>
+            <Link
+              href="/dashboard/subscriptions"
+              className={cx(
+                "inline-flex h-9 shrink-0 items-center justify-center rounded-lg px-4 text-xs font-medium transition-colors",
+                sub?.hasSubscription
+                  ? "border border-line2 text-fg hover:border-accent/50 hover:text-accent"
+                  : "bg-accent text-accent-ink hover:bg-accent2",
+              )}
+            >
+              {sub?.hasSubscription ? "Manage Plan" : "Explore AI Text Combo (₹199)"}
+            </Link>
+          </div>
         </div>
-        {!sub?.isProUnlimited && (
+        {sub?.allowance ? (
+          <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-line">
+            <div
+              className={cx("h-full transition-all duration-300", sub.allowance.remainingPaise === 0 ? "bg-bad" : "bg-accent")}
+              style={{
+                width: `${Math.min(100, Math.round((sub.allowance.usedPaise / Math.max(1, sub.allowance.budgetPaise)) * 100))}%`,
+              }}
+            />
+          </div>
+        ) : !sub?.isProUnlimited ? (
           <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-line">
             <div
               className={cx("h-full transition-all duration-300", tokensRemainingToday === 0 ? "bg-bad" : "bg-accent")}
               style={{ width: `${Math.min(100, Math.max(quotaPct > 0 ? 2 : 0, quotaPct))}%` }}
             />
           </div>
-        )}
+        ) : null}
       </Card>
 
       {/* 4 KPI Cards */}

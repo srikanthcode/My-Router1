@@ -1,6 +1,6 @@
-import { and, desc, eq, gt, sql } from "drizzle-orm";
-import { getDb, walletReservations, wallets, walletTransactions } from "@pro/database";
-import { ApiError, formatMoney } from "@pro/shared";
+import { and, desc, eq, gte, gt, sql } from "drizzle-orm";
+import { apiKeys, getDb, requests, walletReservations, wallets, walletTransactions } from "@pro/database";
+import { ApiError, DAILY_QUOTA_TIMEZONE, formatMoney, getStartOfDayForTimezone } from "@pro/shared";
 import { eventHub } from "./events.js";
 
 export interface CreditParams {
@@ -146,7 +146,12 @@ async function debitWithinTx(
       metadata: { ...(params.metadata ?? {}), requested: amount, shortfall: amount - deducted },
     })
     .returning();
-  return { balancePaise: balance, deductedPaise: deducted, transactionId: txRow.id, deduped: false };
+  return {
+    balancePaise: balance,
+    deductedPaise: deducted,
+    transactionId: txRow.id,
+    deduped: false,
+  };
 }
 
 /**
@@ -439,4 +444,148 @@ export async function releaseReservation(params: { userId: string; requestId: st
     requestId: params.requestId,
     availablePaise: available,
   });
+}
+
+export interface WalletFinancialSummary {
+  totalBalancePaise: number;
+  reservedBalancePaise: number;
+  availableBalancePaise: number;
+  totalDepositsPaise: number;
+  totalUsageChargesPaise: number;
+  promotionalCreditsPaise: number;
+  currentMonthUsagePaise: number;
+  todayUsagePaise: number;
+  dailySpendLimitPaise: number | null;
+  monthlySpendLimitPaise: number | null;
+  maxRequestCostPaise: number | null;
+  lowBalanceThresholdPaise: number;
+  lowBalanceWarning: boolean;
+}
+
+export async function getWalletFinancialSummary(userId: string): Promise<WalletFinancialSummary> {
+  const db = await getDb();
+  const now = new Date();
+  const startOfDay = getStartOfDayForTimezone(DAILY_QUOTA_TIMEZONE, now);
+  const startOfMonth = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+
+  const [walletRows, reservedBalancePaise, txRows, [todayRow], [monthRow]] = await Promise.all([
+    db.select().from(wallets).where(eq(wallets.userId, userId)),
+    getActiveReservedPaise(userId),
+    db
+      .select({ type: walletTransactions.type, total: sql<number>`coalesce(sum(${walletTransactions.amountPaise}),0)::bigint` })
+      .from(walletTransactions)
+      .where(eq(walletTransactions.userId, userId))
+      .groupBy(walletTransactions.type),
+    db
+      .select({ n: sql<number>`coalesce(sum(-${walletTransactions.amountPaise}),0)::bigint` })
+      .from(walletTransactions)
+      .where(and(eq(walletTransactions.userId, userId), eq(walletTransactions.type, "usage"), gte(walletTransactions.createdAt, startOfDay))),
+    db
+      .select({ n: sql<number>`coalesce(sum(-${walletTransactions.amountPaise}),0)::bigint` })
+      .from(walletTransactions)
+      .where(and(eq(walletTransactions.userId, userId), eq(walletTransactions.type, "usage"), gte(walletTransactions.createdAt, startOfMonth))),
+  ]);
+
+  const w = walletRows[0];
+  const totalBalancePaise = Number(w?.balancePaise ?? 0);
+  const availableBalancePaise = Math.max(0, totalBalancePaise - reservedBalancePaise);
+  const byType = new Map(txRows.map((r) => [r.type, Number(r.total ?? 0)]));
+  const totalDepositsPaise = Math.max(0, byType.get("topup") ?? 0);
+  const totalUsageChargesPaise = Math.max(0, -(byType.get("usage") ?? 0));
+  const promotionalCreditsPaise = Math.max(0, (byType.get("promotional") ?? 0) + (byType.get("gift") ?? 0));
+  const lowBalanceThresholdPaise = Number(w?.lowBalanceThresholdPaise ?? 1000);
+
+  return {
+    totalBalancePaise,
+    reservedBalancePaise,
+    availableBalancePaise,
+    totalDepositsPaise,
+    totalUsageChargesPaise,
+    promotionalCreditsPaise,
+    currentMonthUsagePaise: Math.max(0, Number(monthRow?.n ?? 0)),
+    todayUsagePaise: Math.max(0, Number(todayRow?.n ?? 0)),
+    dailySpendLimitPaise: w?.dailySpendLimitPaise ?? null,
+    monthlySpendLimitPaise: w?.monthlySpendLimitPaise ?? null,
+    maxRequestCostPaise: w?.maxRequestCostPaise ?? null,
+    lowBalanceThresholdPaise,
+    lowBalanceWarning: availableBalancePaise <= lowBalanceThresholdPaise,
+  };
+}
+
+export async function updateWalletLimits(
+  userId: string,
+  limits: {
+    dailySpendLimitPaise?: number | null;
+    monthlySpendLimitPaise?: number | null;
+    maxRequestCostPaise?: number | null;
+    lowBalanceThresholdPaise?: number;
+  },
+) {
+  const db = await getDb();
+  await db.insert(wallets).values({ userId, balancePaise: 0 }).onConflictDoNothing({ target: wallets.userId });
+  const patch: Record<string, unknown> = { updatedAt: new Date() };
+  if (limits.dailySpendLimitPaise !== undefined) patch.dailySpendLimitPaise = limits.dailySpendLimitPaise;
+  if (limits.monthlySpendLimitPaise !== undefined) patch.monthlySpendLimitPaise = limits.monthlySpendLimitPaise;
+  if (limits.maxRequestCostPaise !== undefined) patch.maxRequestCostPaise = limits.maxRequestCostPaise;
+  if (limits.lowBalanceThresholdPaise !== undefined) patch.lowBalanceThresholdPaise = limits.lowBalanceThresholdPaise;
+  await db.update(wallets).set(patch).where(eq(wallets.userId, userId));
+  return await getWalletFinancialSummary(userId);
+}
+
+/**
+ * Enforces max-request-cost, daily/monthly account spend caps, and per-API-key spend cap
+ * BEFORE dispatching any paid upstream request.
+ */
+export async function enforceSpendLimitsBeforeRequest(params: {
+  userId: string;
+  apiKey?: typeof apiKeys.$inferSelect | null;
+  estimatedPaise: number;
+}): Promise<void> {
+  const est = Math.max(0, Math.round(params.estimatedPaise));
+  if (est <= 0) return;
+
+  if (params.apiKey && params.apiKey.spendingLimitPaise !== null && params.apiKey.spendingLimitPaise !== undefined) {
+    const keySpent = Number(params.apiKey.spendPaise ?? 0);
+    if (keySpent + est > params.apiKey.spendingLimitPaise) {
+      throw new ApiError(
+        "forbidden",
+        `API key spend limit reached (${formatMoney(keySpent)} / ${formatMoney(params.apiKey.spendingLimitPaise)}). Rotate or raise key limit in Dashboard → API Keys.`,
+      );
+    }
+  }
+
+  const summary = await getWalletFinancialSummary(params.userId);
+  if (summary.maxRequestCostPaise !== null && est > summary.maxRequestCostPaise) {
+    throw new ApiError(
+      "invalid_request",
+      `Estimated request cost (${formatMoney(est)}) exceeds your account maximum request limit (${formatMoney(summary.maxRequestCostPaise)}).`,
+    );
+  }
+  if (summary.dailySpendLimitPaise !== null && summary.todayUsagePaise + est > summary.dailySpendLimitPaise) {
+    throw new ApiError(
+      "rate_limit_exceeded",
+      `Daily account spend limit reached (${formatMoney(summary.todayUsagePaise)} / ${formatMoney(summary.dailySpendLimitPaise)}).`,
+    );
+  }
+  if (summary.monthlySpendLimitPaise !== null && summary.currentMonthUsagePaise + est > summary.monthlySpendLimitPaise) {
+    throw new ApiError(
+      "rate_limit_exceeded",
+      `Monthly account spend limit reached (${formatMoney(summary.currentMonthUsagePaise)} / ${formatMoney(summary.monthlySpendLimitPaise)}).`,
+    );
+  }
+}
+
+export async function recordApiKeySpend(apiKeyId: string | null | undefined, amountPaise: number): Promise<void> {
+  if (!apiKeyId || apiKeyId === "admin-master-key") return;
+  const db = await getDb();
+  const inc = Math.max(0, Math.round(amountPaise));
+  await db
+    .update(apiKeys)
+    .set({
+      requestCount: sql`${apiKeys.requestCount} + 1`,
+      ...(inc > 0 ? { spendPaise: sql`${apiKeys.spendPaise} + ${inc}` } : {}),
+      lastUsedAt: new Date(),
+    })
+    .where(eq(apiKeys.id, apiKeyId))
+    .catch(() => {});
 }

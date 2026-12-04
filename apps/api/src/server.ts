@@ -1,6 +1,7 @@
 import { buildApp } from "./app.js";
 import { env } from "@pro/shared";
-import { runMigrations, seedDatabase, setDbMigrationStatus } from "@pro/database";
+import { getDb, providers, runMigrations, seedDatabase, setDbMigrationStatus } from "@pro/database";
+import { runHealthCheck } from "./routes/admin.js";
 
 try {
   const app = await buildApp();
@@ -15,6 +16,19 @@ try {
     try {
       await seedDatabase(false);
       console.log("[prorouter] Catalog seeded successfully.");
+
+      // Populate initial provider health telemetry for unchecked providers so /status shows live metrics
+      if (!process.env.VITEST) {
+        const db = await getDb();
+        const providerRows = await db.select().from(providers);
+        void Promise.allSettled(
+          providerRows
+            .filter((p) => !p.lastHealthAt && p.status !== "disabled")
+            .map((p) => runHealthCheck(p.id).catch(() => null)),
+        ).then(() => {
+          console.log("[prorouter] Initial provider health checks finished.");
+        });
+      }
     } catch (e: any) {
       const msg = e?.cause?.message || e?.message || String(e);
       console.warn("[prorouter] Seed notice:", msg);

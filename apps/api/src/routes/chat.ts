@@ -2,17 +2,25 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { and, desc, eq, gt, sql } from "drizzle-orm";
 import { apiKeys, getDb, modelProviders, models, plans, promotionalActivations, providers, requestAttempts, requests, subscriptions } from "@pro/database";
-import { ApiError, requestCost, env, type ChatMessage, type Usage, type UsageSource, applyPersonaToMessages, sanitizeModelOutput, resolvePromotionalCanonicalId, isDailyFreeEligible, resolveDailyFreeEligibleId } from "@pro/shared";
+import { ApiError, requestCost, env, formatMoney, type ChatMessage, type Usage, type UsageSource, applyPersonaToMessages, sanitizeModelOutput, resolvePromotionalCanonicalId, isDailyFreeEligible, resolveDailyFreeEligibleId } from "@pro/shared";
 import { estimateTokens, isChannelTokenToolCall, cleanSpecialTokens } from "@pro/providers";
 import { routeRequest, ModelProfileRegistry, ModelBehaviorEngine, CodingIntentDetector, isAgentOrStructuredRequest } from "@pro/routing";
 import { getActiveAstra } from "../lib/auth.js";
 import { authenticateRequest, enforceRateLimits } from "../lib/request-auth.js";
 import { consumeFreeQuota } from "../lib/freequota.js";
 import { reserveDailyFreeTokens, settleDailyFreeTokens, releaseDailyFreeTokens, resolveConfiguredFreeModelSlug } from "../lib/daily-entitlement.js";
-import { getActiveSubscriptionState, isModelCoveredByProUnlimited, checkProFairUse } from "../lib/subscription.js";
+import {
+  getActiveSubscriptionState,
+  isModelCoveredByPlan,
+  isModelCoveredByProUnlimited,
+  checkProFairUse,
+  reserveSubscriptionAllowance,
+  settleSubscriptionAllowance,
+  releaseSubscriptionAllowance,
+} from "../lib/subscription.js";
 import { convertResponsesPayloadToChat, ChatSseToResponsesTranslator, buildNonStreamingResponseObject } from "../lib/responses-translator.js";
 import { acquireSlot, probeQueue, releaseSlot, type QueueStatus } from "../lib/queue.js";
-import { assertAffordable, debitWallet, reserveBalance, settleReservation, releaseReservation } from "../lib/wallet.js";
+import { assertAffordable, debitWallet, reserveBalance, settleReservation, releaseReservation, enforceSpendLimitsBeforeRequest } from "../lib/wallet.js";
 import { eventHub } from "../lib/events.js";
 import { extractHints, executeChat, hydrateCandidates, loadModelContext, resolveAutoModel, resolveModelInput, streamChat } from "../lib/pipeline.js";
 import { getFlag, getNumber } from "../lib/settings.js";
@@ -296,8 +304,15 @@ export async function chatRoutes(app: FastifyInstance) {
     const configuredFreeModelSlug = await resolveConfiguredFreeModelSlug(slug);
     const coveredByProUnlimited =
       subState.isProUnlimited && isModelCoveredByProUnlimited(slug, subState.eligibleModels);
+    const coveredByMeteredPlan =
+      !coveredByProUnlimited &&
+      subState.hasMeteredAllowance &&
+      Boolean(subState.allowance?.allowanceId) &&
+      isModelCoveredByPlan(slug, subState.eligibleModels);
 
     let freeTokensReserved = 0;
+    let allowanceIdUsed: string | null = null;
+    let allowanceReservedPaise = 0;
     let hasReservation = false;
     let fairUseFlagged = false;
     let isFree = Boolean(ctx.model.isFree);
@@ -306,7 +321,53 @@ export async function chatRoutes(app: FastifyInstance) {
     const maxOut = Math.min(body.max_tokens ?? body.max_completion_tokens ?? 4096, ctx.model.maxOutputTokens);
     const estimatedTotalTokens = inputTokens + maxOut;
 
-    if (coveredByProUnlimited) {
+    if (coveredByMeteredPlan && subState.allowance) {
+      const feePercent = await getNumber("PLATFORM_FEE_PERCENT", 0);
+      const estPaise = Math.max(
+        1,
+        requestCost({
+          inputTokens,
+          outputTokens: maxOut,
+          inputPricePerMillion: effectivePricing.pricing.inputPerMillion,
+          outputPricePerMillion: effectivePricing.pricing.outputPerMillion,
+          cachedInputPricePerMillion: effectivePricing.pricing.cachedInputPerMillion,
+          platformFeePercent: feePercent,
+        }),
+      );
+      const allowRes = await reserveSubscriptionAllowance({
+        allowanceId: subState.allowance.allowanceId,
+        userId: auth.user.id,
+        requestId,
+        amountPaise: estPaise,
+      });
+      allowanceIdUsed = subState.allowance.allowanceId;
+      allowanceReservedPaise = allowRes.reservedPaise;
+
+      if (allowRes.spilloverPaise > 0) {
+        if (!subState.allowWalletOverage) {
+          if (allowanceReservedPaise > 0) {
+            await releaseSubscriptionAllowance({ allowanceId: allowanceIdUsed, userId: auth.user.id, requestId }).catch(() => {});
+            allowanceReservedPaise = 0;
+          }
+          throw new ApiError(
+            "insufficient_balance",
+            `Your ${subState.planName} monthly allowance (${formatMoney(subState.allowance.budgetPaise)}) is exhausted (${formatMoney(subState.allowance.remainingPaise)} remaining). Authorize wallet overage in Dashboard → Subscriptions or recharge your wallet to continue.`,
+          );
+        }
+        try {
+          await enforceSpendLimitsBeforeRequest({ userId: auth.user.id, apiKey: auth.apiKey, estimatedPaise: allowRes.spilloverPaise });
+          await reserveBalance({ userId: auth.user.id, requestId, amountPaise: allowRes.spilloverPaise });
+          hasReservation = true;
+        } catch (resErr) {
+          if (allowanceReservedPaise > 0) {
+            await releaseSubscriptionAllowance({ allowanceId: allowanceIdUsed, userId: auth.user.id, requestId }).catch(() => {});
+            allowanceReservedPaise = 0;
+          }
+          throw resErr;
+        }
+      }
+      isFree = false;
+    } else if (coveredByProUnlimited) {
       const fairUse = await checkProFairUse({
         userId: auth.user.id,
         fairUse: subState.fairUsePolicy,
@@ -324,7 +385,6 @@ export async function chatRoutes(app: FastifyInstance) {
       freeTokensReserved = freeRes.reservedTokens;
 
       if (freeRes.spilloverTokens > 0) {
-        // Daily per-model allowance exhausted; fall back to wallet balance only if affordable
         const spilloverRatio = freeRes.spilloverTokens / Math.max(1, estimatedTotalTokens);
         const feePercent = await getNumber("PLATFORM_FEE_PERCENT", 0);
         const totalEstimated = requestCost({
@@ -332,10 +392,12 @@ export async function chatRoutes(app: FastifyInstance) {
           outputTokens: maxOut,
           inputPricePerMillion: effectivePricing.pricing.inputPerMillion,
           outputPricePerMillion: effectivePricing.pricing.outputPerMillion,
+          cachedInputPricePerMillion: effectivePricing.pricing.cachedInputPerMillion,
           platformFeePercent: feePercent,
         });
         const spilloverCost = Math.ceil(totalEstimated * spilloverRatio);
         try {
+          await enforceSpendLimitsBeforeRequest({ userId: auth.user.id, apiKey: auth.apiKey, estimatedPaise: spilloverCost });
           await reserveBalance({ userId: auth.user.id, requestId, amountPaise: spilloverCost });
           hasReservation = true;
         } catch (resErr) {
@@ -348,7 +410,7 @@ export async function chatRoutes(app: FastifyInstance) {
           if (resErr instanceof ApiError && resErr.code === "insufficient_balance") {
             throw new ApiError(
               "free_quota_exceeded",
-              `Daily free quota (${freeRes.dailyLimit.toLocaleString()} tokens/day across your selected free models, currently '${configuredFreeModelSlug}') exhausted for this account. Resets daily at 00:00 IST (${freeRes.timezone}). Unlock the 15-Day Unlimited Pass (₹100 / $1) or add wallet credits to continue.`,
+              `Daily free quota (${freeRes.dailyLimit.toLocaleString()} tokens/day across your selected free models, currently '${configuredFreeModelSlug}') exhausted for this account. Resets daily at 00:00 IST (${freeRes.timezone}). Upgrade your plan or recharge your wallet (from ₹1) to continue.`,
               { retryAfter: 3600 },
             );
           }
@@ -359,7 +421,6 @@ export async function chatRoutes(app: FastifyInstance) {
         isFree = true;
       }
     } else if (isFree) {
-      // Non-configured free catalog entry: standard RPM/RPH/RPD quota
       const modelLimitsRow = ctx.limits;
       const quota = await consumeFreeQuota(auth.user.id, {
         perMinute: plan.freeRpm,
@@ -367,18 +428,20 @@ export async function chatRoutes(app: FastifyInstance) {
         perDay: (modelLimitsRow?.perDay ?? 200) * plan.freeRpm,
       });
       if (!quota.allowed) {
-        throw new ApiError("free_quota_exceeded", `Free ${quota.window} quota reached (${quota.limit}). Unlock the 15-Day Unlimited Pass (₹100 / $1) or add wallet credits to continue.`, { retryAfter: quota.retryAfterSec });
+        throw new ApiError("free_quota_exceeded", `Free ${quota.window} quota reached (${quota.limit}). Upgrade your plan or add wallet credits to continue.`, { retryAfter: quota.retryAfterSec });
       }
     } else {
-      // Standard paid model: full wallet reservation required
+      // Standard paid model: enforce limits + full wallet reservation before upstream dispatch
       const feePercent = await getNumber("PLATFORM_FEE_PERCENT", 0);
       const estimated = requestCost({
         inputTokens,
         outputTokens: maxOut,
         inputPricePerMillion: effectivePricing.pricing.inputPerMillion,
         outputPricePerMillion: effectivePricing.pricing.outputPerMillion,
+        cachedInputPricePerMillion: effectivePricing.pricing.cachedInputPerMillion,
         platformFeePercent: feePercent,
       });
+      await enforceSpendLimitsBeforeRequest({ userId: auth.user.id, apiKey: auth.apiKey, estimatedPaise: estimated });
       await reserveBalance({ userId: auth.user.id, requestId, amountPaise: estimated });
       hasReservation = true;
     }
@@ -485,6 +548,8 @@ export async function chatRoutes(app: FastifyInstance) {
       ip: request.ip,
     });
 
+    let billingSource: "free_tier" | "subscription_allowance" | "wallet_overage" | "wallet" = isFree ? "free_tier" : "wallet";
+
     const finalize = async (params: {
       usage: Usage;
       usageSource?: UsageSource;
@@ -507,7 +572,7 @@ export async function chatRoutes(app: FastifyInstance) {
       const totalActualTokens = usage.total_tokens || (usage.prompt_tokens + usage.completion_tokens);
 
       if (params.errorCode) {
-        // Failed request: release free tokens and wallet reservations
+        // Failed request: release free tokens, subscription allowance, and wallet reservations
         if (freeTokensReserved > 0) {
           await releaseDailyFreeTokens({
             userId: auth.user.id,
@@ -516,65 +581,133 @@ export async function chatRoutes(app: FastifyInstance) {
           }).catch(() => { });
           freeTokensReserved = 0;
         }
+        if (allowanceIdUsed && allowanceReservedPaise > 0) {
+          await releaseSubscriptionAllowance({
+            allowanceId: allowanceIdUsed,
+            userId: auth.user.id,
+            requestId,
+          }).catch(() => { });
+          allowanceReservedPaise = 0;
+        }
         if (hasReservation) {
           await releaseReservation({ userId: auth.user.id, requestId }).catch(() => { });
           hasReservation = false;
         }
       } else {
         let spilloverPaidTokens = coveredByProUnlimited ? 0 : totalActualTokens;
+        const cachedIn = usage.prompt_tokens_details?.cached_tokens ?? 0;
+        const reasoningOut = usage.completion_tokens_details?.reasoning_tokens ?? 0;
 
-        if (freeTokensReserved > 0) {
-          const settlement = await settleDailyFreeTokens({
-            userId: auth.user.id,
-            modelSlug: configuredFreeModelSlug ?? slug,
-            reservedTokens: freeTokensReserved,
-            actualTokens: totalActualTokens,
+        if (allowanceIdUsed && coveredByMeteredPlan && (usage.prompt_tokens > 0 || usage.completion_tokens > 0) && (usageSource === "upstream" || billEstimated)) {
+          const feePercent = await getNumber("PLATFORM_FEE_PERCENT", 0);
+          const actualPlanCost = requestCost({
             inputTokens: usage.prompt_tokens,
             outputTokens: usage.completion_tokens,
-          });
-          spilloverPaidTokens = settlement.spilloverPaidTokens;
-          if (spilloverPaidTokens === 0) {
-            isFree = true;
-          }
-        }
-
-        if (spilloverPaidTokens > 0 && !isFree && (usage.prompt_tokens > 0 || usage.completion_tokens > 0) && (usageSource === "upstream" || billEstimated)) {
-          const feePercent = await getNumber("PLATFORM_FEE_PERCENT", 0);
-          const paidRatio = spilloverPaidTokens / Math.max(1, totalActualTokens);
-          const paidInput = Math.round(usage.prompt_tokens * paidRatio);
-          const paidOutput = Math.round(usage.completion_tokens * paidRatio);
-
-          cost = requestCost({
-            inputTokens: paidInput,
-            outputTokens: paidOutput,
+            cachedInputTokens: cachedIn,
+            reasoningTokens: reasoningOut,
             inputPricePerMillion: effectivePricing.pricing.inputPerMillion,
             outputPricePerMillion: effectivePricing.pricing.outputPerMillion,
+            cachedInputPricePerMillion: effectivePricing.pricing.cachedInputPerMillion,
             platformFeePercent: feePercent,
           });
-
-          if (hasReservation) {
-            const settlement = await settleReservation({
-              userId: auth.user.id,
-              requestId,
-              actualAmountPaise: cost,
-              reference: requestId,
-              metadata: { model: slug, provider: params.providerSlug },
-            });
-            cost = settlement.deductedPaise;
+          const allowSettle = await settleSubscriptionAllowance({
+            allowanceId: allowanceIdUsed,
+            userId: auth.user.id,
+            requestId,
+            actualAmountPaise: actualPlanCost,
+            tokensUsed: totalActualTokens,
+          });
+          let walletDeducted = 0;
+          if (allowSettle.spilloverPaidPaise > 0 && subState.allowWalletOverage) {
+            if (hasReservation) {
+              const s = await settleReservation({
+                userId: auth.user.id,
+                requestId,
+                actualAmountPaise: allowSettle.spilloverPaidPaise,
+                reference: requestId,
+                metadata: { model: slug, provider: params.providerSlug, overageFor: subState.planSlug },
+              });
+              walletDeducted = s.deductedPaise;
+              hasReservation = false;
+            } else {
+              const d = await debitWallet({
+                userId: auth.user.id,
+                amountPaise: allowSettle.spilloverPaidPaise,
+                reference: requestId,
+                idempotencyKey: `usage:${requestId}`,
+                metadata: { model: slug, provider: params.providerSlug, overageFor: subState.planSlug },
+              });
+              walletDeducted = d.deductedPaise;
+            }
+          } else if (hasReservation) {
+            await releaseReservation({ userId: auth.user.id, requestId }).catch(() => { });
             hasReservation = false;
-          } else {
-            const debit = await debitWallet({
-              userId: auth.user.id,
-              amountPaise: cost,
-              reference: requestId,
-              idempotencyKey: `usage:${requestId}`,
-              metadata: { model: slug, provider: params.providerSlug },
-            });
-            cost = debit.deductedPaise;
           }
-        } else if (hasReservation) {
-          await releaseReservation({ userId: auth.user.id, requestId }).catch(() => { });
-          hasReservation = false;
+          cost = allowSettle.allowanceDeductedPaise + walletDeducted;
+          billingSource = walletDeducted > 0 ? "wallet_overage" : "subscription_allowance";
+        } else {
+          if (allowanceIdUsed && allowanceReservedPaise > 0) {
+            await releaseSubscriptionAllowance({ allowanceId: allowanceIdUsed, userId: auth.user.id, requestId }).catch(() => { });
+          }
+
+          if (freeTokensReserved > 0) {
+            const settlement = await settleDailyFreeTokens({
+              userId: auth.user.id,
+              modelSlug: configuredFreeModelSlug ?? slug,
+              reservedTokens: freeTokensReserved,
+              actualTokens: totalActualTokens,
+              inputTokens: usage.prompt_tokens,
+              outputTokens: usage.completion_tokens,
+            });
+            spilloverPaidTokens = settlement.spilloverPaidTokens;
+            if (spilloverPaidTokens === 0) {
+              isFree = true;
+            }
+          }
+
+          if (spilloverPaidTokens > 0 && !isFree && (usage.prompt_tokens > 0 || usage.completion_tokens > 0) && (usageSource === "upstream" || billEstimated)) {
+            const feePercent = await getNumber("PLATFORM_FEE_PERCENT", 0);
+            const paidRatio = spilloverPaidTokens / Math.max(1, totalActualTokens);
+            const paidInput = Math.round(usage.prompt_tokens * paidRatio);
+            const paidOutput = Math.round(usage.completion_tokens * paidRatio);
+            const paidCached = Math.round(cachedIn * paidRatio);
+            const paidReasoning = Math.round(reasoningOut * paidRatio);
+
+            cost = requestCost({
+              inputTokens: paidInput,
+              outputTokens: paidOutput,
+              cachedInputTokens: paidCached,
+              reasoningTokens: paidReasoning,
+              inputPricePerMillion: effectivePricing.pricing.inputPerMillion,
+              outputPricePerMillion: effectivePricing.pricing.outputPerMillion,
+              cachedInputPricePerMillion: effectivePricing.pricing.cachedInputPerMillion,
+              platformFeePercent: feePercent,
+            });
+
+            if (hasReservation) {
+              const settlement = await settleReservation({
+                userId: auth.user.id,
+                requestId,
+                actualAmountPaise: cost,
+                reference: requestId,
+                metadata: { model: slug, provider: params.providerSlug },
+              });
+              cost = settlement.deductedPaise;
+              hasReservation = false;
+            } else {
+              const debit = await debitWallet({
+                userId: auth.user.id,
+                amountPaise: cost,
+                reference: requestId,
+                idempotencyKey: `usage:${requestId}`,
+                metadata: { model: slug, provider: params.providerSlug },
+              });
+              cost = debit.deductedPaise;
+            }
+          } else if (hasReservation) {
+            await releaseReservation({ userId: auth.user.id, requestId }).catch(() => { });
+            hasReservation = false;
+          }
         }
       }
 
@@ -614,8 +747,8 @@ export async function chatRoutes(app: FastifyInstance) {
         errorMessage: params.errorMessage ?? null,
         providerId: params.providerId,
       }).where(eq(requests.id, requestId));
-      if (auth.apiKey) {
-        await db.update(apiKeys).set({ requestCount: sql`${apiKeys.requestCount} + 1`, spendPaise: sql`${apiKeys.spendPaise} + ${cost}`, lastUsedAt: new Date() }).where(eq(apiKeys.id, auth.apiKey.id));
+      if (auth.apiKey && auth.apiKey.id !== "admin-master-key") {
+        await db.update(apiKeys).set({ requestCount: sql`${apiKeys.requestCount} + 1`, spendPaise: sql`${apiKeys.spendPaise} + ${cost}`, lastUsedAt: new Date() }).where(eq(apiKeys.id, auth.apiKey.id)).catch(() => {});
       }
 
       if (params.errorCode) {
@@ -751,6 +884,7 @@ export async function chatRoutes(app: FastifyInstance) {
             queue_wait_ms: queueWaitMs,
             cost_paise: cost,
             is_free: isFree,
+            billing_source: isFree ? "free_tier" : billingSource,
             usage_source: result.usageSource,
           },
         });

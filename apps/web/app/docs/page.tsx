@@ -90,7 +90,7 @@ export ANTHROPIC_AUTH_TOKEN="$PROROUTER_API_KEY"
 claude --model deepseek-v4.1-flash`;
 
 const streamSnippet = `const stream = await client.chat.completions.create({
-  model: "beam",
+  model: "deepseek-v4.1-flash",
   messages: [{ role: "user", content: "Count to five." }],
   stream: true,
 });

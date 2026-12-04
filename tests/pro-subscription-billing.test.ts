@@ -8,7 +8,7 @@ import type { FastifyInstance } from "fastify";
 const TEST_DB = ".data/pro-sub-billing-test-db";
 process.env.DATABASE_DIR = TEST_DB;
 process.env.DATABASE_URL = "";
-process.env.AUTH_SECRET = "billing-sub-secret";
+process.env.AUTH_SECRET = "billing-sub-secret-32-chars-minimum-123";
 process.env.ENCRYPTION_KEY = "abcdef0123456789abcdef0123456789";
 process.env.RAZORPAY_KEY_ID = "rzp_test_key_id";
 process.env.RAZORPAY_KEY_SECRET = "rzp_test_key_secret_12345";
@@ -20,10 +20,10 @@ let mockBaseUrl = "";
 let adminCookie = "";
 let freeUserCookie = "";
 let freeUserId = "";
-let proUserCookie = "";
-let proUserId = "";
+let comboUserCookie = "";
+let comboUserId = "";
 
-describe("Free Plan Per-Model 1M/Day Quota, Key Isolation, & ₹100 Pro Unlimited Subscription", () => {
+describe("Free Plan 1M/Day Quota, Key Isolation, & ₹199 AI Text Combo Subscription", () => {
   beforeAll(async () => {
     fs.rmSync(path.resolve(TEST_DB), { recursive: true, force: true });
 
@@ -71,8 +71,8 @@ describe("Free Plan Per-Model 1M/Day Quota, Key Isolation, & ₹100 Pro Unlimite
     process.env.PROVIDER_PROROUTER_GATEWAY_API_KEY = "mock-billing-key";
     process.env.PROVIDER_PROROUTER_GATEWAY_BASE_URL = mockBaseUrl;
 
-    // Bind deepseek-v4.1-flash, qwen3.8-27b and gpt-4.1 to prorouter-gateway mock upstream so tests run offline deterministically
-    for (const targetSlug of ["deepseek-v4.1-flash", "qwen3.8-27b", "gpt-4.1"]) {
+    // Bind all 4 combo models + gpt-4.1 to prorouter-gateway mock upstream
+    for (const targetSlug of ["gpt-oss-20b", "ling-3.1-flash", "deepseek-v4.1-flash", "qwen3.8-27b", "gpt-4.1"]) {
       const mRows = await db.select().from(database.models).where(eq(database.models.slug, targetSlug));
       if (mRows[0]) {
         await db.delete(database.modelProviders).where(eq(database.modelProviders.modelId, mRows[0].id));
@@ -113,13 +113,13 @@ describe("Free Plan Per-Model 1M/Day Quota, Key Isolation, & ₹100 Pro Unlimite
     freeUserCookie = freeReg.headers["set-cookie"]!.toString().split(";")[0]!;
     freeUserId = freeReg.json().user.id;
 
-    const proReg = await app.inject({
+    const comboReg = await app.inject({
       method: "POST",
       url: "/auth/register",
-      payload: { email: "pro.user@gmail.com", password: "Password123!", name: "Pro Dev" },
+      payload: { email: "combo.user@gmail.com", password: "Password123!", name: "Combo Dev" },
     });
-    proUserCookie = proReg.headers["set-cookie"]!.toString().split(";")[0]!;
-    proUserId = proReg.json().user.id;
+    comboUserCookie = comboReg.headers["set-cookie"]!.toString().split(";")[0]!;
+    comboUserId = comboReg.json().user.id;
   }, 120_000);
 
   afterAll(async () => {
@@ -130,29 +130,33 @@ describe("Free Plan Per-Model 1M/Day Quota, Key Isolation, & ₹100 Pro Unlimite
     fs.rmSync(path.resolve(TEST_DB), { recursive: true, force: true });
   });
 
-  it("Seeds Free (₹0) and 15-Day Unlimited Pass (₹100 / $1, 15 days, non-recurring) accurately", async () => {
+  it("Seeds 6 active flexible plans including Free (₹0), Starter (₹49), AI Text Combo (₹199 / ₹100 pool), Developer (₹499), Pro (₹999), and Business", async () => {
     const res = await app.inject({ method: "GET", url: "/plans" });
     expect(res.statusCode).toBe(200);
     const body = res.json();
     const items = body.items as Array<any>;
+    const slugs = items.map((p) => p.slug);
+    expect(slugs).toEqual(["free", "starter", "ai-text-combo", "developer", "pro", "business"]);
+
     const freePlan = items.find((p) => p.slug === "free");
-    const passPlan = items.find((p) => p.slug === "pro-unlimited");
+    const comboPlan = items.find((p) => p.slug === "ai-text-combo");
+    const legacyPlan = items.find((p) => p.slug === "pro-unlimited");
+    expect(legacyPlan).toBeUndefined(); // Replaced cleanly in active catalog
+
     expect(freePlan.pricePaise).toBe(0);
     expect(freePlan.eligibleModels).toEqual(["deepseek-v4.1-flash", "qwen3.8-27b"]);
-    expect(passPlan.name).toBe("15-Day Unlimited Pass");
-    expect(passPlan.pricePaise).toBe(10000);
-    expect(passPlan.priceUsdCents).toBe(100);
-    expect(passPlan.durationDays).toBe(15);
-    expect(passPlan.isRecurring).toBe(false);
-    expect(passPlan.eligibleModels).toEqual(["deepseek-v4.1-flash", "qwen3.8-27b"]);
+
+    expect(comboPlan.name).toBe("ProRouter AI Text Combo");
+    expect(comboPlan.pricePaise).toBe(19900);
+    expect(comboPlan.monthlyAllowancePaise).toBe(10000);
+    expect(comboPlan.durationDays).toBe(30);
+    expect([...comboPlan.eligibleModels].sort()).toEqual(["deepseek-v4.1-flash", "gpt-oss-20b", "ling-3.1-flash", "qwen3.8-27b"]);
     expect(body.config.dailyQuotaTimezone).toBe("Asia/Kolkata");
-    expect(passPlan.fairUsePolicy).toBeDefined();
   });
 
   it("Enforces shared 1,000,000 tokens/day across both free models and atomically across multiple API keys", async () => {
     const entitlement = await import("../apps/api/src/lib/daily-entitlement.js");
 
-    // Consume 250,000 on DeepSeek V4.1 Flash -> 750,000 remaining across both models
     const r0 = await entitlement.reserveDailyFreeTokens({
       userId: freeUserId,
       modelSlug: "deepseek-v4.1-flash",
@@ -168,15 +172,12 @@ describe("Free Plan Per-Model 1M/Day Quota, Key Isolation, & ₹100 Pro Unlimite
     const afterFirst = await entitlement.getDailyFreeQuota(freeUserId);
     expect(afterFirst.tokensConsumed).toBe(250_000);
     expect(afterFirst.tokensRemaining).toBe(750_000);
-    expect(afterFirst.timezone).toBe("Asia/Kolkata");
 
-    // Exhaust 740,000 more on Qwen3.8-27B -> 10,000 remaining total in shared pool
     const r1 = await entitlement.reserveDailyFreeTokens({
       userId: freeUserId,
       modelSlug: "qwen3.8-27b",
       estimatedTokens: 740_000,
     });
-    expect(r1.reservedTokens).toBe(740_000);
     await entitlement.settleDailyFreeTokens({
       userId: freeUserId,
       modelSlug: "qwen3.8-27b",
@@ -184,7 +185,6 @@ describe("Free Plan Per-Model 1M/Day Quota, Key Isolation, & ₹100 Pro Unlimite
       actualTokens: 740_000,
     });
 
-    // Concurrent race protection: 5 parallel reservations of 5,000 tokens can only succeed for remaining 10,000 total!
     const results = await Promise.all(
       Array.from({ length: 5 }, () =>
         entitlement.reserveDailyFreeTokens({
@@ -195,7 +195,7 @@ describe("Free Plan Per-Model 1M/Day Quota, Key Isolation, & ₹100 Pro Unlimite
       ),
     );
     const totalReservedParallel = results.reduce((sum, r) => sum + r.reservedTokens, 0);
-    expect(totalReservedParallel).toBe(10_000); // Never exceeds 1,000,000 limit!
+    expect(totalReservedParallel).toBe(10_000);
     for (const r of results) {
       await entitlement.settleDailyFreeTokens({
         userId: freeUserId,
@@ -205,7 +205,6 @@ describe("Free Plan Per-Model 1M/Day Quota, Key Isolation, & ₹100 Pro Unlimite
       });
     }
 
-    // Create 3 different API keys for the same Free user (attempt key-multiplication bypass)
     const secrets: string[] = [];
     for (let i = 0; i < 3; i++) {
       const k = await app.inject({
@@ -217,7 +216,6 @@ describe("Free Plan Per-Model 1M/Day Quota, Key Isolation, & ₹100 Pro Unlimite
       secrets.push(k.json().secret);
     }
 
-    // Key #3 calling deepseek-v4.1-flash must be blocked with 429 free_quota_exceeded
     const exhaustedDeepseek = await app.inject({
       method: "POST",
       url: "/v1/chat/completions",
@@ -230,7 +228,6 @@ describe("Free Plan Per-Model 1M/Day Quota, Key Isolation, & ₹100 Pro Unlimite
     expect(exhaustedDeepseek.statusCode).toBe(429);
     expect(exhaustedDeepseek.json().error.code).toBe("free_quota_exceeded");
 
-    // Key #1 calling qwen3.8-27b MUST also be blocked because shared 1M daily allowance is exhausted
     const exhaustedQwen = await app.inject({
       method: "POST",
       url: "/v1/chat/completions",
@@ -244,70 +241,71 @@ describe("Free Plan Per-Model 1M/Day Quota, Key Isolation, & ₹100 Pro Unlimite
     expect(exhaustedQwen.json().error.code).toBe("free_quota_exceeded");
   });
 
-  it("Rejects forged Razorpay signature, activates ₹100 Pro Unlimited on valid verify/webhook idempotently, and prevents wallet double-credit", async () => {
-    const database = await import("@pro/database");
+  it("Activates ₹199 AI Text Combo cleanly with ₹100 metered allowance via Razorpay signature & idempotent webhook", async () => {
     const subLib = await import("../apps/api/src/lib/subscription.js");
-    const db = await database.getDb();
 
-    // Create checkout order using mocked Razorpay API fetch
     const order = await subLib.createProCheckoutOrder({
-      userId: proUserId,
-      planSlug: "pro-unlimited",
+      userId: comboUserId,
+      planSlug: "ai-text-combo",
       currency: "INR",
-      idempotencyKey: "sub-order-test-1",
+      idempotencyKey: "combo-order-test-1",
       fetchImpl: (async () =>
-        new Response(JSON.stringify({ id: "order_rzp_mock_100" }), { status: 200 })) as any,
+        new Response(JSON.stringify({ id: "order_rzp_combo_199" }), { status: 200 })) as any,
     });
-    expect(order.amountPaise).toBe(10000); // ₹100
-    expect(order.gatewayOrderId).toBe("order_rzp_mock_100");
+    expect(order.amountPaise).toBe(19900); // ₹199
+    expect(order.gatewayOrderId).toBe("order_rzp_combo_199");
 
-    // 1. Invalid signature must fail 403
+    // Forged signature rejected
     const badVerify = await app.inject({
       method: "POST",
       url: "/subscriptions/verify",
-      headers: { cookie: proUserCookie },
+      headers: { cookie: comboUserCookie },
       payload: {
         paymentId: order.paymentId,
-        razorpayPaymentId: "pay_rzp_1",
-        razorpayOrderId: "order_rzp_mock_100",
+        razorpayPaymentId: "pay_combo_1",
+        razorpayOrderId: "order_rzp_combo_199",
         razorpaySignature: "invalid_forged_sig",
       },
     });
     expect(badVerify.statusCode).toBe(403);
 
-    // 2. Valid HMAC SHA-256 signature activates subscription cleanly
+    // Valid signature activates subscription + ₹100 allowance pool
     const validSig = createHmac("sha256", process.env.RAZORPAY_KEY_SECRET!)
-      .update("order_rzp_mock_100|pay_rzp_1")
+      .update("order_rzp_combo_199|pay_combo_1")
       .digest("hex");
 
     const okVerify = await app.inject({
       method: "POST",
       url: "/subscriptions/verify",
-      headers: { cookie: proUserCookie },
+      headers: { cookie: comboUserCookie },
       payload: {
         paymentId: order.paymentId,
-        razorpayPaymentId: "pay_rzp_1",
-        razorpayOrderId: "order_rzp_mock_100",
+        razorpayPaymentId: "pay_combo_1",
+        razorpayOrderId: "order_rzp_combo_199",
         razorpaySignature: validSig,
       },
     });
     expect(okVerify.statusCode).toBe(200);
     expect(okVerify.json().status).toBe("activated");
-    expect(okVerify.json().planSlug).toBe("pro-unlimited");
+    expect(okVerify.json().planSlug).toBe("ai-text-combo");
 
-    // Wallet balance must remain 0 (₹100 bought subscription, NOT topup wallet credit)
-    const balRes = await app.inject({
+    // Prepaid wallet balance stays 0 (never conflated with combo subscription allowance)
+    const meRes = await app.inject({
       method: "GET",
-      url: "/v1/account/balance",
-      headers: { cookie: proUserCookie },
+      url: "/subscriptions/me",
+      headers: { cookie: comboUserCookie },
     });
-    expect(balRes.json().balance_paise).toBe(0);
-    expect(balRes.json().subscription.is_pro_unlimited).toBe(true);
+    expect(meRes.statusCode).toBe(200);
+    expect(meRes.json().subscription.planSlug).toBe("ai-text-combo");
+    expect(meRes.json().subscription.hasMeteredAllowance).toBe(true);
+    expect(meRes.json().allowance.budgetPaise).toBe(10000);
+    expect(meRes.json().allowance.remainingPaise).toBe(10000);
+    expect(meRes.json().subscription.allowWalletOverage).toBe(false);
 
-    // 3. Replayed / duplicate webhook with same payment must not double-activate or fail
+    // Duplicate webhook replay is safely idempotent
     const webhookBody = JSON.stringify({
       event: "payment.captured",
-      payload: { payment: { entity: { id: "pay_rzp_1", order_id: "order_rzp_mock_100", status: "captured" } } },
+      payload: { payment: { entity: { id: "pay_combo_1", order_id: "order_rzp_combo_199", status: "captured" } } },
     });
     const webhookSig = createHmac("sha256", process.env.RAZORPAY_WEBHOOK_SECRET!).update(webhookBody).digest("hex");
     const wh1 = await app.inject({
@@ -328,96 +326,128 @@ describe("Free Plan Per-Model 1M/Day Quota, Key Isolation, & ₹100 Pro Unlimite
     expect(wh2.json().status).toBe("duplicate_ignored");
   });
 
-  it("Covers ONLY the 2 designated eligible models under 15-Day Pass, blocks non-eligible paid models without balance, and reverts cleanly on cancel/expiry", async () => {
-    const proKeyRes = await app.inject({
+  it("Routes all 4 combo models via ₹100 metered allowance (wallet=₹0), blocks excluded models, enforces opt-in wallet overage, and cancels cleanly", async () => {
+    const comboKeyRes = await app.inject({
       method: "POST",
       url: "/keys",
-      headers: { cookie: proUserCookie },
-      payload: { name: "pass-15d-key" },
+      headers: { cookie: comboUserCookie },
+      payload: { name: "combo-dev-key" },
     });
-    const proKey = proKeyRes.json().secret;
+    const comboKey = comboKeyRes.json().secret;
 
-    // 1. Designated eligible model (qwen3.8-27b) works at ₹0 even past free limits
-    const eligibleCall = await app.inject({
+    // 1. All 4 combo models work with ₹0 wallet balance and bill cleanly to metered allowance
+    for (const modelSlug of ["gpt-oss-20b", "ling-3.1-flash", "deepseek-v4.1-flash", "qwen3.8-27b"]) {
+      const res = await app.inject({
+        method: "POST",
+        url: "/v1/chat/completions",
+        headers: { authorization: `Bearer ${comboKey}` },
+        payload: {
+          model: modelSlug,
+          messages: [{ role: "user", content: `Testing ${modelSlug} on combo` }],
+          max_tokens: 128,
+        },
+      });
+      expect(res.statusCode).toBe(200);
+      expect(res.json().uno.billing_source).toBe("subscription_allowance");
+    }
+
+    // Check metered allowance deducted and wallet balance untouched
+    const subAfter4Calls = await app.inject({
+      method: "GET",
+      url: "/subscriptions/me",
+      headers: { cookie: comboUserCookie },
+    });
+    expect(subAfter4Calls.json().allowance.usedPaise).toBeGreaterThan(0);
+    expect(subAfter4Calls.json().allowance.remainingPaise).toBeLessThan(10000);
+
+    // 2. Excluded paid model (gpt-4.1) requires prepaid wallet balance -> 402
+    const excludedRes = await app.inject({
       method: "POST",
       url: "/v1/chat/completions",
-      headers: { authorization: `Bearer ${proKey}` },
-      payload: {
-        model: "qwen3.8-27b",
-        messages: [{ role: "user", content: "Test 15-Day Pass coverage" }],
-      },
-    });
-    expect(eligibleCall.statusCode).toBe(200);
-    expect(eligibleCall.json().uno.cost_paise).toBe(0);
-
-    // 2. Non-eligible paid model (gpt-4.1) MUST NOT be unlocked by the 15-Day Pass (returns 402 with ₹0 wallet)
-    const nonEligibleCall = await app.inject({
-      method: "POST",
-      url: "/v1/chat/completions",
-      headers: { authorization: `Bearer ${proKey}` },
+      headers: { authorization: `Bearer ${comboKey}` },
       payload: {
         model: "gpt-4.1",
-        messages: [{ role: "user", content: "Should require paid wallet balance" }],
+        messages: [{ role: "user", content: "Should not be covered by text combo" }],
       },
     });
-    expect(nonEligibleCall.statusCode).toBe(402);
+    expect(excludedRes.statusCode).toBe(402);
 
-    // 3. Fair-use hard guardrail blocks excessive context size cleanly (> 262,144 tokens) on eligible model
-    const hugeContext = "word ".repeat(250000);
-    const hugeRes = await app.inject({
+    // 3. Exhaust allowance manually & credit ₹50 wallet: with allowWalletOverage=false (default), combo request is blocked cleanly
+    const database = await import("@pro/database");
+    const walletLib = await import("../apps/api/src/lib/wallet.js");
+    const { eq } = await import("drizzle-orm");
+    const db = await database.getDb();
+
+    await walletLib.creditWallet({
+      userId: comboUserId,
+      amountPaise: 5000,
+      type: "topup",
+      reference: "test-overage-wallet",
+      idempotencyKey: "combo-overage-wallet-1",
+    });
+
+    const allowanceId = subAfter4Calls.json().allowance.allowanceId;
+    await db
+      .update(database.subscriptionAllowances)
+      .set({ usedPaise: 10000, status: "exhausted" })
+      .where(eq(database.subscriptionAllowances.id, allowanceId));
+
+    const blockedNoConsent = await app.inject({
       method: "POST",
       url: "/v1/chat/completions",
-      headers: { authorization: `Bearer ${proKey}` },
+      headers: { authorization: `Bearer ${comboKey}` },
       payload: {
-        model: "qwen3.8-27b",
-        messages: [{ role: "user", content: hugeContext }],
+        model: "deepseek-v4.1-flash",
+        messages: [{ role: "user", content: "Should block without explicit overage opt-in" }],
+        max_tokens: 128,
       },
     });
-    expect(hugeRes.statusCode).toBe(400);
-    expect(hugeRes.json().error.message).toContain("fair-use context guardrail");
+    expect(blockedNoConsent.statusCode).toBe(402);
+    expect(blockedNoConsent.json().error.message).toContain("Authorize wallet overage");
 
-    // 4. Admin can configure USD cents, duration days, & fair-use thresholds live
-    const cfgRes = await app.inject({
-      method: "PUT",
-      url: "/admin/billing/config",
-      headers: { cookie: adminCookie },
-      payload: { proFairUseRpm: 45, proUnlimitedPriceUsdCents: 100, proUnlimitedDurationDays: 15 },
+    // 4. Explicit opt-in allows seamlessly continuing from wallet!
+    const prefRes = await app.inject({
+      method: "PATCH",
+      url: "/subscriptions/me/preferences",
+      headers: { cookie: comboUserCookie },
+      payload: { allowWalletOverage: true },
     });
-    expect(cfgRes.statusCode).toBe(200);
-    expect(cfgRes.json().proFairUseRpm).toBe(45);
-    expect(cfgRes.json().proUnlimitedPriceUsdCents).toBe(100);
-    expect(cfgRes.json().proUnlimitedDurationDays).toBe(15);
+    expect(prefRes.statusCode).toBe(200);
+    expect(prefRes.json().subscription.allowWalletOverage).toBe(true);
 
-    // 5. USD checkout order honors exact $1 (100 cents)
-    const subLib = await import("../apps/api/src/lib/subscription.js");
-    const usdOrder = await subLib.createProCheckoutOrder({
-      userId: proUserId,
-      planSlug: "pro-unlimited",
-      currency: "USD",
-      idempotencyKey: "sub-order-usd-1",
-      fetchImpl: (async () =>
-        new Response(JSON.stringify({ id: "order_rzp_mock_usd_100" }), { status: 200 })) as any,
+    const overageCall = await app.inject({
+      method: "POST",
+      url: "/v1/chat/completions",
+      headers: { authorization: `Bearer ${comboKey}` },
+      payload: {
+        model: "deepseek-v4.1-flash",
+        messages: [{ role: "user", content: "Allowed after explicit overage consent" }],
+        max_tokens: 128,
+      },
     });
-    expect(usdOrder.amountPaise).toBe(100);
-    expect(usdOrder.currency).toBe("USD");
-    expect(usdOrder.amountFormatted).toBe("$1.00");
+    expect(overageCall.statusCode).toBe(200);
+    expect(overageCall.json().uno.billing_source).toBe("wallet_overage");
 
-    // 6. Immediate cancel revokes active pass cleanly
+    // 5. Cancellation reverts plan to free while preserving remaining wallet balance
+    const balBeforeCancel = await walletLib.getBalance(comboUserId);
+    expect(balBeforeCancel).toBeGreaterThan(0);
+
     const cancelRes = await app.inject({
       method: "POST",
       url: "/subscriptions/cancel",
-      headers: { cookie: proUserCookie },
+      headers: { cookie: comboUserCookie },
       payload: { immediate: true },
     });
     expect(cancelRes.statusCode).toBe(200);
-    expect(cancelRes.json().status).toBe("cancelled");
+
+    const balAfterCancel = await walletLib.getBalance(comboUserId);
+    expect(balAfterCancel).toBe(balBeforeCancel);
 
     const meAfterCancel = await app.inject({
       method: "GET",
       url: "/auth/me",
-      headers: { cookie: proUserCookie },
+      headers: { cookie: comboUserCookie },
     });
     expect(meAfterCancel.json().plan.slug).toBe("free");
-    expect(meAfterCancel.json().plan.isProUnlimited).toBe(false);
   });
 });

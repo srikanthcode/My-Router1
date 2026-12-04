@@ -94,8 +94,8 @@ export default async function ModelsPage({ searchParams }: { searchParams: Searc
   ];
   const freeModelNames = freeDetails.map((m) => m.name || m.slug).join(" & ");
   const dailyFreeAllowance = plansRes?.config?.dailyAllowanceTokens ?? 1_000_000;
-  const passInr = Math.round((plansRes?.config?.passPricePaise ?? 10000) / 100);
-  const passDays = plansRes?.config?.passDurationDays ?? 15;
+  const comboAllowanceRupees = Math.round((plansRes?.config?.textComboAllowancePaise ?? 10000) / 100);
+  const comboCount = plansRes?.config?.textComboModels?.length ?? 4;
 
   return (
     <PublicShell>
@@ -114,16 +114,16 @@ export default async function ModelsPage({ searchParams }: { searchParams: Searc
                 <span className="inline-flex items-center gap-1.5 rounded-full bg-good/15 border border-good/30 px-3 py-0.5 text-xs font-semibold text-good">
                   🇮🇳 India Developer Advantage
                 </span>
-                <span className="text-[12px] font-mono text-accent">₹85.00 INR = $1.00 USD Policy Rate</span>
+                <span className="text-[12px] font-mono text-accent">₹85.00 INR = $1.00 USD Policy Rate · Start from ₹1</span>
               </div>
               <p className="text-[13.5px] leading-relaxed text-mut">
-                Models charging <strong className="text-fg">$1.00 USD / 1M tokens</strong> globally are billed at localized INR rates in India with instant <strong className="text-fg">UPI (Google Pay, PhonePe, Paytm, BHIM)</strong> and RuPay checkout via Razorpay.
+                Models charging <strong className="text-fg">$1.00 USD / 1M tokens</strong> globally are billed at localized INR rates in India with instant <strong className="text-fg">UPI (Google Pay, PhonePe, Paytm, BHIM)</strong>, RuPay, and custom recharges starting at <strong className="text-fg">₹1</strong> via Razorpay.
               </p>
             </div>
           </div>
         </div>
 
-        {/* ── 1M Free Daily Allowance + 15-Day Pass Banner ── */}
+        {/* ── 1M Free Daily Allowance + ₹199 AI Text Combo Banner ── */}
         <div className="mb-6 rounded-2xl border border-accent/40 bg-panel p-6">
           <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-5">
             <div className="space-y-2 max-w-2xl">
@@ -133,14 +133,14 @@ export default async function ModelsPage({ searchParams }: { searchParams: Searc
                   Free Daily Tier · {(dailyFreeAllowance / 1_000_000).toFixed(0)}M Tokens / Day
                 </span>
                 <span className="rounded-full border border-line2 bg-panel2 px-2.5 py-0.5 text-[11px] font-medium text-fg">
-                  2 Designated Models
+                  + ₹199 AI Text Combo ({comboCount} Models)
                 </span>
               </div>
               <h2 className="text-xl font-semibold tracking-tight text-fg sm:text-2xl">
                 {(dailyFreeAllowance / 1_000_000).toFixed(0)} Million Free Tokens Daily: {freeModelNames}
               </h2>
               <p className="text-xs text-mut leading-relaxed">
-                Start free with {dailyFreeAllowance.toLocaleString()} tokens/day across {freeModelNames} (resets daily at midnight Asia/Kolkata IST), or unlock unlimited eligible usage on those two models for {passDays} days for ₹{passInr} / $1. All other {Math.max(models.length - freeDetails.length, 0)} paid models bill per token from your prepaid wallet.
+                Start free with {dailyFreeAllowance.toLocaleString()} tokens/day across {freeModelNames} (resets daily at midnight Asia/Kolkata IST), subscribe to the <strong className="text-fg">₹199/mo AI Text Combo</strong> ({comboCount} models with ₹{comboAllowanceRupees} metered allowance), or top up pay-as-you-go wallet credits from <strong className="text-fg">₹1</strong> for all {models.length} models.
               </p>
             </div>
 
@@ -155,7 +155,7 @@ export default async function ModelsPage({ searchParams }: { searchParams: Searc
                 href="/pricing"
                 className="w-full sm:w-auto inline-flex h-10 items-center justify-center gap-2 rounded-lg border border-line2 bg-panel2 px-4 text-xs font-medium text-fg hover:border-accent/40 hover:text-accent transition-colors"
               >
-                <span>View ₹{passInr} {passDays}-Day Pass</span>
+                <span>View Plans &amp; ₹1 Recharge</span>
               </Link>
             </div>
           </div>

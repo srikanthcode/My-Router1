@@ -447,8 +447,26 @@ export async function dashboardRoutes(app: FastifyInstance) {
       services: services.map((s) => ({ ...s, status: s.operational ? "operational" : "degraded" })),
       providers: providerRows.map((p) => {
         const h = healthRows.find((x) => x.providerId === p.id);
-        const status = p.status === "active" ? "operational" : p.status === "degraded" ? "degraded" : p.status === "disabled" ? "major_outage" : "unknown";
-        return { slug: p.slug, name: p.name, status, lastChecked: p.lastHealthAt?.toISOString() ?? null, latencyMs: h?.latencyMs ?? null, message: p.healthMessage };
+        const status =
+          h && h.available
+            ? "operational"
+            : h && !h.available
+              ? "degraded"
+              : p.status === "active"
+                ? "operational"
+                : p.status === "degraded"
+                  ? "degraded"
+                  : p.status === "disabled"
+                    ? "disabled"
+                    : "unverified";
+        return {
+          slug: p.slug,
+          name: p.name,
+          status,
+          lastChecked: (p.lastHealthAt ?? h?.checkedAt)?.toISOString() ?? null,
+          latencyMs: h?.latencyMs ?? null,
+          message: p.healthMessage ?? (p.lastHealthAt ? null : "Awaiting initial health probe"),
+        };
       }),
       queue: snapshot,
       incidents: incidentRows.map((i) => ({ id: i.id, service: i.service, severity: i.severity, status: i.status, title: i.title, body: i.body, startedAt: i.startedAt.toISOString(), resolvedAt: i.resolvedAt?.toISOString() ?? null })),

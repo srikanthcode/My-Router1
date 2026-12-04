@@ -1,10 +1,10 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { and, desc, eq, gte, sql } from "drizzle-orm";
-import { astraCampaigns, astraEntitlements, auditLogs, creditPackages, dailyFreeTokenUsage, featureFlags, giftCodeRedemptions, giftCodes, getDb, modelCapabilities, modelLimits, modelPricing, modelProviders, models, notifications, paymentWebhooks, payments, plans, pricingTiers, providerCredentials, providers, providerHealth, requests, subscriptions, systemSettings, users, wallets, walletTransactions, requestAttempts, pricingAuditLogs, pricingSyncLogs, providerCosts, pricingVersions, exchangeRates } from "@pro/database";
-import { ApiError, DAILY_FREE_ELIGIBLE_MODELS, DAILY_QUOTA_TIMEZONE, PRO_UNLIMITED_DURATION_DAYS, PRO_UNLIMITED_PRICE_PAISE, PRO_UNLIMITED_PRICE_USD_CENTS, encryptSecret, formatMoney, randomCode, calculateModelPricing, calculateTokenPrice, DEFAULT_USD_TO_INR_DISPLAY_RATE, isStrictlyPromotionalEligible } from "@pro/shared";
+import { astraCampaigns, astraEntitlements, auditLogs, coupons, couponRedemptions, creditPackages, dailyFreeTokenUsage, featureFlags, giftCodeRedemptions, giftCodes, getDb, modelCapabilities, modelLimits, modelPricing, modelProviders, models, notifications, paymentWebhooks, payments, plans, planVersions, pricingTiers, providerCredentials, providers, providerHealth, requests, subscriptionAllowances, subscriptions, systemSettings, users, wallets, walletTransactions, requestAttempts, pricingAuditLogs, pricingSyncLogs, providerCosts, pricingVersions, exchangeRates } from "@pro/database";
+import { ApiError, DAILY_FREE_ELIGIBLE_MODELS, DAILY_QUOTA_TIMEZONE, PRO_UNLIMITED_DURATION_DAYS, PRO_UNLIMITED_PRICE_PAISE, PRO_UNLIMITED_PRICE_USD_CENTS, encryptSecret, env, formatMoney, randomCode, calculateModelPricing, calculateTokenPrice, DEFAULT_USD_TO_INR_DISPLAY_RATE, isStrictlyPromotionalEligible } from "@pro/shared";
 import { requireRole, requireUser } from "../lib/auth.js";
-import { creditWallet } from "../lib/wallet.js";
+import { creditWallet, debitWallet } from "../lib/wallet.js";
 import { getAdapter } from "../lib/pipeline.js";
 import { getNumber, loadSettings } from "../lib/settings.js";
 import { ProviderHealthMonitor, ModelProfileRegistry, IntelligentModelRouter, ModelCatalogService } from "@pro/routing";
@@ -380,23 +380,288 @@ export async function adminRoutes(app: FastifyInstance) {
     return { code: rows[0] };
   });
 
-  // ── Plans, packages, settings, flags ───────────────────────────────
-  app.get("/admin/plans", async (request) => {
+  // ── Plans, versions, coupons, packages, settings, flags ────────────
+  const getPlansAdminHandler = async (request: any) => {
     await requireRole(request, ["admin", "support"]);
     const db = await getDb();
-    return { items: await db.select().from(plans).orderBy(plans.sortOrder) };
-  });
+    const [planList, versionList] = await Promise.all([
+      db.select().from(plans).orderBy(plans.sortOrder),
+      db.select().from(planVersions).orderBy(desc(planVersions.version)).limit(100),
+    ]);
+    return { items: planList, versions: versionList };
+  };
+  app.get("/admin/plans", getPlansAdminHandler);
+  app.get("/api/admin/plans", getPlansAdminHandler);
 
-  app.patch("/admin/plans/:id", async (request) => {
+  const createPlanHandler = async (request: any) => {
+    const admin = await requireRole(request, ["admin"]);
+    const body = z
+      .object({
+        slug: z.string().min(2).max(64).regex(/^[a-z0-9-]+$/),
+        name: z.string().min(2).max(96),
+        tagline: z.string().max(240).default(""),
+        pricePaise: z.number().int().min(0).max(50_000_000),
+        period: z.string().min(1).max(32).default("month"),
+        durationDays: z.number().int().min(1).max(3650).default(30),
+        monthlyAllowancePaise: z.number().int().min(0).max(50_000_000).default(0),
+        monthlyTokenLimit: z.number().int().min(0).nullable().optional(),
+        isCustom: z.boolean().default(false),
+        billingMode: z.enum(["free_daily", "metered_allowance", "wallet_only", "hybrid", "enterprise_custom"]).default("metered_allowance"),
+        freeRpm: z.number().int().min(1).default(30),
+        freeRph: z.number().int().min(1).default(600),
+        freeRpd: z.number().int().min(1).default(5000),
+        concurrency: z.number().int().min(1).default(5),
+        queuePriority: z.number().int().min(1).max(10).default(2),
+        features: z.array(z.string()).default([]),
+        eligibleModels: z.array(z.string()).default([]),
+        fairUsePolicy: z.record(z.string(), z.unknown()).default({}),
+        active: z.boolean().default(true),
+        sortOrder: z.number().int().min(0).max(1000).default(100),
+        changeReason: z.string().max(240).default("Admin created plan"),
+      })
+      .parse(request.body);
+    const db = await getDb();
+    const existing = await db.select({ id: plans.id }).from(plans).where(eq(plans.slug, body.slug));
+    if (existing[0]) throw new ApiError("invalid_request", `Plan '${body.slug}' already exists.`);
+    const now = new Date();
+    const [created] = await db
+      .insert(plans)
+      .values({
+        slug: body.slug,
+        name: body.name,
+        tagline: body.tagline,
+        pricePaise: body.pricePaise,
+        period: body.period,
+        durationDays: body.durationDays,
+        monthlyAllowancePaise: body.monthlyAllowancePaise,
+        monthlyTokenLimit: body.monthlyTokenLimit ?? null,
+        isCustom: body.isCustom,
+        billingMode: body.billingMode,
+        version: 1,
+        effectiveAt: now,
+        freeRpm: body.freeRpm,
+        freeRph: body.freeRph,
+        freeRpd: body.freeRpd,
+        concurrency: body.concurrency,
+        queuePriority: body.queuePriority,
+        features: body.features,
+        eligibleModels: body.eligibleModels,
+        fairUsePolicy: body.fairUsePolicy,
+        active: body.active,
+        sortOrder: body.sortOrder,
+      })
+      .returning();
+    await db.insert(planVersions).values({
+      planId: created.id,
+      version: 1,
+      name: created.name,
+      tagline: created.tagline,
+      pricePaise: created.pricePaise,
+      monthlyAllowancePaise: created.monthlyAllowancePaise,
+      durationDays: created.durationDays,
+      eligibleModels: created.eligibleModels,
+      fairUsePolicy: created.fairUsePolicy,
+      effectiveAt: now,
+      createdByUserId: admin.id,
+      changeReason: body.changeReason,
+    });
+    await db.insert(auditLogs).values({
+      actorUserId: admin.id,
+      action: "plan.create",
+      targetType: "plan",
+      targetId: created.id,
+      metadata: body as Record<string, unknown>,
+    });
+    return { plan: created };
+  };
+  app.post("/admin/plans", createPlanHandler);
+  app.post("/api/admin/plans", createPlanHandler);
+
+  const updatePlanHandler = async (request: any) => {
     const admin = await requireRole(request, ["admin"]);
     const { id } = request.params as { id: string };
-    const body = z.object({ pricePaise: z.number().int().min(0).optional(), freeRpm: z.number().int().min(1).optional(), freeRph: z.number().int().min(1).optional(), freeRpd: z.number().int().min(1).optional(), concurrency: z.number().int().min(1).optional(), queuePriority: z.number().int().min(1).max(10).optional(), active: z.boolean().optional(), features: z.array(z.string()).optional() }).parse(request.body);
+    const body = z
+      .object({
+        name: z.string().min(2).max(96).optional(),
+        tagline: z.string().max(240).optional(),
+        pricePaise: z.number().int().min(0).max(50_000_000).optional(),
+        period: z.string().min(1).max(32).optional(),
+        durationDays: z.number().int().min(1).max(3650).optional(),
+        monthlyAllowancePaise: z.number().int().min(0).max(50_000_000).optional(),
+        monthlyTokenLimit: z.number().int().min(0).nullable().optional(),
+        isCustom: z.boolean().optional(),
+        billingMode: z.enum(["free_daily", "metered_allowance", "wallet_only", "hybrid", "enterprise_custom"]).optional(),
+        freeRpm: z.number().int().min(1).optional(),
+        freeRph: z.number().int().min(1).optional(),
+        freeRpd: z.number().int().min(1).optional(),
+        concurrency: z.number().int().min(1).optional(),
+        queuePriority: z.number().int().min(1).max(10).optional(),
+        active: z.boolean().optional(),
+        sortOrder: z.number().int().min(0).max(1000).optional(),
+        features: z.array(z.string()).optional(),
+        eligibleModels: z.array(z.string()).optional(),
+        fairUsePolicy: z.record(z.string(), z.unknown()).optional(),
+        changeReason: z.string().max(240).optional(),
+      })
+      .parse(request.body);
     const db = await getDb();
-    const rows = await db.update(plans).set(body).where(eq(plans.id, id)).returning();
-    if (!rows[0]) throw new ApiError("not_found", "Plan not found.");
-    await db.insert(auditLogs).values({ actorUserId: admin.id, action: "plan.update", targetType: "plan", targetId: id, metadata: body as Record<string, unknown> });
-    return { plan: rows[0] };
-  });
+    const existingRows = await db.select().from(plans).where(eq(plans.id, id));
+    const current = existingRows[0];
+    if (!current) throw new ApiError("not_found", "Plan not found.");
+
+    const { changeReason, ...patchFields } = body;
+    const commercialChanged =
+      (body.pricePaise !== undefined && body.pricePaise !== current.pricePaise) ||
+      (body.monthlyAllowancePaise !== undefined && body.monthlyAllowancePaise !== current.monthlyAllowancePaise) ||
+      (body.durationDays !== undefined && body.durationDays !== current.durationDays) ||
+      body.eligibleModels !== undefined;
+    const nextVersion = commercialChanged ? (current.version ?? 1) + 1 : current.version ?? 1;
+    const effectiveAt = new Date();
+
+    const rows = await db
+      .update(plans)
+      .set({
+        ...patchFields,
+        version: nextVersion,
+        ...(commercialChanged ? { effectiveAt } : {}),
+      })
+      .where(eq(plans.id, id))
+      .returning();
+    const updated = rows[0];
+
+    if (commercialChanged) {
+      await db.insert(planVersions).values({
+        planId: updated.id,
+        version: nextVersion,
+        name: updated.name,
+        tagline: updated.tagline,
+        pricePaise: updated.pricePaise,
+        monthlyAllowancePaise: updated.monthlyAllowancePaise,
+        durationDays: updated.durationDays,
+        eligibleModels: updated.eligibleModels,
+        fairUsePolicy: updated.fairUsePolicy,
+        effectiveAt,
+        createdByUserId: admin.id,
+        changeReason: changeReason ?? "Admin updated plan pricing/allowance",
+      });
+    }
+
+    await db.insert(auditLogs).values({
+      actorUserId: admin.id,
+      action: "plan.update",
+      targetType: "plan",
+      targetId: id,
+      metadata: { ...body, previousPricePaise: current.pricePaise, newVersion: nextVersion } as Record<string, unknown>,
+    });
+    return { plan: updated };
+  };
+  app.patch("/admin/plans/:id", updatePlanHandler);
+  app.patch("/api/admin/plans/:id", updatePlanHandler);
+
+  // Admin Coupons CRUD
+  const listCouponsHandler = async (request: any) => {
+    await requireRole(request, ["admin", "support"]);
+    const db = await getDb();
+    const rows = await db.select().from(coupons).orderBy(desc(coupons.createdAt));
+    return {
+      items: rows.map((c) => ({
+        ...c,
+        startsAt: c.startsAt.toISOString(),
+        expiresAt: c.expiresAt ? c.expiresAt.toISOString() : null,
+        createdAt: c.createdAt.toISOString(),
+      })),
+    };
+  };
+  app.get("/admin/coupons", listCouponsHandler);
+  app.get("/api/admin/coupons", listCouponsHandler);
+
+  const createCouponHandler = async (request: any) => {
+    const admin = await requireRole(request, ["admin"]);
+    const body = z
+      .object({
+        code: z.string().min(2).max(40).regex(/^[a-zA-Z0-9_-]+$/),
+        description: z.string().max(240).default(""),
+        discountType: z.enum(["percent", "fixed_paise", "bonus_paise"]).default("percent"),
+        discountValue: z.number().int().min(1).max(1_000_000),
+        minOrderPaise: z.number().int().min(100).max(50_000_000).default(100),
+        appliesTo: z.enum(["all", "wallet", "subscription"]).default("all"),
+        maxUses: z.number().int().min(1).nullable().optional(),
+        perUserLimit: z.number().int().min(1).max(100).default(1),
+        expiresAt: z.string().datetime().nullable().optional(),
+        active: z.boolean().default(true),
+      })
+      .parse(request.body);
+    const db = await getDb();
+    const upperCode = body.code.trim().toUpperCase();
+    const [created] = await db
+      .insert(coupons)
+      .values({
+        code: upperCode,
+        description: body.description,
+        discountType: body.discountType,
+        discountValue: body.discountValue,
+        minOrderPaise: body.minOrderPaise,
+        appliesTo: body.appliesTo,
+        maxUses: body.maxUses ?? null,
+        perUserLimit: body.perUserLimit,
+        expiresAt: body.expiresAt ? new Date(body.expiresAt) : null,
+        active: body.active,
+      })
+      .returning();
+    await db.insert(auditLogs).values({
+      actorUserId: admin.id,
+      action: "coupon.create",
+      targetType: "coupon",
+      targetId: created.id,
+      metadata: body as Record<string, unknown>,
+    });
+    return { coupon: created };
+  };
+  app.post("/admin/coupons", createCouponHandler);
+  app.post("/api/admin/coupons", createCouponHandler);
+
+  const updateCouponHandler = async (request: any) => {
+    const admin = await requireRole(request, ["admin"]);
+    const { id } = request.params as { id: string };
+    const body = z
+      .object({
+        description: z.string().max(240).optional(),
+        discountValue: z.number().int().min(1).max(1_000_000).optional(),
+        minOrderPaise: z.number().int().min(100).max(50_000_000).optional(),
+        appliesTo: z.enum(["all", "wallet", "subscription"]).optional(),
+        maxUses: z.number().int().min(1).nullable().optional(),
+        perUserLimit: z.number().int().min(1).max(100).optional(),
+        expiresAt: z.string().datetime().nullable().optional(),
+        active: z.boolean().optional(),
+      })
+      .parse(request.body);
+    const db = await getDb();
+    const rows = await db
+      .update(coupons)
+      .set({
+        ...(body.description !== undefined ? { description: body.description } : {}),
+        ...(body.discountValue !== undefined ? { discountValue: body.discountValue } : {}),
+        ...(body.minOrderPaise !== undefined ? { minOrderPaise: body.minOrderPaise } : {}),
+        ...(body.appliesTo !== undefined ? { appliesTo: body.appliesTo } : {}),
+        ...(body.maxUses !== undefined ? { maxUses: body.maxUses } : {}),
+        ...(body.perUserLimit !== undefined ? { perUserLimit: body.perUserLimit } : {}),
+        ...(body.expiresAt !== undefined ? { expiresAt: body.expiresAt ? new Date(body.expiresAt) : null } : {}),
+        ...(body.active !== undefined ? { active: body.active } : {}),
+      })
+      .where(eq(coupons.id, id))
+      .returning();
+    if (!rows[0]) throw new ApiError("not_found", "Coupon not found.");
+    await db.insert(auditLogs).values({
+      actorUserId: admin.id,
+      action: "coupon.update",
+      targetType: "coupon",
+      targetId: id,
+      metadata: body as Record<string, unknown>,
+    });
+    return { coupon: rows[0] };
+  };
+  app.patch("/admin/coupons/:id", updateCouponHandler);
+  app.patch("/api/admin/coupons/:id", updateCouponHandler);
 
   app.get("/admin/packages", async (request) => {
     await requireRole(request, ["admin", "support"]);
@@ -489,7 +754,7 @@ export async function adminRoutes(app: FastifyInstance) {
         category: m.category,
         pricingStatus: m.pricingStatus ?? "approved",
         isPromotional: isPromo,
-        promoDurationHours: isPromo ? 48 : 0,
+        promoDurationHours: 0,
         operationalReservePercent: 10,
         targetGrossMarginPercent: 30,
         upstreamCostUsd: {
@@ -910,6 +1175,16 @@ export async function adminRoutes(app: FastifyInstance) {
       dailyAllowanceTokens: Number(map.get("DAILY_FREE_TOKENS_ENTITLEMENT") ?? 1_000_000),
       dailyFreeEligibleModels: freeModels,
       dailyQuotaTimezone: String(map.get("DAILY_QUOTA_TIMEZONE") ?? DAILY_QUOTA_TIMEZONE),
+      walletMinTopupPaise: Number(map.get("WALLET_MIN_TOPUP_PAISE") ?? 100),
+      walletMaxTopupPaise: Number(map.get("WALLET_MAX_TOPUP_PAISE") ?? 10_000_000),
+      walletTaxPercent: Number(map.get("WALLET_TAX_PERCENT") ?? 0),
+      gatewayFeePercent: Number(map.get("GATEWAY_FEE_PERCENT") ?? 0),
+      usdToInrRate: Number(map.get("USD_TO_INR_RATE") ?? DEFAULT_USD_TO_INR_DISPLAY_RATE),
+      textComboPricePaise: Number(map.get("TEXT_COMBO_PRICE_PAISE") ?? 19_900),
+      textComboAllowancePaise: Number(map.get("TEXT_COMBO_ALLOWANCE_PAISE") ?? 10_000),
+      textComboEligibleModels: Array.isArray(map.get("TEXT_COMBO_ELIGIBLE_MODELS"))
+        ? (map.get("TEXT_COMBO_ELIGIBLE_MODELS") as string[])
+        : ["gpt-oss-20b", "ling-3.1-flash", "deepseek-v4.1-flash", "qwen3.8-27b"],
       proUnlimitedPricePaise: Number(map.get("PRO_UNLIMITED_PRICE_PAISE") ?? PRO_UNLIMITED_PRICE_PAISE),
       proUnlimitedPriceUsdCents: Number(map.get("PRO_UNLIMITED_PRICE_USD_CENTS") ?? PRO_UNLIMITED_PRICE_USD_CENTS),
       proUnlimitedDurationDays: Number(map.get("PRO_UNLIMITED_DURATION_DAYS") ?? PRO_UNLIMITED_DURATION_DAYS),
@@ -936,6 +1211,14 @@ export async function adminRoutes(app: FastifyInstance) {
         dailyAllowanceTokens: z.number().int().min(1000).max(50_000_000).optional(),
         dailyFreeEligibleModels: z.array(z.string().min(1)).min(1).max(2).optional(),
         dailyQuotaTimezone: z.string().min(2).max(64).optional(),
+        walletMinTopupPaise: z.number().int().min(100).max(100_000).optional(),
+        walletMaxTopupPaise: z.number().int().min(100).max(100_000_000).optional(),
+        walletTaxPercent: z.number().min(0).max(50).optional(),
+        gatewayFeePercent: z.number().min(0).max(15).optional(),
+        usdToInrRate: z.number().min(10).max(500).optional(),
+        textComboPricePaise: z.number().int().min(100).max(1_000_000).optional(),
+        textComboAllowancePaise: z.number().int().min(100).max(1_000_000).optional(),
+        textComboEligibleModels: z.array(z.string().min(1)).min(1).max(12).optional(),
         proUnlimitedPricePaise: z.number().int().min(100).max(1_000_000).optional(),
         proUnlimitedPriceUsdCents: z.number().int().min(50).max(100_000).optional(),
         proUnlimitedDurationDays: z.number().int().min(1).max(365).optional(),
@@ -952,6 +1235,14 @@ export async function adminRoutes(app: FastifyInstance) {
     if (effectiveAllowance !== undefined) pairs.push(["DAILY_FREE_TOKENS_ENTITLEMENT", effectiveAllowance]);
     if (body.dailyFreeEligibleModels !== undefined) pairs.push(["DAILY_FREE_ELIGIBLE_MODELS", body.dailyFreeEligibleModels]);
     if (body.dailyQuotaTimezone !== undefined) pairs.push(["DAILY_QUOTA_TIMEZONE", body.dailyQuotaTimezone]);
+    if (body.walletMinTopupPaise !== undefined) pairs.push(["WALLET_MIN_TOPUP_PAISE", body.walletMinTopupPaise]);
+    if (body.walletMaxTopupPaise !== undefined) pairs.push(["WALLET_MAX_TOPUP_PAISE", body.walletMaxTopupPaise]);
+    if (body.walletTaxPercent !== undefined) pairs.push(["WALLET_TAX_PERCENT", body.walletTaxPercent]);
+    if (body.gatewayFeePercent !== undefined) pairs.push(["GATEWAY_FEE_PERCENT", body.gatewayFeePercent]);
+    if (body.usdToInrRate !== undefined) pairs.push(["USD_TO_INR_RATE", body.usdToInrRate]);
+    if (body.textComboPricePaise !== undefined) pairs.push(["TEXT_COMBO_PRICE_PAISE", body.textComboPricePaise]);
+    if (body.textComboAllowancePaise !== undefined) pairs.push(["TEXT_COMBO_ALLOWANCE_PAISE", body.textComboAllowancePaise]);
+    if (body.textComboEligibleModels !== undefined) pairs.push(["TEXT_COMBO_ELIGIBLE_MODELS", body.textComboEligibleModels]);
     if (body.proUnlimitedPricePaise !== undefined) pairs.push(["PRO_UNLIMITED_PRICE_PAISE", body.proUnlimitedPricePaise]);
     if (body.proUnlimitedPriceUsdCents !== undefined) pairs.push(["PRO_UNLIMITED_PRICE_USD_CENTS", body.proUnlimitedPriceUsdCents]);
     if (body.proUnlimitedDurationDays !== undefined) pairs.push(["PRO_UNLIMITED_DURATION_DAYS", body.proUnlimitedDurationDays]);
@@ -975,6 +1266,17 @@ export async function adminRoutes(app: FastifyInstance) {
         .update(plans)
         .set({ eligibleModels: body.dailyFreeEligibleModels })
         .where(eq(plans.slug, "free"));
+    }
+    if (
+      body.textComboPricePaise !== undefined ||
+      body.textComboAllowancePaise !== undefined ||
+      body.textComboEligibleModels !== undefined
+    ) {
+      const comboPatch: Record<string, unknown> = {};
+      if (body.textComboPricePaise !== undefined) comboPatch.pricePaise = body.textComboPricePaise;
+      if (body.textComboAllowancePaise !== undefined) comboPatch.monthlyAllowancePaise = body.textComboAllowancePaise;
+      if (body.textComboEligibleModels !== undefined) comboPatch.eligibleModels = body.textComboEligibleModels;
+      await db.update(plans).set(comboPatch).where(eq(plans.slug, "ai-text-combo"));
     }
     if (
       body.proUnlimitedPricePaise !== undefined ||
@@ -1059,11 +1361,11 @@ export async function adminRoutes(app: FastifyInstance) {
     return { ok: true, modelId: id };
   });
 
-  // Admin: live passes, recent payments/failures & daily free quota usage
+  // Admin: live passes, recent payments/failures, allowances & daily free quota usage
   const getBillingOverviewHandler = async (request: any) => {
     await requireRole(request, ["admin", "support"]);
     const db = await getDb();
-    const [subRows, payRows, quotaRows] = await Promise.all([
+    const [subRows, payRows, quotaRows, allowanceRows] = await Promise.all([
       db
         .select({
           id: subscriptions.id,
@@ -1072,6 +1374,10 @@ export async function adminRoutes(app: FastifyInstance) {
           planSlug: plans.slug,
           planName: plans.name,
           status: subscriptions.status,
+          lifecycleStatus: subscriptions.lifecycleStatus,
+          autoRenew: subscriptions.autoRenew,
+          allowWalletOverage: subscriptions.allowWalletOverage,
+          lockedPricePaise: subscriptions.lockedPricePaise,
           startedAt: subscriptions.startedAt,
           expiresAt: subscriptions.expiresAt,
           createdAt: subscriptions.createdAt,
@@ -1088,9 +1394,19 @@ export async function adminRoutes(app: FastifyInstance) {
           email: users.email,
           invoice: payments.invoiceNumber,
           amountPaise: payments.amountPaise,
+          currency: payments.currency,
+          baseAmountMinor: payments.baseAmountMinor,
+          taxPaise: payments.taxPaise,
+          gatewayFeePaise: payments.gatewayFeePaise,
+          discountPaise: payments.discountPaise,
+          couponCode: payments.couponCode,
+          failureReason: payments.failureReason,
+          refundedAt: payments.refundedAt,
+          refundId: payments.refundId,
           status: payments.status,
           gateway: payments.gateway,
           gatewayOrderId: payments.gatewayOrderId,
+          gatewayPaymentId: payments.gatewayPaymentId,
           metadata: payments.metadata,
           createdAt: payments.createdAt,
         })
@@ -1112,6 +1428,23 @@ export async function adminRoutes(app: FastifyInstance) {
         .innerJoin(users, eq(dailyFreeTokenUsage.userId, users.id))
         .orderBy(desc(dailyFreeTokenUsage.updatedAt))
         .limit(100),
+      db
+        .select({
+          id: subscriptionAllowances.id,
+          userId: subscriptionAllowances.userId,
+          email: users.email,
+          planSlug: subscriptionAllowances.planSlug,
+          budgetPaise: subscriptionAllowances.budgetPaise,
+          usedPaise: subscriptionAllowances.usedPaise,
+          reservedPaise: subscriptionAllowances.reservedPaise,
+          tokensUsed: subscriptionAllowances.tokensUsed,
+          status: subscriptionAllowances.status,
+          periodEnd: subscriptionAllowances.periodEnd,
+        })
+        .from(subscriptionAllowances)
+        .innerJoin(users, eq(subscriptionAllowances.userId, users.id))
+        .orderBy(desc(subscriptionAllowances.updatedAt))
+        .limit(100),
     ]);
 
     return {
@@ -1123,17 +1456,156 @@ export async function adminRoutes(app: FastifyInstance) {
       })),
       payments: payRows.map((p) => ({
         ...p,
+        refundedAt: p.refundedAt ? p.refundedAt.toISOString() : null,
         createdAt: p.createdAt.toISOString(),
       })),
       quotas: quotaRows.map((q) => ({
         ...q,
         updatedAt: q.updatedAt.toISOString(),
       })),
+      allowances: allowanceRows.map((a) => ({
+        ...a,
+        periodEnd: a.periodEnd.toISOString(),
+      })),
     };
   };
 
   app.get("/admin/billing/overview", getBillingOverviewHandler);
   app.get("/api/admin/billing/overview", getBillingOverviewHandler);
+
+  // Admin: update subscription lifecycle status (active, past_due, suspended, canceled, expired)
+  const updateAdminSubscriptionHandler = async (request: any) => {
+    const admin = await requireRole(request, ["admin"]);
+    const { id } = request.params as { id: string };
+    const body = z
+      .object({
+        lifecycleStatus: z.enum(["active", "past_due", "suspended", "canceled", "expired"]).optional(),
+        autoRenew: z.boolean().optional(),
+        allowWalletOverage: z.boolean().optional(),
+        expiresAt: z.string().datetime().nullable().optional(),
+        reason: z.string().max(240).default("Admin updated subscription lifecycle"),
+      })
+      .parse(request.body ?? {});
+    const db = await getDb();
+    const existing = (await db.select().from(subscriptions).where(eq(subscriptions.id, id)))[0];
+    if (!existing) throw new ApiError("not_found", "Subscription not found.");
+
+    const dbStatus =
+      body.lifecycleStatus === "canceled" || body.lifecycleStatus === "suspended"
+        ? "cancelled"
+        : body.lifecycleStatus === "expired"
+          ? "expired"
+          : body.lifecycleStatus === "active"
+            ? "active"
+            : existing.status;
+
+    const [updated] = await db
+      .update(subscriptions)
+      .set({
+        ...(body.lifecycleStatus ? { lifecycleStatus: body.lifecycleStatus, status: dbStatus } : {}),
+        ...(body.autoRenew !== undefined ? { autoRenew: body.autoRenew } : {}),
+        ...(body.allowWalletOverage !== undefined ? { allowWalletOverage: body.allowWalletOverage } : {}),
+        ...(body.expiresAt !== undefined ? { expiresAt: body.expiresAt ? new Date(body.expiresAt) : null } : {}),
+        ...(body.lifecycleStatus === "canceled" ? { cancelledAt: new Date(), cancelAtPeriodEnd: false } : {}),
+      })
+      .where(eq(subscriptions.id, id))
+      .returning();
+
+    await db.insert(auditLogs).values({
+      actorUserId: admin.id,
+      action: "subscription.admin_update",
+      targetType: "subscription",
+      targetId: id,
+      metadata: { ...body, previousLifecycleStatus: existing.lifecycleStatus } as Record<string, unknown>,
+    });
+
+    return { subscription: updated };
+  };
+  app.patch("/admin/subscriptions/:id", updateAdminSubscriptionHandler);
+  app.patch("/api/admin/subscriptions/:id", updateAdminSubscriptionHandler);
+
+  // Admin: issue Razorpay refund or record refund with wallet/ledger reconciliation
+  const refundPaymentHandler = async (request: any) => {
+    const admin = await requireRole(request, ["admin"]);
+    const { id } = request.params as { id: string };
+    const body = z
+      .object({
+        refundAmountPaise: z.number().int().min(100).optional(),
+        reason: z.string().min(3).max(240).default("Admin initiated refund"),
+      })
+      .parse(request.body ?? {});
+
+    const db = await getDb();
+    const rows = await db.select().from(payments).where(eq(payments.id, id));
+    const payment = rows[0];
+    if (!payment) throw new ApiError("not_found", "Payment not found.");
+    if (payment.status === "refunded") {
+      return { ok: true, idempotent: true, paymentId: payment.id, refundId: payment.refundId };
+    }
+    if (payment.status !== "captured") {
+      throw new ApiError("invalid_request", `Only captured payments can be refunded (current: ${payment.status}).`);
+    }
+
+    const refundPaise = Math.min(body.refundAmountPaise ?? payment.amountPaise, payment.amountPaise);
+    let refundId = `rfnd_local_${Date.now()}`;
+
+    if (payment.gateway === "razorpay" && payment.gatewayPaymentId && env.razorpayKeyId && env.razorpayKeySecret) {
+      const auth = Buffer.from(`${env.razorpayKeyId}:${env.razorpayKeySecret}`).toString("base64");
+      const rzpRes = await fetch(`https://api.razorpay.com/v1/payments/${payment.gatewayPaymentId}/refund`, {
+        method: "POST",
+        headers: { Authorization: `Basic ${auth}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ amount: refundPaise, notes: { reason: body.reason, adminId: admin.id } }),
+      });
+      if (!rzpRes.ok) {
+        const text = await rzpRes.text().catch(() => "");
+        throw new ApiError("upstream_error", `Razorpay refund failed (${rzpRes.status}): ${text.slice(0, 200)}`);
+      }
+      const data = (await rzpRes.json()) as { id?: string };
+      if (data.id) refundId = data.id;
+    }
+
+    const now = new Date();
+    await db
+      .update(payments)
+      .set({
+        status: "refunded",
+        refundedAt: now,
+        refundId,
+        failureReason: body.reason,
+        updatedAt: now,
+      })
+      .where(eq(payments.id, payment.id));
+
+    const meta = (payment.metadata ?? {}) as Record<string, unknown>;
+    if (meta.kind === "wallet_topup" || meta.kind === "wallet_custom_topup" || payment.packageId) {
+      await debitWallet({
+        userId: payment.userId,
+        amountPaise: Math.min(refundPaise, Number(meta.walletCreditPaise ?? refundPaise)),
+        reference: `admin-refund:${payment.invoiceNumber}`,
+        idempotencyKey: `admin-refund:${payment.id}`,
+        metadata: { kind: "refund", paymentId: payment.id, reason: body.reason },
+      }).catch(() => null);
+    }
+
+    if (meta.kind === "subscription") {
+      await db
+        .update(subscriptions)
+        .set({ status: "cancelled", lifecycleStatus: "canceled", cancelledAt: now })
+        .where(eq(subscriptions.lastPaymentId, payment.id));
+    }
+
+    await db.insert(auditLogs).values({
+      actorUserId: admin.id,
+      action: "payment.refund",
+      targetType: "payment",
+      targetId: payment.id,
+      metadata: { refundPaise, refundId, reason: body.reason } as Record<string, unknown>,
+    });
+
+    return { ok: true, paymentId: payment.id, refundId, refundPaise };
+  };
+  app.post("/admin/payments/:id/refund", refundPaymentHandler);
+  app.post("/api/admin/payments/:id/refund", refundPaymentHandler);
 }
 
 // small helpers for typed column refs in select

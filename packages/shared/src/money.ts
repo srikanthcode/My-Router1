@@ -124,17 +124,38 @@ export function tokenCost(
   return Math.ceil((tokens * pricePerMillionMinor) / 1_000_000);
 }
 
-/** Total request cost = input + output + optional platform fee. */
+/**
+ * Total request cost = non-cached input + cached input + output (+ reasoning) + optional platform fee.
+ * All arithmetic uses integer minor units (paise/cents) — never floating point ledger arithmetic.
+ */
 export function requestCost(params: {
   inputTokens: number;
   outputTokens: number;
+  cachedInputTokens?: number;
+  reasoningTokens?: number;
   inputPricePerMillion: number;
   outputPricePerMillion: number;
+  cachedInputPricePerMillion?: number;
   platformFeePercent?: number;
 }): number {
+  const cachedIn = Math.max(0, Math.min(params.inputTokens, params.cachedInputTokens ?? 0));
+  const regularIn = Math.max(0, params.inputTokens - cachedIn);
+  const cachedRate =
+    params.cachedInputPricePerMillion !== undefined && params.cachedInputPricePerMillion >= 0
+      ? params.cachedInputPricePerMillion
+      : Math.ceil(params.inputPricePerMillion / 2);
+
+  // Reasoning tokens are billed at output rate if upstream separates them from outputTokens,
+  // or are already included in outputTokens when reasoningTokens <= outputTokens.
+  const extraReasoning =
+    params.reasoningTokens && params.reasoningTokens > params.outputTokens
+      ? params.reasoningTokens - params.outputTokens
+      : 0;
+
   const base =
-    tokenCost(params.inputTokens, params.inputPricePerMillion) +
-    tokenCost(params.outputTokens, params.outputPricePerMillion);
+    tokenCost(regularIn, params.inputPricePerMillion) +
+    tokenCost(cachedIn, cachedRate) +
+    tokenCost(params.outputTokens + extraReasoning, params.outputPricePerMillion);
   const feePercent = params.platformFeePercent ?? 0;
   if (feePercent <= 0) return base;
   return base + Math.ceil((base * feePercent) / 100);
