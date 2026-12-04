@@ -3,6 +3,7 @@ import {
   boolean,
   index,
   integer,
+  jsonb,
   pgEnum,
   pgTable,
   text,
@@ -159,5 +160,85 @@ export const dailyFreeTokenUsage = pgTable(
   (t) => [
     uniqueIndex("daily_free_token_usage_user_model_day_uq").on(t.userId, t.modelSlug, t.dayKey),
     index("daily_free_token_usage_user_idx").on(t.userId),
+  ],
+);
+
+/**
+ * Unique, permanent server-generated referral code per ProRouter user.
+ * Kept strictly free of emails, DB IDs, or auth tokens.
+ */
+export const referralProfiles = pgTable(
+  "referral_profiles",
+  {
+    userId: uuid("user_id")
+      .primaryKey()
+      .references(() => users.id, { onDelete: "cascade" }),
+    referralCode: text("referral_code").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("referral_profiles_code_uq").on(t.referralCode)],
+);
+
+/**
+ * One referral attribution per newly registered invited account (referred_user_id unique).
+ * Rewards transition atomically from pending -> rewarded upon first verified sign-in.
+ */
+export const referralAttributions = pgTable(
+  "referral_attributions",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    referrerUserId: uuid("referrer_user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    referredUserId: uuid("referred_user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    referralCode: text("referral_code").notNull(),
+    status: text("status").notNull().default("pending"), // pending | rewarded | rejected
+    rewardTokens: bigint("reward_tokens", { mode: "number" }).notNull().default(1_000_000),
+    createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull().defaultNow(),
+    qualifiedAt: timestamp("qualified_at", { withTimezone: true, mode: "date" }),
+    rewardedAt: timestamp("rewarded_at", { withTimezone: true, mode: "date" }),
+  },
+  (t) => [
+    uniqueIndex("referral_attributions_referred_user_uq").on(t.referredUserId),
+    index("referral_attributions_referrer_idx").on(t.referrerUserId, t.status, t.createdAt),
+  ],
+);
+
+/**
+ * Separate promotional free-token balance (stored strictly in token units,
+ * never mixed into monetary wallet currency balances).
+ */
+export const promotionalTokenBalances = pgTable("promotional_token_balances", {
+  userId: uuid("user_id")
+    .primaryKey()
+    .references(() => users.id, { onDelete: "cascade" }),
+  lifetimeEarnedTokens: bigint("lifetime_earned_tokens", { mode: "number" }).notNull().default(0),
+  availableTokens: bigint("available_tokens", { mode: "number" }).notNull().default(0),
+  reservedTokens: bigint("reserved_tokens", { mode: "number" }).notNull().default(0),
+  spentTokens: bigint("spent_tokens", { mode: "number" }).notNull().default(0),
+  updatedAt: timestamp("updated_at", { withTimezone: true, mode: "date" }).notNull().defaultNow(),
+});
+
+/** Immutable append-only ledger for promotional referral tokens and consumption. */
+export const promotionalTokenLedger = pgTable(
+  "promotional_token_ledger",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    attributionId: uuid("attribution_id").references(() => referralAttributions.id, { onDelete: "set null" }),
+    deltaTokens: bigint("delta_tokens", { mode: "number" }).notNull(),
+    balanceAfterTokens: bigint("balance_after_tokens", { mode: "number" }).notNull(),
+    reason: text("reason").notNull(),
+    referenceId: text("reference_id").notNull(),
+    metadata: jsonb("metadata").$type<Record<string, unknown>>().notNull().default({}),
+    createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("promo_token_ledger_ref_uq").on(t.referenceId),
+    index("promo_token_ledger_user_idx").on(t.userId, t.createdAt),
   ],
 );

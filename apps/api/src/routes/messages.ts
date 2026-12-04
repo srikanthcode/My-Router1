@@ -31,6 +31,12 @@ import { probeQueue, acquireSlot, type QueueStatus } from "../lib/queue.js";
 import { consumeFreeQuota } from "../lib/freequota.js";
 import { reserveDailyFreeTokens, settleDailyFreeTokens, releaseDailyFreeTokens, resolveConfiguredFreeModelSlug } from "../lib/daily-entitlement.js";
 import {
+  isModelEligibleForReferralTokens,
+  releasePromotionalTokens,
+  reservePromotionalTokens,
+  settlePromotionalTokens,
+} from "../lib/referral.js";
+import {
   getActiveSubscriptionState,
   isModelCoveredByPlan,
   isModelCoveredByProUnlimited,
@@ -299,9 +305,12 @@ export const messagesRoutes: FastifyPluginAsync = async (app) => {
       isModelCoveredByPlan(slug, subState.eligibleModels);
 
     let freeTokensReserved = 0;
+    let promoTokensReserved = 0;
     let allowanceIdUsed: string | null = null;
     let allowanceReservedPaise = 0;
     let isFree = Boolean(ctx.model.isFree);
+    const eligibleForReferralTokens =
+      !coveredByProUnlimited && (await isModelEligibleForReferralTokens(slug, Boolean(ctx.model.isFree)));
     const stream = body.stream === true;
     let hasReservation = false;
     let fairUseFlagged = false;
@@ -372,8 +381,17 @@ export const messagesRoutes: FastifyPluginAsync = async (app) => {
         estimatedTokens: estimatedTotalTokens,
       });
       freeTokensReserved = freeRes.reservedTokens;
-      if (freeRes.spilloverTokens > 0) {
-        const spilloverRatio = freeRes.spilloverTokens / Math.max(1, estimatedTotalTokens);
+      let remainingTokens = freeRes.spilloverTokens;
+      if (remainingTokens > 0 && eligibleForReferralTokens) {
+        const promoRes = await reservePromotionalTokens({
+          userId: auth.user.id,
+          estimatedTokens: remainingTokens,
+        });
+        promoTokensReserved = promoRes.reservedTokens;
+        remainingTokens = promoRes.spilloverTokens;
+      }
+      if (remainingTokens > 0) {
+        const spilloverRatio = remainingTokens / Math.max(1, estimatedTotalTokens);
         const feePercent = await getNumber("PLATFORM_FEE_PERCENT", 0);
         const totalEstimated = requestCost({
           inputTokens,
@@ -395,6 +413,10 @@ export const messagesRoutes: FastifyPluginAsync = async (app) => {
             reservedTokens: freeTokensReserved,
           });
           freeTokensReserved = 0;
+          if (promoTokensReserved > 0) {
+            await releasePromotionalTokens({ userId: auth.user.id, reservedTokens: promoTokensReserved });
+            promoTokensReserved = 0;
+          }
           if (resErr instanceof ApiError && resErr.code === "insufficient_balance") {
             throw new ApiError(
               "free_quota_exceeded",
@@ -409,18 +431,42 @@ export const messagesRoutes: FastifyPluginAsync = async (app) => {
         isFree = true;
       }
     } else if (!isFree) {
-      const feePercent = await getNumber("PLATFORM_FEE_PERCENT", 0);
-      const estimated = requestCost({
-        inputTokens,
-        outputTokens: maxOut,
-        inputPricePerMillion: effectivePricing.pricing.inputPerMillion,
-        outputPricePerMillion: effectivePricing.pricing.outputPerMillion,
-        cachedInputPricePerMillion: effectivePricing.pricing.cachedInputPerMillion,
-        platformFeePercent: feePercent,
-      });
-      await enforceSpendLimitsBeforeRequest({ userId: auth.user.id, apiKey: auth.apiKey, estimatedPaise: estimated });
-      await reserveBalance({ userId: auth.user.id, requestId, amountPaise: estimated });
-      hasReservation = true;
+      let remainingTokensToBill = estimatedTotalTokens;
+      if (eligibleForReferralTokens) {
+        const promoRes = await reservePromotionalTokens({
+          userId: auth.user.id,
+          estimatedTokens: estimatedTotalTokens,
+        });
+        promoTokensReserved = promoRes.reservedTokens;
+        remainingTokensToBill = promoRes.spilloverTokens;
+      }
+      if (remainingTokensToBill > 0) {
+        const spilloverRatio = remainingTokensToBill / Math.max(1, estimatedTotalTokens);
+        const feePercent = await getNumber("PLATFORM_FEE_PERCENT", 0);
+        const totalEstimated = requestCost({
+          inputTokens,
+          outputTokens: maxOut,
+          inputPricePerMillion: effectivePricing.pricing.inputPerMillion,
+          outputPricePerMillion: effectivePricing.pricing.outputPerMillion,
+          cachedInputPricePerMillion: effectivePricing.pricing.cachedInputPerMillion,
+          platformFeePercent: feePercent,
+        });
+        const estimated = Math.ceil(totalEstimated * spilloverRatio);
+        try {
+          await enforceSpendLimitsBeforeRequest({ userId: auth.user.id, apiKey: auth.apiKey, estimatedPaise: estimated });
+          await reserveBalance({ userId: auth.user.id, requestId, amountPaise: estimated });
+          hasReservation = true;
+        } catch (err) {
+          if (promoTokensReserved > 0) {
+            await releasePromotionalTokens({ userId: auth.user.id, reservedTokens: promoTokensReserved });
+            promoTokensReserved = 0;
+          }
+          throw err;
+        }
+        isFree = false;
+      } else {
+        isFree = true;
+      }
     }
 
     const decision = routeRequest(candidates, {
@@ -431,6 +477,8 @@ export const messagesRoutes: FastifyPluginAsync = async (app) => {
     });
     if (!decision) {
       if (freeTokensReserved > 0) await releaseDailyFreeTokens({ userId: auth.user.id, reservedTokens: freeTokensReserved }).catch(() => { });
+      if (promoTokensReserved > 0) await releasePromotionalTokens({ userId: auth.user.id, reservedTokens: promoTokensReserved }).catch(() => { });
+      if (allowanceIdUsed && allowanceReservedPaise > 0) await releaseSubscriptionAllowance({ allowanceId: allowanceIdUsed, userId: auth.user.id, requestId }).catch(() => { });
       if (hasReservation) await releaseReservation({ userId: auth.user.id, requestId }).catch(() => { });
       throw new ApiError("provider_unavailable", `All providers for '${ctx.model.name}' are currently unhealthy.`);
     }
@@ -511,6 +559,13 @@ export const messagesRoutes: FastifyPluginAsync = async (app) => {
           }).catch(() => { });
           freeTokensReserved = 0;
         }
+        if (promoTokensReserved > 0) {
+          await releasePromotionalTokens({
+            userId: auth.user.id,
+            reservedTokens: promoTokensReserved,
+          }).catch(() => { });
+          promoTokensReserved = 0;
+        }
         if (allowanceIdUsed && allowanceReservedPaise > 0) {
           await releaseSubscriptionAllowance({
             allowanceId: allowanceIdUsed,
@@ -569,7 +624,14 @@ export const messagesRoutes: FastifyPluginAsync = async (app) => {
           }
           cost = allowSettle.allowanceDeductedPaise + walletDeducted;
         } else {
-          if (allowanceIdUsed && allowanceReservedPaise > 0) {
+          if (promoTokensReserved > 0) {
+          await releasePromotionalTokens({
+            userId: auth.user.id,
+            reservedTokens: promoTokensReserved,
+          }).catch(() => { });
+          promoTokensReserved = 0;
+        }
+        if (allowanceIdUsed && allowanceReservedPaise > 0) {
             await releaseSubscriptionAllowance({ allowanceId: allowanceIdUsed, userId: auth.user.id, requestId }).catch(() => { });
           }
           if (freeTokensReserved > 0) {
@@ -583,6 +645,20 @@ export const messagesRoutes: FastifyPluginAsync = async (app) => {
             });
             spilloverPaidTokens = settlement.spilloverPaidTokens;
             if (spilloverPaidTokens === 0) isFree = true;
+          }
+          if (promoTokensReserved > 0 && spilloverPaidTokens > 0) {
+            const promoSettle = await settlePromotionalTokens({
+              userId: auth.user.id,
+              requestId,
+              reservedTokens: promoTokensReserved,
+              actualTokens: spilloverPaidTokens,
+              modelSlug: slug,
+              providerSlug: params.providerSlug,
+            });
+            spilloverPaidTokens = promoSettle.spilloverPaidTokens;
+            if (promoSettle.promoTokensSettled > 0 && spilloverPaidTokens === 0) isFree = true;
+          } else if (promoTokensReserved > 0 && spilloverPaidTokens === 0) {
+            await releasePromotionalTokens({ userId: auth.user.id, reservedTokens: promoTokensReserved }).catch(() => { });
           }
           if (spilloverPaidTokens > 0 && !isFree && (usage.prompt_tokens > 0 || usage.completion_tokens > 0)) {
             const feePercent = await getNumber("PLATFORM_FEE_PERCENT", 0);

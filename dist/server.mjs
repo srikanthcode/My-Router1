@@ -596,11 +596,15 @@ __export(schema_exports, {
   pricingTiers: () => pricingTiers,
   pricingVersions: () => pricingVersions,
   promotionalActivations: () => promotionalActivations,
+  promotionalTokenBalances: () => promotionalTokenBalances,
+  promotionalTokenLedger: () => promotionalTokenLedger,
   providerCosts: () => providerCosts,
   providerCredentials: () => providerCredentials,
   providerHealth: () => providerHealth,
   providerStatusEnum: () => providerStatusEnum,
   providers: () => providers,
+  referralAttributions: () => referralAttributions,
+  referralProfiles: () => referralProfiles,
   requestAttempts: () => requestAttempts,
   requestStatusEnum: () => requestStatusEnum,
   requests: () => requests,
@@ -1397,6 +1401,7 @@ import {
   boolean as boolean5,
   index as index5,
   integer as integer5,
+  jsonb as jsonb5,
   pgEnum as pgEnum5,
   pgTable as pgTable5,
   text as text5,
@@ -1512,12 +1517,66 @@ var dailyFreeTokenUsage = pgTable5(
     index5("daily_free_token_usage_user_idx").on(t.userId)
   ]
 );
+var referralProfiles = pgTable5(
+  "referral_profiles",
+  {
+    userId: uuid5("user_id").primaryKey().references(() => users.id, { onDelete: "cascade" }),
+    referralCode: text5("referral_code").notNull(),
+    createdAt: timestamp5("created_at", { withTimezone: true, mode: "date" }).notNull().defaultNow()
+  },
+  (t) => [uniqueIndex5("referral_profiles_code_uq").on(t.referralCode)]
+);
+var referralAttributions = pgTable5(
+  "referral_attributions",
+  {
+    id: uuid5("id").primaryKey().defaultRandom(),
+    referrerUserId: uuid5("referrer_user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    referredUserId: uuid5("referred_user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    referralCode: text5("referral_code").notNull(),
+    status: text5("status").notNull().default("pending"),
+    // pending | rewarded | rejected
+    rewardTokens: bigint5("reward_tokens", { mode: "number" }).notNull().default(1e6),
+    createdAt: timestamp5("created_at", { withTimezone: true, mode: "date" }).notNull().defaultNow(),
+    qualifiedAt: timestamp5("qualified_at", { withTimezone: true, mode: "date" }),
+    rewardedAt: timestamp5("rewarded_at", { withTimezone: true, mode: "date" })
+  },
+  (t) => [
+    uniqueIndex5("referral_attributions_referred_user_uq").on(t.referredUserId),
+    index5("referral_attributions_referrer_idx").on(t.referrerUserId, t.status, t.createdAt)
+  ]
+);
+var promotionalTokenBalances = pgTable5("promotional_token_balances", {
+  userId: uuid5("user_id").primaryKey().references(() => users.id, { onDelete: "cascade" }),
+  lifetimeEarnedTokens: bigint5("lifetime_earned_tokens", { mode: "number" }).notNull().default(0),
+  availableTokens: bigint5("available_tokens", { mode: "number" }).notNull().default(0),
+  reservedTokens: bigint5("reserved_tokens", { mode: "number" }).notNull().default(0),
+  spentTokens: bigint5("spent_tokens", { mode: "number" }).notNull().default(0),
+  updatedAt: timestamp5("updated_at", { withTimezone: true, mode: "date" }).notNull().defaultNow()
+});
+var promotionalTokenLedger = pgTable5(
+  "promotional_token_ledger",
+  {
+    id: uuid5("id").primaryKey().defaultRandom(),
+    userId: uuid5("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    attributionId: uuid5("attribution_id").references(() => referralAttributions.id, { onDelete: "set null" }),
+    deltaTokens: bigint5("delta_tokens", { mode: "number" }).notNull(),
+    balanceAfterTokens: bigint5("balance_after_tokens", { mode: "number" }).notNull(),
+    reason: text5("reason").notNull(),
+    referenceId: text5("reference_id").notNull(),
+    metadata: jsonb5("metadata").$type().notNull().default({}),
+    createdAt: timestamp5("created_at", { withTimezone: true, mode: "date" }).notNull().defaultNow()
+  },
+  (t) => [
+    uniqueIndex5("promo_token_ledger_ref_uq").on(t.referenceId),
+    index5("promo_token_ledger_user_idx").on(t.userId, t.createdAt)
+  ]
+);
 
 // packages/database/src/schema/platform.ts
 import {
   boolean as boolean6,
   index as index6,
-  jsonb as jsonb5,
+  jsonb as jsonb6,
   pgTable as pgTable6,
   text as text6,
   timestamp as timestamp6,
@@ -1526,7 +1585,7 @@ import {
 } from "drizzle-orm/pg-core";
 var systemSettings = pgTable6("system_settings", {
   key: text6("key").primaryKey(),
-  value: jsonb5("value").$type().notNull(),
+  value: jsonb6("value").$type().notNull(),
   description: text6("description").notNull().default(""),
   updatedAt: timestamp6("updated_at", { withTimezone: true, mode: "date" }).notNull().defaultNow()
 });
@@ -1544,7 +1603,7 @@ var auditLogs = pgTable6(
     action: text6("action").notNull(),
     targetType: text6("target_type"),
     targetId: text6("target_id"),
-    metadata: jsonb5("metadata").$type().notNull().default({}),
+    metadata: jsonb6("metadata").$type().notNull().default({}),
     ip: text6("ip"),
     createdAt: timestamp6("created_at", { withTimezone: true, mode: "date" }).notNull().defaultNow()
   },
@@ -1602,7 +1661,7 @@ var emailLog = pgTable6(
     subject: text6("subject").notNull(),
     status: text6("status").notNull().default("sent"),
     error: text6("error"),
-    metadata: jsonb5("metadata").$type().notNull().default({}),
+    metadata: jsonb6("metadata").$type().notNull().default({}),
     sentAt: timestamp6("sent_at", { withTimezone: true, mode: "date" }).notNull().defaultNow()
   },
   (t) => [index6("email_log_user_idx").on(t.userId, t.sentAt)]
@@ -2937,7 +2996,7 @@ async function runMigrations() {
 
 // apps/api/src/routes/auth.ts
 import { z } from "zod";
-import { eq as eq7 } from "drizzle-orm";
+import { eq as eq8 } from "drizzle-orm";
 
 // apps/api/src/lib/auth.ts
 import { and as and2, eq as eq2, gt } from "drizzle-orm";
@@ -4400,6 +4459,407 @@ async function createProCheckoutOrder(params) {
   };
 }
 
+// apps/api/src/lib/referral.ts
+import { createHmac as createHmac2 } from "node:crypto";
+import { desc as desc3, eq as eq7, sql as sql5 } from "drizzle-orm";
+var REFERRAL_COOKIE_NAME = "pro_ref";
+var REFERRAL_COOKIE_TTL_SEC = 30 * 24 * 3600;
+var DEFAULT_REFERRAL_REWARD_TOKENS = 1e6;
+var DEFAULT_REFERRAL_ELIGIBLE_MODELS = [
+  "deepseek-v4.1-flash",
+  "qwen3.8-27b",
+  "gpt-oss-20b",
+  "ling-3.1-flash"
+];
+var REFERRAL_CODE_REGEX = /^[A-Z2-9]{6,20}$/;
+function signReferralPayload(payload) {
+  return createHmac2("sha256", env.authSecret).update(`prorouter:ref:v1:${payload}`).digest("base64url");
+}
+function buildSignedReferralCookie(code, nowSec = Math.floor(Date.now() / 1e3)) {
+  const clean = code.trim().toUpperCase();
+  const payload = `${clean}.${nowSec}`;
+  const sig = signReferralPayload(payload);
+  return `${payload}.${sig}`;
+}
+function parseSignedReferralCookie(raw) {
+  if (!raw || typeof raw !== "string") return null;
+  const parts = raw.trim().split(".");
+  if (parts.length !== 3) return null;
+  const [code, tsStr, sig] = parts;
+  if (!REFERRAL_CODE_REGEX.test(code)) return null;
+  const ts = Number(tsStr);
+  if (!Number.isFinite(ts) || ts <= 0) return null;
+  const ageSec = Math.floor(Date.now() / 1e3) - ts;
+  if (ageSec < -300 || ageSec > REFERRAL_COOKIE_TTL_SEC) return null;
+  const expected = signReferralPayload(`${code}.${tsStr}`);
+  if (!safeEqual(sig, expected)) return null;
+  return code;
+}
+function setReferralCookie(reply, code) {
+  const value = buildSignedReferralCookie(code);
+  reply.setCookie(REFERRAL_COOKIE_NAME, value, {
+    httpOnly: true,
+    sameSite: "lax",
+    secure: env.isProd,
+    path: "/",
+    maxAge: REFERRAL_COOKIE_TTL_SEC
+  });
+}
+function clearReferralCookie(reply) {
+  reply.clearCookie(REFERRAL_COOKIE_NAME, {
+    httpOnly: true,
+    sameSite: "lax",
+    secure: env.isProd,
+    path: "/"
+  });
+}
+function getPublicAppBaseUrl() {
+  const configured = (process.env.NEXT_PUBLIC_APP_URL || env.webBaseUrl || "https://www.prorouter.in").trim();
+  return configured.replace(/\/+$/, "");
+}
+async function getReferralRewardTokens() {
+  const configured = await getNumber("REFERRAL_REWARD_TOKENS", DEFAULT_REFERRAL_REWARD_TOKENS);
+  return Math.max(1, Math.round(configured));
+}
+async function getConfiguredReferralEligibleModels() {
+  const raw = await getSetting("REFERRAL_ELIGIBLE_MODELS", [...DEFAULT_REFERRAL_ELIGIBLE_MODELS]);
+  if (Array.isArray(raw)) {
+    const cleaned = raw.map((s) => String(s).trim().toLowerCase()).filter(Boolean);
+    if (cleaned.length > 0) return cleaned;
+  }
+  if (typeof raw === "string") {
+    const cleaned = raw.split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
+    if (cleaned.length > 0) return cleaned;
+  }
+  return [...DEFAULT_REFERRAL_ELIGIBLE_MODELS];
+}
+async function isModelEligibleForReferralTokens(modelSlug, modelIsFree = false) {
+  if (modelIsFree) return true;
+  const normalized = modelSlug.trim().toLowerCase();
+  const eligible = await getConfiguredReferralEligibleModels();
+  if (eligible.includes("*") || eligible.includes(normalized)) return true;
+  const canonicalDaily = resolveDailyFreeEligibleId(normalized, eligible);
+  return canonicalDaily !== null;
+}
+async function getOrCreateReferralProfile(userId) {
+  const db2 = await getDb();
+  const existing = await db2.select().from(referralProfiles).where(eq7(referralProfiles.userId, userId));
+  if (existing[0]) {
+    const code = existing[0].referralCode;
+    return {
+      referralCode: code,
+      sharePath: `/r/${code}`,
+      referralUrl: `${getPublicAppBaseUrl()}/r/${code}`
+    };
+  }
+  for (let attempt = 0; attempt < 10; attempt++) {
+    const candidate = randomCode(10);
+    await db2.insert(referralProfiles).values({ userId, referralCode: candidate }).onConflictDoNothing();
+    const row = (await db2.select().from(referralProfiles).where(eq7(referralProfiles.userId, userId)))[0];
+    if (row) {
+      return {
+        referralCode: row.referralCode,
+        sharePath: `/r/${row.referralCode}`,
+        referralUrl: `${getPublicAppBaseUrl()}/r/${row.referralCode}`
+      };
+    }
+  }
+  throw new Error("Could not allocate unique referral code.");
+}
+async function resolveReferralCodeOwner(rawCode) {
+  const clean = rawCode.trim().toUpperCase();
+  if (!REFERRAL_CODE_REGEX.test(clean)) return null;
+  const db2 = await getDb();
+  const rows = await db2.select({ userId: referralProfiles.userId, referralCode: referralProfiles.referralCode }).from(referralProfiles).where(eq7(referralProfiles.referralCode, clean));
+  return rows[0] ?? null;
+}
+async function extractValidReferralCookieCode(request) {
+  const rawCookie = request.cookies?.[REFERRAL_COOKIE_NAME];
+  const parsed = parseSignedReferralCookie(rawCookie);
+  if (!parsed) return null;
+  const owner = await resolveReferralCodeOwner(parsed);
+  return owner ? owner.referralCode : null;
+}
+async function attachReferralAttribution(params) {
+  if (!params.referralCode) return { attached: false };
+  const owner = await resolveReferralCodeOwner(params.referralCode);
+  if (!owner) return { attached: false };
+  if (owner.userId === params.newUserId) return { attached: false };
+  const db2 = await getDb();
+  if (params.newUserEmail) {
+    const referrerRows = await db2.select({ email: users.email }).from(users).where(eq7(users.id, owner.userId));
+    const referrerEmail = referrerRows[0]?.email;
+    if (referrerEmail && canonicalizeEmail(referrerEmail) === canonicalizeEmail(params.newUserEmail)) {
+      return { attached: false };
+    }
+  }
+  const rewardTokens = await getReferralRewardTokens();
+  const inserted = await db2.insert(referralAttributions).values({
+    referrerUserId: owner.userId,
+    referredUserId: params.newUserId,
+    referralCode: owner.referralCode,
+    status: "pending",
+    rewardTokens
+  }).onConflictDoNothing({ target: referralAttributions.referredUserId }).returning();
+  if (!inserted[0]) {
+    return { attached: false };
+  }
+  return {
+    attached: true,
+    attributionId: inserted[0].id,
+    referrerUserId: owner.userId
+  };
+}
+async function awardPendingReferralOnSignIn(referredUserId) {
+  const db2 = await getDb();
+  const now = /* @__PURE__ */ new Date();
+  const result = await db2.transaction(async (tx) => {
+    const lockedAttr = (await tx.select().from(referralAttributions).where(eq7(referralAttributions.referredUserId, referredUserId)).for("update"))[0];
+    if (!lockedAttr) {
+      return { rewarded: false };
+    }
+    if (lockedAttr.status === "rewarded") {
+      return { rewarded: false, alreadyRewarded: true, referrerUserId: lockedAttr.referrerUserId };
+    }
+    if (lockedAttr.status !== "pending" || lockedAttr.referrerUserId === referredUserId) {
+      return { rewarded: false };
+    }
+    const rewardTokens = Math.max(1, Number(lockedAttr.rewardTokens || DEFAULT_REFERRAL_REWARD_TOKENS));
+    const ledgerRef = `referral_reward:${lockedAttr.id}`;
+    const existingLedger = await tx.select({ id: promotionalTokenLedger.id }).from(promotionalTokenLedger).where(eq7(promotionalTokenLedger.referenceId, ledgerRef));
+    if (existingLedger.length > 0) {
+      await tx.update(referralAttributions).set({ status: "rewarded", qualifiedAt: lockedAttr.qualifiedAt ?? now, rewardedAt: lockedAttr.rewardedAt ?? now }).where(eq7(referralAttributions.id, lockedAttr.id));
+      return { rewarded: false, alreadyRewarded: true, referrerUserId: lockedAttr.referrerUserId };
+    }
+    await tx.insert(promotionalTokenBalances).values({
+      userId: lockedAttr.referrerUserId,
+      lifetimeEarnedTokens: 0,
+      availableTokens: 0,
+      reservedTokens: 0,
+      spentTokens: 0,
+      updatedAt: now
+    }).onConflictDoNothing({ target: promotionalTokenBalances.userId });
+    const balRow = (await tx.select().from(promotionalTokenBalances).where(eq7(promotionalTokenBalances.userId, lockedAttr.referrerUserId)).for("update"))[0];
+    const nextAvailable = Number(balRow.availableTokens ?? 0) + rewardTokens;
+    const nextLifetime = Number(balRow.lifetimeEarnedTokens ?? 0) + rewardTokens;
+    await tx.update(promotionalTokenBalances).set({
+      lifetimeEarnedTokens: nextLifetime,
+      availableTokens: nextAvailable,
+      updatedAt: now
+    }).where(eq7(promotionalTokenBalances.userId, lockedAttr.referrerUserId));
+    await tx.update(referralAttributions).set({
+      status: "rewarded",
+      qualifiedAt: now,
+      rewardedAt: now
+    }).where(eq7(referralAttributions.id, lockedAttr.id));
+    await tx.insert(promotionalTokenLedger).values({
+      userId: lockedAttr.referrerUserId,
+      attributionId: lockedAttr.id,
+      deltaTokens: rewardTokens,
+      balanceAfterTokens: nextAvailable,
+      reason: "referral_reward",
+      referenceId: ledgerRef,
+      metadata: {
+        referralCode: lockedAttr.referralCode,
+        attributionId: lockedAttr.id
+      },
+      createdAt: now
+    });
+    await tx.insert(notifications).values({
+      userId: lockedAttr.referrerUserId,
+      type: "referral_reward",
+      title: "+1,000,000 Free Tokens Earned",
+      body: "A friend joined ProRouter using your referral link and signed in. 1,000,000 free usage tokens have been credited to your account.",
+      href: "/dashboard/referrals"
+    });
+    await tx.insert(auditLogs).values({
+      actorUserId: lockedAttr.referrerUserId,
+      action: "referral.reward_credited",
+      targetType: "referral_attribution",
+      targetId: lockedAttr.id,
+      metadata: { rewardTokens, referralCode: lockedAttr.referralCode }
+    });
+    return {
+      rewarded: true,
+      referrerUserId: lockedAttr.referrerUserId,
+      rewardTokens,
+      availableTokens: nextAvailable,
+      lifetimeEarnedTokens: nextLifetime
+    };
+  });
+  if (result.rewarded && result.referrerUserId) {
+    eventHub.publish(result.referrerUserId, "referral.rewarded", {
+      rewardTokens: result.rewardTokens,
+      availableTokens: result.availableTokens,
+      lifetimeEarnedTokens: result.lifetimeEarnedTokens
+    });
+  }
+  return result;
+}
+async function getPromotionalTokenBalance(userId) {
+  const db2 = await getDb();
+  const row = (await db2.select().from(promotionalTokenBalances).where(eq7(promotionalTokenBalances.userId, userId)))[0];
+  const lifetimeEarnedTokens = Number(row?.lifetimeEarnedTokens ?? 0);
+  const availableTokens = Number(row?.availableTokens ?? 0);
+  const reservedTokens = Number(row?.reservedTokens ?? 0);
+  const spentTokens = Number(row?.spentTokens ?? 0);
+  const spendableTokens = Math.max(0, availableTokens - reservedTokens);
+  return {
+    lifetimeEarnedTokens,
+    availableTokens,
+    reservedTokens,
+    spendableTokens,
+    spentTokens
+  };
+}
+async function reservePromotionalTokens(params) {
+  const est = Math.max(0, Math.round(params.estimatedTokens));
+  if (est <= 0) return { reservedTokens: 0, spilloverTokens: 0, spendableAfter: 0 };
+  const db2 = await getDb();
+  return await db2.transaction(async (tx) => {
+    const existing = (await tx.select().from(promotionalTokenBalances).where(eq7(promotionalTokenBalances.userId, params.userId)).for("update"))[0];
+    if (!existing || Number(existing.availableTokens ?? 0) <= 0) {
+      return { reservedTokens: 0, spilloverTokens: est, spendableAfter: 0 };
+    }
+    const available = Number(existing.availableTokens ?? 0);
+    const reserved = Number(existing.reservedTokens ?? 0);
+    const spendable = Math.max(0, available - reserved);
+    const actualToReserve = Math.min(spendable, est);
+    if (actualToReserve > 0) {
+      await tx.update(promotionalTokenBalances).set({
+        reservedTokens: reserved + actualToReserve,
+        updatedAt: /* @__PURE__ */ new Date()
+      }).where(eq7(promotionalTokenBalances.userId, params.userId));
+    }
+    return {
+      reservedTokens: actualToReserve,
+      spilloverTokens: Math.max(0, est - actualToReserve),
+      spendableAfter: Math.max(0, spendable - actualToReserve)
+    };
+  });
+}
+async function settlePromotionalTokens(params) {
+  const db2 = await getDb();
+  const actual = Math.max(0, Math.round(params.actualTokens));
+  const reserved = Math.max(0, Math.round(params.reservedTokens));
+  const ledgerRef = `promo_usage:${params.requestId}`;
+  return await db2.transaction(async (tx) => {
+    const dup = await tx.select({ deltaTokens: promotionalTokenLedger.deltaTokens }).from(promotionalTokenLedger).where(eq7(promotionalTokenLedger.referenceId, ledgerRef));
+    if (dup[0]) {
+      const settled2 = Math.max(0, -Number(dup[0].deltaTokens ?? 0));
+      return {
+        promoTokensSettled: settled2,
+        spilloverPaidTokens: Math.max(0, actual - settled2)
+      };
+    }
+    const row = (await tx.select().from(promotionalTokenBalances).where(eq7(promotionalTokenBalances.userId, params.userId)).for("update"))[0];
+    if (!row) {
+      return { promoTokensSettled: 0, spilloverPaidTokens: actual };
+    }
+    const curAvail = Number(row.availableTokens ?? 0);
+    const curRes = Number(row.reservedTokens ?? 0);
+    const curSpent = Number(row.spentTokens ?? 0);
+    const maxCoverable = Math.min(curAvail, Math.max(reserved, Math.min(actual, curAvail)));
+    const settled = Math.min(actual, maxCoverable);
+    const spillover = Math.max(0, actual - settled);
+    const nextAvail = Math.max(0, curAvail - settled);
+    const nextRes = Math.max(0, curRes - reserved);
+    const nextSpent = curSpent + settled;
+    await tx.update(promotionalTokenBalances).set({
+      availableTokens: nextAvail,
+      reservedTokens: nextRes,
+      spentTokens: nextSpent,
+      updatedAt: /* @__PURE__ */ new Date()
+    }).where(eq7(promotionalTokenBalances.userId, params.userId));
+    if (settled > 0) {
+      await tx.insert(promotionalTokenLedger).values({
+        userId: params.userId,
+        deltaTokens: -settled,
+        balanceAfterTokens: nextAvail,
+        reason: "api_usage",
+        referenceId: ledgerRef,
+        metadata: {
+          requestId: params.requestId,
+          modelSlug: params.modelSlug,
+          providerSlug: params.providerSlug
+        },
+        createdAt: /* @__PURE__ */ new Date()
+      });
+    }
+    return {
+      promoTokensSettled: settled,
+      spilloverPaidTokens: spillover
+    };
+  });
+}
+async function releasePromotionalTokens(params) {
+  if (params.reservedTokens <= 0) return;
+  const db2 = await getDb();
+  await db2.execute(sql5`
+    UPDATE promotional_token_balances
+    SET
+      reserved_tokens = GREATEST(reserved_tokens - ${Math.round(params.reservedTokens)}, 0),
+      updated_at = now()
+    WHERE user_id = ${params.userId}
+  `).catch(() => {
+  });
+}
+async function getReferralDashboardSummary(userId) {
+  const [profile, balance, rewardTokens, eligibleModels, db2] = await Promise.all([
+    getOrCreateReferralProfile(userId),
+    getPromotionalTokenBalance(userId),
+    getReferralRewardTokens(),
+    getConfiguredReferralEligibleModels(),
+    getDb()
+  ]);
+  const attrRows = await db2.select({
+    id: referralAttributions.id,
+    status: referralAttributions.status,
+    rewardTokens: referralAttributions.rewardTokens,
+    createdAt: referralAttributions.createdAt,
+    rewardedAt: referralAttributions.rewardedAt
+  }).from(referralAttributions).where(eq7(referralAttributions.referrerUserId, userId)).orderBy(desc3(referralAttributions.createdAt)).limit(100);
+  const ledgerRows = await db2.select({
+    id: promotionalTokenLedger.id,
+    deltaTokens: promotionalTokenLedger.deltaTokens,
+    balanceAfterTokens: promotionalTokenLedger.balanceAfterTokens,
+    reason: promotionalTokenLedger.reason,
+    referenceId: promotionalTokenLedger.referenceId,
+    createdAt: promotionalTokenLedger.createdAt
+  }).from(promotionalTokenLedger).where(eq7(promotionalTokenLedger.userId, userId)).orderBy(desc3(promotionalTokenLedger.createdAt)).limit(50);
+  const successfulReferrals = attrRows.filter((r) => r.status === "rewarded").length;
+  const pendingReferrals = attrRows.filter((r) => r.status === "pending").length;
+  const lifetimeAttributionTokens = attrRows.filter((r) => r.status === "rewarded").reduce((sum, r) => sum + Number(r.rewardTokens ?? 0), 0);
+  return {
+    referralCode: profile.referralCode,
+    sharePath: profile.sharePath,
+    referralUrl: profile.referralUrl,
+    rewardPerReferralTokens: rewardTokens,
+    successfulReferrals,
+    pendingReferrals,
+    lifetimeReferralTokensEarned: Math.max(balance.lifetimeEarnedTokens, lifetimeAttributionTokens),
+    spendableReferralTokens: balance.spendableTokens,
+    reservedReferralTokens: balance.reservedTokens,
+    spentReferralTokens: balance.spentTokens,
+    eligibleModels,
+    // Strictly sanitized history: date, status, and tokens awarded only (zero invitee PII)
+    history: attrRows.map((r) => ({
+      id: r.id,
+      date: (r.rewardedAt ?? r.createdAt).toISOString(),
+      status: r.status,
+      tokensAwarded: r.status === "rewarded" ? Number(r.rewardTokens ?? rewardTokens) : 0
+    })),
+    ledger: ledgerRows.map((l) => ({
+      id: l.id,
+      deltaTokens: Number(l.deltaTokens),
+      balanceAfterTokens: Number(l.balanceAfterTokens),
+      reason: l.reason,
+      referenceId: l.referenceId,
+      createdAt: l.createdAt.toISOString()
+    }))
+  };
+}
+
 // apps/api/src/routes/auth.ts
 var registerSchema = z.object({
   email: z.string().email().max(254),
@@ -4432,7 +4892,7 @@ async function authRoutes(app) {
     const inserted = await db2.insert(users).values({ email: email2, passwordHash: await hashPassword(body.password), name: body.name ?? "", emailVerified: false }).returning();
     const user = inserted[0];
     await db2.insert(wallets).values({ userId: user.id, balancePaise: 0 }).onConflictDoNothing({ target: wallets.userId });
-    const freePlan = (await db2.select().from(plans).where(eq7(plans.slug, "free")))[0];
+    const freePlan = (await db2.select().from(plans).where(eq8(plans.slug, "free")))[0];
     if (freePlan) {
       await db2.insert(subscriptions).values({ userId: user.id, planId: freePlan.id, status: "active" }).onConflictDoNothing();
     }
@@ -4444,8 +4904,19 @@ async function authRoutes(app) {
       href: "/dashboard/keys"
     });
     await db2.insert(auditLogs).values({ actorUserId: user.id, action: "auth.register", targetType: "user", targetId: user.id, ip });
+    await getOrCreateReferralProfile(user.id).catch(() => null);
+    const refCode = await extractValidReferralCookieCode(request).catch(() => null);
+    if (refCode) {
+      await attachReferralAttribution({
+        newUserId: user.id,
+        newUserEmail: user.email,
+        referralCode: refCode
+      }).catch(() => null);
+      clearReferralCookie(reply);
+    }
     const authed = { id: user.id, email: user.email, name: user.name, role: user.role, status: user.status };
     await createSession(authed, reply, ip, request.headers["user-agent"]);
+    await awardPendingReferralOnSignIn(user.id).catch(() => null);
     return reply.status(201).send({ user: publicUser(authed) });
   });
   app.post("/auth/login", async (request, reply) => {
@@ -4458,13 +4929,14 @@ async function authRoutes(app) {
     const canonical = canonicalizeEmail(inputEmail);
     const candidates = await db2.select({ id: users.id, email: users.email }).from(users);
     const match = candidates.find((u) => u.email === inputEmail || canonicalizeEmail(u.email) === canonical);
-    const user = match ? (await db2.select().from(users).where(eq7(users.id, match.id)))[0] : void 0;
+    const user = match ? (await db2.select().from(users).where(eq8(users.id, match.id)))[0] : void 0;
     const ok = await verifyPassword(body.password, user?.passwordHash ?? DUMMY_PASSWORD_HASH);
     if (!user || !ok) throw new ApiError("unauthenticated", "Invalid email or password.");
     if (user.status === "suspended") throw new ApiError("forbidden", "This account has been suspended. Contact support.");
     const authed = { id: user.id, email: user.email, name: user.name, role: user.role, status: user.status };
     await createSession(authed, reply, ip, request.headers["user-agent"]);
     await db2.insert(auditLogs).values({ actorUserId: user.id, action: "auth.login", targetType: "user", targetId: user.id, ip });
+    await awardPendingReferralOnSignIn(user.id).catch(() => null);
     return reply.send({ user: publicUser(authed) });
   });
   app.post("/auth/logout", async (request, reply) => {
@@ -4483,14 +4955,16 @@ async function authRoutes(app) {
   app.get("/auth/me", async (request, reply) => {
     const user = await resolveSessionUser(request, reply);
     if (!user) return reply.status(401).send({ user: null });
-    const [balancePaise, subState, astra] = await Promise.all([
+    const [balancePaise, subState, astra, promoBalance] = await Promise.all([
       getBalance(user.id),
       getActiveSubscriptionState(user.id),
-      getActiveAstra(user.id)
+      getActiveAstra(user.id),
+      getPromotionalTokenBalance(user.id)
     ]);
     return reply.send({
       user: publicUser(user),
       balancePaise,
+      promotionalTokens: promoBalance,
       plan: {
         slug: subState.planSlug,
         name: subState.planName,
@@ -4507,7 +4981,7 @@ async function authRoutes(app) {
     const user = await requireUser(request);
     const body = z.object({ name: z.string().max(80).optional() }).parse(request.body);
     const db2 = await getDb();
-    await db2.update(users).set({ name: body.name ?? "", updatedAt: /* @__PURE__ */ new Date() }).where(eq7(users.id, user.id));
+    await db2.update(users).set({ name: body.name ?? "", updatedAt: /* @__PURE__ */ new Date() }).where(eq8(users.id, user.id));
     return reply.send({ ok: true });
   });
   app.post("/auth/password", async (request, reply) => {
@@ -4517,10 +4991,10 @@ async function authRoutes(app) {
       throw new ApiError("invalid_request", "New password must be at least 8 characters and include a letter and a number.");
     }
     const db2 = await getDb();
-    const rows = await db2.select().from(users).where(eq7(users.id, user.id));
+    const rows = await db2.select().from(users).where(eq8(users.id, user.id));
     const ok = await verifyPassword(body.currentPassword, rows[0].passwordHash);
     if (!ok) throw new ApiError("unauthenticated", "Current password is incorrect.");
-    await db2.update(users).set({ passwordHash: await hashPassword(body.newPassword), updatedAt: /* @__PURE__ */ new Date() }).where(eq7(users.id, user.id));
+    await db2.update(users).set({ passwordHash: await hashPassword(body.newPassword), updatedAt: /* @__PURE__ */ new Date() }).where(eq8(users.id, user.id));
     await db2.insert(auditLogs).values({ actorUserId: user.id, action: "auth.password_changed", targetType: "user", targetId: user.id });
     return reply.send({ ok: true });
   });
@@ -4528,7 +5002,7 @@ async function authRoutes(app) {
 
 // apps/api/src/routes/keys.ts
 import { z as z2 } from "zod";
-import { desc as desc3, eq as eq8 } from "drizzle-orm";
+import { desc as desc4, eq as eq9 } from "drizzle-orm";
 var createSchema = z2.object({
   name: z2.string().min(1).max(64),
   expiresInDays: z2.number().int().min(1).max(3650).nullable().optional(),
@@ -4554,14 +5028,14 @@ async function keyRoutes(app) {
   app.get("/keys", async (request) => {
     const user = await requireUser(request);
     const db2 = await getDb();
-    const rows = await db2.select().from(apiKeys).where(eq8(apiKeys.userId, user.id)).orderBy(desc3(apiKeys.createdAt));
+    const rows = await db2.select().from(apiKeys).where(eq9(apiKeys.userId, user.id)).orderBy(desc4(apiKeys.createdAt));
     return { items: rows.map(keyDto) };
   });
   app.post("/keys", async (request, reply) => {
     const user = await requireUser(request);
     const body = createSchema.parse(request.body ?? {});
     const db2 = await getDb();
-    const existing = await db2.select({ id: apiKeys.id }).from(apiKeys).where(eq8(apiKeys.userId, user.id));
+    const existing = await db2.select({ id: apiKeys.id }).from(apiKeys).where(eq9(apiKeys.userId, user.id));
     const maxKeys = await getNumber("MAX_API_KEYS", 20);
     if (existing.length >= maxKeys) throw new ApiError("invalid_request", `You have reached the maximum of ${maxKeys} API keys. Revoke one to continue.`);
     const gen = generateApiKey();
@@ -4574,11 +5048,11 @@ async function keyRoutes(app) {
     const user = await requireUser(request);
     const { id } = request.params;
     const db2 = await getDb();
-    const rows = await db2.select().from(apiKeys).where(eq8(apiKeys.id, id));
+    const rows = await db2.select().from(apiKeys).where(eq9(apiKeys.id, id));
     const row = rows[0];
     if (!row || row.userId !== user.id) throw new ApiError("not_found", "API key not found.");
     const gen = generateApiKey();
-    const updated = await db2.update(apiKeys).set({ keyHash: gen.hash, prefix: gen.prefix, revokedAt: null }).where(eq8(apiKeys.id, id)).returning();
+    const updated = await db2.update(apiKeys).set({ keyHash: gen.hash, prefix: gen.prefix, revokedAt: null }).where(eq9(apiKeys.id, id)).returning();
     await db2.insert(auditLogs).values({ actorUserId: user.id, action: "apikey.rotate", targetType: "api_key", targetId: id });
     return reply.send({ key: keyDto(updated[0]), secret: gen.key });
   });
@@ -4586,20 +5060,20 @@ async function keyRoutes(app) {
     const user = await requireUser(request);
     const { id } = request.params;
     const db2 = await getDb();
-    const rows = await db2.select().from(apiKeys).where(eq8(apiKeys.id, id));
+    const rows = await db2.select().from(apiKeys).where(eq9(apiKeys.id, id));
     const row = rows[0];
     if (!row || row.userId !== user.id) throw new ApiError("not_found", "API key not found.");
-    await db2.update(apiKeys).set({ revokedAt: /* @__PURE__ */ new Date() }).where(eq8(apiKeys.id, id));
+    await db2.update(apiKeys).set({ revokedAt: /* @__PURE__ */ new Date() }).where(eq9(apiKeys.id, id));
     await db2.insert(auditLogs).values({ actorUserId: user.id, action: "apikey.revoke", targetType: "api_key", targetId: id });
     return reply.send({ ok: true });
   });
 }
 
 // apps/api/src/routes/catalog.ts
-import { gte as gte3, sql as sql6 } from "drizzle-orm";
+import { gte as gte3, sql as sql7 } from "drizzle-orm";
 
 // apps/api/src/lib/catalog.ts
-import { desc as desc4, eq as eq9, gte as gte2, or, sql as sql5 } from "drizzle-orm";
+import { desc as desc5, eq as eq10, gte as gte2, or, sql as sql6 } from "drizzle-orm";
 
 // packages/routing/src/backend-registry.ts
 function makeCaps(overrides = {}) {
@@ -7515,46 +7989,46 @@ function selectAutoModel(options, hints) {
 async function listModels(filters = {}) {
   const db2 = await getDb();
   const conditions = [];
-  conditions.push(sql5`${models.status} IN ('active','coming_soon')`);
+  conditions.push(sql6`${models.status} IN ('active','coming_soon')`);
   if (filters.q) {
     const q = `%${filters.q.toLowerCase()}%`;
-    conditions.push(or(sql5`lower(${models.name}) LIKE ${q}`, sql5`lower(${models.slug}) LIKE ${q}`, sql5`lower(${models.description}) LIKE ${q}`));
+    conditions.push(or(sql6`lower(${models.name}) LIKE ${q}`, sql6`lower(${models.slug}) LIKE ${q}`, sql6`lower(${models.description}) LIKE ${q}`));
   }
   if (filters.provider) {
-    const p = (await db2.select().from(providers).where(eq9(providers.slug, filters.provider)))[0];
+    const p = (await db2.select().from(providers).where(eq10(providers.slug, filters.provider)))[0];
     if (!p) return { items: [], total: 0 };
-    conditions.push(eq9(models.providerId, p.id));
+    conditions.push(eq10(models.providerId, p.id));
   }
-  if (filters.free) conditions.push(eq9(models.isFree, true));
-  if (filters.paid) conditions.push(eq9(models.isFree, false));
+  if (filters.free) conditions.push(eq10(models.isFree, true));
+  if (filters.paid) conditions.push(eq10(models.isFree, false));
   if (filters.minContext) conditions.push(gte2(models.contextWindow, filters.minContext));
-  const where = conditions.length ? sql5.join(conditions, sql5` AND `) : void 0;
-  const totalRows = await db2.select({ n: sql5`count(*)::int` }).from(models).where(where);
+  const where = conditions.length ? sql6.join(conditions, sql6` AND `) : void 0;
+  const totalRows = await db2.select({ n: sql6`count(*)::int` }).from(models).where(where);
   const total = totalRows[0]?.n ?? 0;
-  let orderBy = desc4(models.popularity);
+  let orderBy = desc5(models.popularity);
   switch (filters.sort) {
     case "rank":
       orderBy = models.rank;
       break;
     case "rating":
-      orderBy = desc4(models.rating);
+      orderBy = desc5(models.rating);
       break;
     case "newest":
-      orderBy = desc4(models.createdAt);
+      orderBy = desc5(models.createdAt);
       break;
     case "price_asc":
       orderBy = models.rank;
       break;
     case "price_desc":
-      orderBy = desc4(models.rank);
+      orderBy = desc5(models.rank);
       break;
     case "latency":
       orderBy = models.rank;
       break;
     default:
-      orderBy = desc4(models.popularity);
+      orderBy = desc5(models.popularity);
   }
-  const rows = await db2.select({ model: models, pricing: modelPricing, caps: modelCapabilities, providerSlug: providers.slug, providerName: providers.name }).from(models).leftJoin(modelPricing, eq9(modelPricing.modelId, models.id)).leftJoin(modelCapabilities, eq9(modelCapabilities.modelId, models.id)).leftJoin(providers, eq9(providers.id, models.providerId)).where(where).orderBy(orderBy).limit(Math.min(filters.limit ?? 60, 200)).offset(filters.offset ?? 0);
+  const rows = await db2.select({ model: models, pricing: modelPricing, caps: modelCapabilities, providerSlug: providers.slug, providerName: providers.name }).from(models).leftJoin(modelPricing, eq10(modelPricing.modelId, models.id)).leftJoin(modelCapabilities, eq10(modelCapabilities.modelId, models.id)).leftJoin(providers, eq10(providers.id, models.providerId)).where(where).orderBy(orderBy).limit(Math.min(filters.limit ?? 60, 200)).offset(filters.offset ?? 0);
   const linkRows = await db2.select().from(modelProviders);
   const providerRows = await db2.select().from(providers);
   const linksByModel = /* @__PURE__ */ new Map();
@@ -7575,7 +8049,7 @@ async function listModels(filters = {}) {
   if (filters.sort === "price_asc") items.sort((a, b) => a.pricing.inputPerMillion - b.pricing.inputPerMillion);
   if (filters.sort === "price_desc") items.sort((a, b) => b.pricing.inputPerMillion - a.pricing.inputPerMillion);
   if (filters.sort === "latency") items.sort((a, b) => (a.latencyMs ?? 9e9) - (b.latencyMs ?? 9e9));
-  const dbCuratedRows = await db2.select({ n: sql5`count(*)::int` }).from(models).where(sql5`${models.status} IN ('active','coming_soon')`);
+  const dbCuratedRows = await db2.select({ n: sql6`count(*)::int` }).from(models).where(sql6`${models.status} IN ('active','coming_soon')`);
   if ((dbCuratedRows[0]?.n ?? 0) === 0) {
     const existingSlugs = new Set(items.map((i) => i.slug.toLowerCase()));
     const allProfiles = ModelProfileRegistry.getAll();
@@ -7654,7 +8128,7 @@ function matchCategory(m, category) {
 }
 async function getModelDetail(slug2) {
   const db2 = await getDb();
-  const rows = await db2.select({ model: models, pricing: modelPricing, caps: modelCapabilities, providerSlug: providers.slug, providerName: providers.name }).from(models).leftJoin(modelPricing, eq9(modelPricing.modelId, models.id)).leftJoin(modelCapabilities, eq9(modelCapabilities.modelId, models.id)).leftJoin(providers, eq9(providers.id, models.providerId)).where(eq9(models.slug, slug2));
+  const rows = await db2.select({ model: models, pricing: modelPricing, caps: modelCapabilities, providerSlug: providers.slug, providerName: providers.name }).from(models).leftJoin(modelPricing, eq10(modelPricing.modelId, models.id)).leftJoin(modelCapabilities, eq10(modelCapabilities.modelId, models.id)).leftJoin(providers, eq10(providers.id, models.providerId)).where(eq10(models.slug, slug2));
   const row = rows[0];
   if (!row) {
     const profile = ModelProfileRegistry.get(slug2);
@@ -7702,13 +8176,13 @@ async function getModelDetail(slug2) {
       ]
     };
   }
-  const links = await db2.select({ link: modelProviders, provider: providers }).from(modelProviders).innerJoin(providers, eq9(providers.id, modelProviders.providerId)).where(eq9(modelProviders.modelId, row.model.id));
+  const links = await db2.select({ link: modelProviders, provider: providers }).from(modelProviders).innerJoin(providers, eq10(providers.id, modelProviders.providerId)).where(eq10(modelProviders.modelId, row.model.id));
   const linkRows = links.map((l) => l.link);
   const providerById = new Map(links.map((l) => [l.provider.id, l.provider]));
   const [tiers, usdToInrRate] = await Promise.all([loadActivePricingTiers(), getUsdToInrRate()]);
   const effective = resolveEffectivePricing(row.model, row.pricing, row.model.pricingTier ? tiers.get(row.model.pricingTier) ?? null : null, usdToInrRate);
   const dto = toModelDto(row.model, row.pricing, row.caps, row.providerSlug ?? "", row.providerName ?? "", linkRows, providerById, effective);
-  const limitsRow = (await db2.select().from(modelLimits).where(eq9(modelLimits.modelId, row.model.id)))[0] ?? null;
+  const limitsRow = (await db2.select().from(modelLimits).where(eq10(modelLimits.modelId, row.model.id)))[0] ?? null;
   return {
     model: dto,
     limits: limitsRow ? { perMinute: limitsRow.perMinute, perHour: limitsRow.perHour, perDay: limitsRow.perDay, concurrency: limitsRow.concurrency, queuePriority: limitsRow.queuePriority } : null,
@@ -7776,7 +8250,7 @@ async function listProviders() {
   const db2 = await getDb();
   const providerRows = await db2.select().from(providers);
   const linkRows = await db2.select().from(modelProviders);
-  const healthRows = await db2.select().from(providerHealth).orderBy(desc4(providerHealth.checkedAt)).limit(500);
+  const healthRows = await db2.select().from(providerHealth).orderBy(desc5(providerHealth.checkedAt)).limit(500);
   return providerRows.map((p) => {
     const links = linkRows.filter((l) => l.providerId === p.id);
     const modelCount = new Set(links.map((l) => l.modelId)).size;
@@ -7803,10 +8277,10 @@ async function listProviders() {
 }
 async function getProviderDetail(slug2) {
   const db2 = await getDb();
-  const p = (await db2.select().from(providers).where(eq9(providers.slug, slug2)))[0];
+  const p = (await db2.select().from(providers).where(eq10(providers.slug, slug2)))[0];
   if (!p) return null;
-  const links = await db2.select({ link: modelProviders, model: models }).from(modelProviders).innerJoin(models, eq9(models.id, modelProviders.modelId)).where(eq9(modelProviders.providerId, p.id));
-  const healthRows = await db2.select().from(providerHealth).where(eq9(providerHealth.providerId, p.id)).orderBy(desc4(providerHealth.checkedAt)).limit(1);
+  const links = await db2.select({ link: modelProviders, model: models }).from(modelProviders).innerJoin(models, eq10(models.id, modelProviders.modelId)).where(eq10(modelProviders.providerId, p.id));
+  const healthRows = await db2.select().from(providerHealth).where(eq10(providerHealth.providerId, p.id)).orderBy(desc5(providerHealth.checkedAt)).limit(1);
   return {
     provider: {
       id: p.id,
@@ -8059,20 +8533,20 @@ async function catalogRoutes(app) {
     const startOfUtcDay = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
     const [[todayStats], [allTimeStats], [userCountRow]] = await Promise.all([
       db2.select({
-        requests: sql6`count(*)::int`,
-        inputTokens: sql6`coalesce(sum(${requests.inputTokens}), 0)::bigint`,
-        outputTokens: sql6`coalesce(sum(${requests.outputTokens}), 0)::bigint`,
-        totalTokens: sql6`coalesce(sum(${requests.totalTokens}), 0)::bigint`,
-        activeUsers: sql6`count(distinct ${requests.userId})::int`
+        requests: sql7`count(*)::int`,
+        inputTokens: sql7`coalesce(sum(${requests.inputTokens}), 0)::bigint`,
+        outputTokens: sql7`coalesce(sum(${requests.outputTokens}), 0)::bigint`,
+        totalTokens: sql7`coalesce(sum(${requests.totalTokens}), 0)::bigint`,
+        activeUsers: sql7`count(distinct ${requests.userId})::int`
       }).from(requests).where(gte3(requests.createdAt, startOfUtcDay)),
       db2.select({
-        requests: sql6`count(*)::int`,
-        inputTokens: sql6`coalesce(sum(${requests.inputTokens}), 0)::bigint`,
-        outputTokens: sql6`coalesce(sum(${requests.outputTokens}), 0)::bigint`,
-        totalTokens: sql6`coalesce(sum(${requests.totalTokens}), 0)::bigint`,
-        activeUsers: sql6`count(distinct ${requests.userId})::int`
+        requests: sql7`count(*)::int`,
+        inputTokens: sql7`coalesce(sum(${requests.inputTokens}), 0)::bigint`,
+        outputTokens: sql7`coalesce(sum(${requests.outputTokens}), 0)::bigint`,
+        totalTokens: sql7`coalesce(sum(${requests.totalTokens}), 0)::bigint`,
+        activeUsers: sql7`count(distinct ${requests.userId})::int`
       }).from(requests),
-      db2.select({ n: sql6`count(*)::int` }).from(users)
+      db2.select({ n: sql7`count(*)::int` }).from(users)
     ]);
     return {
       today: {
@@ -8098,7 +8572,7 @@ async function catalogRoutes(app) {
 
 // apps/api/src/routes/chat.ts
 import { z as z3 } from "zod";
-import { eq as eq12, sql as sql9 } from "drizzle-orm";
+import { eq as eq13, sql as sql10 } from "drizzle-orm";
 
 // packages/providers/src/adapter.ts
 var ProviderError = class extends Error {
@@ -8867,7 +9341,7 @@ function enforceRateLimits(request, auth) {
 }
 
 // apps/api/src/lib/freequota.ts
-import { eq as eq10, sql as sql7 } from "drizzle-orm";
+import { eq as eq11, sql as sql8 } from "drizzle-orm";
 function bucketKeys(userId, now = Date.now()) {
   const minute = Math.floor(now / 6e4);
   const hour = Math.floor(now / 36e5);
@@ -8897,7 +9371,7 @@ async function consumeFreeQuota(userId, limits) {
   try {
     for (const b of buckets2) {
       const limit = limitsByWindow[b.window];
-      const insertSql = sql7`INSERT INTO free_usage (user_id, bucket_key, count, updated_at) VALUES (${userId}, ${b.key}, 1, now()) ON CONFLICT (user_id, bucket_key) DO UPDATE SET count = free_usage.count + 1, updated_at = now() RETURNING count`;
+      const insertSql = sql8`INSERT INTO free_usage (user_id, bucket_key, count, updated_at) VALUES (${userId}, ${b.key}, 1, now()) ON CONFLICT (user_id, bucket_key) DO UPDATE SET count = free_usage.count + 1, updated_at = now() RETURNING count`;
       const rows = await db2.execute(insertSql);
       const count = Number(rows.rows?.[0]?.count ?? 1);
       consumed.push(b);
@@ -8905,7 +9379,7 @@ async function consumeFreeQuota(userId, limits) {
     }
   } catch (err) {
     for (const c of consumed) {
-      await db2.execute(sql7`UPDATE free_usage SET count = GREATEST(count - 1, 0) WHERE user_id = ${userId} AND bucket_key = ${c.key}`);
+      await db2.execute(sql8`UPDATE free_usage SET count = GREATEST(count - 1, 0) WHERE user_id = ${userId} AND bucket_key = ${c.key}`);
     }
     if (err instanceof QuotaExceeded) {
       const retryAfter = err.window === "minute" ? 60 : err.window === "hour" ? 3600 : 86400;
@@ -9353,7 +9827,7 @@ function queueSnapshot() {
 }
 
 // apps/api/src/lib/pipeline.ts
-import { and as and9, desc as desc5, eq as eq11, inArray as inArray2, or as or2, sql as sql8 } from "drizzle-orm";
+import { and as and9, desc as desc6, eq as eq12, inArray as inArray2, or as or2, sql as sql9 } from "drizzle-orm";
 var MODEL_ALIASES = {
   // Pro Router Official Tiered Models
   "pr-zenith": "claude-opus-5",
@@ -9499,16 +9973,16 @@ async function resolveModelInput(input) {
 async function loadModelContext(slug2) {
   const db2 = await getDb();
   const lowerSlug = slug2.toLowerCase();
-  const rows = await db2.select({ model: models, pricing: modelPricing, tier: pricingTiers, caps: modelCapabilities, limits: modelLimits }).from(models).leftJoin(modelPricing, eq11(modelPricing.modelId, models.id)).leftJoin(pricingTiers, eq11(pricingTiers.slug, models.pricingTier)).leftJoin(modelCapabilities, eq11(modelCapabilities.modelId, models.id)).leftJoin(modelLimits, eq11(modelLimits.modelId, models.id)).where(or2(
-    eq11(models.slug, slug2),
-    sql8`lower(${models.slug}) = ${lowerSlug}`,
-    sql8`lower(${models.name}) = ${lowerSlug}`
+  const rows = await db2.select({ model: models, pricing: modelPricing, tier: pricingTiers, caps: modelCapabilities, limits: modelLimits }).from(models).leftJoin(modelPricing, eq12(modelPricing.modelId, models.id)).leftJoin(pricingTiers, eq12(pricingTiers.slug, models.pricingTier)).leftJoin(modelCapabilities, eq12(modelCapabilities.modelId, models.id)).leftJoin(modelLimits, eq12(modelLimits.modelId, models.id)).where(or2(
+    eq12(models.slug, slug2),
+    sql9`lower(${models.slug}) = ${lowerSlug}`,
+    sql9`lower(${models.name}) = ${lowerSlug}`
   ));
   let r = rows[0];
   if (!r) {
     const profile = ModelProfileRegistry.get(slug2) || ModelProfileRegistry.get(lowerSlug);
     if (profile) {
-      const fallbackRows = await db2.select({ model: models, pricing: modelPricing, tier: pricingTiers, caps: modelCapabilities, limits: modelLimits }).from(models).leftJoin(modelPricing, eq11(modelPricing.modelId, models.id)).leftJoin(pricingTiers, eq11(pricingTiers.slug, models.pricingTier)).leftJoin(modelCapabilities, eq11(modelCapabilities.modelId, models.id)).leftJoin(modelLimits, eq11(modelLimits.modelId, models.id)).where(eq11(models.slug, "deepseek-v4.1-flash-1017"));
+      const fallbackRows = await db2.select({ model: models, pricing: modelPricing, tier: pricingTiers, caps: modelCapabilities, limits: modelLimits }).from(models).leftJoin(modelPricing, eq12(modelPricing.modelId, models.id)).leftJoin(pricingTiers, eq12(pricingTiers.slug, models.pricingTier)).leftJoin(modelCapabilities, eq12(modelCapabilities.modelId, models.id)).leftJoin(modelLimits, eq12(modelLimits.modelId, models.id)).where(eq12(models.slug, "deepseek-v4.1-flash-1017"));
       const baseRow = fallbackRows[0];
       const inPriceUsd = profile.customerPricingUsd?.inputPerMillion ?? 0.2;
       const outPriceUsd = profile.customerPricingUsd?.outputPerMillion ?? 0.8;
@@ -9586,15 +10060,15 @@ async function loadModelContext(slug2) {
 }
 async function hydrateCandidates(modelId, forcedProvider, requirements) {
   const db2 = await getDb();
-  const linkRows = await db2.select({ link: modelProviders, provider: providers }).from(modelProviders).innerJoin(providers, eq11(providers.id, modelProviders.providerId)).where(eq11(modelProviders.modelId, modelId));
-  const modelRows = await db2.select().from(models).where(eq11(models.id, modelId));
+  const linkRows = await db2.select({ link: modelProviders, provider: providers }).from(modelProviders).innerJoin(providers, eq12(providers.id, modelProviders.providerId)).where(eq12(modelProviders.modelId, modelId));
+  const modelRows = await db2.select().from(models).where(eq12(models.id, modelId));
   const model = modelRows[0];
-  const pricingRows = await db2.select().from(modelPricing).where(eq11(modelPricing.modelId, modelId));
+  const pricingRows = await db2.select().from(modelPricing).where(eq12(modelPricing.modelId, modelId));
   const pricing = pricingRows[0];
-  const tier = model?.pricingTier ? (await db2.select().from(pricingTiers).where(eq11(pricingTiers.slug, model.pricingTier)))[0] ?? null : null;
+  const tier = model?.pricingTier ? (await db2.select().from(pricingTiers).where(eq12(pricingTiers.slug, model.pricingTier)))[0] ?? null : null;
   const effective = model ? resolveEffectivePricing(model, pricing ?? null, tier, await getUsdToInrRate()) : null;
   const providerIds = linkRows.map((l) => l.provider.id);
-  const healthRows = providerIds.length ? await db2.select().from(providerHealth).where(inArray2(providerHealth.providerId, providerIds)).orderBy(desc5(providerHealth.checkedAt)) : [];
+  const healthRows = providerIds.length ? await db2.select().from(providerHealth).where(inArray2(providerHealth.providerId, providerIds)).orderBy(desc6(providerHealth.checkedAt)) : [];
   const latestHealth = /* @__PURE__ */ new Map();
   for (const h of healthRows) if (!latestHealth.has(h.providerId)) latestHealth.set(h.providerId, h);
   if (linkRows.length === 0) {
@@ -9795,7 +10269,7 @@ async function getCandidateKeyPool(candidate) {
   const keys = [];
   try {
     const db2 = await getDb();
-    const creds = await db2.select().from(providerCredentials).where(and9(eq11(providerCredentials.providerId, candidate.providerId), eq11(providerCredentials.active, true)));
+    const creds = await db2.select().from(providerCredentials).where(and9(eq12(providerCredentials.providerId, candidate.providerId), eq12(providerCredentials.active, true)));
     if (creds.length > 0) {
       const start = (credentialCursor.get(candidate.providerId) ?? 0) % creds.length;
       credentialCursor.set(candidate.providerId, start + 1);
@@ -9860,12 +10334,12 @@ async function getCandidateKeyPool(candidate) {
 }
 async function getAdapter(candidate, apiKeyOverride) {
   const db2 = await getDb();
-  const providerRows = await db2.select().from(providers).where(eq11(providers.id, candidate.providerId));
+  const providerRows = await db2.select().from(providers).where(eq12(providers.id, candidate.providerId));
   const provider = providerRows[0];
   if (!provider) throw new ApiError("provider_unavailable", "Provider configuration missing.");
   let apiKey = apiKeyOverride;
   if (!apiKey) {
-    const creds = await db2.select().from(providerCredentials).where(and9(eq11(providerCredentials.providerId, candidate.providerId), eq11(providerCredentials.active, true)));
+    const creds = await db2.select().from(providerCredentials).where(and9(eq12(providerCredentials.providerId, candidate.providerId), eq12(providerCredentials.active, true)));
     if (creds.length > 0) {
       const start = (credentialCursor.get(candidate.providerId) ?? 0) % creds.length;
       credentialCursor.set(candidate.providerId, start + 1);
@@ -10085,7 +10559,7 @@ async function* streamChat(decision, params, onMeta, signal) {
 }
 async function resolveAutoModel(hints) {
   const db2 = await getDb();
-  const all = await db2.select({ model: models, caps: modelCapabilities }).from(models).leftJoin(modelCapabilities, eq11(modelCapabilities.modelId, models.id)).where(eq11(models.status, "active"));
+  const all = await db2.select({ model: models, caps: modelCapabilities }).from(models).leftJoin(modelCapabilities, eq12(modelCapabilities.modelId, models.id)).where(eq12(models.status, "active"));
   const links = await db2.select().from(modelProviders);
   const providerRows = await db2.select().from(providers);
   const providerById = new Map(providerRows.map((p) => [p.id, p]));
@@ -10462,11 +10936,13 @@ async function chatRoutes(app) {
     const coveredByProUnlimited = subState.isProUnlimited && isModelCoveredByProUnlimited(slug2, subState.eligibleModels);
     const coveredByMeteredPlan = !coveredByProUnlimited && subState.hasMeteredAllowance && Boolean(subState.allowance?.allowanceId) && isModelCoveredByPlan(slug2, subState.eligibleModels);
     let freeTokensReserved = 0;
+    let promoTokensReserved = 0;
     let allowanceIdUsed = null;
     let allowanceReservedPaise = 0;
     let hasReservation = false;
     let fairUseFlagged = false;
     let isFree = Boolean(ctx.model.isFree);
+    const eligibleForReferralTokens = !coveredByProUnlimited && await isModelEligibleForReferralTokens(slug2, Boolean(ctx.model.isFree));
     const inputTokens = countMessageTokens(messages2);
     const maxOut = Math.min(body.max_tokens ?? body.max_completion_tokens ?? 4096, ctx.model.maxOutputTokens);
     const estimatedTotalTokens = inputTokens + maxOut;
@@ -10533,8 +11009,17 @@ async function chatRoutes(app) {
         estimatedTokens: estimatedTotalTokens
       });
       freeTokensReserved = freeRes.reservedTokens;
-      if (freeRes.spilloverTokens > 0) {
-        const spilloverRatio = freeRes.spilloverTokens / Math.max(1, estimatedTotalTokens);
+      let remainingTokens = freeRes.spilloverTokens;
+      if (remainingTokens > 0 && eligibleForReferralTokens) {
+        const promoRes = await reservePromotionalTokens({
+          userId: auth.user.id,
+          estimatedTokens: remainingTokens
+        });
+        promoTokensReserved = promoRes.reservedTokens;
+        remainingTokens = promoRes.spilloverTokens;
+      }
+      if (remainingTokens > 0) {
+        const spilloverRatio = remainingTokens / Math.max(1, estimatedTotalTokens);
         const feePercent = await getNumber("PLATFORM_FEE_PERCENT", 0);
         const totalEstimated = requestCost({
           inputTokens,
@@ -10556,6 +11041,10 @@ async function chatRoutes(app) {
             reservedTokens: freeTokensReserved
           });
           freeTokensReserved = 0;
+          if (promoTokensReserved > 0) {
+            await releasePromotionalTokens({ userId: auth.user.id, reservedTokens: promoTokensReserved });
+            promoTokensReserved = 0;
+          }
           if (resErr instanceof ApiError && resErr.code === "insufficient_balance") {
             throw new ApiError(
               "free_quota_exceeded",
@@ -10580,18 +11069,42 @@ async function chatRoutes(app) {
         throw new ApiError("free_quota_exceeded", `Free ${quota.window} quota reached (${quota.limit}). Upgrade your plan or add wallet credits to continue.`, { retryAfter: quota.retryAfterSec });
       }
     } else {
-      const feePercent = await getNumber("PLATFORM_FEE_PERCENT", 0);
-      const estimated = requestCost({
-        inputTokens,
-        outputTokens: maxOut,
-        inputPricePerMillion: effectivePricing.pricing.inputPerMillion,
-        outputPricePerMillion: effectivePricing.pricing.outputPerMillion,
-        cachedInputPricePerMillion: effectivePricing.pricing.cachedInputPerMillion,
-        platformFeePercent: feePercent
-      });
-      await enforceSpendLimitsBeforeRequest({ userId: auth.user.id, apiKey: auth.apiKey, estimatedPaise: estimated });
-      await reserveBalance({ userId: auth.user.id, requestId, amountPaise: estimated });
-      hasReservation = true;
+      let remainingTokensToBill = estimatedTotalTokens;
+      if (eligibleForReferralTokens) {
+        const promoRes = await reservePromotionalTokens({
+          userId: auth.user.id,
+          estimatedTokens: estimatedTotalTokens
+        });
+        promoTokensReserved = promoRes.reservedTokens;
+        remainingTokensToBill = promoRes.spilloverTokens;
+      }
+      if (remainingTokensToBill > 0) {
+        const spilloverRatio = remainingTokensToBill / Math.max(1, estimatedTotalTokens);
+        const feePercent = await getNumber("PLATFORM_FEE_PERCENT", 0);
+        const totalEstimated = requestCost({
+          inputTokens,
+          outputTokens: maxOut,
+          inputPricePerMillion: effectivePricing.pricing.inputPerMillion,
+          outputPricePerMillion: effectivePricing.pricing.outputPerMillion,
+          cachedInputPricePerMillion: effectivePricing.pricing.cachedInputPerMillion,
+          platformFeePercent: feePercent
+        });
+        const estimated = Math.ceil(totalEstimated * spilloverRatio);
+        try {
+          await enforceSpendLimitsBeforeRequest({ userId: auth.user.id, apiKey: auth.apiKey, estimatedPaise: estimated });
+          await reserveBalance({ userId: auth.user.id, requestId, amountPaise: estimated });
+          hasReservation = true;
+        } catch (err) {
+          if (promoTokensReserved > 0) {
+            await releasePromotionalTokens({ userId: auth.user.id, reservedTokens: promoTokensReserved });
+            promoTokensReserved = 0;
+          }
+          throw err;
+        }
+        isFree = false;
+      } else {
+        isFree = true;
+      }
     }
     const stream = body.stream === true;
     let queueWaitMs = 0;
@@ -10611,6 +11124,14 @@ async function chatRoutes(app) {
       requiresTools
     });
     if (!decision) {
+      if (freeTokensReserved > 0) await releaseDailyFreeTokens({ userId: auth.user.id, modelSlug: configuredFreeModelSlug ?? slug2, reservedTokens: freeTokensReserved }).catch(() => {
+      });
+      if (promoTokensReserved > 0) await releasePromotionalTokens({ userId: auth.user.id, reservedTokens: promoTokensReserved }).catch(() => {
+      });
+      if (allowanceIdUsed && allowanceReservedPaise > 0) await releaseSubscriptionAllowance({ allowanceId: allowanceIdUsed, userId: auth.user.id, requestId }).catch(() => {
+      });
+      if (hasReservation) await releaseReservation({ userId: auth.user.id, requestId }).catch(() => {
+      });
       throw new ApiError("provider_unavailable", `All providers for '${ctx.model.name}' are currently unhealthy. Please retry shortly.`);
     }
     const isAgentRequest = requiresTools || isAgentOrStructuredRequest(request, request.body);
@@ -10681,7 +11202,7 @@ async function chatRoutes(app) {
       usageSource: "none",
       ip: request.ip
     });
-    let billingSource = isFree ? "free_tier" : "wallet";
+    let billingSource = promoTokensReserved > 0 ? "promotional_tokens" : isFree ? "free_tier" : "wallet";
     const finalize = async (params) => {
       const usage = params.usage;
       const usageSource = params.usageSource ?? "none";
@@ -10697,6 +11218,14 @@ async function chatRoutes(app) {
           }).catch(() => {
           });
           freeTokensReserved = 0;
+        }
+        if (promoTokensReserved > 0) {
+          await releasePromotionalTokens({
+            userId: auth.user.id,
+            reservedTokens: promoTokensReserved
+          }).catch(() => {
+          });
+          promoTokensReserved = 0;
         }
         if (allowanceIdUsed && allowanceReservedPaise > 0) {
           await releaseSubscriptionAllowance({
@@ -10783,6 +11312,26 @@ async function chatRoutes(app) {
               isFree = true;
             }
           }
+          if (promoTokensReserved > 0 && spilloverPaidTokens > 0) {
+            const promoSettle = await settlePromotionalTokens({
+              userId: auth.user.id,
+              requestId,
+              reservedTokens: promoTokensReserved,
+              actualTokens: spilloverPaidTokens,
+              modelSlug: slug2,
+              providerSlug: params.providerSlug
+            });
+            spilloverPaidTokens = promoSettle.spilloverPaidTokens;
+            if (promoSettle.promoTokensSettled > 0 && spilloverPaidTokens === 0) {
+              isFree = true;
+              billingSource = "promotional_tokens";
+            } else if (promoSettle.promoTokensSettled > 0) {
+              billingSource = "wallet";
+            }
+          } else if (promoTokensReserved > 0 && spilloverPaidTokens === 0) {
+            await releasePromotionalTokens({ userId: auth.user.id, reservedTokens: promoTokensReserved }).catch(() => {
+            });
+          }
           if (spilloverPaidTokens > 0 && !isFree && (usage.prompt_tokens > 0 || usage.completion_tokens > 0) && (usageSource === "upstream" || billEstimated)) {
             const feePercent = await getNumber("PLATFORM_FEE_PERCENT", 0);
             const paidRatio = spilloverPaidTokens / Math.max(1, totalActualTokens);
@@ -10862,9 +11411,9 @@ async function chatRoutes(app) {
         errorCode: params.errorCode ?? null,
         errorMessage: params.errorMessage ?? null,
         providerId: params.providerId
-      }).where(eq12(requests.id, requestId));
+      }).where(eq13(requests.id, requestId));
       if (auth.apiKey && auth.apiKey.id !== "admin-master-key") {
-        await db2.update(apiKeys).set({ requestCount: sql9`${apiKeys.requestCount} + 1`, spendPaise: sql9`${apiKeys.spendPaise} + ${cost}`, lastUsedAt: /* @__PURE__ */ new Date() }).where(eq12(apiKeys.id, auth.apiKey.id)).catch(() => {
+        await db2.update(apiKeys).set({ requestCount: sql10`${apiKeys.requestCount} + 1`, spendPaise: sql10`${apiKeys.spendPaise} + ${cost}`, lastUsedAt: /* @__PURE__ */ new Date() }).where(eq13(apiKeys.id, auth.apiKey.id)).catch(() => {
         });
       }
       if (params.errorCode) {
@@ -10990,7 +11539,7 @@ async function chatRoutes(app) {
             queue_wait_ms: queueWaitMs,
             cost_paise: cost2,
             is_free: isFree,
-            billing_source: isFree ? "free_tier" : billingSource,
+            billing_source: billingSource,
             usage_source: result.usageSource
           }
         });
@@ -11360,7 +11909,7 @@ async function chatRoutes(app) {
 
 // apps/api/src/routes/messages.ts
 import { z as z4 } from "zod";
-import { eq as eq13, sql as sql10 } from "drizzle-orm";
+import { eq as eq14, sql as sql11 } from "drizzle-orm";
 import { randomBytes as randomBytes5 } from "node:crypto";
 var anthropicBodySchema = z4.looseObject({
   model: z4.string().min(1),
@@ -11552,9 +12101,11 @@ var messagesRoutes = async (app) => {
     const coveredByProUnlimited = subState.isProUnlimited && isModelCoveredByProUnlimited(slug2, subState.eligibleModels);
     const coveredByMeteredPlan = !coveredByProUnlimited && subState.hasMeteredAllowance && Boolean(subState.allowance?.allowanceId) && isModelCoveredByPlan(slug2, subState.eligibleModels);
     let freeTokensReserved = 0;
+    let promoTokensReserved = 0;
     let allowanceIdUsed = null;
     let allowanceReservedPaise = 0;
     let isFree = Boolean(ctx.model.isFree);
+    const eligibleForReferralTokens = !coveredByProUnlimited && await isModelEligibleForReferralTokens(slug2, Boolean(ctx.model.isFree));
     const stream = body.stream === true;
     let hasReservation = false;
     let fairUseFlagged = false;
@@ -11624,8 +12175,17 @@ var messagesRoutes = async (app) => {
         estimatedTokens: estimatedTotalTokens
       });
       freeTokensReserved = freeRes.reservedTokens;
-      if (freeRes.spilloverTokens > 0) {
-        const spilloverRatio = freeRes.spilloverTokens / Math.max(1, estimatedTotalTokens);
+      let remainingTokens = freeRes.spilloverTokens;
+      if (remainingTokens > 0 && eligibleForReferralTokens) {
+        const promoRes = await reservePromotionalTokens({
+          userId: auth.user.id,
+          estimatedTokens: remainingTokens
+        });
+        promoTokensReserved = promoRes.reservedTokens;
+        remainingTokens = promoRes.spilloverTokens;
+      }
+      if (remainingTokens > 0) {
+        const spilloverRatio = remainingTokens / Math.max(1, estimatedTotalTokens);
         const feePercent = await getNumber("PLATFORM_FEE_PERCENT", 0);
         const totalEstimated = requestCost({
           inputTokens,
@@ -11647,6 +12207,10 @@ var messagesRoutes = async (app) => {
             reservedTokens: freeTokensReserved
           });
           freeTokensReserved = 0;
+          if (promoTokensReserved > 0) {
+            await releasePromotionalTokens({ userId: auth.user.id, reservedTokens: promoTokensReserved });
+            promoTokensReserved = 0;
+          }
           if (resErr instanceof ApiError && resErr.code === "insufficient_balance") {
             throw new ApiError(
               "free_quota_exceeded",
@@ -11661,18 +12225,42 @@ var messagesRoutes = async (app) => {
         isFree = true;
       }
     } else if (!isFree) {
-      const feePercent = await getNumber("PLATFORM_FEE_PERCENT", 0);
-      const estimated = requestCost({
-        inputTokens,
-        outputTokens: maxOut,
-        inputPricePerMillion: effectivePricing.pricing.inputPerMillion,
-        outputPricePerMillion: effectivePricing.pricing.outputPerMillion,
-        cachedInputPricePerMillion: effectivePricing.pricing.cachedInputPerMillion,
-        platformFeePercent: feePercent
-      });
-      await enforceSpendLimitsBeforeRequest({ userId: auth.user.id, apiKey: auth.apiKey, estimatedPaise: estimated });
-      await reserveBalance({ userId: auth.user.id, requestId, amountPaise: estimated });
-      hasReservation = true;
+      let remainingTokensToBill = estimatedTotalTokens;
+      if (eligibleForReferralTokens) {
+        const promoRes = await reservePromotionalTokens({
+          userId: auth.user.id,
+          estimatedTokens: estimatedTotalTokens
+        });
+        promoTokensReserved = promoRes.reservedTokens;
+        remainingTokensToBill = promoRes.spilloverTokens;
+      }
+      if (remainingTokensToBill > 0) {
+        const spilloverRatio = remainingTokensToBill / Math.max(1, estimatedTotalTokens);
+        const feePercent = await getNumber("PLATFORM_FEE_PERCENT", 0);
+        const totalEstimated = requestCost({
+          inputTokens,
+          outputTokens: maxOut,
+          inputPricePerMillion: effectivePricing.pricing.inputPerMillion,
+          outputPricePerMillion: effectivePricing.pricing.outputPerMillion,
+          cachedInputPricePerMillion: effectivePricing.pricing.cachedInputPerMillion,
+          platformFeePercent: feePercent
+        });
+        const estimated = Math.ceil(totalEstimated * spilloverRatio);
+        try {
+          await enforceSpendLimitsBeforeRequest({ userId: auth.user.id, apiKey: auth.apiKey, estimatedPaise: estimated });
+          await reserveBalance({ userId: auth.user.id, requestId, amountPaise: estimated });
+          hasReservation = true;
+        } catch (err) {
+          if (promoTokensReserved > 0) {
+            await releasePromotionalTokens({ userId: auth.user.id, reservedTokens: promoTokensReserved });
+            promoTokensReserved = 0;
+          }
+          throw err;
+        }
+        isFree = false;
+      } else {
+        isFree = true;
+      }
     }
     const decision = routeRequest(candidates, {
       planSlug: plan.slug,
@@ -11682,6 +12270,10 @@ var messagesRoutes = async (app) => {
     });
     if (!decision) {
       if (freeTokensReserved > 0) await releaseDailyFreeTokens({ userId: auth.user.id, reservedTokens: freeTokensReserved }).catch(() => {
+      });
+      if (promoTokensReserved > 0) await releasePromotionalTokens({ userId: auth.user.id, reservedTokens: promoTokensReserved }).catch(() => {
+      });
+      if (allowanceIdUsed && allowanceReservedPaise > 0) await releaseSubscriptionAllowance({ allowanceId: allowanceIdUsed, userId: auth.user.id, requestId }).catch(() => {
       });
       if (hasReservation) await releaseReservation({ userId: auth.user.id, requestId }).catch(() => {
       });
@@ -11749,6 +12341,14 @@ var messagesRoutes = async (app) => {
           });
           freeTokensReserved = 0;
         }
+        if (promoTokensReserved > 0) {
+          await releasePromotionalTokens({
+            userId: auth.user.id,
+            reservedTokens: promoTokensReserved
+          }).catch(() => {
+          });
+          promoTokensReserved = 0;
+        }
         if (allowanceIdUsed && allowanceReservedPaise > 0) {
           await releaseSubscriptionAllowance({
             allowanceId: allowanceIdUsed,
@@ -11809,6 +12409,14 @@ var messagesRoutes = async (app) => {
           }
           cost = allowSettle.allowanceDeductedPaise + walletDeducted;
         } else {
+          if (promoTokensReserved > 0) {
+            await releasePromotionalTokens({
+              userId: auth.user.id,
+              reservedTokens: promoTokensReserved
+            }).catch(() => {
+            });
+            promoTokensReserved = 0;
+          }
           if (allowanceIdUsed && allowanceReservedPaise > 0) {
             await releaseSubscriptionAllowance({ allowanceId: allowanceIdUsed, userId: auth.user.id, requestId }).catch(() => {
             });
@@ -11824,6 +12432,21 @@ var messagesRoutes = async (app) => {
             });
             spilloverPaidTokens = settlement.spilloverPaidTokens;
             if (spilloverPaidTokens === 0) isFree = true;
+          }
+          if (promoTokensReserved > 0 && spilloverPaidTokens > 0) {
+            const promoSettle = await settlePromotionalTokens({
+              userId: auth.user.id,
+              requestId,
+              reservedTokens: promoTokensReserved,
+              actualTokens: spilloverPaidTokens,
+              modelSlug: slug2,
+              providerSlug: params.providerSlug
+            });
+            spilloverPaidTokens = promoSettle.spilloverPaidTokens;
+            if (promoSettle.promoTokensSettled > 0 && spilloverPaidTokens === 0) isFree = true;
+          } else if (promoTokensReserved > 0 && spilloverPaidTokens === 0) {
+            await releasePromotionalTokens({ userId: auth.user.id, reservedTokens: promoTokensReserved }).catch(() => {
+            });
           }
           if (spilloverPaidTokens > 0 && !isFree && (usage2.prompt_tokens > 0 || usage2.completion_tokens > 0)) {
             const feePercent = await getNumber("PLATFORM_FEE_PERCENT", 0);
@@ -11893,13 +12516,13 @@ var messagesRoutes = async (app) => {
         errorCode: params.errorCode ?? null,
         errorMessage: params.errorMessage ?? null,
         providerId: params.providerId
-      }).where(eq13(requests.id, requestId));
+      }).where(eq14(requests.id, requestId));
       if (auth.apiKey) {
         await db2.update(apiKeys).set({
-          requestCount: sql10`${apiKeys.requestCount} + 1`,
-          spendPaise: sql10`${apiKeys.spendPaise} + ${cost}`,
+          requestCount: sql11`${apiKeys.requestCount} + 1`,
+          spendPaise: sql11`${apiKeys.spendPaise} + ${cost}`,
           lastUsedAt: /* @__PURE__ */ new Date()
-        }).where(eq13(apiKeys.id, auth.apiKey.id));
+        }).where(eq14(apiKeys.id, auth.apiKey.id));
       }
       if (params.errorCode) {
         eventHub.publish(auth.user.id, "usage.request.failed", {
@@ -12234,8 +12857,8 @@ data: ${JSON.stringify(data)}
 
 // apps/api/src/routes/wallet.ts
 import { z as z5 } from "zod";
-import { createHmac as createHmac2, randomUUID as randomUUID2, timingSafeEqual as timingSafeEqual4 } from "node:crypto";
-import { and as and12, desc as desc7, eq as eq14, sql as sql11 } from "drizzle-orm";
+import { createHmac as createHmac3, randomUUID as randomUUID2, timingSafeEqual as timingSafeEqual4 } from "node:crypto";
+import { and as and12, desc as desc8, eq as eq15, sql as sql12 } from "drizzle-orm";
 var SUPPORTED_PAYMENT_METHODS_INR = [
   { id: "upi", label: "UPI (GPay, PhonePe, Paytm, BHIM)", supported: true },
   { id: "rupay", label: "RuPay Debit Cards", supported: true },
@@ -12251,7 +12874,7 @@ async function evaluateCoupon(params) {
     return { coupon: null, discountPaise: 0, bonusPaise: 0, code: null };
   }
   const db2 = await getDb();
-  const rows = await db2.select().from(coupons).where(eq14(coupons.code, cleanCode));
+  const rows = await db2.select().from(coupons).where(eq15(coupons.code, cleanCode));
   const c = rows[0];
   const now = /* @__PURE__ */ new Date();
   if (!c || !c.active) throw new ApiError("invalid_request", `Coupon code '${cleanCode}' is invalid or inactive.`);
@@ -12267,7 +12890,7 @@ async function evaluateCoupon(params) {
     throw new ApiError("invalid_request", `Coupon '${cleanCode}' requires a minimum amount of ${formatMoney(c.minOrderPaise)}.`);
   }
   if (params.userId) {
-    const userUses = await db2.select({ n: sql11`count(*)::int` }).from(couponRedemptions).where(and12(eq14(couponRedemptions.couponId, c.id), eq14(couponRedemptions.userId, params.userId)));
+    const userUses = await db2.select({ n: sql12`count(*)::int` }).from(couponRedemptions).where(and12(eq15(couponRedemptions.couponId, c.id), eq15(couponRedemptions.userId, params.userId)));
     if (Number(userUses[0]?.n ?? 0) >= c.perUserLimit) {
       throw new ApiError("invalid_request", `You have already used coupon '${cleanCode}'.`);
     }
@@ -12319,7 +12942,7 @@ async function walletRoutes(app) {
     const user = await requireUser(request);
     const db2 = await getDb();
     const [rows, summary] = await Promise.all([
-      db2.select().from(walletTransactions).where(eq14(walletTransactions.userId, user.id)).orderBy(desc7(walletTransactions.createdAt)).limit(50),
+      db2.select().from(walletTransactions).where(eq15(walletTransactions.userId, user.id)).orderBy(desc8(walletTransactions.createdAt)).limit(50),
       getWalletFinancialSummary(user.id)
     ]);
     return {
@@ -12406,7 +13029,7 @@ async function walletRoutes(app) {
   });
   app.get("/wallet/packages", async () => {
     const db2 = await getDb();
-    const rows = await db2.select().from(creditPackages).where(eq14(creditPackages.active, true));
+    const rows = await db2.select().from(creditPackages).where(eq15(creditPackages.active, true));
     return {
       items: rows.sort((a, b) => a.sortOrder - b.sortOrder).map((p) => ({
         id: p.id,
@@ -12451,7 +13074,7 @@ async function walletRoutes(app) {
       baseMinor = body.customAmountPaise;
       slugLabel = `custom-${baseMinor}`;
     } else if (body.packageSlug) {
-      dbPkg = (await db2.select().from(creditPackages).where(eq14(creditPackages.slug, body.packageSlug)))[0];
+      dbPkg = (await db2.select().from(creditPackages).where(eq15(creditPackages.slug, body.packageSlug)))[0];
       const STATIC_PACKAGES = {
         "starter-100": { priceMinor: 1e4, bonusPaise: 0, name: "Starter Pack", currency: "INR" },
         "pro-500": { priceMinor: 5e4, bonusPaise: 5e3, name: "Pro Pack", currency: "INR" },
@@ -12473,7 +13096,7 @@ async function walletRoutes(app) {
       throw new ApiError("invalid_request", "Provide either customAmountPaise (min \u20B91 / 100 paise) or packageSlug.");
     }
     if (body.idempotencyKey) {
-      const existing = await db2.select().from(payments).where(eq14(payments.idempotencyKey, body.idempotencyKey));
+      const existing = await db2.select().from(payments).where(eq15(payments.idempotencyKey, body.idempotencyKey));
       if (existing.length > 0) {
         const p = existing[0];
         return reply.send({
@@ -12540,12 +13163,12 @@ async function walletRoutes(app) {
     });
     if (!res.ok) {
       const text7 = await res.text();
-      await db2.update(payments).set({ status: "failed", failureReason: text7.slice(0, 200), updatedAt: /* @__PURE__ */ new Date() }).where(eq14(payments.id, payment.id)).catch(() => {
+      await db2.update(payments).set({ status: "failed", failureReason: text7.slice(0, 200), updatedAt: /* @__PURE__ */ new Date() }).where(eq15(payments.id, payment.id)).catch(() => {
       });
       throw new ApiError("provider_error", `Payment gateway rejected this amount/order: ${text7.slice(0, 200)}`);
     }
     const order = await res.json();
-    await db2.update(payments).set({ gatewayOrderId: order.id, updatedAt: /* @__PURE__ */ new Date() }).where(eq14(payments.id, payment.id));
+    await db2.update(payments).set({ gatewayOrderId: order.id, updatedAt: /* @__PURE__ */ new Date() }).where(eq15(payments.id, payment.id));
     return reply.send({
       paymentId: payment.id,
       invoice,
@@ -12575,14 +13198,14 @@ async function walletRoutes(app) {
     if (!secret) {
       throw new ApiError("provider_unavailable", "Payment verification is not configured.");
     }
-    const expected = createHmac2("sha256", secret).update(`${body.razorpayOrderId}|${body.razorpayPaymentId}`).digest("hex");
+    const expected = createHmac3("sha256", secret).update(`${body.razorpayOrderId}|${body.razorpayPaymentId}`).digest("hex");
     const expectedBuf = Buffer.from(expected, "utf8");
     const receivedBuf = Buffer.from(body.razorpaySignature, "utf8");
     if (expectedBuf.length !== receivedBuf.length || !timingSafeEqual4(expectedBuf, receivedBuf)) {
       throw new ApiError("forbidden", "Payment verification failed: invalid signature.");
     }
     const db2 = await getDb();
-    const paymentRows = await db2.select().from(payments).where(eq14(payments.id, body.paymentId));
+    const paymentRows = await db2.select().from(payments).where(eq15(payments.id, body.paymentId));
     const payment = paymentRows[0];
     if (!payment) {
       throw new ApiError("not_found", "Payment record not found.");
@@ -12603,7 +13226,7 @@ async function walletRoutes(app) {
         gatewayPaymentId: body.razorpayPaymentId,
         creditedAt: /* @__PURE__ */ new Date(),
         updatedAt: /* @__PURE__ */ new Date()
-      }).where(eq14(payments.id, payment.id));
+      }).where(eq15(payments.id, payment.id));
       const activated = await activateSubscriptionForPayment({
         userId: user.id,
         planSlug: paymentMeta.planSlug || "ai-text-combo",
@@ -12656,7 +13279,7 @@ async function walletRoutes(app) {
       gatewayPaymentId: body.razorpayPaymentId,
       creditedAt: /* @__PURE__ */ new Date(),
       updatedAt: /* @__PURE__ */ new Date()
-    }).where(eq14(payments.id, payment.id));
+    }).where(eq15(payments.id, payment.id));
     if (paymentMeta?.couponId) {
       await db2.insert(couponRedemptions).values({
         couponId: paymentMeta.couponId,
@@ -12665,24 +13288,24 @@ async function walletRoutes(app) {
         discountAppliedPaise: payment.discountPaise
       }).catch(() => {
       });
-      await db2.update(coupons).set({ usedCount: sql11`${coupons.usedCount} + 1` }).where(eq14(coupons.id, paymentMeta.couponId)).catch(() => {
+      await db2.update(coupons).set({ usedCount: sql12`${coupons.usedCount} + 1` }).where(eq15(coupons.id, paymentMeta.couponId)).catch(() => {
       });
     }
     const planSlug = paymentMeta?.packageSlug;
     if (planSlug && (planSlug === "builder" || planSlug === "pro" || planSlug === "builder-usd" || planSlug === "pro-usd")) {
       const targetSlug = planSlug.replace("-usd", "");
-      const planRows = await db2.select().from(plans).where(eq14(plans.slug, targetSlug));
+      const planRows = await db2.select().from(plans).where(eq15(plans.slug, targetSlug));
       const planRow = planRows[0];
       if (planRow) {
         const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1e3);
-        const existingSub = await db2.select().from(subscriptions).where(eq14(subscriptions.userId, user.id));
+        const existingSub = await db2.select().from(subscriptions).where(eq15(subscriptions.userId, user.id));
         if (existingSub.length > 0) {
           await db2.update(subscriptions).set({
             planId: planRow.id,
             status: "active",
             startedAt: /* @__PURE__ */ new Date(),
             expiresAt
-          }).where(eq14(subscriptions.userId, user.id));
+          }).where(eq15(subscriptions.userId, user.id));
         } else {
           await db2.insert(subscriptions).values({
             userId: user.id,
@@ -12714,7 +13337,7 @@ async function walletRoutes(app) {
       throw new ApiError("forbidden", "Webhook not configured or signature missing.");
     }
     const raw = request.rawBody ?? JSON.stringify(request.body);
-    const expected = createHmac2("sha256", env.razorpayWebhookSecret).update(raw).digest("hex");
+    const expected = createHmac3("sha256", env.razorpayWebhookSecret).update(raw).digest("hex");
     const expectedBuf = Buffer.from(expected, "utf8");
     const signatureBuf = Buffer.from(signature, "utf8");
     if (expectedBuf.length !== signatureBuf.length || !timingSafeEqual4(expectedBuf, signatureBuf)) {
@@ -12727,7 +13350,7 @@ async function walletRoutes(app) {
     const orderId = paymentEntity?.order_id || event.payload?.order?.entity?.id;
     const eventId = `${event.event}:${refundEntity?.id ?? paymentEntity?.id ?? subscriptionEntity?.id ?? "unknown"}:${orderId ?? ""}`;
     const db2 = await getDb();
-    const existingEvents = await db2.select().from(paymentWebhooks).where(eq14(paymentWebhooks.eventId, eventId));
+    const existingEvents = await db2.select().from(paymentWebhooks).where(eq15(paymentWebhooks.eventId, eventId));
     if (existingEvents.length > 0) return reply.send({ status: "duplicate_ignored" });
     await db2.insert(paymentWebhooks).values({
       eventId,
@@ -12741,7 +13364,7 @@ async function walletRoutes(app) {
         gatewayPaymentId: paymentEntity?.id ?? null,
         failureReason: paymentEntity?.error_description ?? "Payment failed at gateway.",
         updatedAt: /* @__PURE__ */ new Date()
-      }).where(eq14(payments.gatewayOrderId, orderId));
+      }).where(eq15(payments.gatewayOrderId, orderId));
       return reply.send({ status: "failure_recorded" });
     }
     if ((event.event === "refund.processed" || event.event === "refund.created") && refundEntity?.payment_id) {
@@ -12750,17 +13373,17 @@ async function walletRoutes(app) {
         refundId: refundEntity.id ?? null,
         refundedAt: /* @__PURE__ */ new Date(),
         updatedAt: /* @__PURE__ */ new Date()
-      }).where(eq14(payments.gatewayPaymentId, refundEntity.payment_id));
+      }).where(eq15(payments.gatewayPaymentId, refundEntity.payment_id));
       return reply.send({ status: "refund_recorded" });
     }
     if (event.event === "subscription.cancelled" && subscriptionEntity?.id) {
-      await db2.update(subscriptions).set({ status: "cancelled", cancelAtPeriodEnd: true, cancelledAt: /* @__PURE__ */ new Date() }).where(eq14(subscriptions.gatewaySubscriptionId, subscriptionEntity.id));
+      await db2.update(subscriptions).set({ status: "cancelled", cancelAtPeriodEnd: true, cancelledAt: /* @__PURE__ */ new Date() }).where(eq15(subscriptions.gatewaySubscriptionId, subscriptionEntity.id));
       return reply.send({ status: "subscription_cancelled" });
     }
     if (event.event !== "payment.captured" && event.event !== "order.paid" && event.event !== "subscription.activated" && event.event !== "subscription.charged") {
       return reply.send({ status: "ignored" });
     }
-    const paymentRows = orderId ? await db2.select().from(payments).where(eq14(payments.gatewayOrderId, orderId)) : [];
+    const paymentRows = orderId ? await db2.select().from(payments).where(eq15(payments.gatewayOrderId, orderId)) : [];
     const payment = paymentRows[0];
     if (!payment) {
       if ((event.event === "subscription.activated" || event.event === "subscription.charged") && subscriptionEntity?.notes?.user_id) {
@@ -12786,7 +13409,7 @@ async function walletRoutes(app) {
         gatewayPaymentId: paymentEntity?.id ?? null,
         creditedAt: /* @__PURE__ */ new Date(),
         updatedAt: /* @__PURE__ */ new Date()
-      }).where(eq14(payments.id, payment.id));
+      }).where(eq15(payments.id, payment.id));
       await activateSubscriptionForPayment({
         userId: payment.userId,
         planSlug: webhookMeta.planSlug || "pro-unlimited",
@@ -12824,22 +13447,22 @@ async function walletRoutes(app) {
       gatewayPaymentId: paymentEntity?.id ?? null,
       creditedAt: /* @__PURE__ */ new Date(),
       updatedAt: /* @__PURE__ */ new Date()
-    }).where(eq14(payments.id, payment.id));
+    }).where(eq15(payments.id, payment.id));
     const planSlug = webhookMeta?.packageSlug;
     if (planSlug && (planSlug === "builder" || planSlug === "pro" || planSlug === "builder-usd" || planSlug === "pro-usd")) {
       const targetSlug = planSlug.replace("-usd", "");
-      const planRows = await db2.select().from(plans).where(eq14(plans.slug, targetSlug));
+      const planRows = await db2.select().from(plans).where(eq15(plans.slug, targetSlug));
       const planRow = planRows[0];
       if (planRow) {
         const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1e3);
-        const existingSub = await db2.select().from(subscriptions).where(eq14(subscriptions.userId, payment.userId));
+        const existingSub = await db2.select().from(subscriptions).where(eq15(subscriptions.userId, payment.userId));
         if (existingSub.length > 0) {
           await db2.update(subscriptions).set({
             planId: planRow.id,
             status: "active",
             startedAt: /* @__PURE__ */ new Date(),
             expiresAt
-          }).where(eq14(subscriptions.userId, payment.userId));
+          }).where(eq15(subscriptions.userId, payment.userId));
         } else {
           await db2.insert(subscriptions).values({
             userId: payment.userId,
@@ -12866,7 +13489,7 @@ async function walletRoutes(app) {
     const user = await requireUser(request);
     const { id } = request.params;
     const db2 = await getDb();
-    const rows = await db2.select().from(payments).where(eq14(payments.id, id));
+    const rows = await db2.select().from(payments).where(eq15(payments.id, id));
     const p = rows[0];
     if (!p || p.userId !== user.id) throw new ApiError("not_found", "Payment not found.");
     return {
@@ -12891,9 +13514,9 @@ async function walletRoutes(app) {
     const user = await requireUser(request);
     const { id } = request.params;
     const db2 = await getDb();
-    const [p] = await db2.select().from(payments).where(eq14(payments.id, id));
+    const [p] = await db2.select().from(payments).where(eq15(payments.id, id));
     if (!p || p.userId !== user.id) throw new ApiError("not_found", "Payment receipt not found.");
-    const [u] = await db2.select({ email: users.email, name: users.name }).from(users).where(eq14(users.id, user.id));
+    const [u] = await db2.select({ email: users.email, name: users.name }).from(users).where(eq15(users.id, user.id));
     const cur = p.currency === "USD" ? "USD" : "INR";
     const meta = p.metadata ?? {};
     return {
@@ -12917,7 +13540,7 @@ async function walletRoutes(app) {
   app.get("/payments", async (request) => {
     const user = await requireUser(request);
     const db2 = await getDb();
-    const rows = await db2.select().from(payments).where(eq14(payments.userId, user.id)).orderBy(desc7(payments.createdAt)).limit(50);
+    const rows = await db2.select().from(payments).where(eq15(payments.userId, user.id)).orderBy(desc8(payments.createdAt)).limit(50);
     return {
       items: rows.map((p) => ({
         id: p.id,
@@ -12939,20 +13562,20 @@ async function walletRoutes(app) {
 
 // apps/api/src/routes/promotions.ts
 import { z as z6 } from "zod";
-import { and as and13, desc as desc8, eq as eq15, gt as gt6, lt, sql as sql12 } from "drizzle-orm";
+import { and as and13, desc as desc9, eq as eq16, gt as gt6, lt, sql as sql13 } from "drizzle-orm";
 async function getActiveCampaign() {
   const db2 = await getDb();
   const now = /* @__PURE__ */ new Date();
-  const rows = await db2.select().from(astraCampaigns).where(and13(eq15(astraCampaigns.active, true), lt(astraCampaigns.startsAt, now))).orderBy(desc8(astraCampaigns.startsAt));
+  const rows = await db2.select().from(astraCampaigns).where(and13(eq16(astraCampaigns.active, true), lt(astraCampaigns.startsAt, now))).orderBy(desc9(astraCampaigns.startsAt));
   return rows.find((c) => !c.endsAt || c.endsAt > now) ?? null;
 }
 async function getOrCreatePersonalCode(userId, campaignId) {
   const db2 = await getDb();
-  const existing = await db2.select().from(giftCodes).where(and13(eq15(giftCodes.ownerUserId, userId), eq15(giftCodes.campaignId, campaignId)));
+  const existing = await db2.select().from(giftCodes).where(and13(eq16(giftCodes.ownerUserId, userId), eq16(giftCodes.campaignId, campaignId)));
   if (existing[0]) return existing[0].code;
   for (let attempt = 0; attempt < 8; attempt++) {
     const code = `PRO-${randomCode(6)}`;
-    const clash = await db2.select({ id: giftCodes.id }).from(giftCodes).where(eq15(giftCodes.code, code));
+    const clash = await db2.select({ id: giftCodes.id }).from(giftCodes).where(eq16(giftCodes.code, code));
     if (clash.length === 0) {
       await db2.insert(giftCodes).values({ campaignId, code, ownerUserId: userId, status: "active" });
       return code;
@@ -12970,7 +13593,7 @@ async function promotionRoutes(app) {
     try {
       const user = await requireUser(request);
       const db2 = await getDb();
-      const ent = await db2.select().from(astraEntitlements).where(and13(eq15(astraEntitlements.userId, user.id), eq15(astraEntitlements.status, "active"), gt6(astraEntitlements.expiresAt, /* @__PURE__ */ new Date()))).orderBy(desc8(astraEntitlements.activatedAt));
+      const ent = await db2.select().from(astraEntitlements).where(and13(eq16(astraEntitlements.userId, user.id), eq16(astraEntitlements.status, "active"), gt6(astraEntitlements.expiresAt, /* @__PURE__ */ new Date()))).orderBy(desc9(astraEntitlements.activatedAt));
       if (ent[0]) {
         const msLeft = ent[0].expiresAt.getTime() - Date.now();
         entitlement = { activatedAt: ent[0].activatedAt.toISOString(), expiresAt: ent[0].expiresAt.toISOString(), daysLeft: Math.max(0, Math.ceil(msLeft / 864e5)) };
@@ -13004,7 +13627,7 @@ async function promotionRoutes(app) {
     const db2 = await getDb();
     const campaign = await getActiveCampaign();
     if (!campaign) throw new ApiError("campaign_inactive", "No active Astra campaign.");
-    const codes = await db2.select().from(giftCodes).where(eq15(giftCodes.code, rawCode));
+    const codes = await db2.select().from(giftCodes).where(eq16(giftCodes.code, rawCode));
     const code = codes[0];
     if (!code) throw new ApiError("invalid_code", "This code is not valid.");
     if (code.status !== "active") throw new ApiError("invalid_code", "This code has been suspended or revoked.");
@@ -13012,7 +13635,7 @@ async function promotionRoutes(app) {
     if (code.ownerUserId && code.ownerUserId === user.id) {
       throw new ApiError("self_redemption_not_allowed", "You cannot redeem your own referral code. Share it with a friend instead.");
     }
-    const already = await db2.select().from(giftCodeRedemptions).where(and13(eq15(giftCodeRedemptions.codeId, code.id), eq15(giftCodeRedemptions.redeemerUserId, user.id)));
+    const already = await db2.select().from(giftCodeRedemptions).where(and13(eq16(giftCodeRedemptions.codeId, code.id), eq16(giftCodeRedemptions.redeemerUserId, user.id)));
     if (already.length > 0) throw new ApiError("already_redeemed", "You have already redeemed this code.");
     const maxPerCode = code.maxRedemptions ?? campaign.maxRedemptionsPerCode ?? null;
     if (!campaign.allowMultiRedeem && code.redemptionCount > 0) {
@@ -13026,7 +13649,7 @@ async function promotionRoutes(app) {
     try {
       await db2.transaction(async (tx) => {
         await tx.insert(giftCodeRedemptions).values({ campaignId: campaign.id, codeId: code.id, redeemerUserId: user.id });
-        await tx.update(giftCodes).set({ redemptionCount: sql12`${giftCodes.redemptionCount} + 1` }).where(eq15(giftCodes.id, code.id));
+        await tx.update(giftCodes).set({ redemptionCount: sql13`${giftCodes.redemptionCount} + 1` }).where(eq16(giftCodes.id, code.id));
         await tx.insert(astraEntitlements).values({ userId: user.id, campaignId: campaign.id, sourceCodeId: code.id, activatedAt, expiresAt, status: "active" });
         await tx.insert(notifications).values({
           userId: user.id,
@@ -13060,10 +13683,10 @@ async function promotionRoutes(app) {
     if (!campaign) throw new ApiError("campaign_inactive", "No active campaign.");
     const db2 = await getDb();
     const code = await getOrCreatePersonalCode(user.id, campaign.id);
-    const codes = await db2.select().from(giftCodes).where(eq15(giftCodes.code, code));
+    const codes = await db2.select().from(giftCodes).where(eq16(giftCodes.code, code));
     const codeRow = codes[0];
-    const redemptions = await db2.select({ count: sql12`count(*)::int` }).from(giftCodeRedemptions).where(eq15(giftCodeRedemptions.codeId, codeRow.id));
-    const activeCount = await db2.select({ count: sql12`count(*)::int` }).from(astraEntitlements).where(and13(eq15(astraEntitlements.sourceCodeId, codeRow.id), eq15(astraEntitlements.status, "active"), gt6(astraEntitlements.expiresAt, /* @__PURE__ */ new Date())));
+    const redemptions = await db2.select({ count: sql13`count(*)::int` }).from(giftCodeRedemptions).where(eq16(giftCodeRedemptions.codeId, codeRow.id));
+    const activeCount = await db2.select({ count: sql13`count(*)::int` }).from(astraEntitlements).where(and13(eq16(astraEntitlements.sourceCodeId, codeRow.id), eq16(astraEntitlements.status, "active"), gt6(astraEntitlements.expiresAt, /* @__PURE__ */ new Date())));
     return {
       code,
       sharePath: `/redeem?code=${code}`,
@@ -13172,15 +13795,50 @@ async function promotionRoutes(app) {
   app.post("/api/promotions/activate", activatePromoHandler);
 }
 
+// apps/api/src/routes/referrals.ts
+async function referralRoutes(app) {
+  app.get("/r/:code", async (request, reply) => {
+    const { code } = request.params;
+    const existingSession = await resolveSessionUser(request, reply).catch(() => null);
+    if (existingSession) {
+      return reply.redirect("/dashboard");
+    }
+    const alreadyValidCookie = await extractValidReferralCookieCode(request).catch(() => null);
+    if (!alreadyValidCookie && code) {
+      const owner = await resolveReferralCodeOwner(code).catch(() => null);
+      if (owner) {
+        setReferralCookie(reply, owner.referralCode);
+      }
+    }
+    return reply.redirect("/signup");
+  });
+  app.get("/referrals/resolve/:code", async (request) => {
+    const { code } = request.params;
+    const owner = await resolveReferralCodeOwner(code).catch(() => null);
+    return { valid: Boolean(owner), code: owner?.referralCode ?? null };
+  });
+  const getMyReferralsHandler = async (request) => {
+    const user = await requireUser(request);
+    return await getReferralDashboardSummary(user.id);
+  };
+  app.get("/referrals/me", getMyReferralsHandler);
+  app.get("/api/referrals/me", getMyReferralsHandler);
+  app.post("/referrals/claim-pending", async (request) => {
+    const user = await requireUser(request);
+    const res = await awardPendingReferralOnSignIn(user.id).catch(() => ({ rewarded: false }));
+    return res;
+  });
+}
+
 // apps/api/src/routes/admin.ts
 import { z as z7 } from "zod";
-import { and as and14, desc as desc9, eq as eq16, gte as gte4, sql as sql13 } from "drizzle-orm";
+import { and as and14, desc as desc10, eq as eq17, gte as gte4, sql as sql14 } from "drizzle-orm";
 async function runHealthCheck(providerId) {
   const db2 = await getDb();
-  const rows = await db2.select().from(providers).where(eq16(providers.id, providerId));
+  const rows = await db2.select().from(providers).where(eq17(providers.id, providerId));
   const provider = rows[0];
   if (!provider) throw new ApiError("not_found", "Provider not found.");
-  const creds = await db2.select().from(providerCredentials).where(eq16(providerCredentials.providerId, providerId));
+  const creds = await db2.select().from(providerCredentials).where(eq17(providerCredentials.providerId, providerId));
   const candidate = {
     linkId: "",
     providerId: provider.id,
@@ -13202,7 +13860,7 @@ async function runHealthCheck(providerId) {
   const result = await adapter.healthCheck();
   const status = result.available ? "active" : creds.length > 0 ? "degraded" : "unknown";
   await db2.insert(providerHealth).values({ providerId, available: result.available, latencyMs: result.latencyMs, successRateBp: result.available ? 1e4 : 0, errorRateBp: result.available ? 0 : 1e4, message: result.message ?? null });
-  await db2.update(providers).set({ status, healthMessage: result.message ?? null, lastHealthAt: /* @__PURE__ */ new Date(), updatedAt: /* @__PURE__ */ new Date() }).where(eq16(providers.id, providerId));
+  await db2.update(providers).set({ status, healthMessage: result.message ?? null, lastHealthAt: /* @__PURE__ */ new Date(), updatedAt: /* @__PURE__ */ new Date() }).where(eq17(providers.id, providerId));
   return { available: result.available, latencyMs: result.latencyMs, message: result.message ?? null, status };
 }
 var providerSchema = z7.object({
@@ -13258,7 +13916,7 @@ var pricingTierPatchSchema = z7.object({
 });
 async function assertPricingTier(slug2) {
   const db2 = await getDb();
-  const rows = await db2.select({ id: pricingTiers.id }).from(pricingTiers).where(eq16(pricingTiers.slug, slug2));
+  const rows = await db2.select({ id: pricingTiers.id }).from(pricingTiers).where(eq17(pricingTiers.slug, slug2));
   if (!rows[0]) throw new ApiError("invalid_request", `Unknown pricing tier '${slug2}'.`);
 }
 async function adminRoutes(app) {
@@ -13266,14 +13924,14 @@ async function adminRoutes(app) {
     await requireRole(request, ["admin", "support"]);
     const db2 = await getDb();
     const since = new Date(Date.now() - 30 * 864e5);
-    const [userCount] = await db2.select({ n: sql13`count(*)::int` }).from(users);
-    const [reqCount] = await db2.select({ n: sql13`count(*)::int` }).from(requests).where(gte4(requests.createdAt, since));
-    const revenue = await db2.select({ total: sql13`coalesce(sum(${payments.amountPaise}),0)::bigint` }).from(payments).where(eq16(payments.status, "captured"));
-    const spend = await db2.select({ total: sql13`coalesce(sum(-${walletTransactions.amountPaise}),0)::bigint` }).from(walletTransactions).where(eq16(walletTransactions.type, "usage"));
-    const balance = await db2.select({ total: sql13`coalesce(sum(${wallets.balancePaise}),0)::bigint` }).from(wallets);
-    const [redemptions] = await db2.select({ n: sql13`count(*)::int` }).from(giftCodeRedemptions);
-    const [ents] = await db2.select({ n: sql13`count(*)::int` }).from(astraEntitlements).where(gte4(astraEntitlements.expiresAt, /* @__PURE__ */ new Date()));
-    const [freeReqs] = await db2.select({ n: sql13`count(*)::int` }).from(requests).where(and14(gte4(requests.createdAt, since), eq16(requests.isFree, true)));
+    const [userCount] = await db2.select({ n: sql14`count(*)::int` }).from(users);
+    const [reqCount] = await db2.select({ n: sql14`count(*)::int` }).from(requests).where(gte4(requests.createdAt, since));
+    const revenue = await db2.select({ total: sql14`coalesce(sum(${payments.amountPaise}),0)::bigint` }).from(payments).where(eq17(payments.status, "captured"));
+    const spend = await db2.select({ total: sql14`coalesce(sum(-${walletTransactions.amountPaise}),0)::bigint` }).from(walletTransactions).where(eq17(walletTransactions.type, "usage"));
+    const balance = await db2.select({ total: sql14`coalesce(sum(${wallets.balancePaise}),0)::bigint` }).from(wallets);
+    const [redemptions] = await db2.select({ n: sql14`count(*)::int` }).from(giftCodeRedemptions);
+    const [ents] = await db2.select({ n: sql14`count(*)::int` }).from(astraEntitlements).where(gte4(astraEntitlements.expiresAt, /* @__PURE__ */ new Date()));
+    const [freeReqs] = await db2.select({ n: sql14`count(*)::int` }).from(requests).where(and14(gte4(requests.createdAt, since), eq17(requests.isFree, true)));
     return {
       users: userCount?.n ?? 0,
       requests30d: reqCount?.n ?? 0,
@@ -13290,7 +13948,7 @@ async function adminRoutes(app) {
     await requireRole(request, ["admin", "support"]);
     const q = request.query;
     const db2 = await getDb();
-    const rows = await db2.select({ r: requests, u: email(users), m: slug(models), p: slug(providers) }).from(requests).leftJoin(users, eq16(users.id, requests.userId)).leftJoin(models, eq16(models.id, requests.modelId)).leftJoin(providers, eq16(providers.id, requests.providerId)).orderBy(desc9(requests.createdAt)).limit(Math.min(Number(q.limit ?? 50), 200));
+    const rows = await db2.select({ r: requests, u: email(users), m: slug(models), p: slug(providers) }).from(requests).leftJoin(users, eq17(users.id, requests.userId)).leftJoin(models, eq17(models.id, requests.modelId)).leftJoin(providers, eq17(providers.id, requests.providerId)).orderBy(desc10(requests.createdAt)).limit(Math.min(Number(q.limit ?? 50), 200));
     return { items: rows.map((x) => ({ id: x.r.id, createdAt: x.r.createdAt.toISOString(), user: x.u, model: x.m, provider: x.p, status: x.r.status, httpStatus: x.r.httpStatus, latencyMs: x.r.latencyMs, costPaise: x.r.costPaise, tokens: x.r.totalTokens, errorCode: x.r.errorCode })) };
   });
   app.get("/admin/providers", async (request) => {
@@ -13313,7 +13971,7 @@ async function adminRoutes(app) {
     const { id } = request.params;
     const body = providerSchema.partial().partial().parse(request.body);
     const db2 = await getDb();
-    const rows = await db2.update(providers).set({ ...body, updatedAt: /* @__PURE__ */ new Date() }).where(eq16(providers.id, id)).returning();
+    const rows = await db2.update(providers).set({ ...body, updatedAt: /* @__PURE__ */ new Date() }).where(eq17(providers.id, id)).returning();
     if (!rows[0]) throw new ApiError("not_found", "Provider not found.");
     await db2.insert(auditLogs).values({ actorUserId: admin.id, action: "provider.update", targetType: "provider", targetId: id, metadata: body });
     return { provider: rows[0] };
@@ -13323,7 +13981,7 @@ async function adminRoutes(app) {
     const { id } = request.params;
     const body = z7.object({ apiKey: z7.string().min(1).max(512) }).parse(request.body);
     const db2 = await getDb();
-    const prov = await db2.select().from(providers).where(eq16(providers.id, id));
+    const prov = await db2.select().from(providers).where(eq17(providers.id, id));
     if (!prov[0]) throw new ApiError("not_found", "Provider not found.");
     const enc = encryptSecret(body.apiKey);
     await db2.insert(providerCredentials).values({ providerId: id, keyName: "default", ciphertext: enc.ciphertext, iv: enc.iv, authTag: enc.authTag, active: true }).onConflictDoUpdate({ target: [providerCredentials.providerId, providerCredentials.keyName], set: { ciphertext: enc.ciphertext, iv: enc.iv, authTag: enc.authTag, active: true } });
@@ -13338,14 +13996,14 @@ async function adminRoutes(app) {
   app.get("/admin/models", async (request) => {
     await requireRole(request, ["admin", "support"]);
     const db2 = await getDb();
-    const rows = await db2.select({ m: models, p: modelPricing, t: pricingTiers }).from(models).leftJoin(modelPricing, eq16(modelPricing.modelId, models.id)).leftJoin(pricingTiers, eq16(pricingTiers.slug, models.pricingTier)).orderBy(models.rank);
+    const rows = await db2.select({ m: models, p: modelPricing, t: pricingTiers }).from(models).leftJoin(modelPricing, eq17(modelPricing.modelId, models.id)).leftJoin(pricingTiers, eq17(pricingTiers.slug, models.pricingTier)).orderBy(models.rank);
     return { items: rows.map((r) => ({ ...r.m, pricing: r.p, tier: r.t })) };
   });
   app.post("/admin/models", async (request, reply) => {
     const admin = await requireRole(request, ["admin"]);
     const body = modelSchema.parse(request.body);
     const db2 = await getDb();
-    const exists = await db2.select({ id: models.id }).from(models).where(eq16(models.slug, body.slug));
+    const exists = await db2.select({ id: models.id }).from(models).where(eq17(models.slug, body.slug));
     if (exists[0]) throw new ApiError("invalid_request", "A model with this slug already exists.");
     const pricingTier = body.pricingTier ?? null;
     if (pricingTier) await assertPricingTier(pricingTier);
@@ -13356,7 +14014,7 @@ async function adminRoutes(app) {
     await db2.insert(modelCapabilities).values({ modelId: model.id, reasoning: body.reasoning, toolCalls: body.toolCalls, vision: body.vision, structuredOutputs: body.structuredOutputs, streaming: true, jsonMode: true });
     if (body.isFree) await db2.insert(modelLimits).values({ modelId: model.id, perMinute: 1, perHour: 30, perDay: 200, concurrency: 1, queuePriority: 5 });
     for (const link of body.links) {
-      const prov = (await db2.select().from(providers).where(eq16(providers.slug, link.providerSlug)))[0];
+      const prov = (await db2.select().from(providers).where(eq17(providers.slug, link.providerSlug)))[0];
       if (!prov) continue;
       await db2.insert(modelProviders).values({ modelId: model.id, providerId: prov.id, providerModelId: link.providerModelId, priority: link.priority, status: "active" }).onConflictDoNothing();
     }
@@ -13380,10 +14038,10 @@ async function adminRoutes(app) {
     const db2 = await getDb();
     const { inputPerMillion, outputPerMillion, pricingTier, ...modelFields } = body;
     if (pricingTier) await assertPricingTier(pricingTier);
-    const updated = await db2.update(models).set({ ...modelFields, ...pricingTier !== void 0 && { pricingTier }, updatedAt: /* @__PURE__ */ new Date() }).where(eq16(models.id, id)).returning();
+    const updated = await db2.update(models).set({ ...modelFields, ...pricingTier !== void 0 && { pricingTier }, updatedAt: /* @__PURE__ */ new Date() }).where(eq17(models.id, id)).returning();
     if (!updated[0]) throw new ApiError("not_found", "Model not found.");
     if (inputPerMillion !== void 0 || outputPerMillion !== void 0) {
-      await db2.update(modelPricing).set({ ...inputPerMillion !== void 0 && { inputPerMillion }, ...outputPerMillion !== void 0 && { outputPerMillion } }).where(eq16(modelPricing.modelId, id));
+      await db2.update(modelPricing).set({ ...inputPerMillion !== void 0 && { inputPerMillion }, ...outputPerMillion !== void 0 && { outputPerMillion } }).where(eq17(modelPricing.modelId, id));
     }
     await db2.insert(auditLogs).values({ actorUserId: admin.id, action: "model.update", targetType: "model", targetId: id, metadata: body });
     return { model: updated[0] };
@@ -13399,7 +14057,7 @@ async function adminRoutes(app) {
     const admin = await requireRole(request, ["admin"]);
     const body = pricingTierSchema.parse(request.body);
     const db2 = await getDb();
-    const exists = await db2.select({ id: pricingTiers.id }).from(pricingTiers).where(eq16(pricingTiers.slug, body.slug));
+    const exists = await db2.select({ id: pricingTiers.id }).from(pricingTiers).where(eq17(pricingTiers.slug, body.slug));
     if (exists[0]) throw new ApiError("invalid_request", "A pricing tier with this slug already exists.");
     const [tier] = await db2.insert(pricingTiers).values(body).returning();
     await db2.insert(auditLogs).values({ actorUserId: admin.id, action: "pricing_tier.create", targetType: "pricing_tier", targetId: tier.id, metadata: { slug: body.slug } });
@@ -13410,7 +14068,7 @@ async function adminRoutes(app) {
     const { id } = request.params;
     const body = pricingTierPatchSchema.parse(request.body);
     const db2 = await getDb();
-    const rows = await db2.update(pricingTiers).set({ ...body, updatedAt: /* @__PURE__ */ new Date() }).where(eq16(pricingTiers.id, id)).returning();
+    const rows = await db2.update(pricingTiers).set({ ...body, updatedAt: /* @__PURE__ */ new Date() }).where(eq17(pricingTiers.id, id)).returning();
     if (!rows[0]) throw new ApiError("not_found", "Pricing tier not found.");
     await db2.insert(auditLogs).values({ actorUserId: admin.id, action: "pricing_tier.update", targetType: "pricing_tier", targetId: id, metadata: body });
     return { tier: rows[0] };
@@ -13422,9 +14080,9 @@ async function adminRoutes(app) {
     let rows;
     if (q.q) {
       const pattern = `%${q.q.toLowerCase()}%`;
-      rows = await db2.select().from(users).where(sql13`lower(${users.email}) LIKE ${pattern}`).orderBy(desc9(users.createdAt)).limit(Math.min(Number(q.limit ?? 50), 200));
+      rows = await db2.select().from(users).where(sql14`lower(${users.email}) LIKE ${pattern}`).orderBy(desc10(users.createdAt)).limit(Math.min(Number(q.limit ?? 50), 200));
     } else {
-      rows = await db2.select().from(users).orderBy(desc9(users.createdAt)).limit(Math.min(Number(q.limit ?? 50), 200));
+      rows = await db2.select().from(users).orderBy(desc10(users.createdAt)).limit(Math.min(Number(q.limit ?? 50), 200));
     }
     return { items: rows.map((u) => ({ id: u.id, email: u.email, name: u.name, role: u.role, status: u.status, createdAt: u.createdAt.toISOString() })) };
   });
@@ -13435,7 +14093,7 @@ async function adminRoutes(app) {
     if (body.role && admin.role !== "admin") throw new ApiError("forbidden", "Only admins can change roles.");
     if (body.role && id === admin.id) throw new ApiError("invalid_request", "You cannot change your own role.");
     const db2 = await getDb();
-    const rows = await db2.update(users).set({ ...body, updatedAt: /* @__PURE__ */ new Date() }).where(eq16(users.id, id)).returning();
+    const rows = await db2.update(users).set({ ...body, updatedAt: /* @__PURE__ */ new Date() }).where(eq17(users.id, id)).returning();
     if (!rows[0]) throw new ApiError("not_found", "User not found.");
     await db2.insert(auditLogs).values({ actorUserId: admin.id, action: "user.update", targetType: "user", targetId: id, metadata: body });
     return { user: { id: rows[0].id, email: rows[0].email, status: rows[0].status, role: rows[0].role } };
@@ -13445,27 +14103,27 @@ async function adminRoutes(app) {
     const { id } = request.params;
     const body = z7.object({ amountPaise: z7.number().int().min(-1e9).max(1e9).refine((n) => n !== 0, "Amount cannot be zero"), reason: z7.string().min(3).max(200) }).parse(request.body);
     const db2 = await getDb();
-    const target = await db2.select().from(users).where(eq16(users.id, id));
+    const target = await db2.select().from(users).where(eq17(users.id, id));
     if (!target[0]) throw new ApiError("not_found", "User not found.");
     if (body.amountPaise > 0) {
       await creditWallet({ userId: id, amountPaise: body.amountPaise, type: "adjustment", reference: `admin:${admin.id}`, idempotencyKey: `adj:${admin.id}:${Date.now()}`, metadata: { reason: body.reason } });
     } else if (body.amountPaise < 0) {
       await db2.insert(walletTransactions).values({ userId: id, type: "adjustment", amountPaise: body.amountPaise, balanceAfterPaise: -1, reference: `admin:${admin.id}`, metadata: { reason: body.reason } });
-      await db2.update(wallets).set({ balancePaise: sql13`GREATEST(${wallets.balancePaise} + ${body.amountPaise}, 0)`, updatedAt: /* @__PURE__ */ new Date() }).where(eq16(wallets.userId, id));
+      await db2.update(wallets).set({ balancePaise: sql14`GREATEST(${wallets.balancePaise} + ${body.amountPaise}, 0)`, updatedAt: /* @__PURE__ */ new Date() }).where(eq17(wallets.userId, id));
     }
     await db2.insert(auditLogs).values({ actorUserId: admin.id, action: "wallet.adjust", targetType: "user", targetId: id, metadata: { amountPaise: body.amountPaise, reason: body.reason } });
-    const w = await db2.select().from(wallets).where(eq16(wallets.userId, id));
+    const w = await db2.select().from(wallets).where(eq17(wallets.userId, id));
     return { balancePaise: w[0]?.balancePaise ?? 0 };
   });
   app.get("/admin/promotions/astra", async (request) => {
     await requireRole(request, ["admin", "support"]);
     const db2 = await getDb();
-    const campaign = (await db2.select().from(astraCampaigns).orderBy(desc9(astraCampaigns.createdAt)))[0];
+    const campaign = (await db2.select().from(astraCampaigns).orderBy(desc10(astraCampaigns.createdAt)))[0];
     if (!campaign) return { campaign: null, stats: null, codes: [] };
-    const [codeCount] = await db2.select({ n: sql13`count(*)::int` }).from(giftCodes).where(eq16(giftCodes.campaignId, campaign.id));
-    const [redCount] = await db2.select({ n: sql13`count(*)::int` }).from(giftCodeRedemptions).where(eq16(giftCodeRedemptions.campaignId, campaign.id));
-    const [activeUsers] = await db2.select({ n: sql13`count(*)::int` }).from(astraEntitlements).where(and14(eq16(astraEntitlements.campaignId, campaign.id), eq16(astraEntitlements.status, "active"), gte4(astraEntitlements.expiresAt, /* @__PURE__ */ new Date())));
-    const codes = await db2.select().from(giftCodes).where(eq16(giftCodes.campaignId, campaign.id)).orderBy(desc9(giftCodes.createdAt)).limit(200);
+    const [codeCount] = await db2.select({ n: sql14`count(*)::int` }).from(giftCodes).where(eq17(giftCodes.campaignId, campaign.id));
+    const [redCount] = await db2.select({ n: sql14`count(*)::int` }).from(giftCodeRedemptions).where(eq17(giftCodeRedemptions.campaignId, campaign.id));
+    const [activeUsers] = await db2.select({ n: sql14`count(*)::int` }).from(astraEntitlements).where(and14(eq17(astraEntitlements.campaignId, campaign.id), eq17(astraEntitlements.status, "active"), gte4(astraEntitlements.expiresAt, /* @__PURE__ */ new Date())));
+    const codes = await db2.select().from(giftCodes).where(eq17(giftCodes.campaignId, campaign.id)).orderBy(desc10(giftCodes.createdAt)).limit(200);
     return {
       campaign,
       stats: { totalCodes: codeCount?.n ?? 0, totalRedemptions: redCount?.n ?? 0, activeAstraUsers: activeUsers?.n ?? 0, conversions: codeCount?.n ? Math.round((redCount?.n ?? 0) / codeCount.n * 100) : 0 },
@@ -13485,9 +14143,9 @@ async function adminRoutes(app) {
       maxRedemptionsPerCode: z7.number().int().min(1).nullable().optional()
     }).parse(request.body);
     const db2 = await getDb();
-    const campaign = (await db2.select().from(astraCampaigns).orderBy(desc9(astraCampaigns.createdAt)))[0];
+    const campaign = (await db2.select().from(astraCampaigns).orderBy(desc10(astraCampaigns.createdAt)))[0];
     if (!campaign) throw new ApiError("not_found", "No campaign configured.");
-    const rows = await db2.update(astraCampaigns).set({ ...body, endsAt: body.endsAt === null ? null : body.endsAt ? new Date(body.endsAt) : void 0, updatedAt: /* @__PURE__ */ new Date() }).where(eq16(astraCampaigns.id, campaign.id)).returning();
+    const rows = await db2.update(astraCampaigns).set({ ...body, endsAt: body.endsAt === null ? null : body.endsAt ? new Date(body.endsAt) : void 0, updatedAt: /* @__PURE__ */ new Date() }).where(eq17(astraCampaigns.id, campaign.id)).returning();
     await db2.insert(auditLogs).values({ actorUserId: admin.id, action: "campaign.update", targetType: "astra_campaign", targetId: campaign.id, metadata: body });
     await loadSettings(true);
     return { campaign: rows[0] };
@@ -13496,14 +14154,14 @@ async function adminRoutes(app) {
     const admin = await requireRole(request, ["admin"]);
     const body = z7.object({ count: z7.number().int().min(1).max(500), ownerUserId: z7.string().uuid().nullable().optional(), maxRedemptions: z7.number().int().min(1).nullable().optional() }).parse(request.body);
     const db2 = await getDb();
-    const campaign = (await db2.select().from(astraCampaigns).orderBy(desc9(astraCampaigns.createdAt)))[0];
+    const campaign = (await db2.select().from(astraCampaigns).orderBy(desc10(astraCampaigns.createdAt)))[0];
     if (!campaign) throw new ApiError("not_found", "No campaign configured.");
     const created = [];
     for (let i = 0; i < body.count; i++) {
       let code = "";
       for (let attempt = 0; attempt < 10; attempt++) {
         code = `PRO-${randomCode(6)}`;
-        const clash = await db2.select({ id: giftCodes.id }).from(giftCodes).where(eq16(giftCodes.code, code));
+        const clash = await db2.select({ id: giftCodes.id }).from(giftCodes).where(eq17(giftCodes.code, code));
         if (!clash[0]) break;
       }
       await db2.insert(giftCodes).values({ campaignId: campaign.id, code, ownerUserId: body.ownerUserId ?? null, maxRedemptions: body.maxRedemptions ?? null, status: "active" });
@@ -13517,7 +14175,7 @@ async function adminRoutes(app) {
     const { id } = request.params;
     const body = z7.object({ status: z7.enum(["active", "suspended", "revoked"]) }).parse(request.body);
     const db2 = await getDb();
-    const rows = await db2.update(giftCodes).set({ status: body.status }).where(eq16(giftCodes.id, id)).returning();
+    const rows = await db2.update(giftCodes).set({ status: body.status }).where(eq17(giftCodes.id, id)).returning();
     if (!rows[0]) throw new ApiError("not_found", "Code not found.");
     await db2.insert(auditLogs).values({ actorUserId: admin.id, action: "code.status", targetType: "gift_code", targetId: id, metadata: { status: body.status } });
     return { code: rows[0] };
@@ -13527,7 +14185,7 @@ async function adminRoutes(app) {
     const db2 = await getDb();
     const [planList, versionList] = await Promise.all([
       db2.select().from(plans).orderBy(plans.sortOrder),
-      db2.select().from(planVersions).orderBy(desc9(planVersions.version)).limit(100)
+      db2.select().from(planVersions).orderBy(desc10(planVersions.version)).limit(100)
     ]);
     return { items: planList, versions: versionList };
   };
@@ -13559,7 +14217,7 @@ async function adminRoutes(app) {
       changeReason: z7.string().max(240).default("Admin created plan")
     }).parse(request.body);
     const db2 = await getDb();
-    const existing = await db2.select({ id: plans.id }).from(plans).where(eq16(plans.slug, body.slug));
+    const existing = await db2.select({ id: plans.id }).from(plans).where(eq17(plans.slug, body.slug));
     if (existing[0]) throw new ApiError("invalid_request", `Plan '${body.slug}' already exists.`);
     const now = /* @__PURE__ */ new Date();
     const [created] = await db2.insert(plans).values({
@@ -13637,7 +14295,7 @@ async function adminRoutes(app) {
       changeReason: z7.string().max(240).optional()
     }).parse(request.body);
     const db2 = await getDb();
-    const existingRows = await db2.select().from(plans).where(eq16(plans.id, id));
+    const existingRows = await db2.select().from(plans).where(eq17(plans.id, id));
     const current = existingRows[0];
     if (!current) throw new ApiError("not_found", "Plan not found.");
     const { changeReason, ...patchFields } = body;
@@ -13648,7 +14306,7 @@ async function adminRoutes(app) {
       ...patchFields,
       version: nextVersion,
       ...commercialChanged ? { effectiveAt } : {}
-    }).where(eq16(plans.id, id)).returning();
+    }).where(eq17(plans.id, id)).returning();
     const updated = rows[0];
     if (commercialChanged) {
       await db2.insert(planVersions).values({
@@ -13680,7 +14338,7 @@ async function adminRoutes(app) {
   const listCouponsHandler = async (request) => {
     await requireRole(request, ["admin", "support"]);
     const db2 = await getDb();
-    const rows = await db2.select().from(coupons).orderBy(desc9(coupons.createdAt));
+    const rows = await db2.select().from(coupons).orderBy(desc10(coupons.createdAt));
     return {
       items: rows.map((c) => ({
         ...c,
@@ -13754,7 +14412,7 @@ async function adminRoutes(app) {
       ...body.perUserLimit !== void 0 ? { perUserLimit: body.perUserLimit } : {},
       ...body.expiresAt !== void 0 ? { expiresAt: body.expiresAt ? new Date(body.expiresAt) : null } : {},
       ...body.active !== void 0 ? { active: body.active } : {}
-    }).where(eq16(coupons.id, id)).returning();
+    }).where(eq17(coupons.id, id)).returning();
     if (!rows[0]) throw new ApiError("not_found", "Coupon not found.");
     await db2.insert(auditLogs).values({
       actorUserId: admin.id,
@@ -13777,7 +14435,7 @@ async function adminRoutes(app) {
     const { id } = request.params;
     const body = z7.object({ name: z7.string().optional(), pricePaise: z7.number().int().min(0).optional(), bonusPaise: z7.number().int().min(0).optional(), active: z7.boolean().optional() }).parse(request.body);
     const db2 = await getDb();
-    const rows = await db2.update(creditPackages).set(body).where(eq16(creditPackages.id, id)).returning();
+    const rows = await db2.update(creditPackages).set(body).where(eq17(creditPackages.id, id)).returning();
     if (!rows[0]) throw new ApiError("not_found", "Package not found.");
     await db2.insert(auditLogs).values({ actorUserId: admin.id, action: "package.update", targetType: "credit_package", targetId: id, metadata: body });
     return { package: rows[0] };
@@ -13793,7 +14451,7 @@ async function adminRoutes(app) {
     const { key } = request.params;
     const body = z7.object({ value: z7.unknown() }).parse(request.body);
     const db2 = await getDb();
-    await db2.update(systemSettings).set({ value: body.value, updatedAt: /* @__PURE__ */ new Date() }).where(eq16(systemSettings.key, key));
+    await db2.update(systemSettings).set({ value: body.value, updatedAt: /* @__PURE__ */ new Date() }).where(eq17(systemSettings.key, key));
     await db2.insert(auditLogs).values({ actorUserId: admin.id, action: "setting.update", targetType: "system_setting", targetId: key });
     await loadSettings(true);
     return { ok: true };
@@ -13803,7 +14461,7 @@ async function adminRoutes(app) {
     const { key } = request.params;
     const body = z7.object({ enabled: z7.boolean() }).parse(request.body);
     const db2 = await getDb();
-    await db2.update(featureFlags).set({ enabled: body.enabled, updatedAt: /* @__PURE__ */ new Date() }).where(eq16(featureFlags.key, key));
+    await db2.update(featureFlags).set({ enabled: body.enabled, updatedAt: /* @__PURE__ */ new Date() }).where(eq17(featureFlags.key, key));
     await db2.insert(auditLogs).values({ actorUserId: admin.id, action: "flag.update", targetType: "feature_flag", targetId: key, metadata: { enabled: body.enabled } });
     await loadSettings(true);
     return { ok: true };
@@ -14057,7 +14715,7 @@ async function adminRoutes(app) {
   const getAuditLogsHandler = async (request) => {
     await requireRole(request, ["admin"]);
     const db2 = await getDb();
-    const rows = await db2.select().from(pricingAuditLogs).orderBy(desc9(pricingAuditLogs.createdAt)).limit(100);
+    const rows = await db2.select().from(pricingAuditLogs).orderBy(desc10(pricingAuditLogs.createdAt)).limit(100);
     return {
       items: rows.map((r) => ({
         ...r,
@@ -14080,7 +14738,7 @@ async function adminRoutes(app) {
       totalTokens: requests.totalTokens,
       costPaise: requests.costPaise,
       createdAt: requests.createdAt
-    }).from(requests).where(user.role === "admin" ? void 0 : eq16(requests.userId, user.id)).orderBy(desc9(requests.createdAt)).limit(200);
+    }).from(requests).where(user.role === "admin" ? void 0 : eq17(requests.userId, user.id)).orderBy(desc10(requests.createdAt)).limit(200);
     return {
       items: rows.map((r) => ({
         ...r,
@@ -14091,7 +14749,7 @@ async function adminRoutes(app) {
   app.get("/api/billing/transactions", async (request) => {
     const user = await requireUser(request);
     const db2 = await getDb();
-    const rows = await db2.select().from(walletTransactions).where(user.role === "admin" ? void 0 : eq16(walletTransactions.userId, user.id)).orderBy(desc9(walletTransactions.createdAt)).limit(200);
+    const rows = await db2.select().from(walletTransactions).where(user.role === "admin" ? void 0 : eq17(walletTransactions.userId, user.id)).orderBy(desc10(walletTransactions.createdAt)).limit(200);
     return {
       items: rows.map((r) => ({
         ...r,
@@ -14102,7 +14760,7 @@ async function adminRoutes(app) {
   app.get("/admin/audit", async (request) => {
     await requireRole(request, ["admin"]);
     const db2 = await getDb();
-    const rows = await db2.select().from(auditLogs).orderBy(desc9(auditLogs.createdAt)).limit(200);
+    const rows = await db2.select().from(auditLogs).orderBy(desc10(auditLogs.createdAt)).limit(200);
     return { items: rows.map((a) => ({ ...a, createdAt: a.createdAt.toISOString() })) };
   });
   const getDiagnosticsHandler = async (request) => {
@@ -14114,7 +14772,7 @@ async function adminRoutes(app) {
       r: requests,
       modelSlug: models.slug,
       providerSlug: providers.slug
-    }).from(requests).leftJoin(models, eq16(models.id, requests.modelId)).leftJoin(providers, eq16(providers.id, requests.providerId)).orderBy(desc9(requests.createdAt)).limit(limit);
+    }).from(requests).leftJoin(models, eq17(models.id, requests.modelId)).leftJoin(providers, eq17(providers.id, requests.providerId)).orderBy(desc10(requests.createdAt)).limit(limit);
     const filtered = q.status ? rows.filter((row) => row.r.status === q.status) : rows;
     return {
       total: filtered.length,
@@ -14174,7 +14832,7 @@ async function adminRoutes(app) {
       providerModelId: modelProviders.providerModelId,
       priority: modelProviders.priority,
       status: modelProviders.status
-    }).from(modelProviders).innerJoin(providers, eq16(modelProviders.providerId, providers.id));
+    }).from(modelProviders).innerJoin(providers, eq17(modelProviders.providerId, providers.id));
     const freeModels = Array.isArray(map.get("DAILY_FREE_ELIGIBLE_MODELS")) ? map.get("DAILY_FREE_ELIGIBLE_MODELS") : [...DAILY_FREE_ELIGIBLE_MODELS];
     const rawPassModels = map.get("PRO_UNLIMITED_ELIGIBLE_MODELS");
     const passModels = Array.isArray(rawPassModels) && !(rawPassModels.length === 1 && rawPassModels[0] === "*") ? rawPassModels : freeModels;
@@ -14264,14 +14922,14 @@ async function adminRoutes(app) {
       });
     }
     if (body.dailyFreeEligibleModels) {
-      await db2.update(plans).set({ eligibleModels: body.dailyFreeEligibleModels }).where(eq16(plans.slug, "free"));
+      await db2.update(plans).set({ eligibleModels: body.dailyFreeEligibleModels }).where(eq17(plans.slug, "free"));
     }
     if (body.textComboPricePaise !== void 0 || body.textComboAllowancePaise !== void 0 || body.textComboEligibleModels !== void 0) {
       const comboPatch = {};
       if (body.textComboPricePaise !== void 0) comboPatch.pricePaise = body.textComboPricePaise;
       if (body.textComboAllowancePaise !== void 0) comboPatch.monthlyAllowancePaise = body.textComboAllowancePaise;
       if (body.textComboEligibleModels !== void 0) comboPatch.eligibleModels = body.textComboEligibleModels;
-      await db2.update(plans).set(comboPatch).where(eq16(plans.slug, "ai-text-combo"));
+      await db2.update(plans).set(comboPatch).where(eq17(plans.slug, "ai-text-combo"));
     }
     if (body.proUnlimitedPricePaise !== void 0 || body.proUnlimitedDurationDays !== void 0 || body.proUnlimitedEligibleModels !== void 0 || body.proFairUseRpm !== void 0 || body.proFairUseConcurrency !== void 0 || body.proFairUseDailySoftTokens !== void 0) {
       const patch = {};
@@ -14280,7 +14938,7 @@ async function adminRoutes(app) {
       if (body.proUnlimitedEligibleModels !== void 0) patch.eligibleModels = body.proUnlimitedEligibleModels;
       if (body.proFairUseRpm !== void 0) patch.freeRpm = body.proFairUseRpm;
       if (body.proFairUseConcurrency !== void 0) patch.concurrency = body.proFairUseConcurrency;
-      await db2.update(plans).set(patch).where(eq16(plans.slug, "pro-unlimited"));
+      await db2.update(plans).set(patch).where(eq17(plans.slug, "pro-unlimited"));
     }
     await loadSettings(true);
     await db2.insert(auditLogs).values({
@@ -14309,15 +14967,15 @@ async function adminRoutes(app) {
       ).min(1)
     }).parse(request.body ?? {});
     const db2 = await getDb();
-    const modelRows = await db2.select().from(models).where(eq16(models.id, id));
+    const modelRows = await db2.select().from(models).where(eq17(models.id, id));
     const model = modelRows[0];
     if (!model) throw new ApiError("not_found", "Model not found.");
     if (body.publicSlug && body.publicSlug !== model.slug) {
-      await db2.update(models).set({ slug: body.publicSlug.trim(), updatedAt: /* @__PURE__ */ new Date() }).where(eq16(models.id, id));
+      await db2.update(models).set({ slug: body.publicSlug.trim(), updatedAt: /* @__PURE__ */ new Date() }).where(eq17(models.id, id));
     }
-    await db2.delete(modelProviders).where(eq16(modelProviders.modelId, id));
+    await db2.delete(modelProviders).where(eq17(modelProviders.modelId, id));
     for (const link of body.links) {
-      const prov = (await db2.select().from(providers).where(eq16(providers.slug, link.providerSlug)))[0];
+      const prov = (await db2.select().from(providers).where(eq17(providers.slug, link.providerSlug)))[0];
       if (!prov) throw new ApiError("not_found", `Provider '${link.providerSlug}' not found.`);
       await db2.insert(modelProviders).values({
         modelId: id,
@@ -14354,7 +15012,7 @@ async function adminRoutes(app) {
         startedAt: subscriptions.startedAt,
         expiresAt: subscriptions.expiresAt,
         createdAt: subscriptions.createdAt
-      }).from(subscriptions).innerJoin(users, eq16(subscriptions.userId, users.id)).innerJoin(plans, eq16(subscriptions.planId, plans.id)).orderBy(desc9(subscriptions.createdAt)).limit(100),
+      }).from(subscriptions).innerJoin(users, eq17(subscriptions.userId, users.id)).innerJoin(plans, eq17(subscriptions.planId, plans.id)).orderBy(desc10(subscriptions.createdAt)).limit(100),
       db2.select({
         id: payments.id,
         userId: payments.userId,
@@ -14376,7 +15034,7 @@ async function adminRoutes(app) {
         gatewayPaymentId: payments.gatewayPaymentId,
         metadata: payments.metadata,
         createdAt: payments.createdAt
-      }).from(payments).innerJoin(users, eq16(payments.userId, users.id)).orderBy(desc9(payments.createdAt)).limit(100),
+      }).from(payments).innerJoin(users, eq17(payments.userId, users.id)).orderBy(desc10(payments.createdAt)).limit(100),
       db2.select({
         userId: dailyFreeTokenUsage.userId,
         email: users.email,
@@ -14385,7 +15043,7 @@ async function adminRoutes(app) {
         tokensConsumed: dailyFreeTokenUsage.tokensConsumed,
         tokensReserved: dailyFreeTokenUsage.tokensReserved,
         updatedAt: dailyFreeTokenUsage.updatedAt
-      }).from(dailyFreeTokenUsage).innerJoin(users, eq16(dailyFreeTokenUsage.userId, users.id)).orderBy(desc9(dailyFreeTokenUsage.updatedAt)).limit(100),
+      }).from(dailyFreeTokenUsage).innerJoin(users, eq17(dailyFreeTokenUsage.userId, users.id)).orderBy(desc10(dailyFreeTokenUsage.updatedAt)).limit(100),
       db2.select({
         id: subscriptionAllowances.id,
         userId: subscriptionAllowances.userId,
@@ -14397,7 +15055,7 @@ async function adminRoutes(app) {
         tokensUsed: subscriptionAllowances.tokensUsed,
         status: subscriptionAllowances.status,
         periodEnd: subscriptionAllowances.periodEnd
-      }).from(subscriptionAllowances).innerJoin(users, eq16(subscriptionAllowances.userId, users.id)).orderBy(desc9(subscriptionAllowances.updatedAt)).limit(100)
+      }).from(subscriptionAllowances).innerJoin(users, eq17(subscriptionAllowances.userId, users.id)).orderBy(desc10(subscriptionAllowances.updatedAt)).limit(100)
     ]);
     return {
       subscriptions: subRows.map((s) => ({
@@ -14434,7 +15092,7 @@ async function adminRoutes(app) {
       reason: z7.string().max(240).default("Admin updated subscription lifecycle")
     }).parse(request.body ?? {});
     const db2 = await getDb();
-    const existing = (await db2.select().from(subscriptions).where(eq16(subscriptions.id, id)))[0];
+    const existing = (await db2.select().from(subscriptions).where(eq17(subscriptions.id, id)))[0];
     if (!existing) throw new ApiError("not_found", "Subscription not found.");
     const dbStatus = body.lifecycleStatus === "canceled" || body.lifecycleStatus === "suspended" ? "cancelled" : body.lifecycleStatus === "expired" ? "expired" : body.lifecycleStatus === "active" ? "active" : existing.status;
     const [updated] = await db2.update(subscriptions).set({
@@ -14443,7 +15101,7 @@ async function adminRoutes(app) {
       ...body.allowWalletOverage !== void 0 ? { allowWalletOverage: body.allowWalletOverage } : {},
       ...body.expiresAt !== void 0 ? { expiresAt: body.expiresAt ? new Date(body.expiresAt) : null } : {},
       ...body.lifecycleStatus === "canceled" ? { cancelledAt: /* @__PURE__ */ new Date(), cancelAtPeriodEnd: false } : {}
-    }).where(eq16(subscriptions.id, id)).returning();
+    }).where(eq17(subscriptions.id, id)).returning();
     await db2.insert(auditLogs).values({
       actorUserId: admin.id,
       action: "subscription.admin_update",
@@ -14463,7 +15121,7 @@ async function adminRoutes(app) {
       reason: z7.string().min(3).max(240).default("Admin initiated refund")
     }).parse(request.body ?? {});
     const db2 = await getDb();
-    const rows = await db2.select().from(payments).where(eq16(payments.id, id));
+    const rows = await db2.select().from(payments).where(eq17(payments.id, id));
     const payment = rows[0];
     if (!payment) throw new ApiError("not_found", "Payment not found.");
     if (payment.status === "refunded") {
@@ -14495,7 +15153,7 @@ async function adminRoutes(app) {
       refundId,
       failureReason: body.reason,
       updatedAt: now
-    }).where(eq16(payments.id, payment.id));
+    }).where(eq17(payments.id, payment.id));
     const meta = payment.metadata ?? {};
     if (meta.kind === "wallet_topup" || meta.kind === "wallet_custom_topup" || payment.packageId) {
       await debitWallet({
@@ -14507,7 +15165,7 @@ async function adminRoutes(app) {
       }).catch(() => null);
     }
     if (meta.kind === "subscription") {
-      await db2.update(subscriptions).set({ status: "cancelled", lifecycleStatus: "canceled", cancelledAt: now }).where(eq16(subscriptions.lastPaymentId, payment.id));
+      await db2.update(subscriptions).set({ status: "cancelled", lifecycleStatus: "canceled", cancelledAt: now }).where(eq17(subscriptions.lastPaymentId, payment.id));
     }
     await db2.insert(auditLogs).values({
       actorUserId: admin.id,
@@ -14529,7 +15187,7 @@ function slug(m) {
 }
 
 // apps/api/src/routes/dashboard.ts
-import { and as and15, desc as desc10, eq as eq17, gte as gte5, sql as sql14 } from "drizzle-orm";
+import { and as and15, desc as desc11, eq as eq18, gte as gte5, sql as sql15 } from "drizzle-orm";
 import { and as and22, eq as eq22, gte as gte22 } from "drizzle-orm";
 async function dashboardRoutes(app) {
   app.get("/dashboard/overview", async (request) => {
@@ -14543,26 +15201,26 @@ async function dashboardRoutes(app) {
       getActiveSubscriptionState(user.id),
       getDailyFreeQuota(user.id)
     ]);
-    const [today] = await db2.select({ n: sql14`count(*)::int`, tokens: sql14`coalesce(sum(${requests.totalTokens}),0)::int`, cost: sql14`coalesce(sum(${requests.costPaise}),0)::bigint` }).from(requests).where(and15(eq17(requests.userId, user.id), gte5(requests.createdAt, startOfDay)));
+    const [today] = await db2.select({ n: sql15`count(*)::int`, tokens: sql15`coalesce(sum(${requests.totalTokens}),0)::int`, cost: sql15`coalesce(sum(${requests.costPaise}),0)::bigint` }).from(requests).where(and15(eq18(requests.userId, user.id), gte5(requests.createdAt, startOfDay)));
     const [monthStats] = await db2.select({
-      n: sql14`count(*)::int`,
-      tokens: sql14`coalesce(sum(${requests.totalTokens}),0)::int`,
-      cost: sql14`coalesce(sum(${requests.costPaise}),0)::bigint`,
-      avgLatencyMs: sql14`coalesce(avg(${requests.latencyMs}),0)::float`
-    }).from(requests).where(and15(eq17(requests.userId, user.id), gte5(requests.createdAt, startOfMonth)));
-    const [keys] = await db2.select({ n: sql14`count(*)::int` }).from(apiKeys).where(and15(eq17(apiKeys.userId, user.id), sql14`${apiKeys.revokedAt} IS NULL`));
+      n: sql15`count(*)::int`,
+      tokens: sql15`coalesce(sum(${requests.totalTokens}),0)::int`,
+      cost: sql15`coalesce(sum(${requests.costPaise}),0)::bigint`,
+      avgLatencyMs: sql15`coalesce(avg(${requests.latencyMs}),0)::float`
+    }).from(requests).where(and15(eq18(requests.userId, user.id), gte5(requests.createdAt, startOfMonth)));
+    const [keys] = await db2.select({ n: sql15`count(*)::int` }).from(apiKeys).where(and15(eq18(apiKeys.userId, user.id), sql15`${apiKeys.revokedAt} IS NULL`));
     const subRows = await db2.select({ plan: plans }).from(subscriptions).innerJoin(plans, eq22(subscriptions.planId, plans.id)).where(eq22(subscriptions.userId, user.id));
     const plan = subRows.find((s) => s.plan)?.plan ?? null;
-    const [freeToday] = await db2.select({ n: sql14`coalesce(sum(count),0)::int` }).from(freeUsage).where(eq22(freeUsage.userId, user.id));
+    const [freeToday] = await db2.select({ n: sql15`coalesce(sum(count),0)::int` }).from(freeUsage).where(eq22(freeUsage.userId, user.id));
     const astraRows = await db2.select().from(astraEntitlements).where(and22(eq22(astraEntitlements.userId, user.id), eq22(astraEntitlements.status, "active"), gte22(astraEntitlements.expiresAt, now)));
     const astra = astraRows[0] ?? null;
     const totalMonthRequests = monthStats?.n ?? 0;
     const modelUsageRows = await db2.select({
       id: models.slug,
-      requests: sql14`count(*)::int`,
-      tokens: sql14`coalesce(sum(${requests.totalTokens}),0)::int`,
-      costPaise: sql14`coalesce(sum(${requests.costPaise}),0)::bigint`
-    }).from(requests).leftJoin(models, eq22(models.id, requests.modelId)).where(and15(eq22(requests.userId, user.id), gte22(requests.createdAt, startOfMonth))).groupBy(models.slug).orderBy(desc10(sql14`count(*)`));
+      requests: sql15`count(*)::int`,
+      tokens: sql15`coalesce(sum(${requests.totalTokens}),0)::int`,
+      costPaise: sql15`coalesce(sum(${requests.costPaise}),0)::bigint`
+    }).from(requests).leftJoin(models, eq22(models.id, requests.modelId)).where(and15(eq22(requests.userId, user.id), gte22(requests.createdAt, startOfMonth))).groupBy(models.slug).orderBy(desc11(sql15`count(*)`));
     const PALETTE = ["#3b82f6", "#10b981", "#8b5cf6", "#f59e0b", "#06b6d4", "#ec4899", "#6366f1", "#14b8a6", "#f97316", "#84cc16"];
     const modelsList = modelUsageRows.filter((r) => r.id).map((r, idx) => ({
       id: r.id,
@@ -14659,7 +15317,7 @@ async function dashboardRoutes(app) {
     const days = Math.min(Math.max(Number(q.days ?? 7), 1), 90);
     const db2 = await getDb();
     const since = new Date(Date.now() - days * 864e5);
-    const rows = await db2.select().from(requests).where(and15(eq17(requests.userId, user.id), gte5(requests.createdAt, since)));
+    const rows = await db2.select().from(requests).where(and15(eq18(requests.userId, user.id), gte5(requests.createdAt, since)));
     const buckets2 = /* @__PURE__ */ new Map();
     for (let i = 0; i < days; i++) {
       const d = new Date(Date.now() - (days - 1 - i) * 864e5);
@@ -14681,18 +15339,18 @@ async function dashboardRoutes(app) {
     const user = await requireUser(request);
     const q = request.query;
     const db2 = await getDb();
-    const conditions = [eq17(requests.userId, user.id)];
-    if (q.status === "errors" || q.status === "error" || q.status === "failed") conditions.push(eq17(requests.status, "error"));
-    if (q.status === "success") conditions.push(eq17(requests.status, "success"));
+    const conditions = [eq18(requests.userId, user.id)];
+    if (q.status === "errors" || q.status === "error" || q.status === "failed") conditions.push(eq18(requests.status, "error"));
+    if (q.status === "success") conditions.push(eq18(requests.status, "success"));
     if (q.days) {
       const days = Math.min(Math.max(Number(q.days) || 30, 1), 365);
       conditions.push(gte5(requests.createdAt, new Date(Date.now() - days * 864e5)));
     }
     if (q.model && q.model !== "all") {
-      conditions.push(sql14`coalesce(${models.slug}, ${requests.requestedModel}, 'unknown') = ${q.model}`);
+      conditions.push(sql15`coalesce(${models.slug}, ${requests.requestedModel}, 'unknown') = ${q.model}`);
     }
-    const rows = await db2.select({ r: requests, m: models, p: providers }).from(requests).leftJoin(models, eq22(models.id, requests.modelId)).leftJoin(providers, eq22(providers.id, requests.providerId)).where(and15(...conditions)).orderBy(desc10(requests.createdAt)).limit(Math.min(Number(q.limit ?? 25), 100)).offset(Number(q.offset ?? 0));
-    const [total] = await db2.select({ n: sql14`count(*)::int` }).from(requests).leftJoin(models, eq22(models.id, requests.modelId)).where(and15(...conditions));
+    const rows = await db2.select({ r: requests, m: models, p: providers }).from(requests).leftJoin(models, eq22(models.id, requests.modelId)).leftJoin(providers, eq22(providers.id, requests.providerId)).where(and15(...conditions)).orderBy(desc11(requests.createdAt)).limit(Math.min(Number(q.limit ?? 25), 100)).offset(Number(q.offset ?? 0));
+    const [total] = await db2.select({ n: sql15`count(*)::int` }).from(requests).leftJoin(models, eq22(models.id, requests.modelId)).where(and15(...conditions));
     return {
       total: total?.n ?? 0,
       items: rows.map((x) => ({
@@ -14795,37 +15453,37 @@ async function dashboardRoutes(app) {
     const since = new Date(now.getTime() - days * 864e5);
     const [byModel, byProvider, [todayStats], [windowStats]] = await Promise.all([
       db2.select({
-        model: sql14`coalesce(${models.slug}, ${requests.requestedModel}, 'unknown')`,
-        provider: sql14`coalesce(max(${providers.slug}), 'prorouter')`,
-        n: sql14`count(*)::int`,
-        inputTokens: sql14`coalesce(sum(${requests.inputTokens}),0)::bigint`,
-        outputTokens: sql14`coalesce(sum(${requests.outputTokens}),0)::bigint`,
-        tokens: sql14`coalesce(sum(${requests.totalTokens}),0)::bigint`,
-        cost: sql14`coalesce(sum(${requests.costPaise}),0)::bigint`
-      }).from(requests).leftJoin(models, eq22(models.id, requests.modelId)).leftJoin(providers, eq22(providers.id, requests.providerId)).where(and15(eq22(requests.userId, user.id), gte22(requests.createdAt, since))).groupBy(sql14`coalesce(${models.slug}, ${requests.requestedModel}, 'unknown')`).orderBy(desc10(sql14`count(*)`)),
+        model: sql15`coalesce(${models.slug}, ${requests.requestedModel}, 'unknown')`,
+        provider: sql15`coalesce(max(${providers.slug}), 'prorouter')`,
+        n: sql15`count(*)::int`,
+        inputTokens: sql15`coalesce(sum(${requests.inputTokens}),0)::bigint`,
+        outputTokens: sql15`coalesce(sum(${requests.outputTokens}),0)::bigint`,
+        tokens: sql15`coalesce(sum(${requests.totalTokens}),0)::bigint`,
+        cost: sql15`coalesce(sum(${requests.costPaise}),0)::bigint`
+      }).from(requests).leftJoin(models, eq22(models.id, requests.modelId)).leftJoin(providers, eq22(providers.id, requests.providerId)).where(and15(eq22(requests.userId, user.id), gte22(requests.createdAt, since))).groupBy(sql15`coalesce(${models.slug}, ${requests.requestedModel}, 'unknown')`).orderBy(desc11(sql15`count(*)`)),
       db2.select({
-        provider: sql14`coalesce(${providers.slug}, 'prorouter')`,
-        n: sql14`count(*)::int`,
-        tokens: sql14`coalesce(sum(${requests.totalTokens}),0)::bigint`
-      }).from(requests).leftJoin(providers, eq22(providers.id, requests.providerId)).where(and15(eq22(requests.userId, user.id), gte22(requests.createdAt, since))).groupBy(sql14`coalesce(${providers.slug}, 'prorouter')`).orderBy(desc10(sql14`count(*)`)),
+        provider: sql15`coalesce(${providers.slug}, 'prorouter')`,
+        n: sql15`count(*)::int`,
+        tokens: sql15`coalesce(sum(${requests.totalTokens}),0)::bigint`
+      }).from(requests).leftJoin(providers, eq22(providers.id, requests.providerId)).where(and15(eq22(requests.userId, user.id), gte22(requests.createdAt, since))).groupBy(sql15`coalesce(${providers.slug}, 'prorouter')`).orderBy(desc11(sql15`count(*)`)),
       db2.select({
-        requests: sql14`count(*)::int`,
-        successCount: sql14`coalesce(sum(case when ${requests.status} = 'success' then 1 else 0 end),0)::int`,
-        failedCount: sql14`coalesce(sum(case when ${requests.status} <> 'success' then 1 else 0 end),0)::int`,
-        inputTokens: sql14`coalesce(sum(${requests.inputTokens}),0)::bigint`,
-        outputTokens: sql14`coalesce(sum(${requests.outputTokens}),0)::bigint`,
-        totalTokens: sql14`coalesce(sum(${requests.totalTokens}),0)::bigint`,
-        costPaise: sql14`coalesce(sum(${requests.costPaise}),0)::bigint`
+        requests: sql15`count(*)::int`,
+        successCount: sql15`coalesce(sum(case when ${requests.status} = 'success' then 1 else 0 end),0)::int`,
+        failedCount: sql15`coalesce(sum(case when ${requests.status} <> 'success' then 1 else 0 end),0)::int`,
+        inputTokens: sql15`coalesce(sum(${requests.inputTokens}),0)::bigint`,
+        outputTokens: sql15`coalesce(sum(${requests.outputTokens}),0)::bigint`,
+        totalTokens: sql15`coalesce(sum(${requests.totalTokens}),0)::bigint`,
+        costPaise: sql15`coalesce(sum(${requests.costPaise}),0)::bigint`
       }).from(requests).where(and15(eq22(requests.userId, user.id), gte22(requests.createdAt, startOfUtcDay))),
       db2.select({
-        requests: sql14`count(*)::int`,
-        successCount: sql14`coalesce(sum(case when ${requests.status} = 'success' then 1 else 0 end),0)::int`,
-        failedCount: sql14`coalesce(sum(case when ${requests.status} <> 'success' then 1 else 0 end),0)::int`,
-        avgLatencyMs: sql14`coalesce(avg(${requests.latencyMs}),0)::float`,
-        inputTokens: sql14`coalesce(sum(${requests.inputTokens}),0)::bigint`,
-        outputTokens: sql14`coalesce(sum(${requests.outputTokens}),0)::bigint`,
-        totalTokens: sql14`coalesce(sum(${requests.totalTokens}),0)::bigint`,
-        costPaise: sql14`coalesce(sum(${requests.costPaise}),0)::bigint`
+        requests: sql15`count(*)::int`,
+        successCount: sql15`coalesce(sum(case when ${requests.status} = 'success' then 1 else 0 end),0)::int`,
+        failedCount: sql15`coalesce(sum(case when ${requests.status} <> 'success' then 1 else 0 end),0)::int`,
+        avgLatencyMs: sql15`coalesce(avg(${requests.latencyMs}),0)::float`,
+        inputTokens: sql15`coalesce(sum(${requests.inputTokens}),0)::bigint`,
+        outputTokens: sql15`coalesce(sum(${requests.outputTokens}),0)::bigint`,
+        totalTokens: sql15`coalesce(sum(${requests.totalTokens}),0)::bigint`,
+        costPaise: sql15`coalesce(sum(${requests.costPaise}),0)::bigint`
       }).from(requests).where(and15(eq22(requests.userId, user.id), gte22(requests.createdAt, since)))
     ]);
     return {
@@ -14870,20 +15528,20 @@ async function dashboardRoutes(app) {
   app.get("/notifications", async (request) => {
     const user = await requireUser(request);
     const db2 = await getDb();
-    const rows = await db2.select().from(notifications).where(eq17(notifications.userId, user.id)).orderBy(desc10(notifications.createdAt)).limit(30);
+    const rows = await db2.select().from(notifications).where(eq18(notifications.userId, user.id)).orderBy(desc11(notifications.createdAt)).limit(30);
     return { items: rows.map((n) => ({ ...n, createdAt: n.createdAt.toISOString(), readAt: n.readAt?.toISOString() ?? null })) };
   });
   app.post("/notifications/read", async (request) => {
     const user = await requireUser(request);
     const db2 = await getDb();
-    await db2.update(notifications).set({ readAt: /* @__PURE__ */ new Date() }).where(and15(eq17(notifications.userId, user.id), sql14`${notifications.readAt} IS NULL`));
+    await db2.update(notifications).set({ readAt: /* @__PURE__ */ new Date() }).where(and15(eq18(notifications.userId, user.id), sql15`${notifications.readAt} IS NULL`));
     return { ok: true };
   });
   app.get("/status", async () => {
     const db2 = await getDb();
     const providerRows = await db2.select().from(providers);
-    const healthRows = await db2.select().from(providerHealth).orderBy(desc10(providerHealth.checkedAt)).limit(50);
-    const incidentRows = await db2.select().from(incidents).orderBy(desc10(incidents.startedAt)).limit(20);
+    const healthRows = await db2.select().from(providerHealth).orderBy(desc11(providerHealth.checkedAt)).limit(50);
+    const incidentRows = await db2.select().from(incidents).orderBy(desc11(incidents.startedAt)).limit(20);
     const snapshot = queueSnapshot();
     const services = [
       { name: "API", operational: true },
@@ -14913,13 +15571,13 @@ async function dashboardRoutes(app) {
 }
 
 // apps/api/src/routes/plans.ts
-import { and as and16, desc as desc11, eq as eq18, inArray as inArray3 } from "drizzle-orm";
+import { and as and16, desc as desc12, eq as eq19, inArray as inArray3 } from "drizzle-orm";
 import { z as z8 } from "zod";
 async function planRoutes(app) {
   app.get("/plans", async () => {
     const db2 = await getDb();
     const [rows, proCfg, dailyAllowanceTokens, dailyQuotaTimezone, configuredFreeModels, usdRate] = await Promise.all([
-      db2.select().from(plans).where(eq18(plans.active, true)).orderBy(plans.sortOrder),
+      db2.select().from(plans).where(eq19(plans.active, true)).orderBy(plans.sortOrder),
       getProFairUseConfig(),
       getDailyAllowanceLimit(),
       getDailyQuotaTimezone(),
@@ -14997,7 +15655,7 @@ async function planRoutes(app) {
   app.get("/plans/:slug", async (request) => {
     const { slug: slug2 } = request.params;
     const db2 = await getDb();
-    const [p] = await db2.select().from(plans).where(eq18(plans.slug, slug2.trim().toLowerCase()));
+    const [p] = await db2.select().from(plans).where(eq19(plans.slug, slug2.trim().toLowerCase()));
     if (!p) throw new ApiError("not_found", `Plan '${slug2}' not found.`);
     return { plan: p };
   });
@@ -15026,7 +15684,7 @@ async function planRoutes(app) {
       autoRenew: z8.boolean().optional()
     }).parse(request.body ?? {});
     const db2 = await getDb();
-    const rows = await db2.select().from(subscriptions).where(and16(eq18(subscriptions.userId, user.id), eq18(subscriptions.status, "active"))).orderBy(desc11(subscriptions.createdAt)).limit(1);
+    const rows = await db2.select().from(subscriptions).where(and16(eq19(subscriptions.userId, user.id), eq19(subscriptions.status, "active"))).orderBy(desc12(subscriptions.createdAt)).limit(1);
     const sub = rows[0];
     if (!sub) {
       throw new ApiError("not_found", "No active subscription found to update preferences.");
@@ -15035,7 +15693,7 @@ async function planRoutes(app) {
     if (body.allowWalletOverage !== void 0) patch.allowWalletOverage = body.allowWalletOverage;
     if (body.autoRenew !== void 0) patch.autoRenew = body.autoRenew;
     if (Object.keys(patch).length > 0) {
-      await db2.update(subscriptions).set(patch).where(eq18(subscriptions.id, sub.id));
+      await db2.update(subscriptions).set(patch).where(eq19(subscriptions.id, sub.id));
       await db2.insert(auditLogs).values({
         actorUserId: user.id,
         action: "subscription.preferences.update",
@@ -15090,7 +15748,7 @@ async function planRoutes(app) {
       throw new ApiError("forbidden", "Payment verification failed: invalid signature.");
     }
     const db2 = await getDb();
-    const paymentRows = await db2.select().from(payments).where(eq18(payments.id, body.paymentId));
+    const paymentRows = await db2.select().from(payments).where(eq19(payments.id, body.paymentId));
     const payment = paymentRows[0];
     if (!payment) {
       throw new ApiError("not_found", "Payment record not found.");
@@ -15112,7 +15770,7 @@ async function planRoutes(app) {
       gatewayPaymentId: body.razorpayPaymentId,
       creditedAt: /* @__PURE__ */ new Date(),
       updatedAt: /* @__PURE__ */ new Date()
-    }).where(eq18(payments.id, payment.id));
+    }).where(eq19(payments.id, payment.id));
     const activated = await activateSubscriptionForPayment({
       userId: user.id,
       planSlug,
@@ -15147,7 +15805,7 @@ async function planRoutes(app) {
       immediate: z8.boolean().optional()
     }).parse(request.body ?? {});
     const db2 = await getDb();
-    const rows = await db2.select().from(subscriptions).where(eq18(subscriptions.userId, user.id)).orderBy(desc11(subscriptions.createdAt));
+    const rows = await db2.select().from(subscriptions).where(eq19(subscriptions.userId, user.id)).orderBy(desc12(subscriptions.createdAt));
     const current = rows[0];
     if (!current || current.status !== "active") {
       throw new ApiError("not_found", "No active subscription found to cancel.");
@@ -15158,7 +15816,7 @@ async function planRoutes(app) {
       autoRenew: false,
       cancelledAt: now,
       ...body.immediate ? { status: "cancelled", lifecycleStatus: "canceled", expiresAt: now } : {}
-    }).where(eq18(subscriptions.id, current.id));
+    }).where(eq19(subscriptions.id, current.id));
     eventHub.publish(user.id, "subscription.cancelled", {
       subscriptionId: current.id,
       immediate: Boolean(body.immediate),
@@ -15196,7 +15854,7 @@ async function planRoutes(app) {
 
 // apps/api/src/routes/usage.ts
 import { z as z9 } from "zod";
-import { and as and17, desc as desc12, eq as eq19, gte as gte6, lte, sql as sql15 } from "drizzle-orm";
+import { and as and17, desc as desc13, eq as eq20, gte as gte6, lte, sql as sql16 } from "drizzle-orm";
 var usageQuery = z9.object({
   limit: z9.coerce.number().int().min(1).max(100).default(50),
   offset: z9.coerce.number().int().min(0).default(0),
@@ -15209,7 +15867,7 @@ async function usageRoutes(app) {
   app.get("/v1/account/balance", async (request) => {
     const auth = await authenticateRequest(request);
     const db2 = await getDb();
-    const rows = await db2.select().from(wallets).where(eq19(wallets.userId, auth.user.id));
+    const rows = await db2.select().from(wallets).where(eq20(wallets.userId, auth.user.id));
     const wallet = rows[0];
     const balancePaise = wallet?.balancePaise ?? 0;
     const [subscription, dailyFreeQuota] = await Promise.all([
@@ -15236,18 +15894,18 @@ async function usageRoutes(app) {
     const auth = await authenticateRequest(request);
     const q = usageQuery.parse(request.query);
     const db2 = await getDb();
-    const conditions = [eq19(requests.userId, auth.user.id)];
-    if (q.model) conditions.push(eq19(models.slug, q.model));
-    if (q.status) conditions.push(eq19(requests.status, q.status));
+    const conditions = [eq20(requests.userId, auth.user.id)];
+    if (q.model) conditions.push(eq20(models.slug, q.model));
+    if (q.status) conditions.push(eq20(requests.status, q.status));
     if (q.from) conditions.push(gte6(requests.createdAt, new Date(q.from)));
     if (q.to) conditions.push(lte(requests.createdAt, new Date(q.to)));
     const where = and17(...conditions);
-    const totalRows = await db2.select({ n: sql15`count(*)::int` }).from(requests).leftJoin(models, eq19(models.id, requests.modelId)).where(where);
+    const totalRows = await db2.select({ n: sql16`count(*)::int` }).from(requests).leftJoin(models, eq20(models.id, requests.modelId)).where(where);
     const rows = await db2.select({
       request: requests,
       modelSlug: models.slug,
       providerSlug: providers.slug
-    }).from(requests).leftJoin(models, eq19(models.id, requests.modelId)).leftJoin(providers, eq19(providers.id, requests.providerId)).where(where).orderBy(desc12(requests.createdAt)).limit(q.limit).offset(q.offset);
+    }).from(requests).leftJoin(models, eq20(models.id, requests.modelId)).leftJoin(providers, eq20(providers.id, requests.providerId)).where(where).orderBy(desc13(requests.createdAt)).limit(q.limit).offset(q.offset);
     return {
       object: "list",
       data: rows.map(toUsageRecord),
@@ -15260,7 +15918,7 @@ async function usageRoutes(app) {
     const auth = await authenticateRequest(request);
     const params = z9.object({ request_id: z9.string().min(1) }).parse(request.params);
     const db2 = await getDb();
-    const rows = await db2.select({ request: requests, modelSlug: models.slug, providerSlug: providers.slug }).from(requests).leftJoin(models, eq19(models.id, requests.modelId)).leftJoin(providers, eq19(providers.id, requests.providerId)).where(and17(eq19(requests.id, params.request_id), eq19(requests.userId, auth.user.id)));
+    const rows = await db2.select({ request: requests, modelSlug: models.slug, providerSlug: providers.slug }).from(requests).leftJoin(models, eq20(models.id, requests.modelId)).leftJoin(providers, eq20(providers.id, requests.providerId)).where(and17(eq20(requests.id, params.request_id), eq20(requests.userId, auth.user.id)));
     const row = rows[0];
     if (!row) throw new ApiError("not_found", "Usage record not found.");
     return { ...toUsageRecord(row), route: row.request.route, queue_wait_ms: row.request.queueWaitMs };
@@ -15474,6 +16132,7 @@ async function buildApp() {
   await app.register(usageRoutes);
   await app.register(walletRoutes);
   await app.register(promotionRoutes);
+  await app.register(referralRoutes);
   await app.register(adminRoutes);
   await app.register(dashboardRoutes);
   await app.register(eventRoutes);

@@ -11,6 +11,7 @@ import { chatRoutes } from "./routes/chat.js";
 import { messagesRoutes } from "./routes/messages.js";
 import { walletRoutes } from "./routes/wallet.js";
 import { promotionRoutes } from "./routes/promotions.js";
+import { referralRoutes } from "./routes/referrals.js";
 import { adminRoutes } from "./routes/admin.js";
 import { dashboardRoutes } from "./routes/dashboard.js";
 import { planRoutes } from "./routes/plans.js";
@@ -159,6 +160,7 @@ export async function buildApp(): Promise<FastifyInstance> {
   await app.register(usageRoutes);
   await app.register(walletRoutes);
   await app.register(promotionRoutes);
+  await app.register(referralRoutes);
   await app.register(adminRoutes);
   await app.register(dashboardRoutes);
   await app.register(eventRoutes);

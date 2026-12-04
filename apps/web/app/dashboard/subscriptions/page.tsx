@@ -122,7 +122,9 @@ function SubscriptionsContent() {
   const toast = useToast();
   const { me, refresh } = useSession();
   const searchParams = useSearchParams();
-  const requestedPlan = (searchParams.get("plan") || "").toLowerCase().trim();
+  const rawRequestedPlan = (searchParams.get("plan") || "").toLowerCase().trim();
+  const isLegacyPassBookmark = rawRequestedPlan === "pro-unlimited";
+  const requestedPlan = isLegacyPassBookmark ? "ai-text-combo" : rawRequestedPlan;
   const requestedCurrency = (searchParams.get("currency") || "").toUpperCase().trim();
 
   const [currency, setCurrency] = useState<"INR" | "USD">(requestedCurrency === "USD" ? "USD" : "INR");
@@ -357,6 +359,19 @@ function SubscriptionsContent() {
           </div>
         </div>
       </div>
+
+      {isLegacyPassBookmark && (
+        <Card className="flex flex-wrap items-center justify-between gap-3 border-accent/40 bg-accent/5 p-4 text-xs text-fg">
+          <div>
+            <strong className="font-semibold text-accent">Plan Updated:</strong> The previous 15-Day Unlimited Pass has
+            been upgraded to our <strong className="font-semibold">ProRouter AI Text Combo (₹199/month)</strong>{" "}
+            covering 4 flagship models with ₹100 metered allowance, plus Pay-As-You-Go wallet recharges starting at ₹1.
+          </div>
+          <Link href="/dashboard/wallet" className="font-mono font-semibold text-accent hover:underline">
+            Recharge from ₹1 →
+          </Link>
+        </Card>
+      )}
 
       {loadError && (
         <Card className="flex flex-wrap items-center justify-between gap-3 border-bad/40 p-4 text-sm text-bad">

@@ -10,6 +10,12 @@ import { authenticateRequest, enforceRateLimits } from "../lib/request-auth.js";
 import { consumeFreeQuota } from "../lib/freequota.js";
 import { reserveDailyFreeTokens, settleDailyFreeTokens, releaseDailyFreeTokens, resolveConfiguredFreeModelSlug } from "../lib/daily-entitlement.js";
 import {
+  isModelEligibleForReferralTokens,
+  releasePromotionalTokens,
+  reservePromotionalTokens,
+  settlePromotionalTokens,
+} from "../lib/referral.js";
+import {
   getActiveSubscriptionState,
   isModelCoveredByPlan,
   isModelCoveredByProUnlimited,
@@ -311,11 +317,14 @@ export async function chatRoutes(app: FastifyInstance) {
       isModelCoveredByPlan(slug, subState.eligibleModels);
 
     let freeTokensReserved = 0;
+    let promoTokensReserved = 0;
     let allowanceIdUsed: string | null = null;
     let allowanceReservedPaise = 0;
     let hasReservation = false;
     let fairUseFlagged = false;
     let isFree = Boolean(ctx.model.isFree);
+    const eligibleForReferralTokens =
+      !coveredByProUnlimited && (await isModelEligibleForReferralTokens(slug, Boolean(ctx.model.isFree)));
 
     const inputTokens = countMessageTokens(messages);
     const maxOut = Math.min(body.max_tokens ?? body.max_completion_tokens ?? 4096, ctx.model.maxOutputTokens);
@@ -346,7 +355,7 @@ export async function chatRoutes(app: FastifyInstance) {
       if (allowRes.spilloverPaise > 0) {
         if (!subState.allowWalletOverage) {
           if (allowanceReservedPaise > 0) {
-            await releaseSubscriptionAllowance({ allowanceId: allowanceIdUsed, userId: auth.user.id, requestId }).catch(() => {});
+            await releaseSubscriptionAllowance({ allowanceId: allowanceIdUsed, userId: auth.user.id, requestId }).catch(() => { });
             allowanceReservedPaise = 0;
           }
           throw new ApiError(
@@ -360,7 +369,7 @@ export async function chatRoutes(app: FastifyInstance) {
           hasReservation = true;
         } catch (resErr) {
           if (allowanceReservedPaise > 0) {
-            await releaseSubscriptionAllowance({ allowanceId: allowanceIdUsed, userId: auth.user.id, requestId }).catch(() => {});
+            await releaseSubscriptionAllowance({ allowanceId: allowanceIdUsed, userId: auth.user.id, requestId }).catch(() => { });
             allowanceReservedPaise = 0;
           }
           throw resErr;
@@ -384,8 +393,18 @@ export async function chatRoutes(app: FastifyInstance) {
       });
       freeTokensReserved = freeRes.reservedTokens;
 
-      if (freeRes.spilloverTokens > 0) {
-        const spilloverRatio = freeRes.spilloverTokens / Math.max(1, estimatedTotalTokens);
+      let remainingTokens = freeRes.spilloverTokens;
+      if (remainingTokens > 0 && eligibleForReferralTokens) {
+        const promoRes = await reservePromotionalTokens({
+          userId: auth.user.id,
+          estimatedTokens: remainingTokens,
+        });
+        promoTokensReserved = promoRes.reservedTokens;
+        remainingTokens = promoRes.spilloverTokens;
+      }
+
+      if (remainingTokens > 0) {
+        const spilloverRatio = remainingTokens / Math.max(1, estimatedTotalTokens);
         const feePercent = await getNumber("PLATFORM_FEE_PERCENT", 0);
         const totalEstimated = requestCost({
           inputTokens,
@@ -407,6 +426,10 @@ export async function chatRoutes(app: FastifyInstance) {
             reservedTokens: freeTokensReserved,
           });
           freeTokensReserved = 0;
+          if (promoTokensReserved > 0) {
+            await releasePromotionalTokens({ userId: auth.user.id, reservedTokens: promoTokensReserved });
+            promoTokensReserved = 0;
+          }
           if (resErr instanceof ApiError && resErr.code === "insufficient_balance") {
             throw new ApiError(
               "free_quota_exceeded",
@@ -431,19 +454,44 @@ export async function chatRoutes(app: FastifyInstance) {
         throw new ApiError("free_quota_exceeded", `Free ${quota.window} quota reached (${quota.limit}). Upgrade your plan or add wallet credits to continue.`, { retryAfter: quota.retryAfterSec });
       }
     } else {
-      // Standard paid model: enforce limits + full wallet reservation before upstream dispatch
-      const feePercent = await getNumber("PLATFORM_FEE_PERCENT", 0);
-      const estimated = requestCost({
-        inputTokens,
-        outputTokens: maxOut,
-        inputPricePerMillion: effectivePricing.pricing.inputPerMillion,
-        outputPricePerMillion: effectivePricing.pricing.outputPerMillion,
-        cachedInputPricePerMillion: effectivePricing.pricing.cachedInputPerMillion,
-        platformFeePercent: feePercent,
-      });
-      await enforceSpendLimitsBeforeRequest({ userId: auth.user.id, apiKey: auth.apiKey, estimatedPaise: estimated });
-      await reserveBalance({ userId: auth.user.id, requestId, amountPaise: estimated });
-      hasReservation = true;
+      let remainingTokensToBill = estimatedTotalTokens;
+      if (eligibleForReferralTokens) {
+        const promoRes = await reservePromotionalTokens({
+          userId: auth.user.id,
+          estimatedTokens: estimatedTotalTokens,
+        });
+        promoTokensReserved = promoRes.reservedTokens;
+        remainingTokensToBill = promoRes.spilloverTokens;
+      }
+
+      if (remainingTokensToBill > 0) {
+        // Paid model (or partial spillover beyond promotional tokens): enforce limits + reserve balance before upstream dispatch
+        const spilloverRatio = remainingTokensToBill / Math.max(1, estimatedTotalTokens);
+        const feePercent = await getNumber("PLATFORM_FEE_PERCENT", 0);
+        const totalEstimated = requestCost({
+          inputTokens,
+          outputTokens: maxOut,
+          inputPricePerMillion: effectivePricing.pricing.inputPerMillion,
+          outputPricePerMillion: effectivePricing.pricing.outputPerMillion,
+          cachedInputPricePerMillion: effectivePricing.pricing.cachedInputPerMillion,
+          platformFeePercent: feePercent,
+        });
+        const estimated = Math.ceil(totalEstimated * spilloverRatio);
+        try {
+          await enforceSpendLimitsBeforeRequest({ userId: auth.user.id, apiKey: auth.apiKey, estimatedPaise: estimated });
+          await reserveBalance({ userId: auth.user.id, requestId, amountPaise: estimated });
+          hasReservation = true;
+        } catch (err) {
+          if (promoTokensReserved > 0) {
+            await releasePromotionalTokens({ userId: auth.user.id, reservedTokens: promoTokensReserved });
+            promoTokensReserved = 0;
+          }
+          throw err;
+        }
+        isFree = false;
+      } else {
+        isFree = true;
+      }
     }
 
     const stream = body.stream === true;
@@ -467,6 +515,10 @@ export async function chatRoutes(app: FastifyInstance) {
       requiresTools,
     });
     if (!decision) {
+      if (freeTokensReserved > 0) await releaseDailyFreeTokens({ userId: auth.user.id, modelSlug: configuredFreeModelSlug ?? slug, reservedTokens: freeTokensReserved }).catch(() => { });
+      if (promoTokensReserved > 0) await releasePromotionalTokens({ userId: auth.user.id, reservedTokens: promoTokensReserved }).catch(() => { });
+      if (allowanceIdUsed && allowanceReservedPaise > 0) await releaseSubscriptionAllowance({ allowanceId: allowanceIdUsed, userId: auth.user.id, requestId }).catch(() => { });
+      if (hasReservation) await releaseReservation({ userId: auth.user.id, requestId }).catch(() => { });
       throw new ApiError("provider_unavailable", `All providers for '${ctx.model.name}' are currently unhealthy. Please retry shortly.`);
     }
 
@@ -548,7 +600,8 @@ export async function chatRoutes(app: FastifyInstance) {
       ip: request.ip,
     });
 
-    let billingSource: "free_tier" | "subscription_allowance" | "wallet_overage" | "wallet" = isFree ? "free_tier" : "wallet";
+    let billingSource: "free_tier" | "promotional_tokens" | "subscription_allowance" | "wallet_overage" | "wallet" =
+      promoTokensReserved > 0 ? "promotional_tokens" : isFree ? "free_tier" : "wallet";
 
     const finalize = async (params: {
       usage: Usage;
@@ -580,6 +633,13 @@ export async function chatRoutes(app: FastifyInstance) {
             reservedTokens: freeTokensReserved,
           }).catch(() => { });
           freeTokensReserved = 0;
+        }
+        if (promoTokensReserved > 0) {
+          await releasePromotionalTokens({
+            userId: auth.user.id,
+            reservedTokens: promoTokensReserved,
+          }).catch(() => { });
+          promoTokensReserved = 0;
         }
         if (allowanceIdUsed && allowanceReservedPaise > 0) {
           await releaseSubscriptionAllowance({
@@ -665,6 +725,26 @@ export async function chatRoutes(app: FastifyInstance) {
             }
           }
 
+          if (promoTokensReserved > 0 && spilloverPaidTokens > 0) {
+            const promoSettle = await settlePromotionalTokens({
+              userId: auth.user.id,
+              requestId,
+              reservedTokens: promoTokensReserved,
+              actualTokens: spilloverPaidTokens,
+              modelSlug: slug,
+              providerSlug: params.providerSlug,
+            });
+            spilloverPaidTokens = promoSettle.spilloverPaidTokens;
+            if (promoSettle.promoTokensSettled > 0 && spilloverPaidTokens === 0) {
+              isFree = true;
+              billingSource = "promotional_tokens";
+            } else if (promoSettle.promoTokensSettled > 0) {
+              billingSource = "wallet";
+            }
+          } else if (promoTokensReserved > 0 && spilloverPaidTokens === 0) {
+            await releasePromotionalTokens({ userId: auth.user.id, reservedTokens: promoTokensReserved }).catch(() => { });
+          }
+
           if (spilloverPaidTokens > 0 && !isFree && (usage.prompt_tokens > 0 || usage.completion_tokens > 0) && (usageSource === "upstream" || billEstimated)) {
             const feePercent = await getNumber("PLATFORM_FEE_PERCENT", 0);
             const paidRatio = spilloverPaidTokens / Math.max(1, totalActualTokens);
@@ -748,7 +828,7 @@ export async function chatRoutes(app: FastifyInstance) {
         providerId: params.providerId,
       }).where(eq(requests.id, requestId));
       if (auth.apiKey && auth.apiKey.id !== "admin-master-key") {
-        await db.update(apiKeys).set({ requestCount: sql`${apiKeys.requestCount} + 1`, spendPaise: sql`${apiKeys.spendPaise} + ${cost}`, lastUsedAt: new Date() }).where(eq(apiKeys.id, auth.apiKey.id)).catch(() => {});
+        await db.update(apiKeys).set({ requestCount: sql`${apiKeys.requestCount} + 1`, spendPaise: sql`${apiKeys.spendPaise} + ${cost}`, lastUsedAt: new Date() }).where(eq(apiKeys.id, auth.apiKey.id)).catch(() => { });
       }
 
       if (params.errorCode) {
@@ -884,7 +964,7 @@ export async function chatRoutes(app: FastifyInstance) {
             queue_wait_ms: queueWaitMs,
             cost_paise: cost,
             is_free: isFree,
-            billing_source: isFree ? "free_tier" : billingSource,
+            billing_source: billingSource,
             usage_source: result.usageSource,
           },
         });

@@ -7,6 +7,14 @@ import { createSession, destroySession, getActiveAstra, requireUser, resolveSess
 import { checkRateLimit } from "../lib/ratelimit.js";
 import { getBalance } from "../lib/wallet.js";
 import { getActiveSubscriptionState } from "../lib/subscription.js";
+import {
+  attachReferralAttribution,
+  awardPendingReferralOnSignIn,
+  clearReferralCookie,
+  extractValidReferralCookieCode,
+  getOrCreateReferralProfile,
+  getPromotionalTokenBalance,
+} from "../lib/referral.js";
 
 const registerSchema = z.object({
   email: z.string().email().max(254),
@@ -57,8 +65,25 @@ export async function authRoutes(app: FastifyInstance) {
     });
     await db.insert(auditLogs).values({ actorUserId: user.id, action: "auth.register", targetType: "user", targetId: user.id, ip });
 
+    // Generate permanent referral code for new user & capture signed referral cookie (first-touch, never self-referral)
+    await getOrCreateReferralProfile(user.id).catch(() => null);
+    const refCode = await extractValidReferralCookieCode(request).catch(() => null);
+    if (refCode) {
+      await attachReferralAttribution({
+        newUserId: user.id,
+        newUserEmail: user.email,
+        referralCode: refCode,
+      }).catch(() => null);
+      clearReferralCookie(reply);
+    }
+
     const authed = { id: user.id, email: user.email, name: user.name, role: user.role, status: user.status };
     await createSession(authed, reply, ip, request.headers["user-agent"]);
+
+    // Signup above automatically creates an authenticated session (first sign-in complete):
+    // credit referrer atomically if reward is pending; never block signup on transient failures.
+    await awardPendingReferralOnSignIn(user.id).catch(() => null);
+
     return reply.status(201).send({ user: publicUser(authed) });
   });
 
@@ -79,6 +104,10 @@ export async function authRoutes(app: FastifyInstance) {
     const authed = { id: user.id, email: user.email, name: user.name, role: user.role, status: user.status };
     await createSession(authed, reply, ip, request.headers["user-agent"]);
     await db.insert(auditLogs).values({ actorUserId: user.id, action: "auth.login", targetType: "user", targetId: user.id, ip });
+
+    // Complete any still-pending referral reward on verified sign-in (never attach a referrer to existing accounts)
+    await awardPendingReferralOnSignIn(user.id).catch(() => null);
+
     return reply.send({ user: publicUser(authed) });
   });
 
@@ -100,14 +129,16 @@ export async function authRoutes(app: FastifyInstance) {
   app.get("/auth/me", async (request, reply) => {
     const user = await resolveSessionUser(request, reply);
     if (!user) return reply.status(401).send({ user: null });
-    const [balancePaise, subState, astra] = await Promise.all([
+    const [balancePaise, subState, astra, promoBalance] = await Promise.all([
       getBalance(user.id),
       getActiveSubscriptionState(user.id),
       getActiveAstra(user.id),
+      getPromotionalTokenBalance(user.id),
     ]);
     return reply.send({
       user: publicUser(user),
       balancePaise,
+      promotionalTokens: promoBalance,
       plan: {
         slug: subState.planSlug,
         name: subState.planName,
