@@ -435,4 +435,61 @@ describe("Custom ₹1+ Wallet Recharge, Coupons, Receipts, Limits, Refunds & Adm
       vi.unstubAllGlobals();
     }
   });
+
+  it("Responds to GET /webhooks/razorpay check and credits wallet via POST /webhooks/razorpay", async () => {
+    const getRes = await app.inject({ method: "GET", url: "/webhooks/razorpay" });
+    expect(getRes.statusCode).toBe(200);
+    expect(getRes.json().ok).toBe(true);
+    expect(getRes.json().expectedMethod).toBe("POST");
+
+    const origFetch = globalThis.fetch;
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      if (String(url) === "https://api.razorpay.com/v1/orders") {
+        return new Response(JSON.stringify({ id: "order_webhook_alias_test", amount: 100 }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      return origFetch(url, init);
+    });
+
+    try {
+      const balBefore = (await app.inject({ method: "GET", url: "/wallet", headers: { cookie: userCookie } })).json().balancePaise;
+      const co = await app.inject({
+        method: "POST",
+        url: "/wallet/checkout",
+        headers: { cookie: userCookie },
+        payload: { customAmountPaise: 100, currency: "INR", idempotencyKey: "webhook-alias-test-1" },
+      });
+      expect(co.statusCode).toBe(200);
+
+      const payloadStr = JSON.stringify({
+        event: "payment.captured",
+        payload: {
+          payment: {
+            entity: {
+              id: "pay_webhook_alias_01",
+              order_id: "order_webhook_alias_test",
+              status: "captured",
+            },
+          },
+        },
+      });
+      const sig = createHmac("sha256", process.env.RAZORPAY_WEBHOOK_SECRET!).update(payloadStr).digest("hex");
+
+      const postRes = await app.inject({
+        method: "POST",
+        url: "/webhooks/razorpay",
+        headers: { "content-type": "application/json", "x-razorpay-signature": sig },
+        payload: payloadStr,
+      });
+      expect(postRes.statusCode).toBe(200);
+      expect(postRes.json().status).toBe("credited");
+
+      const balAfter = (await app.inject({ method: "GET", url: "/wallet", headers: { cookie: userCookie } })).json().balancePaise;
+      expect(balAfter).toBe(balBefore + 100);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });

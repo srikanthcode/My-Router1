@@ -13521,6 +13521,13 @@ async function walletRoutes(app) {
   };
   app.post("/payments/razorpay/webhook", webhookHandler);
   app.post("/wallet/webhook", webhookHandler);
+  app.post("/webhooks/razorpay", webhookHandler);
+  app.get("/webhooks/razorpay", async () => ({
+    ok: true,
+    webhook: "razorpay",
+    expectedMethod: "POST",
+    note: "Send Razorpay webhook POST events with the x-razorpay-signature header."
+  }));
   app.get("/wallet/payments/:id", async (request) => {
     const user = await requireUser(request);
     const { id } = request.params;

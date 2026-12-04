@@ -19,6 +19,7 @@ const STATEFUL_PREFIXES = new Set([
   "subscriptions",
   "wallet",
   "payments",
+  "webhooks",
   "promotions",
   "referrals",
   "admin",
