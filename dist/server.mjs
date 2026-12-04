@@ -12858,7 +12858,7 @@ data: ${JSON.stringify(data)}
 // apps/api/src/routes/wallet.ts
 import { z as z5 } from "zod";
 import { createHmac as createHmac3, randomUUID as randomUUID2, timingSafeEqual as timingSafeEqual4 } from "node:crypto";
-import { and as and12, desc as desc8, eq as eq15, sql as sql12 } from "drizzle-orm";
+import { and as and12, desc as desc8, eq as eq15, gte as gte4, inArray as inArray3, isNull, sql as sql12 } from "drizzle-orm";
 var SUPPORTED_PAYMENT_METHODS_INR = [
   { id: "upi", label: "UPI (GPay, PhonePe, Paytm, BHIM)", supported: true },
   { id: "rupay", label: "RuPay Debit Cards", supported: true },
@@ -12937,9 +12937,207 @@ async function computeRechargeBreakdown(params) {
     currency: params.currency
   };
 }
+async function finalizeCapturedPayment(params) {
+  const db2 = await getDb();
+  const payment = params.payment;
+  if (payment.status === "captured" || payment.creditedAt) {
+    return { alreadyCredited: true, status: "already_credited", amountPaise: Number(payment.amountPaise) };
+  }
+  const paymentMeta = payment.metadata ?? {};
+  if (paymentMeta.flow === "subscription") {
+    const claimed = await db2.update(payments).set({
+      status: "captured",
+      gatewayPaymentId: params.gatewayPaymentId ?? payment.gatewayPaymentId,
+      creditedAt: /* @__PURE__ */ new Date(),
+      updatedAt: /* @__PURE__ */ new Date()
+    }).where(and12(eq15(payments.id, payment.id), isNull(payments.creditedAt))).returning();
+    if (claimed.length === 0) {
+      return { alreadyCredited: true, status: "already_credited", amountPaise: Number(payment.amountPaise) };
+    }
+    const activated = await activateSubscriptionForPayment({
+      userId: payment.userId,
+      planSlug: paymentMeta.planSlug || "ai-text-combo",
+      paymentId: payment.id,
+      gatewayOrderId: payment.gatewayOrderId,
+      gatewayPaymentId: params.gatewayPaymentId,
+      durationDays: paymentMeta.durationDays
+    });
+    eventHub.publish(payment.userId, "payment.completed", {
+      paymentId: payment.id,
+      invoice: payment.invoiceNumber,
+      amountPaise: Number(payment.amountPaise),
+      amountFormatted: formatMoney(Number(payment.amountPaise)),
+      gateway: "razorpay",
+      planSlug: activated.planSlug
+    });
+    return {
+      alreadyCredited: false,
+      status: "activated",
+      amountPaise: Number(payment.amountPaise),
+      planSlug: activated.planSlug,
+      expiresAt: activated.expiresAt.toISOString()
+    };
+  }
+  const bonus = Number(paymentMeta.bonusPaise ?? 0);
+  const isUSD = (payment.currency || paymentMeta.currency) === "USD";
+  const baseCredit = Number(payment.baseAmountMinor) > 0 ? Number(payment.baseAmountMinor) : Number(payment.amountPaise);
+  const rawCreditMinor = Number(paymentMeta.walletCreditMinor ?? baseCredit + bonus);
+  const usdRate = await getUsdToInrRate();
+  const totalCredit = isUSD ? Math.round(rawCreditMinor * usdRate) : rawCreditMinor;
+  const creditRes = await creditWallet({
+    userId: payment.userId,
+    amountPaise: totalCredit,
+    type: "topup",
+    reference: payment.invoiceNumber,
+    idempotencyKey: `pay:${payment.id}`,
+    metadata: {
+      paymentId: payment.id,
+      gatewayPaymentId: params.gatewayPaymentId,
+      bonus,
+      baseAmountMinor: baseCredit,
+      taxPaise: Number(payment.taxPaise ?? 0),
+      gatewayFeePaise: Number(payment.gatewayFeePaise ?? 0),
+      discountPaise: Number(payment.discountPaise ?? 0)
+    }
+  });
+  await db2.update(payments).set({
+    status: "captured",
+    gatewayPaymentId: params.gatewayPaymentId ?? payment.gatewayPaymentId,
+    failureReason: null,
+    creditedAt: /* @__PURE__ */ new Date(),
+    updatedAt: /* @__PURE__ */ new Date()
+  }).where(and12(eq15(payments.id, payment.id), isNull(payments.creditedAt)));
+  if (!creditRes.deduped && paymentMeta.couponId) {
+    await db2.insert(couponRedemptions).values({
+      couponId: paymentMeta.couponId,
+      userId: payment.userId,
+      paymentId: payment.id,
+      discountAppliedPaise: Number(payment.discountPaise ?? 0)
+    }).catch(() => {
+    });
+    await db2.update(coupons).set({ usedCount: sql12`${coupons.usedCount} + 1` }).where(eq15(coupons.id, paymentMeta.couponId)).catch(() => {
+    });
+  }
+  const planSlug = paymentMeta.packageSlug;
+  if (planSlug && (planSlug === "builder" || planSlug === "pro" || planSlug === "builder-usd" || planSlug === "pro-usd")) {
+    const targetSlug = planSlug.replace("-usd", "");
+    const planRows = await db2.select().from(plans).where(eq15(plans.slug, targetSlug));
+    const planRow = planRows[0];
+    if (planRow) {
+      const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1e3);
+      const existingSub = await db2.select().from(subscriptions).where(eq15(subscriptions.userId, payment.userId));
+      if (existingSub.length > 0) {
+        await db2.update(subscriptions).set({ planId: planRow.id, status: "active", startedAt: /* @__PURE__ */ new Date(), expiresAt }).where(eq15(subscriptions.userId, payment.userId));
+      } else {
+        await db2.insert(subscriptions).values({
+          userId: payment.userId,
+          planId: planRow.id,
+          status: "active",
+          startedAt: /* @__PURE__ */ new Date(),
+          expiresAt
+        });
+      }
+    }
+  }
+  if (!creditRes.deduped) {
+    eventHub.publish(payment.userId, "payment.completed", {
+      paymentId: payment.id,
+      invoice: payment.invoiceNumber,
+      amountPaise: totalCredit,
+      amountFormatted: formatMoney(totalCredit),
+      gateway: "razorpay"
+    });
+  }
+  return {
+    alreadyCredited: creditRes.deduped,
+    status: creditRes.deduped ? "already_credited" : "captured",
+    amountPaise: totalCredit
+  };
+}
+async function reconcileSinglePaymentWithRazorpay(payment, fetchImpl = fetch) {
+  if (payment.status === "captured" || payment.creditedAt) {
+    return { synced: false, status: "captured", amountPaise: Number(payment.amountPaise) };
+  }
+  if (payment.status === "refunded" || payment.gateway !== "razorpay" || !payment.gatewayOrderId) {
+    return { synced: false, status: payment.status, amountPaise: Number(payment.amountPaise), failureReason: payment.failureReason };
+  }
+  if (!env.razorpayKeyId || !env.razorpayKeySecret) {
+    return { synced: false, status: payment.status, amountPaise: Number(payment.amountPaise), failureReason: payment.failureReason };
+  }
+  const auth = Buffer.from(`${env.razorpayKeyId}:${env.razorpayKeySecret}`).toString("base64");
+  const db2 = await getDb();
+  const orderPayRes = await fetchImpl(`https://api.razorpay.com/v1/orders/${encodeURIComponent(payment.gatewayOrderId)}/payments`, {
+    method: "GET",
+    headers: { authorization: `Basic ${auth}` },
+    signal: AbortSignal.timeout(8e3)
+  });
+  if (!orderPayRes.ok) {
+    return { synced: false, status: payment.status, amountPaise: Number(payment.amountPaise) };
+  }
+  const data = await orderPayRes.json();
+  const items = Array.isArray(data?.items) ? data.items : [];
+  const capturedItem = items.find((i) => i.status === "captured");
+  if (capturedItem) {
+    const fin = await finalizeCapturedPayment({ payment, gatewayPaymentId: capturedItem.id });
+    return { synced: !fin.alreadyCredited, status: "captured", amountPaise: fin.amountPaise };
+  }
+  const authorizedItem = items.find((i) => i.status === "authorized");
+  if (authorizedItem) {
+    const capRes = await fetchImpl(`https://api.razorpay.com/v1/payments/${encodeURIComponent(authorizedItem.id)}/capture`, {
+      method: "POST",
+      headers: { authorization: `Basic ${auth}`, "content-type": "application/json" },
+      body: JSON.stringify({
+        amount: authorizedItem.amount || Number(payment.amountPaise),
+        currency: authorizedItem.currency || payment.currency || "INR"
+      }),
+      signal: AbortSignal.timeout(8e3)
+    });
+    if (capRes.ok) {
+      const fin = await finalizeCapturedPayment({ payment, gatewayPaymentId: authorizedItem.id });
+      return { synced: !fin.alreadyCredited, status: "captured", amountPaise: fin.amountPaise };
+    }
+    const errText = await capRes.text().catch(() => "");
+    if (errText.toLowerCase().includes("already been captured")) {
+      const fin = await finalizeCapturedPayment({ payment, gatewayPaymentId: authorizedItem.id });
+      return { synced: !fin.alreadyCredited, status: "captured", amountPaise: fin.amountPaise };
+    }
+  }
+  const latestFailed = items.find((i) => i.status === "failed");
+  if (latestFailed && payment.status === "created" && latestFailed.error_description) {
+    await db2.update(payments).set({
+      gatewayPaymentId: latestFailed.id,
+      failureReason: latestFailed.error_description.slice(0, 200),
+      updatedAt: /* @__PURE__ */ new Date()
+    }).where(and12(eq15(payments.id, payment.id), isNull(payments.creditedAt))).catch(() => {
+    });
+    return { synced: false, status: payment.status, amountPaise: Number(payment.amountPaise), failureReason: latestFailed.error_description };
+  }
+  return { synced: false, status: payment.status, amountPaise: Number(payment.amountPaise), failureReason: payment.failureReason };
+}
+async function reconcilePendingPaymentsForUser(userId) {
+  if (process.env.VITEST) return;
+  if (!env.razorpayKeyId || !env.razorpayKeySecret) return;
+  try {
+    const db2 = await getDb();
+    const cutoff = new Date(Date.now() - 48 * 36e5);
+    const pending = await db2.select().from(payments).where(
+      and12(
+        eq15(payments.userId, userId),
+        eq15(payments.gateway, "razorpay"),
+        inArray3(payments.status, ["created", "authorized"]),
+        isNull(payments.creditedAt),
+        gte4(payments.createdAt, cutoff)
+      )
+    ).orderBy(desc8(payments.createdAt)).limit(5);
+    if (pending.length === 0) return;
+    await Promise.allSettled(pending.map((p) => reconcileSinglePaymentWithRazorpay(p).catch(() => null)));
+  } catch {
+  }
+}
 async function walletRoutes(app) {
   app.get("/wallet", async (request) => {
     const user = await requireUser(request);
+    await reconcilePendingPaymentsForUser(user.id);
     const db2 = await getDb();
     const [rows, summary] = await Promise.all([
       db2.select().from(walletTransactions).where(eq15(walletTransactions.userId, user.id)).orderBy(desc8(walletTransactions.createdAt)).limit(50),
@@ -13219,117 +13417,25 @@ async function walletRoutes(app) {
     if (payment.status === "captured" || payment.creditedAt) {
       return reply.send({ success: true, status: "already_credited", paymentId: payment.id, invoice: payment.invoiceNumber });
     }
-    const paymentMeta = payment.metadata;
-    if (paymentMeta?.flow === "subscription") {
-      await db2.update(payments).set({
-        status: "captured",
-        gatewayPaymentId: body.razorpayPaymentId,
-        creditedAt: /* @__PURE__ */ new Date(),
-        updatedAt: /* @__PURE__ */ new Date()
-      }).where(eq15(payments.id, payment.id));
-      const activated = await activateSubscriptionForPayment({
-        userId: user.id,
-        planSlug: paymentMeta.planSlug || "ai-text-combo",
-        paymentId: payment.id,
-        gatewayOrderId: body.razorpayOrderId,
-        gatewayPaymentId: body.razorpayPaymentId,
-        durationDays: paymentMeta.durationDays
-      });
-      eventHub.publish(user.id, "payment.completed", {
-        paymentId: payment.id,
-        invoice: payment.invoiceNumber,
-        amountPaise: payment.amountPaise,
-        amountFormatted: formatMoney(payment.amountPaise),
-        gateway: "razorpay",
-        planSlug: activated.planSlug
-      });
-      return reply.send({
-        success: true,
-        status: "activated",
-        amountPaise: payment.amountPaise,
-        paymentId: payment.id,
-        planSlug: activated.planSlug,
-        expiresAt: activated.expiresAt.toISOString()
-      });
-    }
-    const bonus = Number(paymentMeta?.bonusPaise ?? 0);
-    const isUSD = (payment.currency || paymentMeta?.currency) === "USD";
-    const baseCredit = payment.baseAmountMinor > 0 ? payment.baseAmountMinor : payment.amountPaise;
-    const rawCreditMinor = paymentMeta?.walletCreditMinor ?? baseCredit + bonus;
-    const usdRate = await getUsdToInrRate();
-    const totalCredit = isUSD ? Math.round(rawCreditMinor * usdRate) : rawCreditMinor;
-    await creditWallet({
-      userId: user.id,
-      amountPaise: totalCredit,
-      type: "topup",
-      reference: payment.invoiceNumber,
-      idempotencyKey: `pay:${payment.id}`,
-      metadata: {
-        paymentId: payment.id,
-        gatewayPaymentId: body.razorpayPaymentId,
-        bonus,
-        baseAmountMinor: baseCredit,
-        taxPaise: payment.taxPaise,
-        gatewayFeePaise: payment.gatewayFeePaise,
-        discountPaise: payment.discountPaise
-      }
-    });
-    await db2.update(payments).set({
-      status: "captured",
-      gatewayPaymentId: body.razorpayPaymentId,
-      creditedAt: /* @__PURE__ */ new Date(),
-      updatedAt: /* @__PURE__ */ new Date()
-    }).where(eq15(payments.id, payment.id));
-    if (paymentMeta?.couponId) {
-      await db2.insert(couponRedemptions).values({
-        couponId: paymentMeta.couponId,
-        userId: user.id,
-        paymentId: payment.id,
-        discountAppliedPaise: payment.discountPaise
-      }).catch(() => {
-      });
-      await db2.update(coupons).set({ usedCount: sql12`${coupons.usedCount} + 1` }).where(eq15(coupons.id, paymentMeta.couponId)).catch(() => {
-      });
-    }
-    const planSlug = paymentMeta?.packageSlug;
-    if (planSlug && (planSlug === "builder" || planSlug === "pro" || planSlug === "builder-usd" || planSlug === "pro-usd")) {
-      const targetSlug = planSlug.replace("-usd", "");
-      const planRows = await db2.select().from(plans).where(eq15(plans.slug, targetSlug));
-      const planRow = planRows[0];
-      if (planRow) {
-        const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1e3);
-        const existingSub = await db2.select().from(subscriptions).where(eq15(subscriptions.userId, user.id));
-        if (existingSub.length > 0) {
-          await db2.update(subscriptions).set({
-            planId: planRow.id,
-            status: "active",
-            startedAt: /* @__PURE__ */ new Date(),
-            expiresAt
-          }).where(eq15(subscriptions.userId, user.id));
-        } else {
-          await db2.insert(subscriptions).values({
-            userId: user.id,
-            planId: planRow.id,
-            status: "active",
-            startedAt: /* @__PURE__ */ new Date(),
-            expiresAt
-          });
-        }
-      }
-    }
-    eventHub.publish(user.id, "payment.completed", {
-      paymentId: payment.id,
-      invoice: payment.invoiceNumber,
-      amountPaise: totalCredit,
-      amountFormatted: formatMoney(totalCredit),
-      gateway: "razorpay"
-    });
+    const fin = await finalizeCapturedPayment({ payment, gatewayPaymentId: body.razorpayPaymentId });
     return reply.send({
       success: true,
-      status: "captured",
-      amountPaise: totalCredit,
-      paymentId: payment.id
+      status: fin.status,
+      amountPaise: fin.amountPaise,
+      paymentId: payment.id,
+      ...fin.planSlug ? { planSlug: fin.planSlug, expiresAt: fin.expiresAt } : {}
     });
+  });
+  app.post("/wallet/payments/:id/sync", async (request) => {
+    const user = await requireUser(request);
+    const { id } = request.params;
+    const db2 = await getDb();
+    const rows = await db2.select().from(payments).where(eq15(payments.id, id));
+    const payment = rows[0];
+    if (!payment || payment.userId !== user.id) throw new ApiError("not_found", "Payment not found.");
+    const res = await reconcileSinglePaymentWithRazorpay(payment);
+    const balancePaise = await getBalance(user.id);
+    return { ok: true, ...res, balancePaise, balanceFormatted: formatMoney(balancePaise), paymentId: payment.id };
   });
   const webhookHandler = async (request, reply) => {
     const signature = request.headers["x-razorpay-signature"];
@@ -13380,7 +13486,7 @@ async function walletRoutes(app) {
       await db2.update(subscriptions).set({ status: "cancelled", cancelAtPeriodEnd: true, cancelledAt: /* @__PURE__ */ new Date() }).where(eq15(subscriptions.gatewaySubscriptionId, subscriptionEntity.id));
       return reply.send({ status: "subscription_cancelled" });
     }
-    if (event.event !== "payment.captured" && event.event !== "order.paid" && event.event !== "subscription.activated" && event.event !== "subscription.charged") {
+    if (event.event !== "payment.captured" && event.event !== "payment.authorized" && event.event !== "order.paid" && event.event !== "subscription.activated" && event.event !== "subscription.charged") {
       return reply.send({ status: "ignored" });
     }
     const paymentRows = orderId ? await db2.select().from(payments).where(eq15(payments.gatewayOrderId, orderId)) : [];
@@ -13402,86 +13508,16 @@ async function walletRoutes(app) {
     if (payment.creditedAt || payment.status === "captured") {
       return reply.send({ status: "already_credited" });
     }
-    const webhookMeta = payment.metadata;
-    if (webhookMeta?.flow === "subscription") {
-      await db2.update(payments).set({
-        status: "captured",
-        gatewayPaymentId: paymentEntity?.id ?? null,
-        creditedAt: /* @__PURE__ */ new Date(),
-        updatedAt: /* @__PURE__ */ new Date()
-      }).where(eq15(payments.id, payment.id));
-      await activateSubscriptionForPayment({
-        userId: payment.userId,
-        planSlug: webhookMeta.planSlug || "pro-unlimited",
-        paymentId: payment.id,
-        gatewayOrderId: orderId,
-        gatewayPaymentId: paymentEntity?.id ?? null,
-        durationDays: webhookMeta.durationDays
-      });
-      eventHub.publish(payment.userId, "payment.completed", {
-        paymentId: payment.id,
-        invoice: payment.invoiceNumber,
-        amountPaise: payment.amountPaise,
-        amountFormatted: formatMoney(payment.amountPaise),
-        gateway: "razorpay",
-        planSlug: webhookMeta.planSlug || "pro-unlimited"
-      });
-      return reply.send({ status: "subscription_activated" });
+    if (event.event === "payment.authorized" && paymentEntity?.id && env.razorpayKeyId && env.razorpayKeySecret) {
+      const auth = Buffer.from(`${env.razorpayKeyId}:${env.razorpayKeySecret}`).toString("base64");
+      await fetch(`https://api.razorpay.com/v1/payments/${encodeURIComponent(paymentEntity.id)}/capture`, {
+        method: "POST",
+        headers: { authorization: `Basic ${auth}`, "content-type": "application/json" },
+        body: JSON.stringify({ amount: Number(payment.amountPaise), currency: payment.currency || "INR" })
+      }).catch(() => null);
     }
-    const bonus = Number(webhookMeta?.bonusPaise ?? 0);
-    const isUSD = (payment.currency || webhookMeta?.currency) === "USD";
-    const baseCredit = payment.baseAmountMinor > 0 ? payment.baseAmountMinor : payment.amountPaise;
-    const rawCreditMinor = Number(webhookMeta?.walletCreditMinor ?? baseCredit + bonus);
-    const usdRate = await getUsdToInrRate();
-    const totalCredit = isUSD ? Math.round(rawCreditMinor * usdRate) : rawCreditMinor;
-    await creditWallet({
-      userId: payment.userId,
-      amountPaise: totalCredit,
-      type: "topup",
-      reference: payment.invoiceNumber,
-      idempotencyKey: `pay:${payment.id}`,
-      metadata: { paymentId: payment.id, gatewayPaymentId: paymentEntity?.id, bonus }
-    });
-    await db2.update(payments).set({
-      status: "captured",
-      gatewayPaymentId: paymentEntity?.id ?? null,
-      creditedAt: /* @__PURE__ */ new Date(),
-      updatedAt: /* @__PURE__ */ new Date()
-    }).where(eq15(payments.id, payment.id));
-    const planSlug = webhookMeta?.packageSlug;
-    if (planSlug && (planSlug === "builder" || planSlug === "pro" || planSlug === "builder-usd" || planSlug === "pro-usd")) {
-      const targetSlug = planSlug.replace("-usd", "");
-      const planRows = await db2.select().from(plans).where(eq15(plans.slug, targetSlug));
-      const planRow = planRows[0];
-      if (planRow) {
-        const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1e3);
-        const existingSub = await db2.select().from(subscriptions).where(eq15(subscriptions.userId, payment.userId));
-        if (existingSub.length > 0) {
-          await db2.update(subscriptions).set({
-            planId: planRow.id,
-            status: "active",
-            startedAt: /* @__PURE__ */ new Date(),
-            expiresAt
-          }).where(eq15(subscriptions.userId, payment.userId));
-        } else {
-          await db2.insert(subscriptions).values({
-            userId: payment.userId,
-            planId: planRow.id,
-            status: "active",
-            startedAt: /* @__PURE__ */ new Date(),
-            expiresAt
-          });
-        }
-      }
-    }
-    eventHub.publish(payment.userId, "payment.completed", {
-      paymentId: payment.id,
-      invoice: payment.invoiceNumber,
-      amountPaise: totalCredit,
-      amountFormatted: formatMoney(totalCredit),
-      gateway: "razorpay"
-    });
-    return reply.send({ status: "credited" });
+    const fin = await finalizeCapturedPayment({ payment, gatewayPaymentId: paymentEntity?.id ?? null });
+    return reply.send({ status: fin.status === "activated" ? "subscription_activated" : fin.alreadyCredited ? "already_credited" : "credited" });
   };
   app.post("/payments/razorpay/webhook", webhookHandler);
   app.post("/wallet/webhook", webhookHandler);
@@ -13539,6 +13575,7 @@ async function walletRoutes(app) {
   });
   app.get("/payments", async (request) => {
     const user = await requireUser(request);
+    await reconcilePendingPaymentsForUser(user.id);
     const db2 = await getDb();
     const rows = await db2.select().from(payments).where(eq15(payments.userId, user.id)).orderBy(desc8(payments.createdAt)).limit(50);
     return {
@@ -13832,7 +13869,7 @@ async function referralRoutes(app) {
 
 // apps/api/src/routes/admin.ts
 import { z as z7 } from "zod";
-import { and as and14, desc as desc10, eq as eq17, gte as gte4, sql as sql14 } from "drizzle-orm";
+import { and as and14, desc as desc10, eq as eq17, gte as gte5, sql as sql14 } from "drizzle-orm";
 async function runHealthCheck(providerId) {
   const db2 = await getDb();
   const rows = await db2.select().from(providers).where(eq17(providers.id, providerId));
@@ -13925,13 +13962,13 @@ async function adminRoutes(app) {
     const db2 = await getDb();
     const since = new Date(Date.now() - 30 * 864e5);
     const [userCount] = await db2.select({ n: sql14`count(*)::int` }).from(users);
-    const [reqCount] = await db2.select({ n: sql14`count(*)::int` }).from(requests).where(gte4(requests.createdAt, since));
+    const [reqCount] = await db2.select({ n: sql14`count(*)::int` }).from(requests).where(gte5(requests.createdAt, since));
     const revenue = await db2.select({ total: sql14`coalesce(sum(${payments.amountPaise}),0)::bigint` }).from(payments).where(eq17(payments.status, "captured"));
     const spend = await db2.select({ total: sql14`coalesce(sum(-${walletTransactions.amountPaise}),0)::bigint` }).from(walletTransactions).where(eq17(walletTransactions.type, "usage"));
     const balance = await db2.select({ total: sql14`coalesce(sum(${wallets.balancePaise}),0)::bigint` }).from(wallets);
     const [redemptions] = await db2.select({ n: sql14`count(*)::int` }).from(giftCodeRedemptions);
-    const [ents] = await db2.select({ n: sql14`count(*)::int` }).from(astraEntitlements).where(gte4(astraEntitlements.expiresAt, /* @__PURE__ */ new Date()));
-    const [freeReqs] = await db2.select({ n: sql14`count(*)::int` }).from(requests).where(and14(gte4(requests.createdAt, since), eq17(requests.isFree, true)));
+    const [ents] = await db2.select({ n: sql14`count(*)::int` }).from(astraEntitlements).where(gte5(astraEntitlements.expiresAt, /* @__PURE__ */ new Date()));
+    const [freeReqs] = await db2.select({ n: sql14`count(*)::int` }).from(requests).where(and14(gte5(requests.createdAt, since), eq17(requests.isFree, true)));
     return {
       users: userCount?.n ?? 0,
       requests30d: reqCount?.n ?? 0,
@@ -14122,7 +14159,7 @@ async function adminRoutes(app) {
     if (!campaign) return { campaign: null, stats: null, codes: [] };
     const [codeCount] = await db2.select({ n: sql14`count(*)::int` }).from(giftCodes).where(eq17(giftCodes.campaignId, campaign.id));
     const [redCount] = await db2.select({ n: sql14`count(*)::int` }).from(giftCodeRedemptions).where(eq17(giftCodeRedemptions.campaignId, campaign.id));
-    const [activeUsers] = await db2.select({ n: sql14`count(*)::int` }).from(astraEntitlements).where(and14(eq17(astraEntitlements.campaignId, campaign.id), eq17(astraEntitlements.status, "active"), gte4(astraEntitlements.expiresAt, /* @__PURE__ */ new Date())));
+    const [activeUsers] = await db2.select({ n: sql14`count(*)::int` }).from(astraEntitlements).where(and14(eq17(astraEntitlements.campaignId, campaign.id), eq17(astraEntitlements.status, "active"), gte5(astraEntitlements.expiresAt, /* @__PURE__ */ new Date())));
     const codes = await db2.select().from(giftCodes).where(eq17(giftCodes.campaignId, campaign.id)).orderBy(desc10(giftCodes.createdAt)).limit(200);
     return {
       campaign,
@@ -15187,7 +15224,7 @@ function slug(m) {
 }
 
 // apps/api/src/routes/dashboard.ts
-import { and as and15, desc as desc11, eq as eq18, gte as gte5, sql as sql15 } from "drizzle-orm";
+import { and as and15, desc as desc11, eq as eq18, gte as gte6, sql as sql15 } from "drizzle-orm";
 import { and as and22, eq as eq22, gte as gte22 } from "drizzle-orm";
 async function dashboardRoutes(app) {
   app.get("/dashboard/overview", async (request) => {
@@ -15201,13 +15238,13 @@ async function dashboardRoutes(app) {
       getActiveSubscriptionState(user.id),
       getDailyFreeQuota(user.id)
     ]);
-    const [today] = await db2.select({ n: sql15`count(*)::int`, tokens: sql15`coalesce(sum(${requests.totalTokens}),0)::int`, cost: sql15`coalesce(sum(${requests.costPaise}),0)::bigint` }).from(requests).where(and15(eq18(requests.userId, user.id), gte5(requests.createdAt, startOfDay)));
+    const [today] = await db2.select({ n: sql15`count(*)::int`, tokens: sql15`coalesce(sum(${requests.totalTokens}),0)::int`, cost: sql15`coalesce(sum(${requests.costPaise}),0)::bigint` }).from(requests).where(and15(eq18(requests.userId, user.id), gte6(requests.createdAt, startOfDay)));
     const [monthStats] = await db2.select({
       n: sql15`count(*)::int`,
       tokens: sql15`coalesce(sum(${requests.totalTokens}),0)::int`,
       cost: sql15`coalesce(sum(${requests.costPaise}),0)::bigint`,
       avgLatencyMs: sql15`coalesce(avg(${requests.latencyMs}),0)::float`
-    }).from(requests).where(and15(eq18(requests.userId, user.id), gte5(requests.createdAt, startOfMonth)));
+    }).from(requests).where(and15(eq18(requests.userId, user.id), gte6(requests.createdAt, startOfMonth)));
     const [keys] = await db2.select({ n: sql15`count(*)::int` }).from(apiKeys).where(and15(eq18(apiKeys.userId, user.id), sql15`${apiKeys.revokedAt} IS NULL`));
     const subRows = await db2.select({ plan: plans }).from(subscriptions).innerJoin(plans, eq22(subscriptions.planId, plans.id)).where(eq22(subscriptions.userId, user.id));
     const plan = subRows.find((s) => s.plan)?.plan ?? null;
@@ -15317,7 +15354,7 @@ async function dashboardRoutes(app) {
     const days = Math.min(Math.max(Number(q.days ?? 7), 1), 90);
     const db2 = await getDb();
     const since = new Date(Date.now() - days * 864e5);
-    const rows = await db2.select().from(requests).where(and15(eq18(requests.userId, user.id), gte5(requests.createdAt, since)));
+    const rows = await db2.select().from(requests).where(and15(eq18(requests.userId, user.id), gte6(requests.createdAt, since)));
     const buckets2 = /* @__PURE__ */ new Map();
     for (let i = 0; i < days; i++) {
       const d = new Date(Date.now() - (days - 1 - i) * 864e5);
@@ -15344,7 +15381,7 @@ async function dashboardRoutes(app) {
     if (q.status === "success") conditions.push(eq18(requests.status, "success"));
     if (q.days) {
       const days = Math.min(Math.max(Number(q.days) || 30, 1), 365);
-      conditions.push(gte5(requests.createdAt, new Date(Date.now() - days * 864e5)));
+      conditions.push(gte6(requests.createdAt, new Date(Date.now() - days * 864e5)));
     }
     if (q.model && q.model !== "all") {
       conditions.push(sql15`coalesce(${models.slug}, ${requests.requestedModel}, 'unknown') = ${q.model}`);
@@ -15571,7 +15608,7 @@ async function dashboardRoutes(app) {
 }
 
 // apps/api/src/routes/plans.ts
-import { and as and16, desc as desc12, eq as eq19, inArray as inArray3 } from "drizzle-orm";
+import { and as and16, desc as desc12, eq as eq19, inArray as inArray4 } from "drizzle-orm";
 import { z as z8 } from "zod";
 async function planRoutes(app) {
   app.get("/plans", async () => {
@@ -15591,7 +15628,7 @@ async function planRoutes(app) {
         ...rows.flatMap((r) => Array.isArray(r.eligibleModels) ? r.eligibleModels.filter((m) => m !== "*") : [])
       ])
     );
-    const catalogRows = allSlugs.length > 0 ? await db2.select({ slug: models.slug, name: models.name, status: models.status, description: models.description }).from(models).where(inArray3(models.slug, allSlugs)) : [];
+    const catalogRows = allSlugs.length > 0 ? await db2.select({ slug: models.slug, name: models.name, status: models.status, description: models.description }).from(models).where(inArray4(models.slug, allSlugs)) : [];
     const modelDetailsMap = new Map(catalogRows.map((m) => [m.slug.toLowerCase(), m]));
     const resolveModels = (slugs) => slugs.map((slug2) => {
       if (slug2 === "*") return { slug: "*", name: "All Active Catalog Models", status: "active" };
@@ -15661,6 +15698,7 @@ async function planRoutes(app) {
   });
   app.get("/subscriptions/me", async (request) => {
     const user = await requireUser(request);
+    await reconcilePendingPaymentsForUser(user.id);
     const [subState, dailyFree, proCfg] = await Promise.all([
       getActiveSubscriptionState(user.id),
       getDailyFreeQuota(user.id),
@@ -15833,8 +15871,10 @@ async function planRoutes(app) {
     const body = z8.object({
       name: z8.string().min(2).max(80),
       email: z8.string().email().max(254),
-      company: z8.string().min(2).max(120),
+      company: z8.string().max(120).optional().default(""),
       monthlyBudgetInr: z8.number().int().min(1e3).optional(),
+      expectedMonthlyBudget: z8.string().max(120).optional(),
+      useCase: z8.string().max(1e3).optional(),
       notes: z8.string().max(1e3).optional()
     }).parse(request.body ?? {});
     const db2 = await getDb();
@@ -15854,7 +15894,7 @@ async function planRoutes(app) {
 
 // apps/api/src/routes/usage.ts
 import { z as z9 } from "zod";
-import { and as and17, desc as desc13, eq as eq20, gte as gte6, lte, sql as sql16 } from "drizzle-orm";
+import { and as and17, desc as desc13, eq as eq20, gte as gte7, lte, sql as sql16 } from "drizzle-orm";
 var usageQuery = z9.object({
   limit: z9.coerce.number().int().min(1).max(100).default(50),
   offset: z9.coerce.number().int().min(0).default(0),
@@ -15897,7 +15937,7 @@ async function usageRoutes(app) {
     const conditions = [eq20(requests.userId, auth.user.id)];
     if (q.model) conditions.push(eq20(models.slug, q.model));
     if (q.status) conditions.push(eq20(requests.status, q.status));
-    if (q.from) conditions.push(gte6(requests.createdAt, new Date(q.from)));
+    if (q.from) conditions.push(gte7(requests.createdAt, new Date(q.from)));
     if (q.to) conditions.push(lte(requests.createdAt, new Date(q.to)));
     const where = and17(...conditions);
     const totalRows = await db2.select({ n: sql16`count(*)::int` }).from(requests).leftJoin(models, eq20(models.id, requests.modelId)).where(where);

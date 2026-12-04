@@ -354,4 +354,85 @@ describe("Custom ₹1+ Wallet Recharge, Coupons, Receipts, Limits, Refunds & Adm
     expect(Array.isArray(statusRes.json().providers)).toBe(true);
     expect(statusRes.json().providers[0].status).not.toBe("unknown");
   });
+
+  it("Reconciles ₹1 UPI/captured & authorized Razorpay payments via /wallet/payments/:id/sync when browser handler misses callback, idempotently", async () => {
+    const origFetch = globalThis.fetch;
+    let captureCalled = 0;
+
+    vi.stubGlobal("fetch", (async (url: string | URL, init?: RequestInit) => {
+      const target = String(url);
+      if (target.includes("api.razorpay.com/v1/orders") && init?.method === "POST") {
+        const parsed = JSON.parse(String(init.body));
+        const oid = parsed.receipt + "_order";
+        return new Response(JSON.stringify({ id: oid }), { status: 200 });
+      }
+      if (target.includes("api.razorpay.com/v1/orders/") && target.includes("/payments")) {
+        if (target.includes("capture_auth_case")) {
+          return new Response(
+            JSON.stringify({
+              items: [{ id: "pay_auth_100", status: "authorized", amount: 100, currency: "INR" }],
+            }),
+            { status: 200 },
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            items: [{ id: "pay_cap_100", status: "captured", amount: 100, currency: "INR" }],
+          }),
+          { status: 200 },
+        );
+      }
+      if (target.includes("api.razorpay.com/v1/payments/pay_auth_100/capture")) {
+        captureCalled += 1;
+        return new Response(JSON.stringify({ id: "pay_auth_100", status: "captured", amount: 100 }), { status: 200 });
+      }
+      return origFetch(url, init);
+    }) as typeof fetch);
+
+    try {
+      const wBefore = await app.inject({ method: "GET", url: "/wallet", headers: { cookie: userCookie } });
+      const balBefore = wBefore.json().balancePaise as number;
+
+      // 1. Captured ₹1 order where browser callback never called /wallet/verify
+      const co1 = await app.inject({
+        method: "POST",
+        url: "/wallet/checkout",
+        headers: { cookie: userCookie },
+        payload: { customAmountPaise: 100, currency: "INR", idempotencyKey: "sync-captured-1rs" },
+      });
+      expect(co1.statusCode).toBe(200);
+      const pid1 = co1.json().paymentId;
+
+      const sync1 = await app.inject({ method: "POST", url: `/wallet/payments/${pid1}/sync`, headers: { cookie: userCookie } });
+      expect(sync1.statusCode).toBe(200);
+      expect(sync1.json().synced).toBe(true);
+      expect(sync1.json().status).toBe("captured");
+      expect(sync1.json().balancePaise).toBe(balBefore + 100);
+
+      // Re-syncing does not double credit
+      const sync1Dup = await app.inject({ method: "POST", url: `/wallet/payments/${pid1}/sync`, headers: { cookie: userCookie } });
+      expect(sync1Dup.json().balancePaise).toBe(balBefore + 100);
+
+      // 2. Authorized ₹1 payment auto-captures at Razorpay & credits wallet
+      const database = await import("@pro/database");
+      const { eq } = await import("drizzle-orm");
+      const db = await database.getDb();
+      const co2 = await app.inject({
+        method: "POST",
+        url: "/wallet/checkout",
+        headers: { cookie: userCookie },
+        payload: { customAmountPaise: 100, currency: "INR", idempotencyKey: "sync-authorized-1rs" },
+      });
+      const pid2 = co2.json().paymentId;
+      await db.update(database.payments).set({ gatewayOrderId: "order_capture_auth_case" }).where(eq(database.payments.id, pid2));
+
+      const sync2 = await app.inject({ method: "POST", url: `/wallet/payments/${pid2}/sync`, headers: { cookie: userCookie } });
+      expect(sync2.statusCode).toBe(200);
+      expect(captureCalled).toBe(1);
+      expect(sync2.json().status).toBe("captured");
+      expect(sync2.json().balancePaise).toBe(balBefore + 200);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });

@@ -14,6 +14,7 @@ import {
   verifyRazorpaySignature,
 } from "../lib/subscription.js";
 import { eventHub } from "../lib/events.js";
+import { reconcilePendingPaymentsForUser } from "./wallet.js";
 
 /**
  * Public plan catalogue + subscription lifecycle endpoints (§23, §46).
@@ -40,9 +41,9 @@ export async function planRoutes(app: FastifyInstance) {
     const catalogRows =
       allSlugs.length > 0
         ? await db
-            .select({ slug: models.slug, name: models.name, status: models.status, description: models.description })
-            .from(models)
-            .where(inArray(models.slug, allSlugs))
+          .select({ slug: models.slug, name: models.name, status: models.status, description: models.description })
+          .from(models)
+          .where(inArray(models.slug, allSlugs))
         : [];
     const modelDetailsMap = new Map(catalogRows.map((m) => [m.slug.toLowerCase(), m]));
 
@@ -122,6 +123,7 @@ export async function planRoutes(app: FastifyInstance) {
 
   app.get("/subscriptions/me", async (request) => {
     const user = await requireUser(request);
+    await reconcilePendingPaymentsForUser(user.id);
     const [subState, dailyFree, proCfg] = await Promise.all([
       getActiveSubscriptionState(user.id),
       getDailyFreeQuota(user.id),
@@ -246,13 +248,13 @@ export async function planRoutes(app: FastifyInstance) {
     const meta =
       (payment.metadata as
         | {
-            planSlug?: string;
-            durationDays?: number;
-            autoRenew?: boolean;
-            allowWalletOverage?: boolean;
-            couponId?: string | null;
-            discountPaise?: number;
-          }
+          planSlug?: string;
+          durationDays?: number;
+          autoRenew?: boolean;
+          allowWalletOverage?: boolean;
+          couponId?: string | null;
+          discountPaise?: number;
+        }
         | undefined) ?? {};
     const planSlug = meta.planSlug || "ai-text-combo";
 
@@ -353,8 +355,10 @@ export async function planRoutes(app: FastifyInstance) {
       .object({
         name: z.string().min(2).max(80),
         email: z.string().email().max(254),
-        company: z.string().min(2).max(120),
+        company: z.string().max(120).optional().default(""),
         monthlyBudgetInr: z.number().int().min(1000).optional(),
+        expectedMonthlyBudget: z.string().max(120).optional(),
+        useCase: z.string().max(1000).optional(),
         notes: z.string().max(1000).optional(),
       })
       .parse(request.body ?? {});

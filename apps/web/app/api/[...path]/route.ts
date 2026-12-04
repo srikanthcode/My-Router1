@@ -66,7 +66,12 @@ async function proxyRequest(req: NextRequest, path: string[]) {
     }
 
     const isEventStream = subpath.includes("events") || req.headers.get("accept")?.includes("text/event-stream");
-    const maxAttempts = req.method === "GET" || req.method === "HEAD" ? 2 : 1;
+    const isIdempotentVerifyOrSync =
+      req.method === "POST" &&
+      (subpath === "wallet/verify" ||
+        subpath === "subscriptions/verify" ||
+        /^wallet\/payments\/[^/]+\/sync$/i.test(subpath));
+    const maxAttempts = req.method === "GET" || req.method === "HEAD" || isIdempotentVerifyOrSync ? 2 : 1;
 
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       const controller = new AbortController();
