@@ -13,6 +13,7 @@ import { activateSubscriptionForPayment } from "../lib/subscription.js";
 import {
   applyRefundForPaymentAtomic,
   ensureRazorpayOrderForPayment,
+  formatPaymentFailure,
   fulfillCapturedPaymentAtomic,
   reconcilePaymentRecord,
   reconcilePendingPaymentsForUser,
@@ -482,7 +483,18 @@ export async function walletRoutes(app: FastifyInstance) {
     const event = request.body as {
       event?: string;
       payload?: {
-        payment?: { entity?: { id?: string; order_id?: string; status?: string; error_description?: string } };
+        payment?: {
+          entity?: {
+            id?: string;
+            order_id?: string;
+            status?: string;
+            error_code?: string;
+            error_description?: string;
+            error_reason?: string;
+            error_source?: string;
+            error_step?: string;
+          };
+        };
         order?: { entity?: { id?: string; status?: string } };
         refund?: { entity?: { id?: string; payment_id?: string; amount?: number } };
         subscription?: { entity?: { id?: string; status?: string; notes?: Record<string, string> } };
@@ -517,7 +529,9 @@ export async function walletRoutes(app: FastifyInstance) {
           .set({
             status: "failed",
             gatewayPaymentId: paymentEntity?.id ?? pendingRows[0].gatewayPaymentId,
-            failureReason: paymentEntity?.error_description ?? "Payment failed at gateway.",
+            failureReason: paymentEntity
+              ? formatPaymentFailure(paymentEntity)
+              : "Payment failed at gateway.",
             nextReconcileAt: null,
             updatedAt: new Date(),
           })

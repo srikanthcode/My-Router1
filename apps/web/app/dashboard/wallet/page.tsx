@@ -28,6 +28,7 @@ import { ApiError, api, cx, formatINR, timeAgo } from "@/lib/api";
 import { Badge, Button, Card, EmptyState, Input, Modal, Skeleton, useToast } from "@/components/ui";
 import { useSession } from "@/components/DashboardShell";
 import { useDashboardEvents } from "@/lib/useDashboardEvents";
+import { describeRazorpayFailure } from "@/lib/payment-errors";
 import { DEFAULT_PLANS, DEFAULT_PLANS_USD } from "@/lib/server-api";
 
 interface WalletLimits {
@@ -576,7 +577,7 @@ function WalletContent() {
             // eslint-disable-next-line @typescript-eslint/no-explicit-any
             rzp.on("payment.failed", async (failRes: any) => {
                 stopPolling();
-                const desc = failRes?.error?.description || "Payment failed. Please try another method.";
+                const desc = describeRazorpayFailure(failRes?.error);
                 toast.push(desc, "error");
                 await api(`/wallet/payments/${res.paymentId}/sync`, { method: "POST" }).catch(() => { });
                 setBusy(false);

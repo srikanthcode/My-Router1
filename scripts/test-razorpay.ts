@@ -2,8 +2,8 @@ import { createHmac } from "node:crypto";
 import { env } from "@pro/shared";
 
 async function main() {
-  const keyId = env.razorpayKeyId || process.env.RAZORPAY_KEY_ID || "rzp_test_TvHLS3Dlt6qygS";
-  const keySecret = env.razorpayKeySecret || process.env.RAZORPAY_KEY_SECRET || "bHdafnoL9Gu2nx3zsjGiZ3z7";
+  const keyId = env.razorpayKeyId;
+  const keySecret = env.razorpayKeySecret;
 
   console.log("=== Testing Razorpay Integration ===");
   console.log("Key ID:", keyId ? `${keyId.slice(0, 10)}...` : "(not set)");

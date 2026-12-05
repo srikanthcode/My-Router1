@@ -8,6 +8,7 @@ import { api, ApiError, cx, formatINR } from "@/lib/api";
 import { useSession } from "@/components/DashboardShell";
 import { Badge, Button, Card, Input, Modal, Skeleton, useToast } from "@/components/ui";
 import { DEFAULT_PLANS, DEFAULT_PLANS_USD, type PlansApiResponse, type PlanSummary } from "@/lib/server-api";
+import { describeRazorpayFailure } from "@/lib/payment-errors";
 
 interface AllowanceSummary {
   id: string;
@@ -420,7 +421,7 @@ function SubscriptionsContent() {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       rzp.on("payment.failed", async (failRes: any) => {
         stopPolling();
-        toast.push(failRes?.error?.description || "Subscription payment failed. Please try another method.", "error");
+        toast.push(describeRazorpayFailure(failRes?.error), "error");
         await api(`/subscriptions/payments/${orderRes.paymentId}/sync`, { method: "POST" }).catch(() => { });
         await loadAll();
         setBusyPlanSlug(null);

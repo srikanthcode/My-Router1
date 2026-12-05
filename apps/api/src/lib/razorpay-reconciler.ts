@@ -28,6 +28,8 @@ export interface RazorpayPaymentObject {
   error_code?: string | null;
   error_description?: string | null;
   error_reason?: string | null;
+  error_source?: string | null;
+  error_step?: string | null;
 }
 
 export interface ReconcileResult {
@@ -73,11 +75,30 @@ export function getConfiguredCaptureMode(): CaptureMode {
   return env.razorpayCaptureMode === "manual" ? "manual" : "auto";
 }
 
+/**
+ * Persists the full Razorpay failure taxonomy (reason, source, step) so support can
+ * tell whether a decline came from the payer's bank, the gateway, or Razorpay's own
+ * risk engine without opening the dashboard.
+ */
+export function formatPaymentFailure(item: {
+  error_code?: string | null;
+  error_description?: string | null;
+  error_reason?: string | null;
+  error_source?: string | null;
+  error_step?: string | null;
+}): string {
+  const tags = [
+    item.error_reason || item.error_code || null,
+    item.error_source ? `source=${item.error_source}` : null,
+    item.error_step ? `step=${item.error_step}` : null,
+  ].filter((t): t is string => Boolean(t));
+  const prefix = tags.length > 0 ? `[${tags.join(" | ")}] ` : "";
+  const msg = item.error_description || "Payment failed at gateway.";
+  return `${prefix}${msg}`.trim().slice(0, 200);
+}
+
 function formatFailureReason(item: RazorpayPaymentObject): string {
-  const msg = item.error_reason
-    ? `[${item.error_reason}] ${item.error_description || ""}`.trim()
-    : item.error_description || "Payment failed at gateway.";
-  return msg.slice(0, 200);
+  return formatPaymentFailure(item);
 }
 
 async function lookupOrderIdByReceipt(
