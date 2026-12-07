@@ -4568,7 +4568,8 @@ async function reconcilePaymentRecord(paymentOrId, options = {}) {
       failureReason: reasonMsg
     };
   }
-  const hasInFlightCreated = items.some((i) => i.status === "created");
+  const inFlightCreated = items.find((i) => i.status === "created");
+  const hasInFlightCreated = Boolean(inFlightCreated);
   const latestFailed = items.find((i) => i.status === "failed");
   if (latestFailed && !hasInFlightCreated) {
     const reasonText = formatFailureReason(latestFailed);
@@ -4595,10 +4596,35 @@ async function reconcilePaymentRecord(paymentOrId, options = {}) {
       failureReason: reasonText
     };
   }
+  if (!hasInFlightCreated && items.length === 0 && payment.status === "created" && Date.now() - payment.createdAt.getTime() > 15 * 6e4) {
+    const expiredReason = "Checkout session expired before any payment attempt.";
+    await db2.update(payments).set({
+      status: "failed",
+      failureReason: expiredReason,
+      reconcileAttempts: nextAttemptNumber,
+      lastReconciledAt: now,
+      nextReconcileAt: null,
+      updatedAt: now
+    }).where(and5(eq5(payments.id, payment.id), isNull(payments.creditedAt))).catch(() => {
+    });
+    return {
+      ok: true,
+      state: "failed",
+      synced: true,
+      status: "failed",
+      amountPaise: expectedAmount,
+      paymentId: payment.id,
+      gatewayOrderId: orderId,
+      gatewayPaymentId: null,
+      failureReason: expiredReason
+    };
+  }
   const expired = Date.now() - payment.createdAt.getTime() > MAX_UNRESOLVED_AGE_MS || nextAttemptNumber >= MAX_RECONCILE_ATTEMPTS;
   const flaggedReview = Boolean(payment.needsReview || expired);
   const retryAt = flaggedReview ? null : computeNextRetryAt(nextAttemptNumber);
+  const effectiveGatewayPaymentId = inFlightCreated?.id ?? payment.gatewayPaymentId ?? null;
   await db2.update(payments).set({
+    ...effectiveGatewayPaymentId && !payment.gatewayPaymentId ? { gatewayPaymentId: effectiveGatewayPaymentId } : {},
     reconcileAttempts: nextAttemptNumber,
     lastReconciledAt: now,
     nextReconcileAt: retryAt,
@@ -4617,12 +4643,50 @@ async function reconcilePaymentRecord(paymentOrId, options = {}) {
     amountPaise: expectedAmount,
     paymentId: payment.id,
     gatewayOrderId: orderId,
-    gatewayPaymentId: payment.gatewayPaymentId,
+    gatewayPaymentId: effectiveGatewayPaymentId,
     failureReason: payment.failureReason,
     needsReview: flaggedReview,
     reviewReason: payment.reviewReason,
     retryScheduled: !flaggedReview,
     retryAfterMs: retryAt ? retryAt.getTime() - Date.now() : void 0
+  };
+}
+async function cancelAbandonedPaymentRecord(paymentOrId, options = {}) {
+  const rec = await reconcilePaymentRecord(paymentOrId, {
+    captureMode: options.captureMode,
+    fetchImpl: options.fetchImpl
+  });
+  if (rec.state === "fulfilled" || rec.state === "already_fulfilled" || rec.state === "refunded" || rec.state === "needs_review") {
+    return { cancelled: false, result: rec };
+  }
+  if (rec.status === "authorized" || rec.gatewayPaymentId) {
+    return { cancelled: false, result: rec };
+  }
+  const db2 = await getDb();
+  const reason = "Checkout cancelled before payment was completed.";
+  const [updated] = await db2.update(payments).set({
+    status: "failed",
+    failureReason: reason,
+    nextReconcileAt: null,
+    updatedAt: /* @__PURE__ */ new Date()
+  }).where(and5(eq5(payments.id, rec.paymentId), isNull(payments.creditedAt))).returning();
+  if (!updated) {
+    const refreshed = await reconcilePaymentRecord(rec.paymentId, {
+      captureMode: options.captureMode,
+      fetchImpl: options.fetchImpl
+    });
+    return { cancelled: false, result: refreshed };
+  }
+  return {
+    cancelled: true,
+    result: {
+      ...rec,
+      ok: true,
+      state: "failed",
+      synced: true,
+      status: "failed",
+      failureReason: reason
+    }
   };
 }
 async function verifyCheckoutAndReconcile(params) {
@@ -14280,6 +14344,24 @@ async function walletRoutes(app) {
       paymentId: payment.id
     };
   });
+  app.post("/wallet/payments/:id/cancel", async (request) => {
+    const user = await requireUser(request);
+    const { id } = request.params;
+    const db2 = await getDb();
+    const rows = await db2.select().from(payments).where(eq16(payments.id, id));
+    const payment = rows[0];
+    if (!payment || payment.userId !== user.id) throw new ApiError("not_found", "Payment not found.");
+    const { cancelled, result } = await cancelAbandonedPaymentRecord(payment);
+    const balancePaise = await getBalance(user.id);
+    return {
+      ...result,
+      ok: true,
+      cancelled,
+      balancePaise,
+      balanceFormatted: formatMoney(balancePaise),
+      paymentId: payment.id
+    };
+  });
   const webhookHandler = async (request, reply) => {
     const signature = request.headers["x-razorpay-signature"];
     if (typeof signature !== "string" || !env.razorpayWebhookSecret) {
@@ -16724,6 +16806,24 @@ async function planRoutes(app) {
     return {
       ...res,
       ok: true,
+      subscription: subState,
+      paymentId: payment.id
+    };
+  });
+  app.post("/subscriptions/payments/:id/cancel", async (request) => {
+    const user = await requireUser(request);
+    const { id } = request.params;
+    const db2 = await getDb();
+    const [payment] = await db2.select().from(payments).where(eq20(payments.id, id));
+    if (!payment || payment.userId !== user.id) {
+      throw new ApiError("not_found", "Subscription payment not found.");
+    }
+    const { cancelled, result } = await cancelAbandonedPaymentRecord(payment);
+    const subState = await getActiveSubscriptionState(user.id);
+    return {
+      ...result,
+      ok: true,
+      cancelled,
       subscription: subState,
       paymentId: payment.id
     };

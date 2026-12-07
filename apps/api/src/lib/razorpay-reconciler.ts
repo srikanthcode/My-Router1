@@ -1146,7 +1146,8 @@ export async function reconcilePaymentRecord(
     };
   }
 
-  const hasInFlightCreated = items.some((i) => i.status === "created");
+  const inFlightCreated = items.find((i) => i.status === "created");
+  const hasInFlightCreated = Boolean(inFlightCreated);
   const latestFailed = items.find((i) => i.status === "failed");
   if (latestFailed && !hasInFlightCreated) {
     const reasonText = formatFailureReason(latestFailed);
@@ -1180,13 +1181,43 @@ export async function reconcilePaymentRecord(
     };
   }
 
+  // Unattempted unpaid checkout older than 15 minutes with zero attempts on Razorpay -> expire cleanly
+  if (!hasInFlightCreated && items.length === 0 && payment.status === "created" && Date.now() - payment.createdAt.getTime() > 15 * 60_000) {
+    const expiredReason = "Checkout session expired before any payment attempt.";
+    await db
+      .update(payments)
+      .set({
+        status: "failed",
+        failureReason: expiredReason,
+        reconcileAttempts: nextAttemptNumber,
+        lastReconciledAt: now,
+        nextReconcileAt: null,
+        updatedAt: now,
+      })
+      .where(and(eq(payments.id, payment.id), isNull(payments.creditedAt)))
+      .catch(() => {});
+    return {
+      ok: true,
+      state: "failed",
+      synced: true,
+      status: "failed",
+      amountPaise: expectedAmount,
+      paymentId: payment.id,
+      gatewayOrderId: orderId,
+      gatewayPaymentId: null,
+      failureReason: expiredReason,
+    };
+  }
+
   // No payment attempt or payment is still "created" on Razorpay -> "Confirming payment" + schedule retry
   const expired = Date.now() - payment.createdAt.getTime() > MAX_UNRESOLVED_AGE_MS || nextAttemptNumber >= MAX_RECONCILE_ATTEMPTS;
   const flaggedReview = Boolean(payment.needsReview || expired);
   const retryAt = flaggedReview ? null : computeNextRetryAt(nextAttemptNumber);
+  const effectiveGatewayPaymentId = inFlightCreated?.id ?? payment.gatewayPaymentId ?? null;
   await db
     .update(payments)
     .set({
+      ...(effectiveGatewayPaymentId && !payment.gatewayPaymentId ? { gatewayPaymentId: effectiveGatewayPaymentId } : {}),
       reconcileAttempts: nextAttemptNumber,
       lastReconciledAt: now,
       nextReconcileAt: retryAt,
@@ -1209,12 +1240,74 @@ export async function reconcilePaymentRecord(
     amountPaise: expectedAmount,
     paymentId: payment.id,
     gatewayOrderId: orderId,
-    gatewayPaymentId: payment.gatewayPaymentId,
+    gatewayPaymentId: effectiveGatewayPaymentId,
     failureReason: payment.failureReason,
     needsReview: flaggedReview,
     reviewReason: payment.reviewReason,
     retryScheduled: !flaggedReview,
     retryAfterMs: retryAt ? retryAt.getTime() - Date.now() : undefined,
+  };
+}
+
+/**
+ * Safely cancels an unpaid Checkout session ONLY after verifying with Razorpay
+ * that no payment has been captured, authorized, or initiated on the order.
+ * If Razorpay shows a completed payment, fulfills it instead of cancelling.
+ */
+export async function cancelAbandonedPaymentRecord(
+  paymentOrId: typeof payments.$inferSelect | string,
+  options: { fetchImpl?: typeof fetch; captureMode?: CaptureMode } = {},
+): Promise<{ cancelled: boolean; result: ReconcileResult }> {
+  const rec = await reconcilePaymentRecord(paymentOrId, {
+    captureMode: options.captureMode,
+    fetchImpl: options.fetchImpl,
+  });
+
+  if (
+    rec.state === "fulfilled" ||
+    rec.state === "already_fulfilled" ||
+    rec.state === "refunded" ||
+    rec.state === "needs_review"
+  ) {
+    return { cancelled: false, result: rec };
+  }
+
+  // If a real Razorpay payment attempt is currently in flight (`authorized` or `created` pay_...), keep confirming
+  if (rec.status === "authorized" || rec.gatewayPaymentId) {
+    return { cancelled: false, result: rec };
+  }
+
+  const db = await getDb();
+  const reason = "Checkout cancelled before payment was completed.";
+  const [updated] = await db
+    .update(payments)
+    .set({
+      status: "failed",
+      failureReason: reason,
+      nextReconcileAt: null,
+      updatedAt: new Date(),
+    })
+    .where(and(eq(payments.id, rec.paymentId), isNull(payments.creditedAt)))
+    .returning();
+
+  if (!updated) {
+    const refreshed = await reconcilePaymentRecord(rec.paymentId, {
+      captureMode: options.captureMode,
+      fetchImpl: options.fetchImpl,
+    });
+    return { cancelled: false, result: refreshed };
+  }
+
+  return {
+    cancelled: true,
+    result: {
+      ...rec,
+      ok: true,
+      state: "failed",
+      synced: true,
+      status: "failed",
+      failureReason: reason,
+    },
   };
 }
 

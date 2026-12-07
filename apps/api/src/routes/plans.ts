@@ -13,6 +13,7 @@ import {
 } from "../lib/subscription.js";
 import { eventHub } from "../lib/events.js";
 import {
+  cancelAbandonedPaymentRecord,
   reconcilePaymentRecord,
   reconcilePendingPaymentsForUser,
   verifyCheckoutAndReconcile,
@@ -311,6 +312,25 @@ export async function planRoutes(app: FastifyInstance) {
     return {
       ...res,
       ok: true,
+      subscription: subState,
+      paymentId: payment.id,
+    };
+  });
+
+  app.post("/subscriptions/payments/:id/cancel", async (request) => {
+    const user = await requireUser(request);
+    const { id } = request.params as { id: string };
+    const db = await getDb();
+    const [payment] = await db.select().from(payments).where(eq(payments.id, id));
+    if (!payment || payment.userId !== user.id) {
+      throw new ApiError("not_found", "Subscription payment not found.");
+    }
+    const { cancelled, result } = await cancelAbandonedPaymentRecord(payment);
+    const subState = await getActiveSubscriptionState(user.id);
+    return {
+      ...result,
+      ok: true,
+      cancelled,
       subscription: subState,
       paymentId: payment.id,
     };

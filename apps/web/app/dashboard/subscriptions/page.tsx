@@ -250,6 +250,25 @@ function SubscriptionsContent() {
     }
   }
 
+  async function cancelSubPendingPayment(paymentId: string) {
+    setSyncingPaymentId(paymentId);
+    try {
+      const res = await api<{ cancelled?: boolean; status: string }>(`/subscriptions/payments/${paymentId}/cancel`, { method: "POST" });
+      if (res.status === "captured") {
+        toast.push("Plan active! Subscription payment confirmed.", "success");
+      } else if (res.cancelled) {
+        toast.push("Unpaid checkout discarded. You can try again now.", "info");
+      } else {
+        toast.push("Payment attempt still settling with Razorpay. Check status again in a moment.", "info");
+      }
+      await Promise.all([refresh(), loadAll()]);
+    } catch (err) {
+      toast.push(err instanceof ApiError ? err.message : "Could not discard pending checkout.", "error");
+    } finally {
+      setSyncingPaymentId(null);
+    }
+  }
+
   async function checkoutPlan(plan: PlanSummary) {
     if (busyPlanSlug) return;
     if (subData?.pendingPayment && subData.pendingPayment.state === "confirming") {
@@ -419,10 +438,14 @@ function SubscriptionsContent() {
             stopPolling();
             if (settled) return;
             try {
-              const syncRes = await api<{ status: string; state?: string }>(`/subscriptions/payments/${orderRes.paymentId}/sync`, { method: "POST" });
+              await new Promise((r) => setTimeout(r, 1200));
+              const syncRes = await api<{ status: string; state?: string; gatewayPaymentId?: string | null }>(`/subscriptions/payments/${orderRes.paymentId}/sync`, { method: "POST" });
               if (syncRes.status === "captured" || syncRes.state === "fulfilled" || syncRes.state === "already_fulfilled") {
                 await confirmActivation();
                 return;
+              }
+              if (syncRes.status === "created" && !syncRes.gatewayPaymentId) {
+                await api(`/subscriptions/payments/${orderRes.paymentId}/cancel`, { method: "POST" }).catch(() => { });
               }
             } catch {
               /* ignore if unpaid cancel */
@@ -594,14 +617,26 @@ function SubscriptionsContent() {
                 "Confirm status before starting another payment so you are not charged twice."}
             </p>
           </div>
-          <Button
-            size="sm"
-            variant="secondary"
-            loading={syncingPaymentId === subData.pendingPayment.paymentId}
-            onClick={() => void syncSubPaymentStatus(subData.pendingPayment!.paymentId)}
-          >
-            <RefreshCw className="size-3.5 mr-1.5" /> Check payment status
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            {subData.pendingPayment.status === "created" && !subData.pendingPayment.gatewayPaymentId && (
+              <Button
+                size="sm"
+                variant="ghost"
+                loading={syncingPaymentId === subData.pendingPayment.paymentId}
+                onClick={() => void cancelSubPendingPayment(subData.pendingPayment!.paymentId)}
+              >
+                Discard &amp; retry
+              </Button>
+            )}
+            <Button
+              size="sm"
+              variant="secondary"
+              loading={syncingPaymentId === subData.pendingPayment.paymentId}
+              onClick={() => void syncSubPaymentStatus(subData.pendingPayment!.paymentId)}
+            >
+              <RefreshCw className="size-3.5 mr-1.5" /> Check payment status
+            </Button>
+          </div>
         </Card>
       )}
 

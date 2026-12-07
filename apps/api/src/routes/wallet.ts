@@ -12,6 +12,7 @@ import { checkRateLimit } from "../lib/ratelimit.js";
 import { activateSubscriptionForPayment } from "../lib/subscription.js";
 import {
   applyRefundForPaymentAtomic,
+  cancelAbandonedPaymentRecord,
   ensureRazorpayOrderForPayment,
   formatPaymentFailure,
   fulfillCapturedPaymentAtomic,
@@ -461,6 +462,25 @@ export async function walletRoutes(app: FastifyInstance) {
     return {
       ...res,
       ok: true,
+      balancePaise,
+      balanceFormatted: formatMoney(balancePaise),
+      paymentId: payment.id,
+    };
+  });
+
+  app.post("/wallet/payments/:id/cancel", async (request) => {
+    const user = await requireUser(request);
+    const { id } = request.params as { id: string };
+    const db = await getDb();
+    const rows = await db.select().from(payments).where(eq(payments.id, id));
+    const payment = rows[0];
+    if (!payment || payment.userId !== user.id) throw new ApiError("not_found", "Payment not found.");
+    const { cancelled, result } = await cancelAbandonedPaymentRecord(payment);
+    const balancePaise = await getBalance(user.id);
+    return {
+      ...result,
+      ok: true,
+      cancelled,
       balancePaise,
       balanceFormatted: formatMoney(balancePaise),
       paymentId: payment.id,

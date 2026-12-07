@@ -569,10 +569,14 @@ function WalletContent() {
                         if (settledByPoll) return;
                         setCheckoutState("VERIFYING");
                         try {
-                            const syncRes = await api<{ status: string }>(`/wallet/payments/${res.paymentId}/sync`, { method: "POST" });
+                            await new Promise((r) => setTimeout(r, 1200));
+                            const syncRes = await api<{ status: string; gatewayPaymentId?: string | null }>(`/wallet/payments/${res.paymentId}/sync`, { method: "POST" });
                             if (syncRes.status === "captured") {
-                                await handleConfirmedState(null, res.gatewayOrderId);
+                                await handleConfirmedState(syncRes.gatewayPaymentId ?? null, res.gatewayOrderId);
                                 return;
+                            }
+                            if (syncRes.status === "created" && !syncRes.gatewayPaymentId) {
+                                await api(`/wallet/payments/${res.paymentId}/cancel`, { method: "POST" }).catch(() => { });
                             }
                         } catch {
                             /* ignore if unpaid cancel */
@@ -717,6 +721,25 @@ function WalletContent() {
         }
     }
 
+    async function cancelPendingPayment(paymentId: string) {
+        setSyncingPaymentId(paymentId);
+        try {
+            const res = await api<{ cancelled?: boolean; status: string }>(`/wallet/payments/${paymentId}/cancel`, { method: "POST" });
+            if (res.status === "captured") {
+                toast.push("Payment was captured! Wallet credited.", "success");
+            } else if (res.cancelled) {
+                toast.push("Unpaid checkout discarded. You can start a new payment now.", "info");
+            } else {
+                toast.push("A payment attempt is still in progress with your bank. Please check status again in a moment.", "info");
+            }
+            await Promise.all([load(), refresh()]);
+        } catch (e) {
+            toast.push(e instanceof ApiError ? e.message : "Could not discard pending checkout.", "error");
+        } finally {
+            setSyncingPaymentId(null);
+        }
+    }
+
     async function openStoredReceipt(paymentId: string) {
         try {
             const r = await api<{
@@ -850,14 +873,26 @@ function WalletContent() {
                                         Check status before starting a new attempt to avoid paying twice.
                                     </p>
                                 </div>
-                                <Button
-                                    size="sm"
-                                    variant="secondary"
-                                    loading={syncingPaymentId === pendingWalletPayment.id}
-                                    onClick={() => void syncPaymentStatus(pendingWalletPayment.id)}
-                                >
-                                    <RefreshCw className="size-3.5 mr-1.5" /> Check payment status
-                                </Button>
+                                <div className="flex flex-wrap items-center gap-2">
+                                    {pendingWalletPayment.status === "created" && !pendingWalletPayment.gatewayPaymentId && (
+                                        <Button
+                                            size="sm"
+                                            variant="ghost"
+                                            loading={syncingPaymentId === pendingWalletPayment.id}
+                                            onClick={() => void cancelPendingPayment(pendingWalletPayment.id)}
+                                        >
+                                            Discard &amp; retry
+                                        </Button>
+                                    )}
+                                    <Button
+                                        size="sm"
+                                        variant="secondary"
+                                        loading={syncingPaymentId === pendingWalletPayment.id}
+                                        onClick={() => void syncPaymentStatus(pendingWalletPayment.id)}
+                                    >
+                                        <RefreshCw className="size-3.5 mr-1.5" /> Check payment status
+                                    </Button>
+                                </div>
                             </Card>
                         )}
 

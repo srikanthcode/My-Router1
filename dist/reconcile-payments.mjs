@@ -3797,7 +3797,8 @@ async function reconcilePaymentRecord(paymentOrId, options = {}) {
       failureReason: reasonMsg
     };
   }
-  const hasInFlightCreated = items.some((i) => i.status === "created");
+  const inFlightCreated = items.find((i) => i.status === "created");
+  const hasInFlightCreated = Boolean(inFlightCreated);
   const latestFailed = items.find((i) => i.status === "failed");
   if (latestFailed && !hasInFlightCreated) {
     const reasonText = formatFailureReason(latestFailed);
@@ -3824,10 +3825,35 @@ async function reconcilePaymentRecord(paymentOrId, options = {}) {
       failureReason: reasonText
     };
   }
+  if (!hasInFlightCreated && items.length === 0 && payment.status === "created" && Date.now() - payment.createdAt.getTime() > 15 * 6e4) {
+    const expiredReason = "Checkout session expired before any payment attempt.";
+    await db2.update(payments).set({
+      status: "failed",
+      failureReason: expiredReason,
+      reconcileAttempts: nextAttemptNumber,
+      lastReconciledAt: now,
+      nextReconcileAt: null,
+      updatedAt: now
+    }).where(and6(eq6(payments.id, payment.id), isNull(payments.creditedAt))).catch(() => {
+    });
+    return {
+      ok: true,
+      state: "failed",
+      synced: true,
+      status: "failed",
+      amountPaise: expectedAmount,
+      paymentId: payment.id,
+      gatewayOrderId: orderId,
+      gatewayPaymentId: null,
+      failureReason: expiredReason
+    };
+  }
   const expired = Date.now() - payment.createdAt.getTime() > MAX_UNRESOLVED_AGE_MS || nextAttemptNumber >= MAX_RECONCILE_ATTEMPTS;
   const flaggedReview = Boolean(payment.needsReview || expired);
   const retryAt = flaggedReview ? null : computeNextRetryAt(nextAttemptNumber);
+  const effectiveGatewayPaymentId = inFlightCreated?.id ?? payment.gatewayPaymentId ?? null;
   await db2.update(payments).set({
+    ...effectiveGatewayPaymentId && !payment.gatewayPaymentId ? { gatewayPaymentId: effectiveGatewayPaymentId } : {},
     reconcileAttempts: nextAttemptNumber,
     lastReconciledAt: now,
     nextReconcileAt: retryAt,
@@ -3846,7 +3872,7 @@ async function reconcilePaymentRecord(paymentOrId, options = {}) {
     amountPaise: expectedAmount,
     paymentId: payment.id,
     gatewayOrderId: orderId,
-    gatewayPaymentId: payment.gatewayPaymentId,
+    gatewayPaymentId: effectiveGatewayPaymentId,
     failureReason: payment.failureReason,
     needsReview: flaggedReview,
     reviewReason: payment.reviewReason,

@@ -628,4 +628,92 @@ describe("Webhook-Free Razorpay Checkout, Reconciliation, Atomicity & Scheduler"
       vi.unstubAllGlobals();
     }
   });
+
+  it("6. Safely cancels unattempted unpaid checkouts, refuses to cancel paid/in-flight orders, and expires 15m+ zero-attempt orders", async () => {
+    const reconciler = await import("../apps/api/src/lib/razorpay-reconciler.js");
+    const dbPkg = await import("@pro/database");
+    const db = await dbPkg.getDb();
+    const origFetch = globalThis.fetch;
+
+    let orderMode: "empty" | "captured" = "empty";
+
+    vi.stubGlobal("fetch", (async (url: string | URL, init?: RequestInit) => {
+      const target = String(url);
+      if (target === "https://api.razorpay.com/v1/orders" && init?.method === "POST") {
+        const body = JSON.parse(String(init.body));
+        return new Response(JSON.stringify({ id: `ord_cancel_${body.receipt}` }), { status: 200 });
+      }
+      if (target.includes("/v1/orders/ord_cancel_") && target.endsWith("/payments")) {
+        if (orderMode === "captured") {
+          return new Response(
+            JSON.stringify({ items: [{ id: "pay_cancel_was_paid", status: "captured", amount: 100, currency: "INR" }] }),
+            { status: 200 },
+          );
+        }
+        return new Response(JSON.stringify({ items: [] }), { status: 200 });
+      }
+      if (target.startsWith("https://api.razorpay.com/v1/payments")) {
+        return new Response(JSON.stringify({ items: [] }), { status: 200 });
+      }
+      return origFetch(url, init);
+    }) as typeof fetch);
+
+    try {
+      const bal0 = (await app.inject({ method: "GET", url: "/wallet", headers: { cookie: userCookie } })).json().balancePaise;
+
+      // 1) Unattempted checkout -> /cancel clears it so the Pay button unblocks
+      const co1 = await app.inject({
+        method: "POST",
+        url: "/wallet/checkout",
+        headers: { cookie: userCookie },
+        payload: { customAmountPaise: 100, currency: "INR", idempotencyKey: "cancel-unattempted-1" },
+      });
+      expect(co1.statusCode).toBe(200);
+      const cancel1 = await app.inject({
+        method: "POST",
+        url: `/wallet/payments/${co1.json().paymentId}/cancel`,
+        headers: { cookie: userCookie },
+      });
+      expect(cancel1.statusCode).toBe(200);
+      expect(cancel1.json().cancelled).toBe(true);
+      expect(cancel1.json().status).toBe("failed");
+
+      // 2) If Razorpay actually shows a captured payment, /cancel refuses to cancel and credits wallet!
+      const co2 = await app.inject({
+        method: "POST",
+        url: "/wallet/checkout",
+        headers: { cookie: userCookie },
+        payload: { customAmountPaise: 100, currency: "INR", idempotencyKey: "cancel-paid-guard-1" },
+      });
+      orderMode = "captured";
+      const cancel2 = await app.inject({
+        method: "POST",
+        url: `/wallet/payments/${co2.json().paymentId}/cancel`,
+        headers: { cookie: userCookie },
+      });
+      expect(cancel2.statusCode).toBe(200);
+      expect(cancel2.json().cancelled).toBe(false);
+      expect(cancel2.json().status).toBe("captured");
+      expect((await app.inject({ method: "GET", url: "/wallet", headers: { cookie: userCookie } })).json().balancePaise).toBe(bal0 + 100);
+
+      // 3) An abandoned zero-attempt checkout older than 15 minutes expires automatically on reconcile
+      orderMode = "empty";
+      const co3 = await app.inject({
+        method: "POST",
+        url: "/wallet/checkout",
+        headers: { cookie: userCookie },
+        payload: { customAmountPaise: 100, currency: "INR", idempotencyKey: "stale-15m-expire-1" },
+      });
+      await db
+        .update(dbPkg.payments)
+        .set({ createdAt: new Date(Date.now() - 20 * 60_000) })
+        .where(eq(dbPkg.payments.id, co3.json().paymentId));
+
+      const recStale = await reconciler.reconcilePaymentRecord(co3.json().paymentId, { fetchImpl: globalThis.fetch });
+      expect(recStale.status).toBe("failed");
+      expect(recStale.failureReason).toContain("expired");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });
