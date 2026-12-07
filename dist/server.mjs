@@ -3663,7 +3663,7 @@ import { and as and7, desc as desc3, eq as eq7, gt as gt3, sql as sql6 } from "d
 
 // apps/api/src/lib/razorpay-reconciler.ts
 import { createHmac, timingSafeEqual as timingSafeEqual3 } from "node:crypto";
-import { and as and5, asc, desc as desc2, eq as eq5, inArray as inArray2, isNull, lte, or, sql as sql4 } from "drizzle-orm";
+import { and as and5, asc, desc as desc2, eq as eq5, inArray as inArray2, isNotNull, isNull, lte, or, sql as sql4 } from "drizzle-orm";
 
 // apps/api/src/lib/pricing.ts
 import { and as and4, eq as eq4 } from "drizzle-orm";
@@ -3752,9 +3752,18 @@ function getRazorpayAuthHeader() {
 function getConfiguredCaptureMode() {
   return env.razorpayCaptureMode === "manual" ? "manual" : "auto";
 }
+function formatPaymentFailure(item) {
+  const tags = [
+    item.error_reason || item.error_code || null,
+    item.error_source ? `source=${item.error_source}` : null,
+    item.error_step ? `step=${item.error_step}` : null
+  ].filter((t) => Boolean(t));
+  const prefix = tags.length > 0 ? `[${tags.join(" | ")}] ` : "";
+  const msg = item.error_description || "Payment failed at gateway.";
+  return `${prefix}${msg}`.trim().slice(0, 200);
+}
 function formatFailureReason(item) {
-  const msg = item.error_reason ? `[${item.error_reason}] ${item.error_description || ""}`.trim() : item.error_description || "Payment failed at gateway.";
-  return msg.slice(0, 200);
+  return formatPaymentFailure(item);
 }
 async function lookupOrderIdByReceipt(receipt, authHeader, fetchImpl) {
   try {
@@ -3772,6 +3781,33 @@ async function lookupOrderIdByReceipt(receipt, authHeader, fetchImpl) {
     return matched?.id ?? null;
   } catch {
     return null;
+  }
+}
+async function lookupOrphanQrPayments(params) {
+  try {
+    const fromSec = Math.max(0, Math.floor(params.payment.createdAt.getTime() / 1e3) - 60);
+    const res = await params.fetchImpl(
+      `https://api.razorpay.com/v1/payments?count=25&from=${fromSec}`,
+      {
+        method: "GET",
+        headers: { authorization: params.authHeader },
+        signal: AbortSignal.timeout(8e3)
+      }
+    );
+    if (!res.ok) return [];
+    const data = await res.json();
+    const candidates = Array.isArray(data?.items) ? data.items : [];
+    return candidates.filter((p) => {
+      if (p.order_id) return false;
+      const notes = p.notes ?? {};
+      const matchesRef = notes.prorouter_payment_id === params.payment.id || notes.uno_payment_id === params.payment.id || notes.invoice === params.payment.invoiceNumber;
+      if (!matchesRef) return false;
+      if (Number(p.amount) !== params.expectedAmount) return false;
+      if (p.currency && p.currency.toUpperCase() !== params.expectedCurrency) return false;
+      return true;
+    });
+  } catch {
+    return [];
   }
 }
 async function ensureRazorpayOrderForPayment(params) {
@@ -4325,6 +4361,20 @@ async function reconcilePaymentRecord(paymentOrId, options = {}) {
   const expectedAmount = Number(payment.amountPaise);
   const expectedCurrency = (payment.currency || "INR").toUpperCase();
   const matchesPurchase = (p) => Number(p.amount) === expectedAmount && (!p.currency || p.currency.toUpperCase() === expectedCurrency) && (!p.order_id || p.order_id === orderId);
+  if (!upstreamTransientFailure && !items.some((i) => (i.status === "captured" || i.status === "authorized") && matchesPurchase(i))) {
+    const orphanQrItems = await lookupOrphanQrPayments({
+      payment,
+      expectedAmount,
+      expectedCurrency,
+      authHeader,
+      fetchImpl
+    });
+    for (const qItem of orphanQrItems) {
+      if (!items.some((i) => i.id === qItem.id)) {
+        items.push(qItem);
+      }
+    }
+  }
   const mismatchedSuccess = items.find((i) => (i.status === "captured" || i.status === "authorized") && !matchesPurchase(i));
   if (mismatchedSuccess) {
     const reason = `Amount/currency/order mismatch: expected ${expectedAmount} ${expectedCurrency} on ${orderId}, got ${mismatchedSuccess.amount} ${mismatchedSuccess.currency || "?"} on ${mismatchedSuccess.order_id || orderId} (${mismatchedSuccess.id}).`;
@@ -4431,6 +4481,28 @@ async function reconcilePaymentRecord(paymentOrId, options = {}) {
               expiresAt: fin.expiresAt
             };
           }
+          const recheckRes = await fetchImpl(
+            `https://api.razorpay.com/v1/payments/${encodeURIComponent(authItem.id)}`,
+            { method: "GET", headers: { authorization: authHeader }, signal: AbortSignal.timeout(8e3) }
+          ).catch(() => null);
+          if (recheckRes?.ok) {
+            const freshObj = await recheckRes.json();
+            if (freshObj.status === "captured") {
+              const fin = await fulfillCapturedPaymentAtomic({ payment, gatewayPaymentId: authItem.id });
+              return {
+                ok: true,
+                state: fin.alreadyCredited ? "already_fulfilled" : "fulfilled",
+                synced: !fin.alreadyCredited,
+                status: "captured",
+                amountPaise: fin.amountPaise,
+                paymentId: payment.id,
+                gatewayOrderId: orderId,
+                gatewayPaymentId: authItem.id,
+                planSlug: fin.planSlug,
+                expiresAt: fin.expiresAt
+              };
+            }
+          }
         }
       } catch {
       }
@@ -4466,12 +4538,24 @@ async function reconcilePaymentRecord(paymentOrId, options = {}) {
   }
   const refundedItem = items.find((i) => i.status === "refunded");
   if (refundedItem) {
+    const isOrphanQrRefund = !refundedItem.order_id && String(refundedItem.description || "").includes("QRv2");
+    const reasonMsg = isOrphanQrRefund ? "Razorpay auto-refunded this QR payment because the Checkout modal closed before UPI confirmation. Start a new payment and keep Checkout open until confirmed." : "Refund detected on Razorpay order";
     const rfndRes = await applyRefundForPaymentAtomic({
       payment,
       refundId: `rzp_refund_${refundedItem.id}`,
       refundAmountPaise: Number(refundedItem.amount_refunded ?? expectedAmount),
-      reason: "Refund detected on Razorpay order"
+      reason: reasonMsg
     });
+    if (payment.status !== "captured" && !payment.creditedAt) {
+      await db2.update(payments).set({
+        status: "refunded",
+        gatewayPaymentId: refundedItem.id,
+        failureReason: reasonMsg,
+        nextReconcileAt: null,
+        updatedAt: now
+      }).where(and5(eq5(payments.id, payment.id), isNull(payments.creditedAt))).catch(() => {
+      });
+    }
     return {
       ok: true,
       state: "refunded",
@@ -4480,20 +4564,22 @@ async function reconcilePaymentRecord(paymentOrId, options = {}) {
       amountPaise: expectedAmount,
       paymentId: payment.id,
       gatewayOrderId: orderId,
-      gatewayPaymentId: refundedItem.id
+      gatewayPaymentId: refundedItem.id,
+      failureReason: reasonMsg
     };
   }
   const hasInFlightCreated = items.some((i) => i.status === "created");
   const latestFailed = items.find((i) => i.status === "failed");
   if (latestFailed && !hasInFlightCreated) {
     const reasonText = formatFailureReason(latestFailed);
+    const keepRetryWindow = Date.now() - payment.createdAt.getTime() < 15 * 6e4 && nextAttemptNumber < 4;
     await db2.update(payments).set({
       status: "failed",
       gatewayPaymentId: latestFailed.id,
       failureReason: reasonText,
       reconcileAttempts: nextAttemptNumber,
       lastReconciledAt: now,
-      nextReconcileAt: null,
+      nextReconcileAt: keepRetryWindow ? new Date(Date.now() + 9e4) : null,
       updatedAt: now
     }).where(and5(eq5(payments.id, payment.id), isNull(payments.creditedAt))).catch(() => {
     });
@@ -4587,13 +4673,17 @@ async function reconcilePendingPaymentsForUser(userId, fetchImpl) {
   try {
     const db2 = await getDb();
     const cutoff = new Date(Date.now() - 48 * 36e5);
+    const now = /* @__PURE__ */ new Date();
     const pending = await db2.select().from(payments).where(
       and5(
         eq5(payments.userId, userId),
         eq5(payments.gateway, "razorpay"),
-        inArray2(payments.status, ["created", "authorized"]),
         isNull(payments.creditedAt),
-        sql4`${payments.createdAt} >= ${cutoff}`
+        sql4`${payments.createdAt} >= ${cutoff}`,
+        or(
+          inArray2(payments.status, ["created", "authorized"]),
+          and5(eq5(payments.status, "failed"), isNotNull(payments.nextReconcileAt), lte(payments.nextReconcileAt, now))
+        )
       )
     ).orderBy(desc2(payments.createdAt)).limit(5);
     if (pending.length === 0) return;
@@ -4613,10 +4703,19 @@ async function runRazorpayRecoveryBatch(options = {}) {
   const due = await db2.select().from(payments).where(
     and5(
       eq5(payments.gateway, "razorpay"),
-      inArray2(payments.status, ["created", "authorized"]),
       isNull(payments.creditedAt),
       eq5(payments.needsReview, false),
-      or(isNull(payments.nextReconcileAt), lte(payments.nextReconcileAt, now))
+      or(
+        and5(
+          inArray2(payments.status, ["created", "authorized"]),
+          or(isNull(payments.nextReconcileAt), lte(payments.nextReconcileAt, now))
+        ),
+        and5(
+          eq5(payments.status, "failed"),
+          isNotNull(payments.nextReconcileAt),
+          lte(payments.nextReconcileAt, now)
+        )
+      )
     )
   ).orderBy(asc(payments.createdAt)).limit(limit);
   let fulfilled = 0;
@@ -14038,12 +14137,18 @@ async function walletRoutes(app) {
       const existing = await db2.select().from(payments).where(eq16(payments.idempotencyKey, body.idempotencyKey));
       if (existing.length > 0) {
         const p = existing[0];
+        if (p.userId !== user.id) {
+          throw new ApiError("forbidden", "This idempotency key belongs to another account.");
+        }
+        if (p.purchaseType !== "wallet_topup" || p.baseAmountMinor !== baseMinor || p.currency !== selectedCurrency) {
+          throw new ApiError("invalid_request", "This idempotency key is already used for a different checkout. Use a new key.");
+        }
         let orderId = p.gatewayOrderId;
         if (!orderId && env.razorpayKeyId && env.razorpayKeySecret) {
           const ensured = await ensureRazorpayOrderForPayment({
             payment: p,
             checkExistingReceiptFirst: true,
-            notes: { uno_payment_id: p.id, currency: p.currency, flow: "wallet_recharge" }
+            notes: { uno_payment_id: p.id, prorouter_payment_id: p.id, currency: p.currency, flow: "wallet_recharge" }
           });
           orderId = ensured.gatewayOrderId;
         }
@@ -14105,7 +14210,7 @@ async function walletRoutes(app) {
     const payment = paymentRows[0];
     const { gatewayOrderId } = await ensureRazorpayOrderForPayment({
       payment,
-      notes: { uno_payment_id: payment.id, currency: selectedCurrency, flow: "wallet_recharge" }
+      notes: { uno_payment_id: payment.id, prorouter_payment_id: payment.id, invoice, currency: selectedCurrency, flow: "wallet_recharge" }
     });
     return reply.send({
       paymentId: payment.id,
@@ -14208,7 +14313,7 @@ async function walletRoutes(app) {
         await db2.update(payments).set({
           status: "failed",
           gatewayPaymentId: paymentEntity?.id ?? pendingRows[0].gatewayPaymentId,
-          failureReason: paymentEntity?.error_description ?? "Payment failed at gateway.",
+          failureReason: paymentEntity ? formatPaymentFailure(paymentEntity) : "Payment failed at gateway.",
           nextReconcileAt: null,
           updatedAt: /* @__PURE__ */ new Date()
         }).where(and13(eq16(payments.id, pendingRows[0].id), isNull2(payments.creditedAt)));

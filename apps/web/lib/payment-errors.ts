@@ -19,9 +19,17 @@ export function describeRazorpayFailure(error?: RazorpayFailureError | null): st
   switch (reason) {
     case "payment_risk_check_failed":
       if (source === "issuer_bank" || source === "beneficiary_bank") {
-        return "Your bank or UPI app blocked this payment on a risk check. Retrying the same account will fail again — choose a different bank account or payment method.";
+        return "Your bank or UPI app blocked this payment on a risk check. Retrying the same bank/UPI will fail again — choose a different bank account, UPI app, Card, or NetBanking.";
       }
-      return "Razorpay's risk checks blocked this payment. Choose a different payment method or contact support.";
+      return "Razorpay's internal risk filter blocked this attempt (common when paying your own merchant UPI/phone or repeating rapid ₹1 tests). Try a different payer UPI/phone, Card, or NetBanking.";
+    case "card_not_enrolled":
+      return "3D Secure (OTP) is not enabled on this card by your bank. Enable online transactions in your bank app or pay with UPI / another card.";
+    case "incorrect_card_details":
+      return "Incorrect card number, expiry, or CVV. Re-check card details or use UPI / NetBanking.";
+    case "international_transaction_not_allowed":
+      return "International transactions are disabled on this card. Pay in INR via UPI/RuPay/NetBanking or enable international usage on your card.";
+    case "payment_timed_out":
+      return "UPI approval timed out before confirmation. Please open your UPI app promptly or retry inside Checkout.";
     case "transaction_on_vpa_restricted":
       return "This UPI ID is blocked by your bank or UPI provider. Use a different UPI account.";
     case "insufficient_funds":

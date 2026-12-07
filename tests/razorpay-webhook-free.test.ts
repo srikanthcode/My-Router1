@@ -512,4 +512,120 @@ describe("Webhook-Free Razorpay Checkout, Reconciliation, Atomicity & Scheduler"
       vi.unstubAllGlobals();
     }
   });
+
+  it("5. Recovers orderless QRv2 authorized payments by invoice/payment notes and recovers attempt #2 after initial attempt #1 failed", async () => {
+    const reconciler = await import("../apps/api/src/lib/razorpay-reconciler.js");
+    const dbPkg = await import("@pro/database");
+    const db = await dbPkg.getDb();
+    const origFetch = globalThis.fetch;
+
+    let attemptTwoDone = false;
+    let qrCaptureCalled = false;
+    let qrPaymentInvoice = "";
+
+    vi.stubGlobal("fetch", (async (url: string | URL, init?: RequestInit) => {
+      const target = String(url);
+      if (target === "https://api.razorpay.com/v1/orders" && init?.method === "POST") {
+        const body = JSON.parse(String(init.body));
+        return new Response(JSON.stringify({ id: `ord_rec2_${body.receipt}` }), { status: 200 });
+      }
+      if (target.includes("/v1/orders/ord_rec2_") && target.endsWith("/payments")) {
+        if (target.includes(qrPaymentInvoice) && qrPaymentInvoice) {
+          return new Response(JSON.stringify({ items: [] }), { status: 200 });
+        }
+        return new Response(
+          JSON.stringify({
+            items: attemptTwoDone
+              ? [
+                  { id: "pay_fail_attempt_1", status: "failed", amount: 100, currency: "INR", error_reason: "payment_risk_check_failed" },
+                  { id: "pay_success_attempt_2", status: "captured", amount: 100, currency: "INR" },
+                ]
+              : [{ id: "pay_fail_attempt_1", status: "failed", amount: 100, currency: "INR", error_reason: "payment_risk_check_failed" }],
+          }),
+          { status: 200 },
+        );
+      }
+      if (target.startsWith("https://api.razorpay.com/v1/payments?count=")) {
+        return new Response(
+          JSON.stringify({
+            items: qrPaymentInvoice
+              ? [
+                  {
+                    id: "pay_qrv2_orphan_01",
+                    order_id: null,
+                    status: qrCaptureCalled ? "captured" : "authorized",
+                    captured: qrCaptureCalled,
+                    amount: 100,
+                    currency: "INR",
+                    description: "QRv2 Payment",
+                    notes: { invoice: qrPaymentInvoice, tag: "custom-recharge" },
+                  },
+                ]
+              : [],
+          }),
+          { status: 200 },
+        );
+      }
+      if (target === "https://api.razorpay.com/v1/payments/pay_qrv2_orphan_01/capture" && init?.method === "POST") {
+        qrCaptureCalled = true;
+        return new Response(JSON.stringify({ id: "pay_qrv2_orphan_01", status: "captured" }), { status: 200 });
+      }
+      return origFetch(url, init);
+    }) as typeof fetch);
+
+    try {
+      const bal0 = (await app.inject({ method: "GET", url: "/wallet", headers: { cookie: userCookie } })).json().balancePaise;
+
+      // Case A: orderless QRv2 authorized payment matched via notes.invoice & auto-captured
+      const coQr = await app.inject({
+        method: "POST",
+        url: "/wallet/checkout",
+        headers: { cookie: userCookie },
+        payload: { customAmountPaise: 100, currency: "INR", idempotencyKey: "qrv2-orphan-capture-1" },
+      });
+      expect(coQr.statusCode).toBe(200);
+      qrPaymentInvoice = coQr.json().invoice;
+
+      const syncQr = await app.inject({
+        method: "POST",
+        url: `/wallet/payments/${coQr.json().paymentId}/sync`,
+        headers: { cookie: userCookie },
+      });
+      expect(syncQr.statusCode).toBe(200);
+      expect(qrCaptureCalled).toBe(true);
+      expect(syncQr.json().state).toBe("fulfilled");
+      expect((await app.inject({ method: "GET", url: "/wallet", headers: { cookie: userCookie } })).json().balancePaise).toBe(bal0 + 100);
+
+      // Case B: attempt #1 failed -> initial sync records failed with retry window -> attempt #2 captured -> recovery batch credits!
+      qrPaymentInvoice = "";
+      const coRetry = await app.inject({
+        method: "POST",
+        url: "/wallet/checkout",
+        headers: { cookie: userCookie },
+        payload: { customAmountPaise: 100, currency: "INR", idempotencyKey: "retry-attempt2-recover-1" },
+      });
+      expect(coRetry.statusCode).toBe(200);
+
+      const syncFail1 = await app.inject({
+        method: "POST",
+        url: `/wallet/payments/${coRetry.json().paymentId}/sync`,
+        headers: { cookie: userCookie },
+      });
+      expect(syncFail1.statusCode).toBe(200);
+      expect(syncFail1.json().state).toBe("failed");
+
+      // Advance nextReconcileAt to now and simulate user completing Attempt #2 inside Checkout
+      attemptTwoDone = true;
+      await db
+        .update(dbPkg.payments)
+        .set({ nextReconcileAt: new Date(Date.now() - 1000) })
+        .where(eq(dbPkg.payments.id, coRetry.json().paymentId));
+
+      const batch = await reconciler.runRazorpayRecoveryBatch({ limit: 20, fetchImpl: globalThis.fetch });
+      expect(batch.fulfilled).toBeGreaterThanOrEqual(1);
+      expect((await app.inject({ method: "GET", url: "/wallet", headers: { cookie: userCookie } })).json().balancePaise).toBe(bal0 + 200);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });

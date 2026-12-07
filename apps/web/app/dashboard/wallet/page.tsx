@@ -385,10 +385,16 @@ function WalletContent() {
         setCheckoutState("INITIALIZING");
 
         let pollTimer: ReturnType<typeof setInterval> | null = null;
+        let focusHandler: (() => void) | null = null;
         const stopPolling = () => {
             if (pollTimer) {
                 clearInterval(pollTimer);
                 pollTimer = null;
+            }
+            if (focusHandler && typeof window !== "undefined") {
+                window.removeEventListener("focus", focusHandler);
+                document.removeEventListener("visibilitychange", focusHandler);
+                focusHandler = null;
             }
         };
 
@@ -450,6 +456,10 @@ function WalletContent() {
                 setTimeout(() => setCheckoutState("IDLE"), 2500);
             };
 
+            const prefillFields: Record<string, string> = {};
+            if (me?.user?.name?.trim()) prefillFields.name = me.user.name.trim();
+            if (me?.user?.email?.trim()) prefillFields.email = me.user.email.trim();
+
             const options = {
                 key: razorpayKey,
                 amount: res.amountPaise,
@@ -458,6 +468,8 @@ function WalletContent() {
                 description: `${params.label} — ${params.expectedCreditDisplay}`,
                 image: "https://www.prorouter.in/icon.svg",
                 order_id: res.gatewayOrderId,
+                timeout: 300,
+                retry: { enabled: true, max_count: 4 },
                 handler: async function (response: {
                     razorpay_payment_id: string;
                     razorpay_order_id: string;
@@ -543,11 +555,13 @@ function WalletContent() {
                         setActiveSlug(null);
                     }
                 },
-                prefill: {
-                    name: me?.user?.name ?? "",
-                    email: me?.user?.email ?? "",
+                prefill: prefillFields,
+                notes: {
+                    invoice: res.invoice,
+                    prorouter_payment_id: res.paymentId,
+                    flow: "wallet_recharge",
+                    tag: params.keyTag,
                 },
-                notes: { invoice: res.invoice, tag: params.keyTag },
                 theme: { color: "#10b981" },
                 modal: {
                     ondismiss: async () => {
@@ -574,28 +588,19 @@ function WalletContent() {
 
             // eslint-disable-next-line @typescript-eslint/no-explicit-any
             const rzp = new (window as any).Razorpay(options);
+            // Keep modal polling active on single-attempt failure so user can retry another method in the same popup
             // eslint-disable-next-line @typescript-eslint/no-explicit-any
             rzp.on("payment.failed", async (failRes: any) => {
-                stopPolling();
                 const desc = describeRazorpayFailure(failRes?.error);
-                toast.push(desc, "error");
+                toast.push(`${desc} You can retry another method directly inside Checkout.`, "error");
                 await api(`/wallet/payments/${res.paymentId}/sync`, { method: "POST" }).catch(() => { });
-                setBusy(false);
-                setActiveSlug(null);
-                setCheckoutState("FAILED");
                 await load();
             });
             setCheckoutState("CHECKOUT_OPEN");
             rzp.open();
 
-            // Background UPI / QR reconciliation poll while modal is open (every 3s for up to 3 mins)
-            let pollCount = 0;
-            pollTimer = setInterval(() => {
-                pollCount += 1;
-                if (pollCount > 60 || settledByPoll) {
-                    stopPolling();
-                    return;
-                }
+            const checkSyncNow = () => {
+                if (settledByPoll) return;
                 void api<{ status: string }>(`/wallet/payments/${res.paymentId}/sync`, { method: "POST" })
                     .then((syncRes) => {
                         if (syncRes?.status === "captured" && !settledByPoll) {
@@ -603,6 +608,26 @@ function WalletContent() {
                         }
                     })
                     .catch(() => { });
+            };
+
+            if (typeof window !== "undefined") {
+                focusHandler = () => {
+                    if (document.visibilityState === "hidden") return;
+                    checkSyncNow();
+                };
+                window.addEventListener("focus", focusHandler);
+                document.addEventListener("visibilitychange", focusHandler);
+            }
+
+            // Background UPI / QR reconciliation poll while modal is open (every 3s for up to 5 mins)
+            let pollCount = 0;
+            pollTimer = setInterval(() => {
+                pollCount += 1;
+                if (pollCount > 100 || settledByPoll) {
+                    stopPolling();
+                    return;
+                }
+                checkSyncNow();
             }, 3000);
         } catch (e) {
             stopPolling();

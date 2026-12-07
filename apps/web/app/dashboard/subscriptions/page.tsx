@@ -258,10 +258,16 @@ function SubscriptionsContent() {
     }
     setBusyPlanSlug(plan.slug);
     let pollTimer: ReturnType<typeof setInterval> | null = null;
+    let focusHandler: (() => void) | null = null;
     const stopPolling = () => {
       if (pollTimer) {
         clearInterval(pollTimer);
         pollTimer = null;
+      }
+      if (focusHandler && typeof window !== "undefined") {
+        window.removeEventListener("focus", focusHandler);
+        document.removeEventListener("visibilitychange", focusHandler);
+        focusHandler = null;
       }
     };
     try {
@@ -310,6 +316,10 @@ function SubscriptionsContent() {
         setBusyPlanSlug(null);
       };
 
+      const subPrefill: Record<string, string> = {};
+      if (me?.user?.name?.trim()) subPrefill.name = me.user.name.trim();
+      if (me?.user?.email?.trim()) subPrefill.email = me.user.email.trim();
+
       const options = {
         key: razorpayKey,
         amount: orderRes.amountPaise,
@@ -318,6 +328,14 @@ function SubscriptionsContent() {
         description: `${plan.name} (${plan.priceFormatted} / ${plan.period})`,
         image: "https://www.prorouter.in/icon.svg",
         order_id: orderRes.gatewayOrderId,
+        timeout: 300,
+        retry: { enabled: true, max_count: 4 },
+        notes: {
+          invoice: orderRes.invoice,
+          prorouter_payment_id: orderRes.paymentId,
+          flow: "subscription",
+          plan_slug: plan.slug,
+        },
         handler: async function (response: {
           razorpay_payment_id: string;
           razorpay_order_id: string;
@@ -395,7 +413,7 @@ function SubscriptionsContent() {
             setBusyPlanSlug(null);
           }
         },
-        prefill: { name: me?.user?.name ?? "", email: me?.user?.email ?? "" },
+        prefill: subPrefill,
         modal: {
           ondismiss: async () => {
             stopPolling();
@@ -418,23 +436,17 @@ function SubscriptionsContent() {
 
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const rzp = new (window as any).Razorpay(options);
+      // Keep modal polling alive on single-attempt failure so retry/method switch in the same popup auto-activates
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       rzp.on("payment.failed", async (failRes: any) => {
-        stopPolling();
-        toast.push(describeRazorpayFailure(failRes?.error), "error");
+        toast.push(`${describeRazorpayFailure(failRes?.error)} You can retry with another method in the popup.`, "error");
         await api(`/subscriptions/payments/${orderRes.paymentId}/sync`, { method: "POST" }).catch(() => { });
         await loadAll();
-        setBusyPlanSlug(null);
       });
       rzp.open();
 
-      let pollCount = 0;
-      pollTimer = setInterval(() => {
-        pollCount += 1;
-        if (pollCount > 60 || settled) {
-          stopPolling();
-          return;
-        }
+      const checkSubSyncNow = () => {
+        if (settled) return;
         void api<{ status: string; state?: string }>(`/subscriptions/payments/${orderRes.paymentId}/sync`, { method: "POST" })
           .then((syncRes) => {
             if ((syncRes?.status === "captured" || syncRes?.state === "fulfilled") && !settled) {
@@ -442,6 +454,25 @@ function SubscriptionsContent() {
             }
           })
           .catch(() => { });
+      };
+
+      if (typeof window !== "undefined") {
+        focusHandler = () => {
+          if (document.visibilityState === "hidden") return;
+          checkSubSyncNow();
+        };
+        window.addEventListener("focus", focusHandler);
+        document.addEventListener("visibilitychange", focusHandler);
+      }
+
+      let pollCount = 0;
+      pollTimer = setInterval(() => {
+        pollCount += 1;
+        if (pollCount > 100 || settled) {
+          stopPolling();
+          return;
+        }
+        checkSubSyncNow();
       }, 3000);
     } catch (err) {
       stopPolling();

@@ -308,12 +308,18 @@ export async function walletRoutes(app: FastifyInstance) {
       const existing = await db.select().from(payments).where(eq(payments.idempotencyKey, body.idempotencyKey));
       if (existing.length > 0) {
         const p = existing[0]!;
+        if (p.userId !== user.id) {
+          throw new ApiError("forbidden", "This idempotency key belongs to another account.");
+        }
+        if (p.purchaseType !== "wallet_topup" || p.baseAmountMinor !== baseMinor || p.currency !== selectedCurrency) {
+          throw new ApiError("invalid_request", "This idempotency key is already used for a different checkout. Use a new key.");
+        }
         let orderId = p.gatewayOrderId;
         if (!orderId && env.razorpayKeyId && env.razorpayKeySecret) {
           const ensured = await ensureRazorpayOrderForPayment({
             payment: p,
             checkExistingReceiptFirst: true,
-            notes: { uno_payment_id: p.id, currency: p.currency, flow: "wallet_recharge" },
+            notes: { uno_payment_id: p.id, prorouter_payment_id: p.id, currency: p.currency, flow: "wallet_recharge" },
           });
           orderId = ensured.gatewayOrderId;
         }
@@ -379,7 +385,7 @@ export async function walletRoutes(app: FastifyInstance) {
 
     const { gatewayOrderId } = await ensureRazorpayOrderForPayment({
       payment,
-      notes: { uno_payment_id: payment.id, currency: selectedCurrency, flow: "wallet_recharge" },
+      notes: { uno_payment_id: payment.id, prorouter_payment_id: payment.id, invoice, currency: selectedCurrency, flow: "wallet_recharge" },
     });
 
     return reply.send({

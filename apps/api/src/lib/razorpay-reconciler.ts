@@ -1,5 +1,5 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { and, asc, desc, eq, inArray, isNull, lte, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, isNull, lte, or, sql } from "drizzle-orm";
 import {
   auditLogs,
   couponRedemptions,
@@ -25,6 +25,8 @@ export interface RazorpayPaymentObject {
   amount_refunded?: number;
   currency?: string;
   captured?: boolean;
+  description?: string | null;
+  notes?: Record<string, string> | null;
   error_code?: string | null;
   error_description?: string | null;
   error_reason?: string | null;
@@ -121,6 +123,47 @@ async function lookupOrderIdByReceipt(
     return matched?.id ?? null;
   } catch {
     return null;
+  }
+}
+
+/**
+ * Fallback lookup for Razorpay QRv2 Checkout payments that arrive with `order_id: null`
+ * but carry our purchase `notes.prorouter_payment_id` or `notes.invoice`.
+ */
+async function lookupOrphanQrPayments(params: {
+  payment: typeof payments.$inferSelect;
+  expectedAmount: number;
+  expectedCurrency: string;
+  authHeader: string;
+  fetchImpl: typeof fetch;
+}): Promise<RazorpayPaymentObject[]> {
+  try {
+    const fromSec = Math.max(0, Math.floor(params.payment.createdAt.getTime() / 1000) - 60);
+    const res = await params.fetchImpl(
+      `https://api.razorpay.com/v1/payments?count=25&from=${fromSec}`,
+      {
+        method: "GET",
+        headers: { authorization: params.authHeader },
+        signal: AbortSignal.timeout(8000),
+      },
+    );
+    if (!res.ok) return [];
+    const data = (await res.json()) as { items?: RazorpayPaymentObject[] };
+    const candidates = Array.isArray(data?.items) ? data.items : [];
+    return candidates.filter((p) => {
+      if (p.order_id) return false;
+      const notes = p.notes ?? {};
+      const matchesRef =
+        notes.prorouter_payment_id === params.payment.id ||
+        notes.uno_payment_id === params.payment.id ||
+        notes.invoice === params.payment.invoiceNumber;
+      if (!matchesRef) return false;
+      if (Number(p.amount) !== params.expectedAmount) return false;
+      if (p.currency && p.currency.toUpperCase() !== params.expectedCurrency) return false;
+      return true;
+    });
+  } catch {
+    return [];
   }
 }
 
@@ -862,6 +905,26 @@ export async function reconcilePaymentRecord(
     (!p.currency || p.currency.toUpperCase() === expectedCurrency) &&
     (!p.order_id || p.order_id === orderId);
 
+  // If no valid captured/authorized attempt exists on the order, check if Razorpay created
+  // an orderless QRv2 Checkout payment (`order_id: null`) tagged with our purchase notes.
+  if (
+    !upstreamTransientFailure &&
+    !items.some((i) => (i.status === "captured" || i.status === "authorized") && matchesPurchase(i))
+  ) {
+    const orphanQrItems = await lookupOrphanQrPayments({
+      payment,
+      expectedAmount,
+      expectedCurrency,
+      authHeader,
+      fetchImpl,
+    });
+    for (const qItem of orphanQrItems) {
+      if (!items.some((i) => i.id === qItem.id)) {
+        items.push(qItem);
+      }
+    }
+  }
+
   // Flag amount/currency mismatches immediately without crediting
   const mismatchedSuccess = items.find((i) => (i.status === "captured" || i.status === "authorized") && !matchesPurchase(i));
   if (mismatchedSuccess) {
@@ -979,6 +1042,29 @@ export async function reconcilePaymentRecord(
               expiresAt: fin.expiresAt,
             };
           }
+          // Re-check live payment state immediately in case capture finished or auto-refunded concurrently
+          const recheckRes = await fetchImpl(
+            `https://api.razorpay.com/v1/payments/${encodeURIComponent(authItem.id)}`,
+            { method: "GET", headers: { authorization: authHeader }, signal: AbortSignal.timeout(8000) },
+          ).catch(() => null);
+          if (recheckRes?.ok) {
+            const freshObj = (await recheckRes.json()) as RazorpayPaymentObject;
+            if (freshObj.status === "captured") {
+              const fin = await fulfillCapturedPaymentAtomic({ payment, gatewayPaymentId: authItem.id });
+              return {
+                ok: true,
+                state: fin.alreadyCredited ? "already_fulfilled" : "fulfilled",
+                synced: !fin.alreadyCredited,
+                status: "captured",
+                amountPaise: fin.amountPaise,
+                paymentId: payment.id,
+                gatewayOrderId: orderId,
+                gatewayPaymentId: authItem.id,
+                planSlug: fin.planSlug,
+                expiresAt: fin.expiresAt,
+              };
+            }
+          }
         }
       } catch {
         /* capture timeout -> stay in authorized confirming state and schedule retry */
@@ -1024,12 +1110,29 @@ export async function reconcilePaymentRecord(
 
   const refundedItem = items.find((i) => i.status === "refunded");
   if (refundedItem) {
+    const isOrphanQrRefund = !refundedItem.order_id && String(refundedItem.description || "").includes("QRv2");
+    const reasonMsg = isOrphanQrRefund
+      ? "Razorpay auto-refunded this QR payment because the Checkout modal closed before UPI confirmation. Start a new payment and keep Checkout open until confirmed."
+      : "Refund detected on Razorpay order";
     const rfndRes = await applyRefundForPaymentAtomic({
       payment,
       refundId: `rzp_refund_${refundedItem.id}`,
       refundAmountPaise: Number(refundedItem.amount_refunded ?? expectedAmount),
-      reason: "Refund detected on Razorpay order",
+      reason: reasonMsg,
     });
+    if (payment.status !== "captured" && !payment.creditedAt) {
+      await db
+        .update(payments)
+        .set({
+          status: "refunded",
+          gatewayPaymentId: refundedItem.id,
+          failureReason: reasonMsg,
+          nextReconcileAt: null,
+          updatedAt: now,
+        })
+        .where(and(eq(payments.id, payment.id), isNull(payments.creditedAt)))
+        .catch(() => {});
+    }
     return {
       ok: true,
       state: "refunded",
@@ -1039,6 +1142,7 @@ export async function reconcilePaymentRecord(
       paymentId: payment.id,
       gatewayOrderId: orderId,
       gatewayPaymentId: refundedItem.id,
+      failureReason: reasonMsg,
     };
   }
 
@@ -1046,6 +1150,10 @@ export async function reconcilePaymentRecord(
   const latestFailed = items.find((i) => i.status === "failed");
   if (latestFailed && !hasInFlightCreated) {
     const reasonText = formatFailureReason(latestFailed);
+    // Keep a short retry check window on fresh (<15m) orders so if the customer retries
+    // another method in the open Razorpay modal, background reconciliation catches attempt #2.
+    const keepRetryWindow =
+      Date.now() - payment.createdAt.getTime() < 15 * 60_000 && nextAttemptNumber < 4;
     await db
       .update(payments)
       .set({
@@ -1054,7 +1162,7 @@ export async function reconcilePaymentRecord(
         failureReason: reasonText,
         reconcileAttempts: nextAttemptNumber,
         lastReconciledAt: now,
-        nextReconcileAt: null,
+        nextReconcileAt: keepRetryWindow ? new Date(Date.now() + 90_000) : null,
         updatedAt: now,
       })
       .where(and(eq(payments.id, payment.id), isNull(payments.creditedAt)))
@@ -1182,6 +1290,7 @@ export async function reconcilePendingPaymentsForUser(userId: string, fetchImpl?
   try {
     const db = await getDb();
     const cutoff = new Date(Date.now() - 48 * 3600_000);
+    const now = new Date();
     const pending = await db
       .select()
       .from(payments)
@@ -1189,9 +1298,12 @@ export async function reconcilePendingPaymentsForUser(userId: string, fetchImpl?
         and(
           eq(payments.userId, userId),
           eq(payments.gateway, "razorpay"),
-          inArray(payments.status, ["created", "authorized"]),
           isNull(payments.creditedAt),
           sql`${payments.createdAt} >= ${cutoff}`,
+          or(
+            inArray(payments.status, ["created", "authorized"]),
+            and(eq(payments.status, "failed"), isNotNull(payments.nextReconcileAt), lte(payments.nextReconcileAt, now)),
+          ),
         ),
       )
       .orderBy(desc(payments.createdAt))
@@ -1235,10 +1347,19 @@ export async function runRazorpayRecoveryBatch(options: {
     .where(
       and(
         eq(payments.gateway, "razorpay"),
-        inArray(payments.status, ["created", "authorized"]),
         isNull(payments.creditedAt),
         eq(payments.needsReview, false),
-        or(isNull(payments.nextReconcileAt), lte(payments.nextReconcileAt, now)),
+        or(
+          and(
+            inArray(payments.status, ["created", "authorized"]),
+            or(isNull(payments.nextReconcileAt), lte(payments.nextReconcileAt, now)),
+          ),
+          and(
+            eq(payments.status, "failed"),
+            isNotNull(payments.nextReconcileAt),
+            lte(payments.nextReconcileAt, now),
+          ),
+        ),
       ),
     )
     .orderBy(asc(payments.createdAt))
