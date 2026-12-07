@@ -272,8 +272,26 @@ function SubscriptionsContent() {
   async function checkoutPlan(plan: PlanSummary) {
     if (busyPlanSlug) return;
     if (subData?.pendingPayment && subData.pendingPayment.state === "confirming") {
-      toast.push(`Confirming payment ${subData.pendingPayment.invoice}. Check payment status first before paying again.`, "info");
-      return;
+      const pending = subData.pendingPayment;
+      if (pending.status === "authorized" || Boolean(pending.gatewayPaymentId)) {
+        toast.push(`Confirming payment ${pending.invoice}. Check payment status first before paying again.`, "info");
+        return;
+      }
+      try {
+        const cRes = await api<{ cancelled?: boolean; status: string }>(`/subscriptions/payments/${pending.paymentId}/cancel`, { method: "POST" });
+        if (cRes.status === "captured") {
+          toast.push("Plan active! Your previous payment confirmed.", "success");
+          await Promise.all([refresh(), loadAll()]);
+          return;
+        }
+        if (!cRes.cancelled) {
+          toast.push(`Confirming payment ${pending.invoice}. Check status again in a moment.`, "info");
+          await loadAll();
+          return;
+        }
+      } catch {
+        /* continue cleanly */
+      }
     }
     setBusyPlanSlug(plan.slug);
     let pollTimer: ReturnType<typeof setInterval> | null = null;

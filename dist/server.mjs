@@ -4197,6 +4197,29 @@ async function reconcilePaymentRecord(paymentOrId, options = {}) {
     if (orderId) {
       await db2.update(payments).set({ gatewayOrderId: orderId, updatedAt: now }).where(eq5(payments.id, payment.id));
     } else {
+      if (payment.status === "created" && Date.now() - payment.createdAt.getTime() > 15 * 6e4) {
+        const initExpiredReason = "Razorpay order initialization did not complete.";
+        await db2.update(payments).set({
+          status: "failed",
+          failureReason: initExpiredReason,
+          reconcileAttempts: nextAttemptNumber,
+          lastReconciledAt: now,
+          nextReconcileAt: null,
+          updatedAt: now
+        }).where(and5(eq5(payments.id, payment.id), isNull(payments.creditedAt))).catch(() => {
+        });
+        return {
+          ok: true,
+          state: "failed",
+          synced: true,
+          status: "failed",
+          amountPaise: Number(payment.amountPaise),
+          paymentId: payment.id,
+          gatewayOrderId: null,
+          gatewayPaymentId: payment.gatewayPaymentId,
+          failureReason: initExpiredReason
+        };
+      }
       const expired2 = Date.now() - payment.createdAt.getTime() > MAX_UNRESOLVED_AGE_MS || nextAttemptNumber >= MAX_RECONCILE_ATTEMPTS;
       const retryAt2 = expired2 ? null : computeNextRetryAt(nextAttemptNumber);
       await db2.update(payments).set({
@@ -4280,6 +4303,34 @@ async function reconcilePaymentRecord(paymentOrId, options = {}) {
       const ra = Number(orderPayRes.headers.get("retry-after") || "60");
       rateLimitedRetrySec = Number.isFinite(ra) && ra > 0 ? ra : 60;
       upstreamTransientFailure = true;
+    } else if (orderPayRes.status === 401 || orderPayRes.status === 403) {
+      const authErr = "Razorpay API credentials rejected (401/403). Verify RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET.";
+      return {
+        ok: false,
+        state: payment.status === "failed" ? "failed" : "confirming",
+        synced: false,
+        status: payment.status,
+        amountPaise: Number(payment.amountPaise),
+        paymentId: payment.id,
+        gatewayOrderId: orderId,
+        gatewayPaymentId: payment.gatewayPaymentId,
+        failureReason: authErr
+      };
+    } else if ((orderPayRes.status === 400 || orderPayRes.status === 404) && payment.status === "created" && !payment.gatewayPaymentId && Date.now() - payment.createdAt.getTime() > 15 * 6e4) {
+      const missingErr = "Order does not exist on the active Razorpay account.";
+      await db2.update(payments).set({ status: "failed", failureReason: missingErr, nextReconcileAt: null, lastReconciledAt: now, updatedAt: now }).where(and5(eq5(payments.id, payment.id), isNull(payments.creditedAt))).catch(() => {
+      });
+      return {
+        ok: true,
+        state: "failed",
+        synced: true,
+        status: "failed",
+        amountPaise: Number(payment.amountPaise),
+        paymentId: payment.id,
+        gatewayOrderId: orderId,
+        gatewayPaymentId: null,
+        failureReason: missingErr
+      };
     } else if (!orderPayRes.ok) {
       upstreamTransientFailure = orderPayRes.status >= 500;
     } else {
@@ -4736,20 +4787,18 @@ async function reconcilePendingPaymentsForUser(userId, fetchImpl) {
   if (!env.razorpayKeyId || !env.razorpayKeySecret) return;
   try {
     const db2 = await getDb();
-    const cutoff = new Date(Date.now() - 48 * 36e5);
     const now = /* @__PURE__ */ new Date();
     const pending = await db2.select().from(payments).where(
       and5(
         eq5(payments.userId, userId),
         eq5(payments.gateway, "razorpay"),
         isNull(payments.creditedAt),
-        sql4`${payments.createdAt} >= ${cutoff}`,
         or(
           inArray2(payments.status, ["created", "authorized"]),
           and5(eq5(payments.status, "failed"), isNotNull(payments.nextReconcileAt), lte(payments.nextReconcileAt, now))
         )
       )
-    ).orderBy(desc2(payments.createdAt)).limit(5);
+    ).orderBy(desc2(payments.createdAt)).limit(15);
     if (pending.length === 0) return;
     for (const p of pending) {
       await reconcilePaymentRecord(p, { fetchImpl }).catch(() => null);

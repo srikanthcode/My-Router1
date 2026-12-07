@@ -3426,6 +3426,29 @@ async function reconcilePaymentRecord(paymentOrId, options = {}) {
     if (orderId) {
       await db2.update(payments).set({ gatewayOrderId: orderId, updatedAt: now }).where(eq6(payments.id, payment.id));
     } else {
+      if (payment.status === "created" && Date.now() - payment.createdAt.getTime() > 15 * 6e4) {
+        const initExpiredReason = "Razorpay order initialization did not complete.";
+        await db2.update(payments).set({
+          status: "failed",
+          failureReason: initExpiredReason,
+          reconcileAttempts: nextAttemptNumber,
+          lastReconciledAt: now,
+          nextReconcileAt: null,
+          updatedAt: now
+        }).where(and6(eq6(payments.id, payment.id), isNull(payments.creditedAt))).catch(() => {
+        });
+        return {
+          ok: true,
+          state: "failed",
+          synced: true,
+          status: "failed",
+          amountPaise: Number(payment.amountPaise),
+          paymentId: payment.id,
+          gatewayOrderId: null,
+          gatewayPaymentId: payment.gatewayPaymentId,
+          failureReason: initExpiredReason
+        };
+      }
       const expired2 = Date.now() - payment.createdAt.getTime() > MAX_UNRESOLVED_AGE_MS || nextAttemptNumber >= MAX_RECONCILE_ATTEMPTS;
       const retryAt2 = expired2 ? null : computeNextRetryAt(nextAttemptNumber);
       await db2.update(payments).set({
@@ -3509,6 +3532,34 @@ async function reconcilePaymentRecord(paymentOrId, options = {}) {
       const ra = Number(orderPayRes.headers.get("retry-after") || "60");
       rateLimitedRetrySec = Number.isFinite(ra) && ra > 0 ? ra : 60;
       upstreamTransientFailure = true;
+    } else if (orderPayRes.status === 401 || orderPayRes.status === 403) {
+      const authErr = "Razorpay API credentials rejected (401/403). Verify RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET.";
+      return {
+        ok: false,
+        state: payment.status === "failed" ? "failed" : "confirming",
+        synced: false,
+        status: payment.status,
+        amountPaise: Number(payment.amountPaise),
+        paymentId: payment.id,
+        gatewayOrderId: orderId,
+        gatewayPaymentId: payment.gatewayPaymentId,
+        failureReason: authErr
+      };
+    } else if ((orderPayRes.status === 400 || orderPayRes.status === 404) && payment.status === "created" && !payment.gatewayPaymentId && Date.now() - payment.createdAt.getTime() > 15 * 6e4) {
+      const missingErr = "Order does not exist on the active Razorpay account.";
+      await db2.update(payments).set({ status: "failed", failureReason: missingErr, nextReconcileAt: null, lastReconciledAt: now, updatedAt: now }).where(and6(eq6(payments.id, payment.id), isNull(payments.creditedAt))).catch(() => {
+      });
+      return {
+        ok: true,
+        state: "failed",
+        synced: true,
+        status: "failed",
+        amountPaise: Number(payment.amountPaise),
+        paymentId: payment.id,
+        gatewayOrderId: orderId,
+        gatewayPaymentId: null,
+        failureReason: missingErr
+      };
     } else if (!orderPayRes.ok) {
       upstreamTransientFailure = orderPayRes.status >= 500;
     } else {

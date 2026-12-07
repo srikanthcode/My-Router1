@@ -714,6 +714,32 @@ export async function reconcilePaymentRecord(
         .set({ gatewayOrderId: orderId, updatedAt: now })
         .where(eq(payments.id, payment.id));
     } else {
+      if (payment.status === "created" && Date.now() - payment.createdAt.getTime() > 15 * 60_000) {
+        const initExpiredReason = "Razorpay order initialization did not complete.";
+        await db
+          .update(payments)
+          .set({
+            status: "failed",
+            failureReason: initExpiredReason,
+            reconcileAttempts: nextAttemptNumber,
+            lastReconciledAt: now,
+            nextReconcileAt: null,
+            updatedAt: now,
+          })
+          .where(and(eq(payments.id, payment.id), isNull(payments.creditedAt)))
+          .catch(() => {});
+        return {
+          ok: true,
+          state: "failed",
+          synced: true,
+          status: "failed",
+          amountPaise: Number(payment.amountPaise),
+          paymentId: payment.id,
+          gatewayOrderId: null,
+          gatewayPaymentId: payment.gatewayPaymentId,
+          failureReason: initExpiredReason,
+        };
+      }
       const expired = Date.now() - payment.createdAt.getTime() > MAX_UNRESOLVED_AGE_MS || nextAttemptNumber >= MAX_RECONCILE_ATTEMPTS;
       const retryAt = expired ? null : computeNextRetryAt(nextAttemptNumber);
       await db
@@ -808,6 +834,37 @@ export async function reconcilePaymentRecord(
       const ra = Number(orderPayRes.headers.get("retry-after") || "60");
       rateLimitedRetrySec = Number.isFinite(ra) && ra > 0 ? ra : 60;
       upstreamTransientFailure = true;
+    } else if (orderPayRes.status === 401 || orderPayRes.status === 403) {
+      const authErr = "Razorpay API credentials rejected (401/403). Verify RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET.";
+      return {
+        ok: false,
+        state: payment.status === "failed" ? "failed" : "confirming",
+        synced: false,
+        status: payment.status,
+        amountPaise: Number(payment.amountPaise),
+        paymentId: payment.id,
+        gatewayOrderId: orderId,
+        gatewayPaymentId: payment.gatewayPaymentId,
+        failureReason: authErr,
+      };
+    } else if ((orderPayRes.status === 400 || orderPayRes.status === 404) && payment.status === "created" && !payment.gatewayPaymentId && Date.now() - payment.createdAt.getTime() > 15 * 60_000) {
+      const missingErr = "Order does not exist on the active Razorpay account.";
+      await db
+        .update(payments)
+        .set({ status: "failed", failureReason: missingErr, nextReconcileAt: null, lastReconciledAt: now, updatedAt: now })
+        .where(and(eq(payments.id, payment.id), isNull(payments.creditedAt)))
+        .catch(() => {});
+      return {
+        ok: true,
+        state: "failed",
+        synced: true,
+        status: "failed",
+        amountPaise: Number(payment.amountPaise),
+        paymentId: payment.id,
+        gatewayOrderId: orderId,
+        gatewayPaymentId: null,
+        failureReason: missingErr,
+      };
     } else if (!orderPayRes.ok) {
       upstreamTransientFailure = orderPayRes.status >= 500;
     } else {
@@ -1382,7 +1439,6 @@ export async function reconcilePendingPaymentsForUser(userId: string, fetchImpl?
   if (!env.razorpayKeyId || !env.razorpayKeySecret) return;
   try {
     const db = await getDb();
-    const cutoff = new Date(Date.now() - 48 * 3600_000);
     const now = new Date();
     const pending = await db
       .select()
@@ -1392,7 +1448,6 @@ export async function reconcilePendingPaymentsForUser(userId: string, fetchImpl?
           eq(payments.userId, userId),
           eq(payments.gateway, "razorpay"),
           isNull(payments.creditedAt),
-          sql`${payments.createdAt} >= ${cutoff}`,
           or(
             inArray(payments.status, ["created", "authorized"]),
             and(eq(payments.status, "failed"), isNotNull(payments.nextReconcileAt), lte(payments.nextReconcileAt, now)),
@@ -1400,7 +1455,7 @@ export async function reconcilePendingPaymentsForUser(userId: string, fetchImpl?
         ),
       )
       .orderBy(desc(payments.createdAt))
-      .limit(5);
+      .limit(15);
 
     if (pending.length === 0) return;
     for (const p of pending) {

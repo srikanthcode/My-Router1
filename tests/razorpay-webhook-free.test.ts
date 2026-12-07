@@ -712,6 +712,27 @@ describe("Webhook-Free Razorpay Checkout, Reconciliation, Atomicity & Scheduler"
       const recStale = await reconciler.reconcilePaymentRecord(co3.json().paymentId, { fetchImpl: globalThis.fetch });
       expect(recStale.status).toBe("failed");
       expect(recStale.failureReason).toContain("expired");
+
+      // 4) Stale >48h created order with NULL gatewayOrderId is swept & cleared by reconcilePendingPaymentsForUser
+      const [stuckNoOrder] = await db
+        .insert(dbPkg.payments)
+        .values({
+          userId,
+          gateway: "razorpay",
+          purchaseType: "wallet_topup",
+          amountPaise: 100,
+          currency: "INR",
+          baseAmountMinor: 100,
+          status: "created",
+          gatewayOrderId: null,
+          invoiceNumber: "STUCK-48H-NULL-01",
+          createdAt: new Date(Date.now() - 72 * 3600_000),
+        })
+        .returning();
+
+      await reconciler.reconcilePendingPaymentsForUser(userId, globalThis.fetch);
+      const [clearedNoOrder] = await db.select().from(dbPkg.payments).where(eq(dbPkg.payments.id, stuckNoOrder!.id));
+      expect(clearedNoOrder?.status).toBe("failed");
     } finally {
       vi.unstubAllGlobals();
     }

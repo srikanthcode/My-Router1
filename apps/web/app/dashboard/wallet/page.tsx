@@ -642,14 +642,36 @@ function WalletContent() {
         }
     }
 
-    async function checkoutCustomAmount() {
+    async function ensureUnblockedWalletCheckout(): Promise<boolean> {
         const activePending = payments.find(
             (p) => (p.status === "created" || p.status === "authorized") && !p.creditedAt && (p.purchaseType ?? "wallet_topup") !== "subscription",
         );
-        if (activePending) {
+        if (!activePending) return true;
+        if (activePending.status === "authorized" || Boolean(activePending.gatewayPaymentId)) {
             toast.push(`Confirming payment ${activePending.invoice}. Click Check payment status first before starting another attempt.`, "info");
-            return;
+            return false;
         }
+        try {
+            const res = await api<{ cancelled?: boolean; status: string }>(`/wallet/payments/${activePending.id}/cancel`, { method: "POST" });
+            if (res.status === "captured") {
+                toast.push("Your previous payment was captured and credited!", "success");
+                await Promise.all([load(), refresh()]);
+                return false;
+            }
+            if (!res.cancelled) {
+                toast.push(`Confirming payment ${activePending.invoice}. Check status again in a moment.`, "info");
+                await load();
+                return false;
+            }
+            await load();
+            return true;
+        } catch {
+            return true;
+        }
+    }
+
+    async function checkoutCustomAmount() {
+        if (!(await ensureUnblockedWalletCheckout())) return;
         if (!quote || quoteError) {
             toast.push(quoteError || "Enter a valid amount (minimum ₹1 / $1).", "error");
             return;
@@ -670,13 +692,7 @@ function WalletContent() {
     }
 
     async function checkoutPackage(pkg: PackageItem) {
-        const activePending = payments.find(
-            (p) => (p.status === "created" || p.status === "authorized") && !p.creditedAt && (p.purchaseType ?? "wallet_topup") !== "subscription",
-        );
-        if (activePending) {
-            toast.push(`Confirming payment ${activePending.invoice}. Click Check payment status first before starting another attempt.`, "info");
-            return;
-        }
+        if (!(await ensureUnblockedWalletCheckout())) return;
         await runRazorpayOrder({
             checkoutBody: {
                 packageSlug: pkg.slug,
@@ -806,55 +822,198 @@ function WalletContent() {
         }
     }
 
-                if (error) return <div className="rounded-xl border border-bad/30 bg-bad/10 p-4 text-sm text-bad" role="alert">{error}</div>;
-                if (!wallet) return <div className="space-y-4">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-28 w-full" />)}</div>;
+    if (error) return <div className="rounded-xl border border-bad/30 bg-bad/10 p-4 text-sm text-bad" role="alert">{error}</div>;
+    if (!wallet) return <div className="space-y-4">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-28 w-full" />)}</div>;
 
-                const availablePaise = wallet.availableBalancePaise ?? wallet.balancePaise;
-                const reservedPaise = wallet.reservedBalancePaise ?? 0;
-                const totalDeposits = wallet.totalDepositsPaise ?? wallet.transactions.filter((t) => t.type === "topup").reduce((a, b) => a + b.amountPaise, 0);
-                const totalUsage = wallet.totalUsageChargesPaise ?? wallet.transactions.filter((t) => t.amountPaise < 0).reduce((a, b) => a + Math.abs(b.amountPaise), 0);
+    const availablePaise = wallet.availableBalancePaise ?? wallet.balancePaise;
+    const reservedPaise = wallet.reservedBalancePaise ?? 0;
+    const totalDeposits = wallet.totalDepositsPaise ?? wallet.transactions.filter((t) => t.type === "topup").reduce((a, b) => a + b.amountPaise, 0);
+    const totalUsage = wallet.totalUsageChargesPaise ?? wallet.transactions.filter((t) => t.amountPaise < 0).reduce((a, b) => a + Math.abs(b.amountPaise), 0);
 
-                const quotaTotal = dailyQuota?.dailyAllowanceTokens || 1_000_000;
-                const quotaRemaining = dailyQuota?.tokensRemainingToday ?? 1_000_000;
-                const quotaConsumed = dailyQuota?.tokensConsumedToday ?? 0;
-                const quotaPct = Math.min(100, Math.round((quotaConsumed / quotaTotal) * 100));
-                const quickAmounts = currency === "USD" ? QUICK_RECHARGE_USD : QUICK_RECHARGE_INR;
-                const pendingWalletPayment = payments.find(
-                    (p) => (p.status === "created" || p.status === "authorized") && !p.creditedAt && (p.purchaseType ?? "wallet_topup") !== "subscription",
-                );
+    const quotaTotal = dailyQuota?.dailyAllowanceTokens || 1_000_000;
+    const quotaRemaining = dailyQuota?.tokensRemainingToday ?? 1_000_000;
+    const quotaConsumed = dailyQuota?.tokensConsumedToday ?? 0;
+    const quotaPct = Math.min(100, Math.round((quotaConsumed / quotaTotal) * 100));
+    const quickAmounts = currency === "USD" ? QUICK_RECHARGE_USD : QUICK_RECHARGE_INR;
+    const pendingWalletPayment = payments.find(
+        (p) => (p.status === "created" || p.status === "authorized") && !p.creditedAt && (p.purchaseType ?? "wallet_topup") !== "subscription",
+    );
+                const blockingWalletPayment =
+                    pendingWalletPayment && (pendingWalletPayment.status === "authorized" || Boolean(pendingWalletPayment.gatewayPaymentId))
+                        ? pendingWalletPayment
+                        : null;
 
-                return (
-                    <div className="fade-up space-y-6 pb-12">
-                        <div className="flex flex-wrap items-center justify-between gap-3">
-                            <div>
-                                <h1 className="text-xl font-semibold tracking-tight sm:text-2xl">Wallet &amp; Billing</h1>
-                                <p className="mt-1 text-[13.5px] text-mut">
-                                    Pay-as-you-go prepaid INR credits starting from ₹1, spend safeguards, GST receipts, and immutable ledger.
-                                </p>
+    return (
+        <div className="fade-up space-y-6 pb-12">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                    <h1 className="text-xl font-semibold tracking-tight sm:text-2xl">Wallet &amp; Billing</h1>
+                    <p className="mt-1 text-[13.5px] text-mut">
+                        Pay-as-you-go prepaid INR credits starting from ₹1, spend safeguards, GST receipts, and immutable ledger.
+                    </p>
+                </div>
+
+                <div className="inline-flex items-center gap-0.5 rounded-lg border border-line bg-panel2/80 p-0.5">
+                    <button
+                        type="button"
+                        onClick={() => setCurrency("INR")}
+                        className={cx(
+                            "cursor-pointer rounded-md px-3 py-1.5 font-mono text-xs font-semibold transition-colors",
+                            currency === "INR" ? "bg-accent text-accent-ink" : "text-mut hover:text-fg",
+                        )}
+                    >
+                        🇮🇳 INR (₹)
+                    </button>
+                    <button
+                        type="button"
+                        onClick={() => setCurrency("USD")}
+                        className={cx(
+                            "cursor-pointer rounded-md px-3 py-1.5 font-mono text-xs font-semibold transition-colors",
+                            currency === "USD" ? "bg-accent text-accent-ink" : "text-mut hover:text-fg",
+                        )}
+                    >
+                        🇺🇸 USD ($)
+                    </button>
+                </div>
+            </div>
+
+            {pendingWalletPayment && (
+                <Card className="border-warn/50 bg-warn/10 p-4 flex flex-wrap items-center justify-between gap-3">
+                    <div className="space-y-1 text-xs">
+                        <div className="flex flex-wrap items-center gap-2">
+                            <Badge tone="neutral">Confirming payment</Badge>
+                            <span className="font-mono font-semibold text-fg">
+                                Ref: {pendingWalletPayment.invoice}
+                            </span>
+                            <span className="font-mono text-mut">{pendingWalletPayment.amountFormatted}</span>
+                        </div>
+                        <p className="text-mut">
+                            Purchase ID <span className="font-mono text-fg">{pendingWalletPayment.id}</span>
+                            {pendingWalletPayment.gatewayOrderId ? ` · Order ${pendingWalletPayment.gatewayOrderId}` : ""}.
+                            Check status before starting a new attempt to avoid paying twice.
+                        </p>
+                    </div>
+                    <Button
+                        size="sm"
+                        variant="secondary"
+                        loading={syncingPaymentId === pendingWalletPayment.id}
+                        onClick={() => void syncPaymentStatus(pendingWalletPayment.id)}
+                    >
+                        <RefreshCw className="size-3.5 mr-1.5" /> Check payment status
+                    </Button>
+                </Card>
+            )}
+
+            {wallet.limits?.lowBalanceWarning && (
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-warn/40 bg-warn/10 px-4 py-3 text-xs text-fg">
+                    <div className="flex items-center gap-2">
+                        <AlertTriangle className="size-4 text-warn shrink-0" />
+                        <span>
+                            Low wallet balance notice: available balance ({formatINR(availablePaise)}) is below your configured{" "}
+                            {formatINR(wallet.limits.lowBalanceThresholdPaise)} alert threshold.
+                        </span>
+                    </div>
+                    <a href="#custom-topup-card" className="font-mono font-semibold text-accent hover:underline">
+                        Recharge from ₹1 →
+                    </a>
+                </div>
+            )}
+
+            {/* Primary Financial KPIs */}
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                <Card className="p-5">
+                    <div className="flex items-center justify-between gap-2">
+                        <div className="text-[11px] uppercase tracking-wide text-mut2 font-medium">Available Balance</div>
+                        <Wallet className="size-3.5 text-mut2" />
+                    </div>
+                    <div className="mt-2 font-mono text-2xl sm:text-3xl font-semibold tabular-nums text-good">
+                        {formatINR(availablePaise)}
+                    </div>
+                    <div className="mt-1 text-[12px] text-mut2 flex items-center gap-2">
+                        <span>Ledger: {wallet.balanceFormatted}</span>
+                        {reservedPaise > 0 && (
+                            <span className="inline-flex items-center gap-1 text-warn font-mono">
+                                <Lock className="size-3" /> {formatINR(reservedPaise)} reserved
+                            </span>
+                        )}
+                    </div>
+                </Card>
+
+                <Card className="p-5 border-accent/30 bg-accent/[0.02]">
+                    <div className="flex items-center justify-between gap-2">
+                        <div className="text-[11px] uppercase tracking-wide text-accent font-medium flex items-center gap-1">
+                            <Sparkles className="size-3" />
+                            <span>Daily Free Tokens</span>
+                        </div>
+                        <Clock className="size-3.5 text-mut2" />
+                    </div>
+                    <div className="mt-2 font-mono text-xl sm:text-2xl font-semibold tabular-nums text-fg">
+                        {quotaRemaining.toLocaleString()}
+                    </div>
+                    <div className="mt-1 text-[11.5px] text-mut flex items-center justify-between">
+                        <span>of {quotaTotal.toLocaleString()} free/day</span>
+                        <span className="font-mono text-accent text-[11px]">{100 - quotaPct}% left</span>
+                    </div>
+                    <div className="mt-2 w-full h-1.5 bg-line rounded-full overflow-hidden">
+                        <div className="h-full bg-accent transition-all duration-300" style={{ width: `${Math.max(3, 100 - quotaPct)}%` }} />
+                    </div>
+                </Card>
+
+                <Card className="p-5">
+                    <div className="flex items-center justify-between gap-2">
+                        <div className="text-[11px] uppercase tracking-wide text-mut2 font-medium">Total Deposits</div>
+                        <ArrowDownToLine className="size-3.5 text-mut2" />
+                    </div>
+                    <div className="mt-2 font-mono text-xl font-semibold tabular-nums text-good">{formatINR(totalDeposits)}</div>
+                    <div className="mt-1 text-[12px] text-mut2">
+                        Promo credits: {formatINR(wallet.promotionalCreditsPaise ?? 0)}
+                    </div>
+                </Card>
+
+                <Card className="p-5">
+                    <div className="flex items-center justify-between gap-2">
+                        <div className="text-[11px] uppercase tracking-wide text-mut2 font-medium">Usage Charges</div>
+                        <ArrowUpFromLine className="size-3.5 text-mut2" />
+                    </div>
+                    <div className="mt-2 font-mono text-xl font-semibold tabular-nums text-bad">{formatINR(totalUsage)}</div>
+                    <div className="mt-1 text-[12px] text-mut2">
+                        This month: {formatINR(wallet.currentMonthUsagePaise ?? 0)}
+                    </div>
+                </Card>
+            </div>
+
+            {/* Custom Pay-As-You-Go Recharge (₹1 Minimum) */}
+            <Card id="custom-topup-card" className="p-5 sm:p-6">
+                <div className="grid gap-6 lg:grid-cols-12 lg:items-start">
+                    <div className="lg:col-span-7 space-y-4">
+                        <div>
+                            <div className="flex flex-wrap items-center gap-2">
+                                <Badge tone="accent">Pay Only for What You Use</Badge>
+                                <span className="font-mono text-[11px] text-mut2">Minimum: {currency === "USD" ? "$1" : "₹1"}</span>
                             </div>
+                            <h2 className="mt-2 text-base font-semibold text-fg">Custom Wallet Recharge ({currency})</h2>
+                            <p className="mt-1 text-xs text-mut">
+                                Start with as little as {currency === "USD" ? "$1" : "₹1"}. Credits add to your balance immediately after
+                                server-verified Razorpay confirmation.
+                            </p>
+                        </div>
 
-                            <div className="inline-flex items-center gap-0.5 rounded-lg border border-line bg-panel2/80 p-0.5">
+                        <div className="flex flex-wrap gap-2">
+                            {quickAmounts.map((amt) => (
                                 <button
+                                    key={amt}
                                     type="button"
-                                    onClick={() => setCurrency("INR")}
+                                    onClick={() => setCustomAmountInput(String(amt))}
                                     className={cx(
-                                        "cursor-pointer rounded-md px-3 py-1.5 font-mono text-xs font-semibold transition-colors",
-                                        currency === "INR" ? "bg-accent text-accent-ink" : "text-mut hover:text-fg",
+                                        "cursor-pointer rounded-lg border px-3 py-1.5 font-mono text-xs font-semibold transition-colors",
+                                        Number(customAmountInput) === amt
+                                            ? "border-accent bg-accent/15 text-accent"
+                                            : "border-line2 bg-panel2 text-fg hover:border-accent/40",
                                     )}
                                 >
-                                    🇮🇳 INR (₹)
+                                    {currency === "USD" ? `$${amt}` : `₹${amt.toLocaleString("en-IN")}`}
                                 </button>
-                                <button
-                                    type="button"
-                                    onClick={() => setCurrency("USD")}
-                                    className={cx(
-                                        "cursor-pointer rounded-md px-3 py-1.5 font-mono text-xs font-semibold transition-colors",
-                                        currency === "USD" ? "bg-accent text-accent-ink" : "text-mut hover:text-fg",
-                                    )}
-                                >
-                                    🇺🇸 USD ($)
-                                </button>
-                            </div>
+                            ))}
                         </div>
 
                         {pendingWalletPayment && (
@@ -896,170 +1055,73 @@ function WalletContent() {
                             </Card>
                         )}
 
-                        {wallet.limits?.lowBalanceWarning && (
-                            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-warn/40 bg-warn/10 px-4 py-3 text-xs text-fg">
-                                <div className="flex items-center gap-2">
-                                    <AlertTriangle className="size-4 text-warn shrink-0" />
-                                    <span>
-                                        Low wallet balance notice: available balance ({formatINR(availablePaise)}) is below your configured{" "}
-                                        {formatINR(wallet.limits.lowBalanceThresholdPaise)} alert threshold.
-                                    </span>
-                                </div>
-                                <a href="#custom-topup-card" className="font-mono font-semibold text-accent hover:underline">
-                                    Recharge from ₹1 →
-                                </a>
+                        <div>
+                            <label className="text-xs text-mut">Coupon Code</label>
+                            <div className="mt-1 flex gap-1.5">
+                                <Input
+                                    value={couponInput}
+                                    onChange={(e) => setCouponInput(e.target.value.toUpperCase())}
+                                    placeholder="OPTIONAL"
+                                    className="font-mono text-xs uppercase"
+                                />
+                                <Button size="sm" variant="secondary" type="button" onClick={() => setAppliedCoupon(couponInput.trim().toUpperCase())}>
+                                    Apply
+                                </Button>
                             </div>
-                        )}
-
-                        {/* Primary Financial KPIs */}
-                        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                            <Card className="p-5">
-                                <div className="flex items-center justify-between gap-2">
-                                    <div className="text-[11px] uppercase tracking-wide text-mut2 font-medium">Available Balance</div>
-                                    <Wallet className="size-3.5 text-mut2" />
-                                </div>
-                                <div className="mt-2 font-mono text-2xl sm:text-3xl font-semibold tabular-nums text-good">
-                                    {formatINR(availablePaise)}
-                                </div>
-                                <div className="mt-1 text-[12px] text-mut2 flex items-center gap-2">
-                                    <span>Ledger: {wallet.balanceFormatted}</span>
-                                    {reservedPaise > 0 && (
-                                        <span className="inline-flex items-center gap-1 text-warn font-mono">
-                                            <Lock className="size-3" /> {formatINR(reservedPaise)} reserved
-                                        </span>
-                                    )}
-                                </div>
-                            </Card>
-
-                            <Card className="p-5 border-accent/30 bg-accent/[0.02]">
-                                <div className="flex items-center justify-between gap-2">
-                                    <div className="text-[11px] uppercase tracking-wide text-accent font-medium flex items-center gap-1">
-                                        <Sparkles className="size-3" />
-                                        <span>Daily Free Tokens</span>
-                                    </div>
-                                    <Clock className="size-3.5 text-mut2" />
-                                </div>
-                                <div className="mt-2 font-mono text-xl sm:text-2xl font-semibold tabular-nums text-fg">
-                                    {quotaRemaining.toLocaleString()}
-                                </div>
-                                <div className="mt-1 text-[11.5px] text-mut flex items-center justify-between">
-                                    <span>of {quotaTotal.toLocaleString()} free/day</span>
-                                    <span className="font-mono text-accent text-[11px]">{100 - quotaPct}% left</span>
-                                </div>
-                                <div className="mt-2 w-full h-1.5 bg-line rounded-full overflow-hidden">
-                                    <div className="h-full bg-accent transition-all duration-300" style={{ width: `${Math.max(3, 100 - quotaPct)}%` }} />
-                                </div>
-                            </Card>
-
-                            <Card className="p-5">
-                                <div className="flex items-center justify-between gap-2">
-                                    <div className="text-[11px] uppercase tracking-wide text-mut2 font-medium">Total Deposits</div>
-                                    <ArrowDownToLine className="size-3.5 text-mut2" />
-                                </div>
-                                <div className="mt-2 font-mono text-xl font-semibold tabular-nums text-good">{formatINR(totalDeposits)}</div>
-                                <div className="mt-1 text-[12px] text-mut2">
-                                    Promo credits: {formatINR(wallet.promotionalCreditsPaise ?? 0)}
-                                </div>
-                            </Card>
-
-                            <Card className="p-5">
-                                <div className="flex items-center justify-between gap-2">
-                                    <div className="text-[11px] uppercase tracking-wide text-mut2 font-medium">Usage Charges</div>
-                                    <ArrowUpFromLine className="size-3.5 text-mut2" />
-                                </div>
-                                <div className="mt-2 font-mono text-xl font-semibold tabular-nums text-bad">{formatINR(totalUsage)}</div>
-                                <div className="mt-1 text-[12px] text-mut2">
-                                    This month: {formatINR(wallet.currentMonthUsagePaise ?? 0)}
-                                </div>
-                            </Card>
                         </div>
 
-                        {/* Custom Pay-As-You-Go Recharge (₹1 Minimum) */}
-                        <Card id="custom-topup-card" className="p-5 sm:p-6">
-                            <div className="grid gap-6 lg:grid-cols-12 lg:items-start">
-                                <div className="lg:col-span-7 space-y-4">
-                                    <div>
-                                        <div className="flex flex-wrap items-center gap-2">
-                                            <Badge tone="accent">Pay Only for What You Use</Badge>
-                                            <span className="font-mono text-[11px] text-mut2">Minimum: {currency === "USD" ? "$1" : "₹1"}</span>
-                                        </div>
-                                        <h2 className="mt-2 text-base font-semibold text-fg">Custom Wallet Recharge ({currency})</h2>
-                                        <p className="mt-1 text-xs text-mut">
-                                            Start with as little as {currency === "USD" ? "$1" : "₹1"}. Credits add to your balance immediately after
-                                            server-verified Razorpay confirmation.
-                                        </p>
-                                    </div>
+                        <div>
+                            <label className="text-xs text-mut">Preferred Method</label>
+                            <select
+                                value={selectedPaymentMethod}
+                                onChange={(e) => setSelectedPaymentMethod(e.target.value)}
+                                className="mt-1 h-9 w-full rounded-lg border border-line2 bg-panel2 px-2.5 text-xs text-fg"
+                            >
+                                {(quote?.supportedMethods ??
+                                    (currency === "INR"
+                                        ? [
+                                            { id: "upi", label: "UPI (GPay, PhonePe, Paytm)", supported: true },
+                                            { id: "rupay", label: "RuPay Debit Card", supported: true },
+                                            { id: "card", label: "Debit / Credit Card", supported: true },
+                                            { id: "netbanking", label: "NetBanking", supported: true },
+                                        ]
+                                        : [{ id: "card", label: "International Card", supported: true }])
+                                ).map((m) => (
+                                    <option key={m.id} value={m.id}>
+                                        {m.label}
+                                    </option>
+                                ))}
+                            </select>
+                        </div>
+                    </div>
+                </div>
 
-                                    <div className="flex flex-wrap gap-2">
-                                        {quickAmounts.map((amt) => (
-                                            <button
-                                                key={amt}
-                                                type="button"
-                                                onClick={() => setCustomAmountInput(String(amt))}
-                                                className={cx(
-                                                    "cursor-pointer rounded-lg border px-3 py-1.5 font-mono text-xs font-semibold transition-colors",
-                                                    Number(customAmountInput) === amt
-                                                        ? "border-accent bg-accent/15 text-accent"
-                                                        : "border-line2 bg-panel2 text-fg hover:border-accent/40",
-                                                )}
-                                            >
-                                                {currency === "USD" ? `$${amt}` : `₹${amt.toLocaleString("en-IN")}`}
-                                            </button>
-                                        ))}
-                                    </div>
+                <div className="lg:col-span-5 rounded-xl border border-line2 bg-panel2/60 p-4 space-y-3">
+                    <div className="flex items-center justify-between text-xs font-semibold text-fg">
+                        <span>Recharge Breakdown</span>
+                        <CreditCard className="size-4 text-accent" />
+                    </div>
 
-                                    <div className="grid gap-3 sm:grid-cols-3">
-                                        <div>
-                                            <label className="text-xs text-mut">Amount ({currency})</label>
-                                            <Input
-                                                type="number"
-                                                min={1}
-                                                step="1"
-                                                value={customAmountInput}
-                                                onChange={(e) => setCustomAmountInput(e.target.value)}
-                                                className="mt-1 font-mono"
-                                            />
-                                        </div>
-
-                                        <div>
-                                            <label className="text-xs text-mut">Coupon Code</label>
-                                            <div className="mt-1 flex gap-1.5">
-                                                <Input
-                                                    value={couponInput}
-                                                    onChange={(e) => setCouponInput(e.target.value.toUpperCase())}
-                                                    placeholder="OPTIONAL"
-                                                    className="font-mono text-xs uppercase"
-                                                />
-                                                <Button size="sm" variant="secondary" type="button" onClick={() => setAppliedCoupon(couponInput.trim().toUpperCase())}>
-                                                    Apply
-                                                </Button>
-                                            </div>
-                                        </div>
-
-                                        <div>
-                                            <label className="text-xs text-mut">Preferred Method</label>
-                                            <select
-                                                value={selectedPaymentMethod}
-                                                onChange={(e) => setSelectedPaymentMethod(e.target.value)}
-                                                className="mt-1 h-9 w-full rounded-lg border border-line2 bg-panel2 px-2.5 text-xs text-fg"
-                                            >
-                                                {(quote?.supportedMethods ??
-                                                    (currency === "INR"
-                                                        ? [
-                                                            { id: "upi", label: "UPI (GPay, PhonePe, Paytm)", supported: true },
-                                                            { id: "rupay", label: "RuPay Debit Card", supported: true },
-                                                            { id: "card", label: "Debit / Credit Card", supported: true },
-                                                            { id: "netbanking", label: "NetBanking", supported: true },
-                                                        ]
-                                                        : [{ id: "card", label: "International Card", supported: true }])
-                                                ).map((m) => (
-                                                    <option key={m.id} value={m.id}>
-                                                        {m.label}
-                                                    </option>
-                                                ))}
-                                            </select>
-                                        </div>
-                                    </div>
+                    {quoteError ? (
+                        <div className="rounded-lg border border-bad/30 bg-bad/10 p-3 text-xs text-bad">{quoteError}</div>
+                    ) : (
+                        <dl className="space-y-2 text-xs">
+                            <div className="flex justify-between">
+                                <dt className="text-mut">Base Recharge</dt>
+                                <dd className="font-mono font-medium text-fg">{quote?.baseFormatted ?? "—"}</dd>
+                            </div>
+                            <div className="flex justify-between">
+                                <dt className="text-mut">Tax ({quote?.taxPercent ?? 0}%)</dt>
+                                <dd className="font-mono text-fg">{quote ? (currency === "USD" ? `$${(quote.taxPaise / 100).toFixed(2)}` : formatINR(quote.taxPaise)) : "₹0.00"}</dd>
+                            </div>
+                            <div className="flex justify-between">
+                                <dt className="text-mut">Gateway Fee ({quote?.gatewayFeePercent ?? 0}%)</dt>
+                                <dd className="font-mono text-fg">{quote ? (currency === "USD" ? `$${(quote.gatewayFeePaise / 100).toFixed(2)}` : formatINR(quote.gatewayFeePaise)) : "₹0.00"}</dd>
+                            </div>
+                            {(quote?.discountPaise ?? 0) > 0 && (
+                                <div className="flex justify-between text-good">
+                                    <dt>Coupon ({quote?.couponCode})</dt>
+                                    <dd className="font-mono">-{formatINR(quote!.discountPaise)}</dd>
                                 </div>
 
                                 <div className="lg:col-span-5 rounded-xl border border-line2 bg-panel2/60 p-4 space-y-3">
@@ -1104,10 +1166,10 @@ function WalletContent() {
                                     <Button
                                         className="w-full"
                                         loading={(busy && activeSlug === "custom-recharge") || quoteLoading}
-                                        disabled={busy || Boolean(pendingWalletPayment) || quoteLoading || Boolean(quoteError) || !quote}
+                                        disabled={busy || Boolean(blockingWalletPayment) || quoteLoading || Boolean(quoteError) || !quote}
                                         onClick={() => void checkoutCustomAmount()}
                                     >
-                                        {pendingWalletPayment
+                                        {blockingWalletPayment
                                             ? "Confirming pending payment..."
                                             : activeSlug === "custom-recharge" && checkoutState === "VERIFYING"
                                                 ? "Confirming payment..."
@@ -1115,78 +1177,86 @@ function WalletContent() {
                                     </Button>
                                 </div>
                             </div>
-                        </Card>
-
-                        {/* Account Spend Limits & Quick Link to Combo Subscriptions */}
-                        <div className="grid gap-4 lg:grid-cols-12">
-                            <Card className="lg:col-span-8 p-5 space-y-3">
-                                <div className="flex items-center justify-between">
-                                    <div className="flex items-center gap-2">
-                                        <SlidersHorizontal className="size-4 text-accent" />
-                                        <h2 className="text-sm font-semibold text-fg">Spend Safeguards &amp; Low-Balance Alert</h2>
-                                    </div>
-                                    <Badge tone="good">Server Enforced</Badge>
-                                </div>
-                                <p className="text-xs text-mut">
-                                    Prevent unexpected bills by capping daily spend, monthly spend, or single-request charges before requests execute.
-                                    Leave blank for no cap.
-                                </p>
-                                <form onSubmit={saveLimits} className="grid gap-3 sm:grid-cols-4 items-end">
-                                    <div>
-                                        <label className="text-[11px] text-mut">Daily Limit (₹)</label>
-                                        <Input type="number" min={1} value={dailyLimitRupees} onChange={(e) => setDailyLimitRupees(e.target.value)} placeholder="No limit" className="mt-1 font-mono text-xs" />
-                                    </div>
-                                    <div>
-                                        <label className="text-[11px] text-mut">Monthly Limit (₹)</label>
-                                        <Input type="number" min={1} value={monthlyLimitRupees} onChange={(e) => setMonthlyLimitRupees(e.target.value)} placeholder="No limit" className="mt-1 font-mono text-xs" />
-                                    </div>
-                                    <div>
-                                        <label className="text-[11px] text-mut">Max Request Cost (₹)</label>
-                                        <Input type="number" min={0.01} step="0.01" value={maxRequestRupees} onChange={(e) => setMaxRequestRupees(e.target.value)} placeholder="No limit" className="mt-1 font-mono text-xs" />
-                                    </div>
-                                    <div>
-                                        <label className="text-[11px] text-mut">Low-Balance Alert (₹)</label>
-                                        <Input type="number" min={0} value={lowAlertRupees} onChange={(e) => setLowAlertRupees(e.target.value)} className="mt-1 font-mono text-xs" />
-                                    </div>
-                                    <div className="sm:col-span-4 flex justify-end">
-                                        <Button size="sm" type="submit" loading={savingLimits}>
-                                            Save Safeguards
-                                        </Button>
-                                    </div>
-                                </form>
-                            </Card>
-
-                            <Card className="lg:col-span-4 p-5 flex flex-col justify-between border-accent/40">
-                                <div>
-                                    <Badge tone="accent">Bundle &amp; Save</Badge>
-                                    <h3 className="mt-2 text-base font-semibold text-fg">ProRouter AI Text Combo (₹199/mo)</h3>
-                                    <p className="mt-1 text-xs leading-relaxed text-mut">
-                                        Unlock 4 flagship text models with a ₹100 metered monthly allowance, 60 RPM priority rate limits, and optional
-                                        wallet overage control.
-                                    </p>
-                                </div>
-                                <Link
-                                    href="/dashboard/subscriptions"
-                                    className="mt-4 inline-flex h-9 items-center justify-center gap-1.5 rounded-lg bg-accent px-4 text-xs font-medium text-accent-ink hover:bg-accent2 transition-colors"
-                                >
-                                    <span>Manage Plans &amp; Combo</span>
-                                    <ArrowRight className="size-3.5" />
-                                </Link>
-                            </Card>
-                        </div>
-
-                        {/* Quick Credit Packs */}
-                        <section className="space-y-3">
-                            <div className="flex items-center justify-between">
-                                <div>
-                                    <h2 className="text-sm font-semibold">Preset Credit Packs ({currency})</h2>
-                                    <p className="text-xs text-mut">One-click packs with bonus promotional credits at higher volumes.</p>
-                                </div>
-                                <div className="hidden sm:flex items-center gap-1.5 rounded-full border border-line bg-panel2/60 px-3 py-1 font-mono text-[10.5px] text-mut">
-                                    <ShieldCheck className="size-3 text-good" />
-                                    <span>Instant Activation</span>
-                                </div>
+                            <div className="flex justify-between text-sm font-semibold">
+                                <dt className="text-accent">Wallet Credit</dt>
+                                <dd className="font-mono text-good">{quote?.walletCreditFormatted ?? "—"}</dd>
                             </div>
+                        </dl>
+                    )}
+
+                    <Button
+                        className="w-full"
+                        loading={(busy && activeSlug === "custom-recharge") || quoteLoading}
+                        disabled={busy || Boolean(pendingWalletPayment) || quoteLoading || Boolean(quoteError) || !quote}
+                        onClick={() => void checkoutCustomAmount()}
+                    >
+                        {pendingWalletPayment
+                            ? "Confirming pending payment..."
+                            : activeSlug === "custom-recharge" && checkoutState === "VERIFYING"
+                                ? "Confirming payment..."
+                                : `Pay ${quote?.totalPayableFormatted ?? "Now"} via Razorpay`}
+                    </Button>
+                </div>
+        </div>
+            </Card >
+
+        {/* Account Spend Limits & Quick Link to Combo Subscriptions */ }
+        < div className = "grid gap-4 lg:grid-cols-12" >
+                <Card className="lg:col-span-8 p-5 space-y-3">
+                    <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-2">
+                            <SlidersHorizontal className="size-4 text-accent" />
+                            <h2 className="text-sm font-semibold text-fg">Spend Safeguards &amp; Low-Balance Alert</h2>
+                        </div>
+                        <Badge tone="good">Server Enforced</Badge>
+                    </div>
+                    <p className="text-xs text-mut">
+                        Prevent unexpected bills by capping daily spend, monthly spend, or single-request charges before requests execute.
+                        Leave blank for no cap.
+                    </p>
+                    <form onSubmit={saveLimits} className="grid gap-3 sm:grid-cols-4 items-end">
+                        <div>
+                            <label className="text-[11px] text-mut">Daily Limit (₹)</label>
+                            <Input type="number" min={1} value={dailyLimitRupees} onChange={(e) => setDailyLimitRupees(e.target.value)} placeholder="No limit" className="mt-1 font-mono text-xs" />
+                        </div>
+                        <div>
+                            <label className="text-[11px] text-mut">Monthly Limit (₹)</label>
+                            <Input type="number" min={1} value={monthlyLimitRupees} onChange={(e) => setMonthlyLimitRupees(e.target.value)} placeholder="No limit" className="mt-1 font-mono text-xs" />
+                        </div>
+                        <div>
+                            <label className="text-[11px] text-mut">Max Request Cost (₹)</label>
+                            <Input type="number" min={0.01} step="0.01" value={maxRequestRupees} onChange={(e) => setMaxRequestRupees(e.target.value)} placeholder="No limit" className="mt-1 font-mono text-xs" />
+                        </div>
+                        <div>
+                            <label className="text-[11px] text-mut">Low-Balance Alert (₹)</label>
+                            <Input type="number" min={0} value={lowAlertRupees} onChange={(e) => setLowAlertRupees(e.target.value)} className="mt-1 font-mono text-xs" />
+                        </div>
+                        <div className="sm:col-span-4 flex justify-end">
+                            <Button size="sm" type="submit" loading={savingLimits}>
+                                Save Safeguards
+                            </Button>
+                        </div>
+                    </form>
+                </Card>
+
+                <Card className="lg:col-span-4 p-5 flex flex-col justify-between border-accent/40">
+                    <div>
+                        <Badge tone="accent">Bundle &amp; Save</Badge>
+                        <h3 className="mt-2 text-base font-semibold text-fg">ProRouter AI Text Combo (₹199/mo)</h3>
+                        <p className="mt-1 text-xs leading-relaxed text-mut">
+                            Unlock 4 flagship text models with a ₹100 metered monthly allowance, 60 RPM priority rate limits, and optional
+                            wallet overage control.
+                        </p>
+                    </div>
+                    <Link
+                        href="/dashboard/subscriptions"
+                        className="mt-4 inline-flex h-9 items-center justify-center gap-1.5 rounded-lg bg-accent px-4 text-xs font-medium text-accent-ink hover:bg-accent2 transition-colors"
+                    >
+                        <span>Manage Plans &amp; Combo</span>
+                        <ArrowRight className="size-3.5" />
+                    </Link>
+                </Card>
+            </div >
 
                             {packages.length === 0 ? (
                                 <EmptyState icon={<Package className="size-6" />} title="No credit packages configured." />
@@ -1212,11 +1282,11 @@ function WalletContent() {
                                             <Button
                                                 className="mt-4 w-full"
                                                 size="sm"
-                                                disabled={(busy && activeSlug !== p.slug) || Boolean(pendingWalletPayment)}
+                                                disabled={(busy && activeSlug !== p.slug) || Boolean(blockingWalletPayment)}
                                                 loading={busy && activeSlug === p.slug}
                                                 onClick={() => void checkoutPackage(p)}
                                             >
-                                                {pendingWalletPayment ? "Confirming pending payment" : `Buy ${p.priceFormatted}`}
+                                                {blockingWalletPayment ? "Confirming pending payment" : `Buy ${p.priceFormatted}`}
                                             </Button>
                                         </Card>
                                     ))}
@@ -1224,180 +1294,223 @@ function WalletContent() {
                             )}
                         </section>
 
-                        {/* Transaction Ledger */}
-                        <Card>
-                            <div className="border-b border-line px-5 py-3.5">
-                                <h2 className="text-sm font-semibold">Transaction Ledger</h2>
-                                <p className="mt-0.5 text-[12.5px] text-mut">Append-only. Every wallet credit and token debit is immutable.</p>
-                            </div>
-                            {wallet.transactions.length === 0 ? (
-                                <div className="p-5">
-                                    <EmptyState icon={<History className="size-6" />} title="No transactions yet." />
-                                </div>
+    {
+        packages.length === 0 ? (
+            <EmptyState icon={<Package className="size-6" />} title="No credit packages configured." />
+        ) : (
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                {packages.map((p) => (
+                    <Card key={p.slug} className="flex flex-col p-5 border-line hover:border-line2">
+                        <div className="flex items-start justify-between gap-2">
+                            <h3 className="text-[15px] font-semibold">{p.name}</h3>
+                            {p.bonusPaise > 0 && <Badge tone="accent">Bonus</Badge>}
+                        </div>
+                        <div className="mt-2 font-mono text-2xl font-semibold tabular-nums">{p.priceFormatted}</div>
+                        <div className="mt-1 flex-1 text-[12.5px]">
+                            {p.bonusPaise > 0 ? (
+                                <span className="text-good font-medium">
+                                    +{p.currency === "USD" ? `$${(p.bonusPaise / 100).toFixed(2)}` : formatINR(p.bonusPaise)} bonus ·{" "}
+                                    {p.totalFormatted} total
+                                </span>
                             ) : (
-                                <div className="overflow-x-auto">
-                                    <table className="w-full text-left text-[13px]">
-                                        <thead className="text-[11px] uppercase tracking-wide text-mut2">
-                                            <tr className="border-b border-line">
-                                                <th className="px-5 py-2.5 font-medium">When</th>
-                                                <th className="px-3 py-2.5 font-medium">Type</th>
-                                                <th className="px-3 py-2.5 font-medium">Amount</th>
-                                                <th className="px-3 py-2.5 font-medium">Balance after</th>
-                                                <th className="px-5 py-2.5 font-medium">Reference</th>
-                                            </tr>
-                                        </thead>
-                                        <tbody>
-                                            {wallet.transactions.map((t) => (
-                                                <tr key={t.id} className="border-b border-line/60 last:border-0 hover:bg-white/[0.03]">
-                                                    <td className="whitespace-nowrap px-5 py-2.5 text-mut">{timeAgo(t.createdAt)}</td>
-                                                    <td className="px-3 py-2.5"><Badge tone={txTone[t.type] ?? "neutral"}>{t.type}</Badge></td>
-                                                    <td className={cx("whitespace-nowrap px-3 py-2.5 font-mono tabular-nums", t.amountPaise >= 0 ? "text-good" : "text-bad")}>
-                                                        {t.amountPaise >= 0 ? "+" : "−"}{formatINR(Math.abs(t.amountPaise))}
-                                                    </td>
-                                                    <td className="whitespace-nowrap px-3 py-2.5 font-mono tabular-nums text-mut">{formatINR(t.balanceAfterPaise)}</td>
-                                                    <td className="whitespace-nowrap px-5 py-2.5 font-mono text-[12px] text-mut2">{t.reference ?? "—"}</td>
-                                                </tr>
-                                            ))}
-                                        </tbody>
-                                    </table>
-                                </div>
+                                <span className="text-mut2">100% wallet credit</span>
                             )}
-                        </Card>
+                        </div>
+                        <Button
+                            className="mt-4 w-full"
+                            size="sm"
+                            disabled={(busy && activeSlug !== p.slug) || Boolean(pendingWalletPayment)}
+                            loading={busy && activeSlug === p.slug}
+                            onClick={() => void checkoutPackage(p)}
+                        >
+                            {pendingWalletPayment ? "Confirming pending payment" : `Buy ${p.priceFormatted}`}
+                        </Button>
+                    </Card>
+                ))}
+            </div>
+        )
+    }
+            </section >
 
-                        {/* Payment History with Downloadable Receipts */}
-                        <Card>
-                            <div className="border-b border-line px-5 py-3.5">
-                                <h2 className="text-sm font-semibold">Payment History &amp; Receipts</h2>
-                                <p className="mt-0.5 text-[12.5px] text-mut">Verified gateway charges with invoice receipts and status tracking.</p>
-                            </div>
-                            {payments.length === 0 ? (
-                                <div className="p-5">
-                                    <EmptyState icon={<Receipt className="size-6" />} title="No payments yet" body="Recharge from ₹1 above to generate your first receipt." />
-                                </div>
-                            ) : (
-                                <div className="overflow-x-auto">
-                                    <table className="w-full text-left text-[13px]">
-                                        <thead className="text-[11px] uppercase tracking-wide text-mut2">
-                                            <tr className="border-b border-line">
-                                                <th className="px-5 py-2.5 font-medium">Invoice</th>
-                                                <th className="px-3 py-2.5 font-medium">Gateway</th>
-                                                <th className="px-3 py-2.5 font-medium">Amount</th>
-                                                <th className="px-3 py-2.5 font-medium">Status</th>
-                                                <th className="px-3 py-2.5 font-medium">Created</th>
-                                                <th className="px-5 py-2.5 font-medium text-right">Receipt</th>
-                                            </tr>
-                                        </thead>
-                                        <tbody>
-                                            {payments.map((p) => (
-                                                <tr key={p.id} className="border-b border-line/60 last:border-0 hover:bg-white/[0.03]">
-                                                    <td className="whitespace-nowrap px-5 py-2.5 font-mono text-[12px]">{p.invoice}</td>
-                                                    <td className="px-3 py-2.5 text-mut">{p.gateway}</td>
-                                                    <td className="whitespace-nowrap px-3 py-2.5 font-mono tabular-nums">{p.amountFormatted}</td>
-                                                    <td className="px-3 py-2.5">
-                                                        <div className="flex flex-col items-start gap-0.5">
-                                                            <Badge tone={p.status === "captured" ? "good" : p.status === "failed" || p.status === "refunded" || p.needsReview ? "bad" : "neutral"}>
-                                                                {p.status === "captured"
-                                                                    ? p.purchaseType === "subscription"
-                                                                        ? "Plan active"
-                                                                        : "Wallet credited"
-                                                                    : p.status === "created" || p.status === "authorized"
-                                                                        ? "Confirming payment"
-                                                                        : p.status}
-                                                            </Badge>
-                                                            {(p.failureReason || p.reviewReason) && (
-                                                                <span
-                                                                    className="max-w-[260px] truncate text-[11px] text-bad/80"
-                                                                    title={p.reviewReason || p.failureReason || ""}
-                                                                >
-                                                                    {p.reviewReason || p.failureReason}
-                                                                </span>
-                                                            )}
-                                                        </div>
-                                                    </td>
-                                                    <td className="whitespace-nowrap px-3 py-2.5 text-mut">{timeAgo(p.createdAt)}</td>
-                                                    <td className="whitespace-nowrap px-5 py-2.5 text-right space-x-1">
-                                                        {(p.status === "created" || p.status === "authorized" || p.status === "failed" || p.needsReview) && (
-                                                            <Button
-                                                                size="sm"
-                                                                variant="secondary"
-                                                                loading={syncingPaymentId === p.id}
-                                                                onClick={() => void syncPaymentStatus(p.id)}
-                                                            >
-                                                                <RefreshCw className="size-3 mr-1" /> Check payment status
-                                                            </Button>
-                                                        )}
-                                                        <Button size="sm" variant="ghost" onClick={() => void openStoredReceipt(p.id)}>
-                                                            <Download className="size-3.5 mr-1" /> Receipt
-                                                        </Button>
-                                                    </td>
-                                                </tr>
-                                            ))}
-                                        </tbody>
-                                    </table>
-                                </div>
-                            )}
-                        </Card>
+        {/* Transaction Ledger */ }
+        < Card >
+        <div className="border-b border-line px-5 py-3.5">
+            <h2 className="text-sm font-semibold">Transaction Ledger</h2>
+            <p className="mt-0.5 text-[12.5px] text-mut">Append-only. Every wallet credit and token debit is immutable.</p>
+        </div>
+    {
+        wallet.transactions.length === 0 ? (
+            <div className="p-5">
+                <EmptyState icon={<History className="size-6" />} title="No transactions yet." />
+            </div>
+        ) : (
+            <div className="overflow-x-auto">
+                <table className="w-full text-left text-[13px]">
+                    <thead className="text-[11px] uppercase tracking-wide text-mut2">
+                        <tr className="border-b border-line">
+                            <th className="px-5 py-2.5 font-medium">When</th>
+                            <th className="px-3 py-2.5 font-medium">Type</th>
+                            <th className="px-3 py-2.5 font-medium">Amount</th>
+                            <th className="px-3 py-2.5 font-medium">Balance after</th>
+                            <th className="px-5 py-2.5 font-medium">Reference</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {wallet.transactions.map((t) => (
+                            <tr key={t.id} className="border-b border-line/60 last:border-0 hover:bg-white/[0.03]">
+                                <td className="whitespace-nowrap px-5 py-2.5 text-mut">{timeAgo(t.createdAt)}</td>
+                                <td className="px-3 py-2.5"><Badge tone={txTone[t.type] ?? "neutral"}>{t.type}</Badge></td>
+                                <td className={cx("whitespace-nowrap px-3 py-2.5 font-mono tabular-nums", t.amountPaise >= 0 ? "text-good" : "text-bad")}>
+                                    {t.amountPaise >= 0 ? "+" : "−"}{formatINR(Math.abs(t.amountPaise))}
+                                </td>
+                                <td className="whitespace-nowrap px-3 py-2.5 font-mono tabular-nums text-mut">{formatINR(t.balanceAfterPaise)}</td>
+                                <td className="whitespace-nowrap px-5 py-2.5 font-mono text-[12px] text-mut2">{t.reference ?? "—"}</td>
+                            </tr>
+                        ))}
+                    </tbody>
+                </table>
+            </div>
+        )
+    }
+            </Card >
 
-                        {/* Receipt Modal */}
-                        <Modal open={!!receipt} onClose={() => setReceipt(null)} title="Payment Receipt">
-                            {receipt && (
-                                <div className="space-y-4">
-                                    <div className="flex items-center gap-2 rounded-lg border border-good/30 bg-good/10 p-3 text-good text-sm">
-                                        <CheckCircle2 className="size-5 shrink-0" />
-                                        <div>
-                                            <p className="font-semibold">Payment Confirmed &amp; Verified</p>
-                                            <p className="text-[12px] text-good/80">Server-verified Razorpay transaction recorded in your ledger.</p>
-                                        </div>
-                                    </div>
-
-                                    <div className="rounded-xl border border-line bg-panel2/60 p-4 font-mono text-xs space-y-2">
-                                        <div className="flex justify-between border-b border-line/60 pb-2">
-                                            <span className="text-mut">Invoice #:</span>
-                                            <span className="font-bold text-fg">{receipt.invoice}</span>
-                                        </div>
-                                        <div className="flex justify-between border-b border-line/60 pb-2">
-                                            <span className="text-mut">Payment ID:</span>
-                                            <span className="text-fg">{receipt.gatewayPaymentId || receipt.paymentId}</span>
-                                        </div>
-                                        {receipt.orderId && (
-                                            <div className="flex justify-between border-b border-line/60 pb-2">
-                                                <span className="text-mut">Order ID:</span>
-                                                <span className="text-fg">{receipt.orderId}</span>
-                                            </div>
+        {/* Payment History with Downloadable Receipts */ }
+        < Card >
+        <div className="border-b border-line px-5 py-3.5">
+            <h2 className="text-sm font-semibold">Payment History &amp; Receipts</h2>
+            <p className="mt-0.5 text-[12.5px] text-mut">Verified gateway charges with invoice receipts and status tracking.</p>
+        </div>
+    {
+        payments.length === 0 ? (
+            <div className="p-5">
+                <EmptyState icon={<Receipt className="size-6" />} title="No payments yet" body="Recharge from ₹1 above to generate your first receipt." />
+            </div>
+        ) : (
+            <div className="overflow-x-auto">
+                <table className="w-full text-left text-[13px]">
+                    <thead className="text-[11px] uppercase tracking-wide text-mut2">
+                        <tr className="border-b border-line">
+                            <th className="px-5 py-2.5 font-medium">Invoice</th>
+                            <th className="px-3 py-2.5 font-medium">Gateway</th>
+                            <th className="px-3 py-2.5 font-medium">Amount</th>
+                            <th className="px-3 py-2.5 font-medium">Status</th>
+                            <th className="px-3 py-2.5 font-medium">Created</th>
+                            <th className="px-5 py-2.5 font-medium text-right">Receipt</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {payments.map((p) => (
+                            <tr key={p.id} className="border-b border-line/60 last:border-0 hover:bg-white/[0.03]">
+                                <td className="whitespace-nowrap px-5 py-2.5 font-mono text-[12px]">{p.invoice}</td>
+                                <td className="px-3 py-2.5 text-mut">{p.gateway}</td>
+                                <td className="whitespace-nowrap px-3 py-2.5 font-mono tabular-nums">{p.amountFormatted}</td>
+                                <td className="px-3 py-2.5">
+                                    <div className="flex flex-col items-start gap-0.5">
+                                        <Badge tone={p.status === "captured" ? "good" : p.status === "failed" || p.status === "refunded" || p.needsReview ? "bad" : "neutral"}>
+                                            {p.status === "captured"
+                                                ? p.purchaseType === "subscription"
+                                                    ? "Plan active"
+                                                    : "Wallet credited"
+                                                : p.status === "created" || p.status === "authorized"
+                                                    ? "Confirming payment"
+                                                    : p.status}
+                                        </Badge>
+                                        {(p.failureReason || p.reviewReason) && (
+                                            <span
+                                                className="max-w-[260px] truncate text-[11px] text-bad/80"
+                                                title={p.reviewReason || p.failureReason || ""}
+                                            >
+                                                {p.reviewReason || p.failureReason}
+                                            </span>
                                         )}
-                                        <div className="flex justify-between border-b border-line/60 pb-2">
-                                            <span className="text-mut">Item:</span>
-                                            <span className="text-fg">{receipt.packageName}</span>
-                                        </div>
-                                        <div className="flex justify-between border-b border-line/60 pb-2">
-                                            <span className="text-mut">Amount Paid:</span>
-                                            <span className="font-bold text-fg">{receipt.amountFormatted}</span>
-                                        </div>
-                                        <div className="flex justify-between border-b border-line/60 pb-2">
-                                            <span className="text-mut">Credits / Value:</span>
-                                            <span className="font-bold text-good">{receipt.creditsFormatted}</span>
-                                        </div>
-                                        <div className="flex justify-between">
-                                            <span className="text-mut">Account:</span>
-                                            <span className="text-fg">{receipt.userEmail}</span>
-                                        </div>
                                     </div>
+                                </td>
+                                <td className="whitespace-nowrap px-3 py-2.5 text-mut">{timeAgo(p.createdAt)}</td>
+                                <td className="whitespace-nowrap px-5 py-2.5 text-right space-x-1">
+                                    {(p.status === "created" || p.status === "authorized" || p.status === "failed" || p.needsReview) && (
+                                        <Button
+                                            size="sm"
+                                            variant="secondary"
+                                            loading={syncingPaymentId === p.id}
+                                            onClick={() => void syncPaymentStatus(p.id)}
+                                        >
+                                            <RefreshCw className="size-3 mr-1" /> Check payment status
+                                        </Button>
+                                    )}
+                                    <Button size="sm" variant="ghost" onClick={() => void openStoredReceipt(p.id)}>
+                                        <Download className="size-3.5 mr-1" /> Receipt
+                                    </Button>
+                                </td>
+                            </tr>
+                        ))}
+                    </tbody>
+                </table>
+            </div>
+        )
+    }
+            </Card >
 
-                                    <div className="flex flex-wrap justify-end gap-2 pt-2">
-                                        <Button variant="secondary" size="sm" onClick={() => downloadReceiptText(receipt)}>
-                                            <Download className="size-3.5 mr-1.5" /> Download .txt
-                                        </Button>
-                                        <Button variant="ghost" size="sm" onClick={() => { if (typeof window !== "undefined") window.print(); }}>
-                                            <Printer className="size-3.5 mr-1.5" /> Print
-                                        </Button>
-                                        <Button size="sm" onClick={() => setReceipt(null)}>
-                                            Done
-                                        </Button>
-                                    </div>
-                                </div>
-                            )}
-                        </Modal>
+        {/* Receipt Modal */ }
+        < Modal open = {!!receipt
+} onClose = {() => setReceipt(null)} title = "Payment Receipt" >
+    { receipt && (
+        <div className="space-y-4">
+            <div className="flex items-center gap-2 rounded-lg border border-good/30 bg-good/10 p-3 text-good text-sm">
+                <CheckCircle2 className="size-5 shrink-0" />
+                <div>
+                    <p className="font-semibold">Payment Confirmed &amp; Verified</p>
+                    <p className="text-[12px] text-good/80">Server-verified Razorpay transaction recorded in your ledger.</p>
+                </div>
+            </div>
+
+            <div className="rounded-xl border border-line bg-panel2/60 p-4 font-mono text-xs space-y-2">
+                <div className="flex justify-between border-b border-line/60 pb-2">
+                    <span className="text-mut">Invoice #:</span>
+                    <span className="font-bold text-fg">{receipt.invoice}</span>
+                </div>
+                <div className="flex justify-between border-b border-line/60 pb-2">
+                    <span className="text-mut">Payment ID:</span>
+                    <span className="text-fg">{receipt.gatewayPaymentId || receipt.paymentId}</span>
+                </div>
+                {receipt.orderId && (
+                    <div className="flex justify-between border-b border-line/60 pb-2">
+                        <span className="text-mut">Order ID:</span>
+                        <span className="text-fg">{receipt.orderId}</span>
                     </div>
+                )}
+                <div className="flex justify-between border-b border-line/60 pb-2">
+                    <span className="text-mut">Item:</span>
+                    <span className="text-fg">{receipt.packageName}</span>
+                </div>
+                <div className="flex justify-between border-b border-line/60 pb-2">
+                    <span className="text-mut">Amount Paid:</span>
+                    <span className="font-bold text-fg">{receipt.amountFormatted}</span>
+                </div>
+                <div className="flex justify-between border-b border-line/60 pb-2">
+                    <span className="text-mut">Credits / Value:</span>
+                    <span className="font-bold text-good">{receipt.creditsFormatted}</span>
+                </div>
+                <div className="flex justify-between">
+                    <span className="text-mut">Account:</span>
+                    <span className="text-fg">{receipt.userEmail}</span>
+                </div>
+            </div>
+
+            <div className="flex flex-wrap justify-end gap-2 pt-2">
+                <Button variant="secondary" size="sm" onClick={() => downloadReceiptText(receipt)}>
+                    <Download className="size-3.5 mr-1.5" /> Download .txt
+                </Button>
+                <Button variant="ghost" size="sm" onClick={() => { if (typeof window !== "undefined") window.print(); }}>
+                    <Printer className="size-3.5 mr-1.5" /> Print
+                </Button>
+                <Button size="sm" onClick={() => setReceipt(null)}>
+                    Done
+                </Button>
+            </div>
+        </div>
+    )}
+            </Modal >
+        </div >
     );
 }
 
