@@ -2,10 +2,14 @@ import {
   createCipheriv,
   createDecipheriv,
   createHash,
+  hkdfSync,
   randomBytes,
   timingSafeEqual,
 } from "node:crypto";
 import { env } from "./env.js";
+
+const HKDF_SALT = Buffer.from("prorouter:credentials:v1", "utf8");
+const HKDF_INFO = Buffer.from("aes-256-gcm:provider-credentials", "utf8");
 
 /** SHA-256 hash for API keys and session tokens (raw values are never stored). */
 export function hashToken(token: string): string {
@@ -34,13 +38,27 @@ export function generateSessionToken(): { token: string; hash: string } {
   return { token, hash: hashToken(token) };
 }
 
-function getKey(): Buffer {
-  const material = env.encryptionKey || env.authSecret;
-  if (!env.encryptionKey && env.isProd) {
-    throw new Error("ENCRYPTION_KEY must be set in production");
+function getSecretMaterial(): string {
+  if (!env.encryptionKey && (env.isProd || Boolean(env.databaseUrl))) {
+    throw new Error("ENCRYPTION_KEY must be set in production or when DATABASE_URL is configured");
   }
-  // Derive a stable 32-byte key from the configured secret.
-  return createHash("sha256").update(material).digest();
+  return env.encryptionKey || env.authSecret;
+}
+
+function getKey(): Buffer {
+  // Derive a 32-byte AES-256-GCM key using HKDF-SHA256 with domain-separated salt & info.
+  return Buffer.from(hkdfSync("sha256", Buffer.from(getSecretMaterial(), "utf8"), HKDF_SALT, HKDF_INFO, 32));
+}
+
+function getLegacyKey(): Buffer {
+  // Legacy unsalted SHA-256 key derivation retained strictly for decrypting pre-HKDF rows.
+  return createHash("sha256").update(getSecretMaterial()).digest();
+}
+
+function decryptWithKey(key: Buffer, ciphertext: string, iv: string, authTag: string): string {
+  const decipher = createDecipheriv("aes-256-gcm", key, Buffer.from(iv, "base64"));
+  decipher.setAuthTag(Buffer.from(authTag, "base64"));
+  return Buffer.concat([decipher.update(Buffer.from(ciphertext, "base64")), decipher.final()]).toString("utf8");
 }
 
 /**
@@ -59,9 +77,15 @@ export function encryptSecret(plain: string): { ciphertext: string; iv: string; 
 }
 
 export function decryptSecret(ciphertext: string, iv: string, authTag: string): string {
-  const decipher = createDecipheriv("aes-256-gcm", getKey(), Buffer.from(iv, "base64"));
-  decipher.setAuthTag(Buffer.from(authTag, "base64"));
-  return Buffer.concat([decipher.update(Buffer.from(ciphertext, "base64")), decipher.final()]).toString("utf8");
+  try {
+    return decryptWithKey(getKey(), ciphertext, iv, authTag);
+  } catch (hkdfErr) {
+    try {
+      return decryptWithKey(getLegacyKey(), ciphertext, iv, authTag);
+    } catch {
+      throw hkdfErr;
+    }
+  }
 }
 
 /** URL-safe random code, e.g. A7K9X2. */
@@ -81,34 +105,23 @@ export function randomCode(length = 6): string {
 
 /**
  * Canonical deterministic User ID generation for any account identifier (e.g. email or external sub).
- * Always returns a stable, permanent identifier (e.g. usr_pr_4a91b2c4).
+ * Uses SHA-256 (96-bit / 24 hex chars) to avoid 32-bit birthday collisions while preserving the `usr_pr_` prefix.
  */
 export function generateDeterministicUserId(identifier: string): string {
   const clean = (identifier || "").trim().toLowerCase();
-  let hash = 0;
-  for (let i = 0; i < clean.length; i++) {
-    hash = (hash << 5) - hash + clean.charCodeAt(i);
-    hash |= 0;
-  }
-  const hex = Math.abs(hash).toString(16).padStart(8, "0");
+  const hex = createHash("sha256").update(`prorouter:user-id:${clean}`).digest("hex").slice(0, 24);
   return `usr_pr_${hex}`;
 }
 
 /**
  * Canonical deterministic Account Number generation for real-time customer support,
  * billing, account segregation, and diagnostic isolation.
- * Always returns an institutional 8-digit formatted number (e.g. PR-ACC-8924-1049).
+ * Always returns an institutional 8-digit formatted number (e.g. PR-ACC-8924-1049) backed by SHA-256.
  */
 export function generateDeterministicAccountNumber(identifier: string): string {
   const clean = (identifier || "").trim().toLowerCase();
-  let hash1 = 5381;
-  let hash2 = 52711;
-  for (let i = 0; i < clean.length; i++) {
-    const char = clean.charCodeAt(i);
-    hash1 = (hash1 * 33) ^ char;
-    hash2 = (hash2 * 33) ^ char;
-  }
-  const part1 = (Math.abs(hash1) % 9000 + 1000).toString();
-  const part2 = (Math.abs(hash2) % 9000 + 1000).toString();
+  const digest = createHash("sha256").update(`prorouter:account-number:${clean}`).digest();
+  const part1 = ((digest.readUInt32BE(0) % 9000) + 1000).toString();
+  const part2 = ((digest.readUInt32BE(4) % 9000) + 1000).toString();
   return `PR-ACC-${part1}-${part2}`;
 }

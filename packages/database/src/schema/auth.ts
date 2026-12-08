@@ -20,6 +20,7 @@ export const users = pgTable(
   {
     id: uuid("id").primaryKey().defaultRandom(),
     email: text("email").notNull(),
+    canonicalEmail: text("canonical_email"),
     passwordHash: text("password_hash").notNull(),
     name: text("name").notNull().default(""),
     role: userRoleEnum("role").notNull().default("user"),
@@ -29,7 +30,10 @@ export const users = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true, mode: "date" }).notNull().defaultNow(),
   },
-  (t) => [uniqueIndex("users_email_uq").on(t.email)],
+  (t) => [
+    uniqueIndex("users_email_uq").on(t.email),
+    uniqueIndex("users_canonical_email_uq").on(t.canonicalEmail),
+  ],
 );
 
 export const sessions = pgTable(

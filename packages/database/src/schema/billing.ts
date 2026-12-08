@@ -2,6 +2,7 @@ import { sql } from "drizzle-orm";
 import {
   bigint,
   boolean,
+  check,
   index,
   integer,
   jsonb,
@@ -11,6 +12,7 @@ import {
   timestamp,
   uniqueIndex,
   uuid,
+  type AnyPgColumn,
 } from "drizzle-orm/pg-core";
 import { users } from "./auth.js";
 
@@ -32,18 +34,22 @@ export const paymentStatusEnum = pgEnum("payment_status", [
 export const subscriptionStatusEnum = pgEnum("subscription_status", ["active", "expired", "cancelled"]);
 
 /** Every user has exactly one wallet. Balance is integer paise (§48). */
-export const wallets = pgTable("wallets", {
-  userId: uuid("user_id")
-    .primaryKey()
-    .references(() => users.id, { onDelete: "cascade" }),
-  balancePaise: bigint("balance_paise", { mode: "number" }).notNull().default(0),
-  currency: text("currency").notNull().default("INR"),
-  dailySpendLimitPaise: bigint("daily_spend_limit_paise", { mode: "number" }),
-  monthlySpendLimitPaise: bigint("monthly_spend_limit_paise", { mode: "number" }),
-  maxRequestCostPaise: bigint("max_request_cost_paise", { mode: "number" }),
-  lowBalanceThresholdPaise: bigint("low_balance_threshold_paise", { mode: "number" }).notNull().default(1000),
-  updatedAt: timestamp("updated_at", { withTimezone: true, mode: "date" }).notNull().defaultNow(),
-});
+export const wallets = pgTable(
+  "wallets",
+  {
+    userId: uuid("user_id")
+      .primaryKey()
+      .references(() => users.id, { onDelete: "cascade" }),
+    balancePaise: bigint("balance_paise", { mode: "number" }).notNull().default(0),
+    currency: text("currency").notNull().default("INR"),
+    dailySpendLimitPaise: bigint("daily_spend_limit_paise", { mode: "number" }),
+    monthlySpendLimitPaise: bigint("monthly_spend_limit_paise", { mode: "number" }),
+    maxRequestCostPaise: bigint("max_request_cost_paise", { mode: "number" }),
+    lowBalanceThresholdPaise: bigint("low_balance_threshold_paise", { mode: "number" }).notNull().default(1000),
+    updatedAt: timestamp("updated_at", { withTimezone: true, mode: "date" }).notNull().defaultNow(),
+  },
+  (t) => [check("wallets_balance_non_negative_chk", sql`${t.balancePaise} >= 0`)],
+);
 
 /**
  * Immutable ledger (§48). Rows are never updated or deleted; balance changes
@@ -55,7 +61,7 @@ export const walletTransactions = pgTable(
     id: uuid("id").primaryKey().defaultRandom(),
     userId: uuid("user_id")
       .notNull()
-      .references(() => users.id, { onDelete: "cascade" }),
+      .references(() => users.id, { onDelete: "restrict" }),
     type: walletTxTypeEnum("type").notNull(),
     amountPaise: bigint("amount_paise", { mode: "number" }).notNull(),
     balanceAfterPaise: bigint("balance_after_paise", { mode: "number" }).notNull(),
@@ -163,7 +169,7 @@ export const subscriptions = pgTable(
     gateway: text("gateway").notNull().default("razorpay"),
     gatewaySubscriptionId: text("gateway_subscription_id"),
     gatewayOrderId: text("gateway_order_id"),
-    lastPaymentId: uuid("last_payment_id"),
+    lastPaymentId: uuid("last_payment_id").references((): AnyPgColumn => payments.id, { onDelete: "set null" }),
     cancelAtPeriodEnd: boolean("cancel_at_period_end").notNull().default(false),
     cancelledAt: timestamp("cancelled_at", { withTimezone: true, mode: "date" }),
     renewedAt: timestamp("renewed_at", { withTimezone: true, mode: "date" }),
@@ -172,7 +178,11 @@ export const subscriptions = pgTable(
     expiresAt: timestamp("expires_at", { withTimezone: true, mode: "date" }),
     createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull().defaultNow(),
   },
-  (t) => [index("subscriptions_user_idx").on(t.userId)],
+  (t) => [
+    index("subscriptions_user_idx").on(t.userId),
+    index("subscriptions_last_payment_idx").on(t.lastPaymentId),
+    uniqueIndex("subscriptions_active_user_uq").on(t.userId).where(sql`${t.status} = 'active'`),
+  ],
 );
 
 /** Metered monthly allowance pool per subscription billing period (separate from wallet credits). */
@@ -235,7 +245,7 @@ export const payments = pgTable(
     id: uuid("id").primaryKey().defaultRandom(),
     userId: uuid("user_id")
       .notNull()
-      .references(() => users.id, { onDelete: "cascade" }),
+      .references(() => users.id, { onDelete: "restrict" }),
     packageId: uuid("package_id").references(() => creditPackages.id),
     gateway: text("gateway").notNull(),
     gatewayOrderId: text("gateway_order_id"),
@@ -271,6 +281,7 @@ export const payments = pgTable(
     index("payments_user_idx").on(t.userId),
     index("payments_gateway_order_idx").on(t.gatewayOrderId),
     index("payments_reconcile_idx").on(t.gateway, t.status, t.nextReconcileAt),
+    check("payments_amount_positive_chk", sql`${t.amountPaise} > 0`),
   ],
 );
 
@@ -311,6 +322,7 @@ export const couponRedemptions = pgTable(
   },
   (t) => [
     index("coupon_redemptions_user_idx").on(t.couponId, t.userId),
+    uniqueIndex("coupon_redemptions_coupon_payment_uq").on(t.couponId, t.paymentId).where(sql`${t.paymentId} IS NOT NULL`),
   ],
 );
 
@@ -354,5 +366,6 @@ export const walletReservations = pgTable(
   (t) => [
     index("wallet_res_user_idx").on(t.userId, t.status),
     uniqueIndex("wallet_res_req_uq").on(t.requestId),
+    check("wallet_reservations_amount_non_negative_chk", sql`${t.amountPaise} >= 0`),
   ],
 );

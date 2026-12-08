@@ -262,8 +262,8 @@ export const pricingVersions = pgTable(
     inputUsdCentsPerMillion: integer("input_usd_cents_per_million").notNull(),
     outputUsdCentsPerMillion: integer("output_usd_cents_per_million").notNull(),
     cachedInputUsdCentsPerMillion: integer("cached_input_usd_cents_per_million"),
-    inputPaisePerMillion: integer("input_paise_per_million").notNull(),
-    outputPaisePerMillion: integer("output_paise_per_million").notNull(),
+    inputPaisePerMillion: bigint("input_paise_per_million", { mode: "number" }).notNull(),
+    outputPaisePerMillion: bigint("output_paise_per_million", { mode: "number" }).notNull(),
     targetGrossMarginBp: integer("target_gross_margin_bp").notNull().default(3000), // 30%
     operationalReserveBp: integer("operational_reserve_bp").notNull().default(1000), // 10%
     active: boolean("active").notNull().default(true),

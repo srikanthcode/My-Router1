@@ -9,15 +9,16 @@ export type Currency = "INR" | "USD";
 /** Multiplier from major units to minor units per currency. */
 const MINOR_UNITS: Record<Currency, number> = { INR: 100, USD: 100 };
 
-/** Default platform USD to INR exchange rate */
-export const DEFAULT_USD_TO_INR_RATE = 85.0;
+/** Default platform USD to INR exchange rate (matches pricing engine & seed). */
+export const DEFAULT_USD_TO_INR_RATE = 97.0;
 
-/** Get the configured USD to INR exchange rate */
+/** Get the configured USD to INR exchange rate from process.env.USD_TO_INR_RATE. */
 export function getUsdToInrRate(): number {
-  const envVal = typeof process !== "undefined" && process.env ? process.env.USD_TO_INR_RATE : undefined;
-  if (envVal) {
-    const parsed = parseFloat(envVal);
-    if (!isNaN(parsed) && parsed > 0) return parsed;
+  const raw = typeof process !== "undefined" && process.env ? process.env.USD_TO_INR_RATE : undefined;
+  const trimmed = typeof raw === "string" ? raw.trim() : "";
+  if (trimmed) {
+    const parsed = Number(trimmed);
+    if (Number.isFinite(parsed) && parsed > 0) return parsed;
   }
   return DEFAULT_USD_TO_INR_RATE;
 }

@@ -24,7 +24,7 @@ import {
   pricingVersions,
   modelAliases,
 } from "./index.js";
-import { encryptSecret, hashPassword, env } from "@pro/shared";
+import { canonicalizeEmail, DEFAULT_USD_TO_INR_MARKET_RATE, encryptSecret, env, getUsdToInrRate, hashPassword } from "@pro/shared";
 import {
   PRICING_TIER_SEEDS,
   PRO_ALIASES,
@@ -52,9 +52,10 @@ export async function seedDatabase(closeAtEnd = false): Promise<void> {
   }
 
   // ── System settings (§68) ───────────────────────────────────────────────
+  const usdToInrRate = getUsdToInrRate();
   const settings: Array<{ key: string; value: unknown; description: string }> = [
-    { key: "USD_TO_INR_RATE", value: Number(process.env.USD_TO_INR_RATE || 97), description: "INR per 1 USD (admin display policy rate)" },
-    { key: "USD_TO_INR_MARKET_RATE", value: 88, description: "True market INR per 1 USD exchange rate" },
+    { key: "USD_TO_INR_RATE", value: usdToInrRate, description: "INR per 1 USD (admin display policy rate)" },
+    { key: "USD_TO_INR_MARKET_RATE", value: DEFAULT_USD_TO_INR_MARKET_RATE, description: "True market INR per 1 USD exchange rate" },
     { key: "OPERATIONAL_RESERVE_PERCENT", value: 10, description: "Pricing engine operational reserve percentage" },
     { key: "TARGET_GROSS_MARGIN_PERCENT", value: 30, description: "Pricing engine target gross margin percentage" },
     { key: "PLATFORM_FEE_PERCENT", value: 0, description: "Optional platform fee applied to paid requests" },
@@ -91,8 +92,8 @@ export async function seedDatabase(closeAtEnd = false): Promise<void> {
 
   // ── Exchange Rates (§7) ────────────────────────────────────────────────
   await db.insert(exchangeRates).values([
-    { baseCurrency: "USD", targetCurrency: "INR", rate: 8800, isDisplayPolicy: false, source: "market" },
-    { baseCurrency: "USD", targetCurrency: "INR", rate: 8000, isDisplayPolicy: true, source: "admin_display_policy" },
+    { baseCurrency: "USD", targetCurrency: "INR", rate: Math.round(DEFAULT_USD_TO_INR_MARKET_RATE * 100), isDisplayPolicy: false, source: "market" },
+    { baseCurrency: "USD", targetCurrency: "INR", rate: Math.round(usdToInrRate * 100), isDisplayPolicy: true, source: "admin_display_policy" },
   ]).onConflictDoNothing();
 
   // ── Feature flags (§69) ────────────────────────────────────────────────
@@ -1120,9 +1121,9 @@ export async function seedDatabase(closeAtEnd = false): Promise<void> {
     await db.insert(pricingVersions).values({
       modelId: existing.id,
       version: 1,
-      inputUsdCentsPerMillion: Math.round(m.input / 85),
-      outputUsdCentsPerMillion: Math.round(m.output / 85),
-      cachedInputUsdCentsPerMillion: Math.round(m.input / 170),
+      inputUsdCentsPerMillion: Math.round(m.input / usdToInrRate),
+      outputUsdCentsPerMillion: Math.round(m.output / usdToInrRate),
+      cachedInputUsdCentsPerMillion: Math.round(m.input / (usdToInrRate * 2)),
       inputPaisePerMillion: m.input,
       outputPaisePerMillion: m.output,
       targetGrossMarginBp: 3000,
@@ -1218,10 +1219,12 @@ export async function seedDatabase(closeAtEnd = false): Promise<void> {
 
   // ── Development admin account (§76 — env-provided, never hard-coded) ───
   if (env.adminEmail && env.adminPassword) {
-    const existingAdmin = await db.select().from(users).where(eq(users.email, env.adminEmail.toLowerCase()));
+    const adminEmailLower = env.adminEmail.toLowerCase();
+    const existingAdmin = await db.select().from(users).where(eq(users.email, adminEmailLower));
     if (existingAdmin.length === 0) {
       const [admin] = await db.insert(users).values({
-        email: env.adminEmail.toLowerCase(),
+        email: adminEmailLower,
+        canonicalEmail: canonicalizeEmail(adminEmailLower),
         passwordHash: await hashPassword(env.adminPassword),
         name: "Administrator",
         role: "admin",

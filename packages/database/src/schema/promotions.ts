@@ -228,7 +228,7 @@ export const promotionalTokenLedger = pgTable(
     id: uuid("id").primaryKey().defaultRandom(),
     userId: uuid("user_id")
       .notNull()
-      .references(() => users.id, { onDelete: "cascade" }),
+      .references(() => users.id, { onDelete: "restrict" }),
     attributionId: uuid("attribution_id").references(() => referralAttributions.id, { onDelete: "set null" }),
     deltaTokens: bigint("delta_tokens", { mode: "number" }).notNull(),
     balanceAfterTokens: bigint("balance_after_tokens", { mode: "number" }).notNull(),

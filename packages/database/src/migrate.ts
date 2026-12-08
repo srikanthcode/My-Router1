@@ -13,6 +13,6 @@ if (!fs.existsSync(migrationsFolder) || fs.readdirSync(migrationsFolder).length 
 }
 
 console.log("[prorouter] Running migrations…");
-await runMigrations();
+await runMigrations({ force: true });
 console.log("[prorouter] Migrations complete.");
 await closeDb();

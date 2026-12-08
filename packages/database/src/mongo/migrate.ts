@@ -128,7 +128,7 @@ const FIELD_MAP: Record<string, string> = {
   sort_order: "sortOrder",
 };
 
-/** Tables whose primary key is not `id` — the natural key becomes `_id`. */
+/** Tables whose primary key is a single natural key column — becomes `_id`. */
 const NATURAL_KEY: Record<string, string> = {
   wallets: "user_id",
   model_pricing: "model_id",
@@ -136,8 +136,15 @@ const NATURAL_KEY: Record<string, string> = {
   model_limits: "model_id",
   system_settings: "key",
   feature_flags: "key",
-  notification_prefs: "user_id",
-  free_usage: "user_id",
+  referral_profiles: "user_id",
+  promotional_token_balances: "user_id",
+};
+
+/** Tables with composite natural unique keys — joined with `:` for `_id` so rows never overwrite each other. */
+const COMPOSITE_KEY: Record<string, string[]> = {
+  notification_prefs: ["user_id", "type"],
+  free_usage: ["user_id", "bucket_key"],
+  daily_free_token_usage: ["user_id", "model_slug", "day_key"],
 };
 
 function camelize(column: string): string {
@@ -149,12 +156,15 @@ function camelize(column: string): string {
 /** Convert a SQL row into a Mongo document. */
 function toDocument(table: string, row: Row): Row {
   const natural = NATURAL_KEY[table];
+  const composite = COMPOSITE_KEY[table];
   const doc: Row = {};
   for (const [column, value] of Object.entries(row)) {
     if (value === undefined) continue;
     if (column === "id") {
-      // Primary key: uuid → string _id (except natural-key tables).
-      doc._id = natural ? undefined : String(value);
+      // Primary key: uuid → string _id (except natural/composite-key tables).
+      if (!natural && !composite) {
+        doc._id = String(value);
+      }
       continue;
     }
     if (natural && column === natural) {
@@ -163,6 +173,9 @@ function toDocument(table: string, row: Row): Row {
       continue;
     }
     doc[camelize(column)] = value;
+  }
+  if (composite) {
+    doc._id = composite.map((col) => String(row[col] ?? "")).join(":");
   }
   if (!doc._id) {
     doc._id = `${table}:${JSON.stringify(row).slice(0, 64)}`;
@@ -178,19 +191,32 @@ const TABLES = [
   "api_keys",
   "wallets",
   "wallet_transactions",
+  "wallet_reservations",
   "credit_packages",
   "plans",
+  "plan_versions",
   "subscriptions",
+  "subscription_allowances",
+  "allowance_reservations",
   "payments",
   "payment_webhooks",
+  "coupons",
+  "coupon_redemptions",
   "providers",
   "provider_credentials",
   "provider_health",
+  "provider_costs",
+  "pricing_tiers",
   "models",
   "model_pricing",
   "model_capabilities",
   "model_providers",
   "model_limits",
+  "model_aliases",
+  "pricing_versions",
+  "pricing_audit_logs",
+  "pricing_sync_logs",
+  "exchange_rates",
   "routing_rules",
   "system_settings",
   "feature_flags",
@@ -202,12 +228,18 @@ const TABLES = [
   "requests",
   "request_attempts",
   "free_usage",
+  "daily_free_token_usage",
   "conversations",
   "messages",
   "astra_campaigns",
   "gift_codes",
   "gift_code_redemptions",
   "astra_entitlements",
+  "promotional_activations",
+  "referral_profiles",
+  "referral_attributions",
+  "promotional_token_balances",
+  "promotional_token_ledger",
 ];
 
 const dryRun = process.argv.includes("--dry");

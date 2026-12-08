@@ -1,18 +1,13 @@
 /**
- * DataStore — the dual-backend data-access contract.
+ * DataStore — unimplemented legacy dual-backend interface draft.
  *
- * Every route/lib file talks to this interface instead of Drizzle directly.
- * Two implementations:
- *   - sql-store.ts  — Drizzle over PGlite/Postgres (the existing behavior)
- *   - mongo-store.ts — MongoDB driver (primary when MONGODB_URI is set)
+ * NOTE: Runtime API routes talk directly to Drizzle (`getDb()`) over
+ * PostgreSQL / PGlite. Neither `sql-store.ts` nor `mongo-store.ts` exists,
+ * and MongoDB is not wired as an active runtime backend. Retained only as a
+ * typed reference contract.
  *
  * Row types are the Drizzle `$inferSelect` shapes (camelCase, `id: string`,
- * Date fields). The Mongo store adapts `_id` ↔ `id` on the boundary.
- *
- * Atomicity (see STORE-PLAN notes): wallets.credit / wallets.debit and the
- * Astra redemption composite run inside backend-owned transactions; freeUsage
- * consume/release are atomic single-document ops; everything else matches the
- * current autocommit SQL semantics.
+ * Date fields).
  */
 
 import type {

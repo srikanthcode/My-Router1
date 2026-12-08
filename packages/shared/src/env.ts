@@ -40,28 +40,50 @@ function str(name: string, fallback = ""): string {
   return raw === undefined || raw === "" ? fallback : raw.trim();
 }
 
+function csvList(name: string): string[] {
+  const raw = str(name);
+  if (!raw) return [];
+  return raw
+    .split(",")
+    .map((item) => item.trim())
+    .filter(Boolean);
+}
+
+function parseRazorpayInternationalMode(): "auto" | "true" | "false" {
+  const raw = str("RAZORPAY_INTERNATIONAL_ENABLED", "auto").toLowerCase();
+  if (raw === "true") return "true";
+  if (raw === "false") return "false";
+  return "auto";
+}
+
+const nodeEnv = str("NODE_ENV", "development");
+const isProd = nodeEnv === "production";
+const databaseUrl = str("DATABASE_URL");
+const requiresStrongSecrets = isProd || Boolean(databaseUrl);
+
 export const env = {
-  nodeEnv: str("NODE_ENV", "development"),
-  isProd: str("NODE_ENV", "development") === "production",
+  nodeEnv,
+  isProd,
   apiPort: num("PORT", num("API_PORT", 4000)),
   webPort: num("WEB_PORT", 3000),
   apiBaseUrl: str("API_BASE_URL", "http://localhost:4000"),
   webBaseUrl: str("WEB_BASE_URL", "http://localhost:3000"),
   publicApiBaseUrl: str("PUBLIC_API_BASE_URL", "http://localhost:4000"),
+  corsAllowedOrigins: csvList("CORS_ALLOWED_ORIGINS"),
+  trustProxyHops: Math.max(0, Math.floor(num("TRUST_PROXY_HOPS", 1))),
 
-  databaseUrl: str("DATABASE_URL"),
+  databaseUrl,
   databaseDir: str("DATABASE_DIR", ".data/db"),
   redisUrl: str("REDIS_URL"),
 
   /**
-   * MongoDB (primary data store when set). PGlite/Postgres remains the
-   * fallback: with MONGODB_URI empty (or unreachable at boot) the app runs
-   * entirely on the embedded database.
+   * Legacy/optional MongoDB configuration. Runtime persistence uses PostgreSQL
+   * (or PGlite in local dev); MongoDB DataStore is not wired to API routes.
    */
   mongoUri: str("MONGODB_URI"),
   mongoDb: str("MONGODB_DB", "prorouter"),
 
-  authSecret: str("AUTH_SECRET", "dev-secret-change-me"),
+  authSecret: requiresStrongSecrets ? str("AUTH_SECRET") : str("AUTH_SECRET", "dev-secret-change-me"),
   sessionTtlHours: num("SESSION_TTL_HOURS", 720),
 
   encryptionKey: str("ENCRYPTION_KEY"),
@@ -70,6 +92,7 @@ export const env = {
   razorpayKeySecret: str("RAZORPAY_KEY_SECRET"),
   razorpayCaptureMode: (str("RAZORPAY_CAPTURE_MODE", "auto").toLowerCase() === "manual" ? "manual" : "auto") as "auto" | "manual",
   razorpayWebhookSecret: str("RAZORPAY_WEBHOOK_SECRET"),
+  razorpayInternationalEnabled: parseRazorpayInternationalMode(),
   stripeSecretKey: str("STRIPE_SECRET_KEY"),
   stripeWebhookSecret: str("STRIPE_WEBHOOK_SECRET"),
 
@@ -93,6 +116,18 @@ export const env = {
   adminPassword: str("ADMIN_PASSWORD"),
 } as const;
 
-if (env.isProd && (env.authSecret === "dev-secret-change-me" || env.authSecret.length < 32)) {
-  throw new Error("AUTH_SECRET must be set to a unique value of at least 32 characters in production.");
+if (requiresStrongSecrets) {
+  if (!env.authSecret || env.authSecret === "dev-secret-change-me" || env.authSecret.length < 32) {
+    throw new Error("AUTH_SECRET must be set to a unique value of at least 32 characters in production or when DATABASE_URL is configured.");
+  }
+  if (!env.encryptionKey || env.encryptionKey.length < 32) {
+    throw new Error("ENCRYPTION_KEY must be set to a unique value of at least 32 characters in production or when DATABASE_URL is configured.");
+  }
+  if (env.encryptionKey === env.authSecret) {
+    throw new Error("ENCRYPTION_KEY must be distinct from AUTH_SECRET in production or when DATABASE_URL is configured.");
+  }
+}
+
+if (env.isProd && env.mongoUri && !env.databaseUrl) {
+  throw new Error("MONGODB_URI is set in production without DATABASE_URL; runtime persistence uses PostgreSQL. Configure DATABASE_URL instead of falling back to ephemeral PGlite.");
 }

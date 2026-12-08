@@ -78,6 +78,13 @@
       "when": 1796400000000,
       "tag": "0010_webhook_free_razorpay_reconciliation",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1796500000000,
+      "tag": "0011_production_hardening",
+      "breakpoints": true
     }
   ]
 }

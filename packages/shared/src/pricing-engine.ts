@@ -46,8 +46,8 @@ export const DEFAULT_MAX_APPROVED_MARGIN = 0.85; // 85% ceiling
  */
 import { DEFAULT_USD_TO_INR_RATE } from "./money.js";
 
-export const DEFAULT_USD_TO_INR_MARKET_RATE = 85.0;
-export const DEFAULT_USD_TO_INR_DISPLAY_RATE = 85.0;
+export const DEFAULT_USD_TO_INR_MARKET_RATE = DEFAULT_USD_TO_INR_RATE;
+export const DEFAULT_USD_TO_INR_DISPLAY_RATE = DEFAULT_USD_TO_INR_RATE;
 
 export interface TokenPriceCalculation {
   upstreamCostUsdPer1M: number;
