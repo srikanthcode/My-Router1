@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useCallback, useEffect, useState } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { AlertCircle, Building2, Check, Clock, Cpu, RefreshCw, ShieldCheck, XCircle } from "lucide-react";
@@ -8,7 +8,12 @@ import { api, ApiError, cx, formatINR } from "@/lib/api";
 import { useSession } from "@/components/DashboardShell";
 import { Badge, Button, Card, Input, Modal, Skeleton, useToast } from "@/components/ui";
 import { DEFAULT_PLANS, DEFAULT_PLANS_USD, type PlansApiResponse, type PlanSummary } from "@/lib/server-api";
-import { describeRazorpayFailure } from "@/lib/payment-errors";
+import {
+  classifyCheckoutApiError,
+  classifyRazorpayFailure,
+  type ClassifiedPaymentError,
+} from "@/lib/payment-errors";
+import { DEFAULT_USD_TO_INR_RATE } from "@/lib/pricing-engine";
 
 interface AllowanceSummary {
   id: string;
@@ -81,6 +86,7 @@ interface SubscriptionMeResponse {
       policySummary: string;
     };
   };
+  usdCheckoutSupported?: boolean;
   pendingPayment?: {
     paymentId: string;
     invoice: string;
@@ -99,24 +105,48 @@ interface SubscriptionMeResponse {
   } | null;
 }
 
+let razorpayScriptPromise: Promise<boolean> | null = null;
+
 function loadRazorpayScript(): Promise<boolean> {
   if (typeof window === "undefined") return Promise.resolve(false);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   if ((window as any).Razorpay) return Promise.resolve(true);
-  return new Promise((resolve) => {
-    const existing = document.querySelector('script[src="https://checkout.razorpay.com/v1/checkout.js"]');
+  if (razorpayScriptPromise) return razorpayScriptPromise;
+  razorpayScriptPromise = new Promise<boolean>((resolve) => {
+    const existing = document.querySelector<HTMLScriptElement>('script[src="https://checkout.razorpay.com/v1/checkout.js"]');
     if (existing) {
-      existing.addEventListener("load", () => resolve(true));
-      existing.addEventListener("error", () => resolve(false));
+      existing.addEventListener("load", () => resolve(true), { once: true });
+      existing.addEventListener(
+        "error",
+        () => {
+          razorpayScriptPromise = null;
+          resolve(false);
+        },
+        { once: true },
+      );
       return;
     }
     const script = document.createElement("script");
     script.src = "https://checkout.razorpay.com/v1/checkout.js";
     script.async = true;
     script.onload = () => resolve(true);
-    script.onerror = () => resolve(false);
+    script.onerror = () => {
+      razorpayScriptPromise = null;
+      resolve(false);
+    };
     document.body.appendChild(script);
   });
+  return razorpayScriptPromise;
+}
+
+function convertPaiseToUsdCents(paise: number, usdRate: number): number {
+  if (paise <= 0) return 0;
+  return Math.max(100, Math.ceil(paise / usdRate));
+}
+
+function formatUsdCents(cents: number): string {
+  if (cents === 0) return "$0";
+  return `$${(cents / 100).toFixed(cents % 100 === 0 ? 0 : 2)}`;
 }
 
 function formatResetCountdown(nextResetAt?: string): string {
@@ -154,6 +184,24 @@ function SubscriptionsContent() {
   const [couponCode, setCouponCode] = useState((searchParams.get("coupon") || "").trim().toUpperCase());
   const [subData, setSubData] = useState<SubscriptionMeResponse | null>(null);
   const [plansMeta, setPlansMeta] = useState<PlansApiResponse | null>(null);
+  const [checkoutError, setCheckoutError] = useState<ClassifiedPaymentError | null>(null);
+  const attemptKeyRef = useRef<{ signature: string; key: string } | null>(null);
+
+  const getAttemptKey = useCallback((signature: string): string => {
+    if (attemptKeyRef.current && attemptKeyRef.current.signature === signature) {
+      return attemptKeyRef.current.key;
+    }
+    const key =
+      typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+        ? `sub-${crypto.randomUUID()}`
+        : `sub-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+    attemptKeyRef.current = { signature, key };
+    return key;
+  }, []);
+
+  const resetAttemptKey = useCallback(() => {
+    attemptKeyRef.current = null;
+  }, []);
 
   // Business modal
   const [bizOpen, setBizOpen] = useState(false);
@@ -198,25 +246,36 @@ function SubscriptionsContent() {
   const sub = subData?.subscription;
   const allowance = subData?.allowance ?? sub?.allowance;
   const quota = subData?.dailyFreeQuota;
-  const cfg = plansMeta?.config;
+  const cfg = plansMeta?.config as (PlansApiResponse["config"] & { usdCheckoutSupported?: boolean }) | undefined;
 
-  const usdRate = cfg?.usdToInrRate ?? 85;
+  const usdRate = cfg?.usdToInrRate ?? DEFAULT_USD_TO_INR_RATE;
+  const usdCheckoutSupported = subData?.usdCheckoutSupported ?? cfg?.usdCheckoutSupported;
+  const isUsdCheckoutBlocked = currency === "USD" && usdCheckoutSupported === false;
+  const blockingSubPayment = Boolean(
+    subData?.pendingPayment &&
+      subData.pendingPayment.state === "confirming" &&
+      (subData.pendingPayment.status === "authorized" || Boolean(subData.pendingPayment.gatewayPaymentId)),
+  );
   const dailyLimit = quota?.dailyLimit ?? cfg?.dailyAllowanceTokens ?? 1_000_000;
   const tokensUsed = (quota?.tokensConsumed ?? 0) + (quota?.tokensReserved ?? 0);
   const tokensRemaining = quota?.tokensRemaining ?? Math.max(0, dailyLimit - tokensUsed);
   const usagePct = Math.min(100, Math.round((tokensUsed / Math.max(1, dailyLimit)) * 100));
   const timezone = quota?.timezone ?? cfg?.dailyQuotaTimezone ?? "Asia/Kolkata";
 
+  useEffect(() => {
+    resetAttemptKey();
+  }, [currency, couponCode, sub?.allowWalletOverage, sub?.autoRenew, resetAttemptKey]);
+
   const fallbackPlans = currency === "USD" ? DEFAULT_PLANS_USD : DEFAULT_PLANS;
   const planList: PlanSummary[] =
     plansMeta?.items && plansMeta.items.length > 0
       ? plansMeta.items.map((p) => {
         if (currency === "USD") {
-          const usdCents = p.priceUsdCents ?? (p.pricePaise > 0 ? Math.max(100, Math.ceil(p.pricePaise / usdRate)) : 0);
+          const usdCents = p.priceUsdCents ?? convertPaiseToUsdCents(p.pricePaise, usdRate);
           return {
             ...p,
             currency: "USD",
-            priceFormatted: p.isCustom ? "Custom" : usdCents === 0 ? "$0" : `$${(usdCents / 100).toFixed(usdCents % 100 === 0 ? 0 : 2)}`,
+            priceFormatted: p.isCustom ? "Custom" : formatUsdCents(usdCents),
           };
         }
         return p;
@@ -233,7 +292,9 @@ function SubscriptionsContent() {
         failureReason?: string | null;
         reviewReason?: string | null;
       }>(`/subscriptions/payments/${paymentId}/sync`, { method: "POST" });
-      if (res.status === "captured") {
+      if (res.status === "captured" || res.state === "fulfilled" || res.state === "already_fulfilled") {
+        setCheckoutError(null);
+        resetAttemptKey();
         toast.push(res.synced ? "Plan active! Subscription activated." : "Plan already active for this payment.", "success");
       } else if (res.state === "confirming" || res.status === "created" || res.status === "authorized") {
         toast.push("Confirming payment with Razorpay. Check again in a few moments.", "info");
@@ -255,8 +316,11 @@ function SubscriptionsContent() {
     try {
       const res = await api<{ cancelled?: boolean; status: string }>(`/subscriptions/payments/${paymentId}/cancel`, { method: "POST" });
       if (res.status === "captured") {
+        setCheckoutError(null);
+        resetAttemptKey();
         toast.push("Plan active! Subscription payment confirmed.", "success");
       } else if (res.cancelled) {
+        resetAttemptKey();
         toast.push("Unpaid checkout discarded. You can try again now.", "info");
       } else {
         toast.push("Payment attempt still settling with Razorpay. Check status again in a moment.", "info");
@@ -271,6 +335,13 @@ function SubscriptionsContent() {
 
   async function checkoutPlan(plan: PlanSummary) {
     if (busyPlanSlug) return;
+    if (isUsdCheckoutBlocked) {
+      const msg = "USD / International cards pending activation — pay in INR (UPI / Domestic Cards / NetBanking).";
+      setCheckoutError(classifyCheckoutApiError(msg, "usd_checkout_not_supported"));
+      toast.push(msg, "error");
+      return;
+    }
+    setCheckoutError(null);
     if (subData?.pendingPayment && subData.pendingPayment.state === "confirming") {
       const pending = subData.pendingPayment;
       if (pending.status === "authorized" || Boolean(pending.gatewayPaymentId)) {
@@ -280,6 +351,7 @@ function SubscriptionsContent() {
       try {
         const cRes = await api<{ cancelled?: boolean; status: string }>(`/subscriptions/payments/${pending.paymentId}/cancel`, { method: "POST" });
         if (cRes.status === "captured") {
+          resetAttemptKey();
           toast.push("Plan active! Your previous payment confirmed.", "success");
           await Promise.all([refresh(), loadAll()]);
           return;
@@ -289,6 +361,7 @@ function SubscriptionsContent() {
           await loadAll();
           return;
         }
+        resetAttemptKey();
       } catch {
         /* continue cleanly */
       }
@@ -311,10 +384,18 @@ function SubscriptionsContent() {
       const loaded = await loadRazorpayScript();
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       if (!loaded || !(window as any).Razorpay) {
-        toast.push("Could not load Razorpay checkout. Please check your connection.", "error");
+        const msg = "Could not load Razorpay checkout. Please check your connection.";
+        setCheckoutError(classifyCheckoutApiError(msg));
+        toast.push(msg, "error");
         setBusyPlanSlug(null);
         return;
       }
+
+      const allowOverage = sub?.allowWalletOverage ?? false;
+      const autoRenew = sub?.autoRenew ?? false;
+      const normalizedCoupon = couponCode.trim().toUpperCase();
+      const attemptSig = `sub:${plan.slug}:${currency}:${normalizedCoupon}:${allowOverage}:${autoRenew}`;
+      const idempotencyKey = getAttemptKey(attemptSig);
 
       const orderRes = await api<{
         paymentId: string;
@@ -328,17 +409,19 @@ function SubscriptionsContent() {
         body: {
           planSlug: plan.slug,
           currency,
-          couponCode: couponCode.trim() || undefined,
-          allowWalletOverage: sub?.allowWalletOverage ?? false,
-          autoRenew: sub?.autoRenew ?? false,
-          idempotencyKey: `sub-${plan.slug}-${currency.toLowerCase()}-${me?.user?.id || "u"}-${Date.now()}`,
+          couponCode: normalizedCoupon || undefined,
+          allowWalletOverage: allowOverage,
+          autoRenew,
+          idempotencyKey,
         },
       });
 
       if (!orderRes.gatewayOrderId) throw new Error("Could not initialize Razorpay order.");
       const razorpayKey = orderRes.keyId || process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID;
       if (!razorpayKey) {
-        toast.push("Payment gateway key is not configured.", "error");
+        const msg = "Payment gateway key is not configured.";
+        setCheckoutError(classifyCheckoutApiError(msg));
+        toast.push(msg, "error");
         setBusyPlanSlug(null);
         return;
       }
@@ -348,6 +431,8 @@ function SubscriptionsContent() {
         if (settled) return;
         settled = true;
         stopPolling();
+        resetAttemptKey();
+        setCheckoutError(null);
         toast.push(`Plan active! ${plan.name} has been activated.`, "success");
         await Promise.all([refresh(), loadAll()]);
         setBusyPlanSlug(null);
@@ -440,12 +525,14 @@ function SubscriptionsContent() {
             }
             throw lastErr;
           } catch (verifyErr) {
-            toast.push(
+            const errMsg =
               verifyErr instanceof ApiError
                 ? `${verifyErr.message} Use Check payment status if money was debited.`
-                : "Confirming payment timed out. Click Check payment status below to update.",
-              "error",
+                : "Confirming payment timed out. Click Check payment status below to update.";
+            setCheckoutError(
+              classifyCheckoutApiError(errMsg, verifyErr instanceof ApiError ? verifyErr.code : "timeout"),
             );
+            toast.push(errMsg, "error");
             await Promise.all([refresh(), loadAll()]);
             setBusyPlanSlug(null);
           }
@@ -455,6 +542,7 @@ function SubscriptionsContent() {
           ondismiss: async () => {
             stopPolling();
             if (settled) return;
+            let cancelledUnpaid = false;
             try {
               await new Promise((r) => setTimeout(r, 1200));
               const syncRes = await api<{ status: string; state?: string; gatewayPaymentId?: string | null }>(`/subscriptions/payments/${orderRes.paymentId}/sync`, { method: "POST" });
@@ -464,9 +552,14 @@ function SubscriptionsContent() {
               }
               if (syncRes.status === "created" && !syncRes.gatewayPaymentId) {
                 await api(`/subscriptions/payments/${orderRes.paymentId}/cancel`, { method: "POST" }).catch(() => { });
+                resetAttemptKey();
+                cancelledUnpaid = true;
               }
             } catch {
               /* ignore if unpaid cancel */
+            }
+            if (cancelledUnpaid) {
+              setCheckoutError(classifyRazorpayFailure({ reason: "payment_cancelled" }));
             }
             await loadAll();
             setBusyPlanSlug(null);
@@ -480,7 +573,9 @@ function SubscriptionsContent() {
       // Keep modal polling alive on single-attempt failure so retry/method switch in the same popup auto-activates
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       rzp.on("payment.failed", async (failRes: any) => {
-        toast.push(`${describeRazorpayFailure(failRes?.error)} You can retry with another method in the popup.`, "error");
+        const classified = classifyRazorpayFailure(failRes?.error);
+        setCheckoutError(classified);
+        toast.push(`${classified.message} You can retry with another method in the popup.`, "error");
         await api(`/subscriptions/payments/${orderRes.paymentId}/sync`, { method: "POST" }).catch(() => { });
         await loadAll();
       });
@@ -490,7 +585,12 @@ function SubscriptionsContent() {
         if (settled) return;
         void api<{ status: string; state?: string }>(`/subscriptions/payments/${orderRes.paymentId}/sync`, { method: "POST" })
           .then((syncRes) => {
-            if ((syncRes?.status === "captured" || syncRes?.state === "fulfilled") && !settled) {
+            if (
+              (syncRes?.status === "captured" ||
+                syncRes?.state === "fulfilled" ||
+                syncRes?.state === "already_fulfilled") &&
+              !settled
+            ) {
               void confirmActivation();
             }
           })
@@ -518,7 +618,9 @@ function SubscriptionsContent() {
     } catch (err) {
       stopPolling();
       setBusyPlanSlug(null);
-      toast.push(err instanceof ApiError ? err.message : "Could not start subscription checkout.", "error");
+      const msg = err instanceof ApiError ? err.message : "Could not start subscription checkout.";
+      setCheckoutError(classifyCheckoutApiError(msg, err instanceof ApiError ? err.code : undefined));
+      toast.push(msg, "error");
     }
   }
 
@@ -593,6 +695,22 @@ function SubscriptionsContent() {
         </div>
       </div>
 
+      {isUsdCheckoutBlocked && (
+        <Card className="flex flex-wrap items-center justify-between gap-3 border-warn/50 bg-warn/10 p-4 text-xs" role="status">
+          <div className="space-y-0.5">
+            <p className="font-semibold text-fg">
+              USD / International cards pending activation — pay in INR (UPI / Domestic Cards / NetBanking)
+            </p>
+            <p className="text-mut">
+              International card payments are not yet activated on this Razorpay merchant account. Switch to INR to activate your plan immediately.
+            </p>
+          </div>
+          <Button size="sm" onClick={() => setCurrency("INR")}>
+            Switch to INR (₹)
+          </Button>
+        </Card>
+      )}
+
       {isLegacyPassBookmark && (
         <Card className="flex flex-wrap items-center justify-between gap-3 border-accent/40 bg-accent/5 p-4 text-xs text-fg">
           <div>
@@ -653,6 +771,48 @@ function SubscriptionsContent() {
               onClick={() => void syncSubPaymentStatus(subData.pendingPayment!.paymentId)}
             >
               <RefreshCw className="size-3.5 mr-1.5" /> Check payment status
+            </Button>
+          </div>
+        </Card>
+      )}
+
+      {checkoutError && (
+        <Card
+          className={cx(
+            "flex flex-wrap items-start justify-between gap-3 p-4 text-xs",
+            checkoutError.kind === "retryable_cancel"
+              ? "border-warn/50 bg-warn/10"
+              : "border-bad/40 bg-bad/5",
+          )}
+          role="alert"
+        >
+          <div className="space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <Badge tone={checkoutError.kind === "retryable_cancel" ? "neutral" : "bad"}>
+                {checkoutError.kind === "provider_decline"
+                  ? "Provider decline"
+                  : checkoutError.kind === "bank_decline"
+                    ? "Bank / UPI decline"
+                    : checkoutError.kind === "international_unsupported"
+                      ? "Currency / method unavailable"
+                      : checkoutError.kind === "timeout"
+                        ? "Bank timeout"
+                        : checkoutError.kind === "retryable_cancel"
+                          ? "Retryable cancel"
+                          : "Checkout notice"}
+              </Badge>
+              <span className="font-semibold text-fg">{checkoutError.title}</span>
+            </div>
+            <p className="text-mut">{checkoutError.message}</p>
+          </div>
+          <div className="flex items-center gap-2">
+            {checkoutError.kind === "international_unsupported" && currency === "USD" && (
+              <Button size="sm" onClick={() => { setCurrency("INR"); setCheckoutError(null); }}>
+                Pay in INR
+              </Button>
+            )}
+            <Button size="sm" variant="ghost" onClick={() => setCheckoutError(null)}>
+              Dismiss
             </Button>
           </div>
         </Card>
@@ -910,14 +1070,16 @@ function SubscriptionsContent() {
                       <Button
                         className="w-full"
                         loading={busyPlanSlug === p.slug}
-                        disabled={Boolean(busyPlanSlug) || subData?.pendingPayment?.state === "confirming"}
+                        disabled={Boolean(busyPlanSlug) || blockingSubPayment || isUsdCheckoutBlocked}
                         onClick={() => void checkoutPlan(p)}
                       >
-                        {subData?.pendingPayment?.state === "confirming"
-                          ? "Confirming pending payment..."
-                          : isCurrent
-                            ? `Renew / Extend ${p.name} (${p.priceFormatted})`
-                            : `Activate ${p.name} (${p.priceFormatted})`}
+                        {isUsdCheckoutBlocked
+                          ? "USD pending activation — pay in INR"
+                          : blockingSubPayment
+                            ? "Confirming pending payment..."
+                            : isCurrent
+                              ? `Renew / Extend ${p.name} (${p.priceFormatted})`
+                              : `Activate ${p.name} (${p.priceFormatted})`}
                       </Button>
                     )}
                   </div>

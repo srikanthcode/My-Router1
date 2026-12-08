@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useCallback, useEffect, useState } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import Link from "next/link";
 import {
@@ -28,7 +28,11 @@ import { ApiError, api, cx, formatINR, timeAgo } from "@/lib/api";
 import { Badge, Button, Card, EmptyState, Input, Modal, Skeleton, useToast } from "@/components/ui";
 import { useSession } from "@/components/DashboardShell";
 import { useDashboardEvents } from "@/lib/useDashboardEvents";
-import { describeRazorpayFailure } from "@/lib/payment-errors";
+import {
+    classifyCheckoutApiError,
+    classifyRazorpayFailure,
+    type ClassifiedPaymentError,
+} from "@/lib/payment-errors";
 import { DEFAULT_PLANS, DEFAULT_PLANS_USD } from "@/lib/server-api";
 
 interface WalletLimits {
@@ -51,6 +55,7 @@ interface WalletData {
     todayUsagePaise?: number;
     limits?: WalletLimits;
     currency: string;
+    usdCheckoutSupported?: boolean;
     transactions: Array<{
         id: string;
         type: string;
@@ -117,6 +122,7 @@ interface PaymentReceipt {
     packageName: string;
     baseAmountFormatted?: string;
     discountFormatted?: string;
+    bonusFormatted?: string;
     taxFormatted?: string;
     gatewayFeeFormatted?: string;
     amountFormatted: string;
@@ -128,6 +134,8 @@ interface PaymentReceipt {
 
 interface RechargeQuote {
     supported: boolean;
+    usdCheckoutSupported?: boolean;
+    reason?: string;
     currency: "INR" | "USD";
     baseAmountMinor: number;
     baseFormatted: string;
@@ -142,7 +150,8 @@ interface RechargeQuote {
     walletCreditMinor: number;
     walletCreditFormatted: string;
     couponCode: string | null;
-    supportedMethods: Array<{ id: string; label: string; supported: boolean }>;
+    supportedMethods?: Array<{ id: string; label: string; supported: boolean }>;
+    supportedPaymentMethods?: Array<{ id: string; label: string; supported: boolean }>;
 }
 
 const txTone: Record<string, "good" | "bad" | "neutral" | "accent"> = {
@@ -157,24 +166,51 @@ const txTone: Record<string, "good" | "bad" | "neutral" | "accent"> = {
 const QUICK_RECHARGE_INR = [1, 5, 10, 20, 50, 100, 200, 500, 1000];
 const QUICK_RECHARGE_USD = [1, 2, 5, 10, 25, 50];
 
+function formatCurrencyMinor(minor: number, cur = "INR"): string {
+    if (cur.toUpperCase() === "USD") {
+        return `$${(minor / 100).toFixed(2)}`;
+    }
+    return formatINR(minor);
+}
+
+function isNonZeroFormattedAmount(formatted?: string | null): boolean {
+    if (!formatted) return false;
+    return /[1-9]/.test(formatted);
+}
+
+let razorpayScriptPromise: Promise<boolean> | null = null;
+
 function loadRazorpayScript(): Promise<boolean> {
-    return new Promise((resolve) => {
-        if (typeof window === "undefined") {
-            resolve(false);
-            return;
-        }
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        if ((window as any).Razorpay) {
-            resolve(true);
+    if (typeof window === "undefined") return Promise.resolve(false);
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    if ((window as any).Razorpay) return Promise.resolve(true);
+    if (razorpayScriptPromise) return razorpayScriptPromise;
+
+    razorpayScriptPromise = new Promise<boolean>((resolve) => {
+        const existing = document.querySelector<HTMLScriptElement>('script[src="https://checkout.razorpay.com/v1/checkout.js"]');
+        if (existing) {
+            existing.addEventListener("load", () => resolve(true), { once: true });
+            existing.addEventListener(
+                "error",
+                () => {
+                    razorpayScriptPromise = null;
+                    resolve(false);
+                },
+                { once: true },
+            );
             return;
         }
         const script = document.createElement("script");
         script.src = "https://checkout.razorpay.com/v1/checkout.js";
         script.async = true;
         script.onload = () => resolve(true);
-        script.onerror = () => resolve(false);
+        script.onerror = () => {
+            razorpayScriptPromise = null;
+            resolve(false);
+        };
         document.body.appendChild(script);
     });
+    return razorpayScriptPromise;
 }
 
 const DEFAULT_WALLET_PACKAGES: PackageItem[] = [
@@ -201,9 +237,12 @@ function downloadReceiptText(r: PaymentReceipt) {
         r.orderId ? `Razorpay Order   : ${r.orderId}` : "",
         `Account          : ${r.userEmail}`,
         `Item             : ${r.packageName}`,
+        `Currency         : ${r.currency}`,
         r.baseAmountFormatted ? `Base Amount      : ${r.baseAmountFormatted}` : "",
-        r.discountFormatted && r.discountFormatted !== "₹0.00" ? `Discount         : -${r.discountFormatted}` : "",
-        r.taxFormatted ? `Tax              : ${r.taxFormatted}` : "",
+        isNonZeroFormattedAmount(r.discountFormatted) ? `Discount         : -${r.discountFormatted}` : "",
+        isNonZeroFormattedAmount(r.bonusFormatted) ? `Bonus Credits    : +${r.bonusFormatted}` : "",
+        isNonZeroFormattedAmount(r.taxFormatted) ? `Tax              : ${r.taxFormatted}` : "",
+        isNonZeroFormattedAmount(r.gatewayFeeFormatted) ? `Gateway Fee      : ${r.gatewayFeeFormatted}` : "",
         `Total Paid       : ${r.amountFormatted}`,
         `Credits Added    : ${r.creditsFormatted}`,
         `Date             : ${r.date}`,
@@ -230,13 +269,32 @@ function WalletContent() {
     const [payments, setPayments] = useState<Payment[]>([]);
     const [dailyQuota, setDailyQuota] = useState<DailyEntitlement | null>(null);
     const [error, setError] = useState<string | null>(null);
+    const [checkoutError, setCheckoutError] = useState<ClassifiedPaymentError | null>(null);
     const [busy, setBusy] = useState(false);
     const [currency, setCurrency] = useState<"INR" | "USD">(requestedCurrency === "USD" ? "USD" : "INR");
+    const [usdCheckoutSupported, setUsdCheckoutSupported] = useState<boolean>(true);
     type CheckoutState = "IDLE" | "INITIALIZING" | "CHECKOUT_OPEN" | "VERIFYING" | "PAYMENT_CONFIRMED" | "FAILED" | "CANCELLED";
     const [checkoutState, setCheckoutState] = useState<CheckoutState>("IDLE");
     const [activeSlug, setActiveSlug] = useState<string | null>(null);
     const [syncingPaymentId, setSyncingPaymentId] = useState<string | null>(null);
     const [receipt, setReceipt] = useState<PaymentReceipt | null>(null);
+    const attemptKeyRef = useRef<{ signature: string; key: string } | null>(null);
+
+    const getAttemptKey = useCallback((signature: string): string => {
+        if (attemptKeyRef.current && attemptKeyRef.current.signature === signature) {
+            return attemptKeyRef.current.key;
+        }
+        const key =
+            typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+                ? `att-${crypto.randomUUID()}`
+                : `att-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+        attemptKeyRef.current = { signature, key };
+        return key;
+    }, []);
+
+    const resetAttemptKey = useCallback(() => {
+        attemptKeyRef.current = null;
+    }, []);
 
     // Custom recharge controls
     const [customAmountInput, setCustomAmountInput] = useState(() => {
@@ -266,6 +324,10 @@ function WalletContent() {
         void loadRazorpayScript();
     }, []);
 
+    useEffect(() => {
+        resetAttemptKey();
+    }, [customAmountInput, currency, appliedCoupon, selectedPaymentMethod, resetAttemptKey]);
+
     // Load live recharge quote
     useEffect(() => {
         const parsed = Number(customAmountInput);
@@ -294,7 +356,19 @@ function WalletContent() {
             .then((q) => {
                 if (!cancelled) {
                     setQuote(q);
-                    setQuoteError(null);
+                    if (typeof q.usdCheckoutSupported === "boolean") {
+                        setUsdCheckoutSupported(q.usdCheckoutSupported);
+                    }
+                    if (q.supported === false) {
+                        setQuoteError(
+                            q.reason ||
+                                (currency === "USD"
+                                    ? "USD / International cards pending activation — pay in INR (UPI / Domestic Cards / NetBanking)."
+                                    : "Amount is outside gateway limits."),
+                        );
+                    } else {
+                        setQuoteError(null);
+                    }
                 }
             })
             .catch((e) => {
@@ -316,10 +390,16 @@ function WalletContent() {
         try {
             const [w, p, pay, dq] = await Promise.all([
                 api<WalletData>("/wallet"),
-                api<{ items: PackageItem[] }>("/wallet/packages"),
+                api<{ items: PackageItem[]; usdCheckoutSupported?: boolean }>("/wallet/packages"),
                 api<{ items: Payment[] }>("/payments"),
                 api<DailyEntitlement>("/promotions/daily-entitlement").catch(() => null),
             ]);
+
+            if (typeof w?.usdCheckoutSupported === "boolean") {
+                setUsdCheckoutSupported(w.usdCheckoutSupported);
+            } else if (typeof p?.usdCheckoutSupported === "boolean") {
+                setUsdCheckoutSupported(p.usdCheckoutSupported);
+            }
 
             if (w) {
                 const seenTx = new Set<string>();
@@ -340,7 +420,10 @@ function WalletContent() {
             }
 
             const fallbackP = currency === "USD" ? DEFAULT_WALLET_PACKAGES_USD : DEFAULT_WALLET_PACKAGES;
-            const items = Array.isArray(p?.items) && p.items.length > 0 && p.items[0]?.currency === currency ? p.items : fallbackP;
+            const currencyItems = Array.isArray(p?.items)
+                ? p.items.filter((item) => (item.currency || "INR").toUpperCase() === currency)
+                : [];
+            const items = currencyItems.length > 0 ? currencyItems : fallbackP;
             setPackages(items);
 
             if (dq) setDailyQuota(dq);
@@ -381,6 +464,7 @@ function WalletContent() {
     }) {
         if (busy) return;
         setBusy(true);
+        setCheckoutError(null);
         setActiveSlug(params.keyTag);
         setCheckoutState("INITIALIZING");
 
@@ -402,7 +486,9 @@ function WalletContent() {
             const loaded = await loadRazorpayScript();
             // eslint-disable-next-line @typescript-eslint/no-explicit-any
             if (!loaded || !(window as any).Razorpay) {
-                toast.push("Could not load Razorpay payment gateway. Please check your connection.", "error");
+                const msg = "Could not load Razorpay payment gateway. Please check your connection.";
+                toast.push(msg, "error");
+                setCheckoutError(classifyCheckoutApiError(msg));
                 setBusy(false);
                 setActiveSlug(null);
                 setCheckoutState("FAILED");
@@ -424,7 +510,9 @@ function WalletContent() {
             if (!res.gatewayOrderId) throw new Error("Could not initialize Razorpay order.");
             const razorpayKey = res.keyId || process.env.NEXT_PUBLIC_RAZORPAY_KEY_ID;
             if (!razorpayKey) {
-                toast.push("Razorpay Key ID is not configured on this environment.", "error");
+                const msg = "Razorpay Key ID is not configured on this environment.";
+                toast.push(msg, "error");
+                setCheckoutError(classifyCheckoutApiError(msg));
                 setBusy(false);
                 setActiveSlug(null);
                 setCheckoutState("FAILED");
@@ -436,6 +524,8 @@ function WalletContent() {
                 if (settledByPoll) return;
                 settledByPoll = true;
                 stopPolling();
+                resetAttemptKey();
+                setCheckoutError(null);
                 setCheckoutState("PAYMENT_CONFIRMED");
                 toast.push(`Wallet credited! ${params.expectedCreditDisplay} added to your wallet.`, "success");
                 setReceipt({
@@ -544,12 +634,14 @@ function WalletContent() {
                         throw lastErr;
                     } catch (verifyErr) {
                         setCheckoutState("FAILED");
-                        toast.push(
+                        const errMessage =
                             verifyErr instanceof ApiError
                                 ? `${verifyErr.message} Use Check payment status below if money was debited.`
-                                : "Confirming payment timed out. Click Check payment status below to update.",
-                            "error",
+                                : "Confirming payment timed out. Click Check payment status below to update.";
+                        setCheckoutError(
+                            classifyCheckoutApiError(errMessage, verifyErr instanceof ApiError ? verifyErr.code : "timeout"),
                         );
+                        toast.push(errMessage, "error");
                         await load();
                         setBusy(false);
                         setActiveSlug(null);
@@ -568,18 +660,36 @@ function WalletContent() {
                         stopPolling();
                         if (settledByPoll) return;
                         setCheckoutState("VERIFYING");
+                        let cancelledUnpaid = false;
                         try {
                             await new Promise((r) => setTimeout(r, 1200));
-                            const syncRes = await api<{ status: string; gatewayPaymentId?: string | null }>(`/wallet/payments/${res.paymentId}/sync`, { method: "POST" });
-                            if (syncRes.status === "captured") {
-                                await handleConfirmedState(syncRes.gatewayPaymentId ?? null, res.gatewayOrderId);
+                            const syncRes = await api<{
+                                status: string;
+                                state?: string;
+                                gatewayPaymentId?: string | null;
+                                gatewayOrderId?: string | null;
+                            }>(`/wallet/payments/${res.paymentId}/sync`, { method: "POST" });
+                            if (
+                                syncRes.state === "fulfilled" ||
+                                syncRes.state === "already_fulfilled" ||
+                                syncRes.status === "captured"
+                            ) {
+                                await handleConfirmedState(
+                                    syncRes.gatewayPaymentId ?? null,
+                                    syncRes.gatewayOrderId ?? res.gatewayOrderId,
+                                );
                                 return;
                             }
                             if (syncRes.status === "created" && !syncRes.gatewayPaymentId) {
                                 await api(`/wallet/payments/${res.paymentId}/cancel`, { method: "POST" }).catch(() => { });
+                                resetAttemptKey();
+                                cancelledUnpaid = true;
                             }
                         } catch {
                             /* ignore if unpaid cancel */
+                        }
+                        if (cancelledUnpaid) {
+                            setCheckoutError(classifyRazorpayFailure({ reason: "payment_cancelled" }));
                         }
                         await load();
                         setBusy(false);
@@ -595,8 +705,9 @@ function WalletContent() {
             // Keep modal polling active on single-attempt failure so user can retry another method in the same popup
             // eslint-disable-next-line @typescript-eslint/no-explicit-any
             rzp.on("payment.failed", async (failRes: any) => {
-                const desc = describeRazorpayFailure(failRes?.error);
-                toast.push(`${desc} You can retry another method directly inside Checkout.`, "error");
+                const classified = classifyRazorpayFailure(failRes?.error);
+                setCheckoutError(classified);
+                toast.push(`${classified.message} You can retry another method directly inside Checkout.`, "error");
                 await api(`/wallet/payments/${res.paymentId}/sync`, { method: "POST" }).catch(() => { });
                 await load();
             });
@@ -605,10 +716,23 @@ function WalletContent() {
 
             const checkSyncNow = () => {
                 if (settledByPoll) return;
-                void api<{ status: string }>(`/wallet/payments/${res.paymentId}/sync`, { method: "POST" })
+                void api<{
+                    status: string;
+                    state?: string;
+                    gatewayPaymentId?: string | null;
+                    gatewayOrderId?: string | null;
+                }>(`/wallet/payments/${res.paymentId}/sync`, { method: "POST" })
                     .then((syncRes) => {
-                        if (syncRes?.status === "captured" && !settledByPoll) {
-                            void handleConfirmedState(null, res.gatewayOrderId);
+                        if (
+                            (syncRes?.state === "fulfilled" ||
+                                syncRes?.state === "already_fulfilled" ||
+                                syncRes?.status === "captured") &&
+                            !settledByPoll
+                        ) {
+                            void handleConfirmedState(
+                                syncRes.gatewayPaymentId ?? null,
+                                syncRes.gatewayOrderId ?? res.gatewayOrderId,
+                            );
                         }
                     })
                     .catch(() => { });
@@ -635,7 +759,9 @@ function WalletContent() {
             }, 3000);
         } catch (e) {
             stopPolling();
-            toast.push(e instanceof ApiError ? e.message : "Could not start checkout.", "error");
+            const msg = e instanceof ApiError ? e.message : "Could not start checkout.";
+            setCheckoutError(classifyCheckoutApiError(msg, e instanceof ApiError ? e.code : undefined));
+            toast.push(msg, "error");
             setBusy(false);
             setActiveSlug(null);
             setCheckoutState("FAILED");
@@ -655,6 +781,7 @@ function WalletContent() {
             const res = await api<{ cancelled?: boolean; status: string }>(`/wallet/payments/${activePending.id}/cancel`, { method: "POST" });
             if (res.status === "captured") {
                 toast.push("Your previous payment was captured and credited!", "success");
+                resetAttemptKey();
                 await Promise.all([load(), refresh()]);
                 return false;
             }
@@ -663,6 +790,7 @@ function WalletContent() {
                 await load();
                 return false;
             }
+            resetAttemptKey();
             await load();
             return true;
         } catch {
@@ -671,18 +799,26 @@ function WalletContent() {
     }
 
     async function checkoutCustomAmount() {
+        if (currency === "USD" && (!usdCheckoutSupported || quote?.supported === false)) {
+            const msg = "USD / International cards pending activation — pay in INR (UPI / Domestic Cards / NetBanking).";
+            setCheckoutError(classifyCheckoutApiError(msg, "usd_checkout_not_supported"));
+            toast.push(msg, "error");
+            return;
+        }
         if (!(await ensureUnblockedWalletCheckout())) return;
         if (!quote || quoteError) {
             toast.push(quoteError || "Enter a valid amount (minimum ₹1 / $1).", "error");
             return;
         }
+        const signature = `custom:${currency}:${quote.baseAmountMinor}:${appliedCoupon || ""}:${selectedPaymentMethod}`;
+        const idempotencyKey = getAttemptKey(signature);
         await runRazorpayOrder({
             checkoutBody: {
                 customAmountPaise: quote.baseAmountMinor,
                 currency,
                 couponCode: appliedCoupon || undefined,
                 paymentMethod: selectedPaymentMethod,
-                idempotencyKey: `custom-${currency.toLowerCase()}-${quote.baseAmountMinor}-${Date.now()}`,
+                idempotencyKey,
             },
             label: `Custom Wallet Recharge (${quote.baseFormatted})`,
             expectedDisplayAmount: quote.totalPayableFormatted,
@@ -692,13 +828,22 @@ function WalletContent() {
     }
 
     async function checkoutPackage(pkg: PackageItem) {
+        const pkgCurrency = (pkg.currency || currency).toUpperCase() === "USD" ? "USD" : "INR";
+        if (pkgCurrency === "USD" && !usdCheckoutSupported) {
+            const msg = "USD / International cards pending activation — pay in INR (UPI / Domestic Cards / NetBanking).";
+            setCheckoutError(classifyCheckoutApiError(msg, "usd_checkout_not_supported"));
+            toast.push(msg, "error");
+            return;
+        }
         if (!(await ensureUnblockedWalletCheckout())) return;
+        const signature = `pkg:${pkg.slug}:${pkgCurrency}:${appliedCoupon || ""}`;
+        const idempotencyKey = getAttemptKey(signature);
         await runRazorpayOrder({
             checkoutBody: {
                 packageSlug: pkg.slug,
-                currency: pkg.currency || currency,
+                currency: pkgCurrency,
                 couponCode: appliedCoupon || undefined,
-                idempotencyKey: `pkg-${pkg.slug}-${Date.now()}`,
+                idempotencyKey,
             },
             label: pkg.name,
             expectedDisplayAmount: pkg.priceFormatted,
@@ -720,7 +865,9 @@ function WalletContent() {
                 `/wallet/payments/${paymentId}/sync`,
                 { method: "POST" },
             );
-            if (res.status === "captured") {
+            if (res.status === "captured" || res.state === "fulfilled" || res.state === "already_fulfilled") {
+                setCheckoutError(null);
+                resetAttemptKey();
                 toast.push(res.synced ? "Wallet credited! Balance updated." : "Wallet already credited for this purchase.", "success");
             } else if (res.state === "confirming" || res.status === "authorized" || res.status === "created") {
                 toast.push("Confirming payment with Razorpay. Check again in a few moments.", "info");
@@ -742,8 +889,11 @@ function WalletContent() {
         try {
             const res = await api<{ cancelled?: boolean; status: string }>(`/wallet/payments/${paymentId}/cancel`, { method: "POST" });
             if (res.status === "captured") {
+                setCheckoutError(null);
+                resetAttemptKey();
                 toast.push("Payment was captured! Wallet credited.", "success");
             } else if (res.cancelled) {
+                resetAttemptKey();
                 toast.push("Unpaid checkout discarded. You can start a new payment now.", "info");
             } else {
                 toast.push("A payment attempt is still in progress with your bank. Please check status again in a moment.", "info");
@@ -768,11 +918,15 @@ function WalletContent() {
                 currency: string;
                 baseAmountFormatted: string;
                 discountFormatted: string;
+                bonusFormatted?: string;
                 taxFormatted: string;
                 gatewayFeeFormatted: string;
                 totalPaidFormatted: string;
+                creditsFormatted?: string;
+                walletCreditFormatted?: string;
                 issuedAt: string;
             }>(`/wallet/payments/${paymentId}/receipt`);
+            const cur = (r.currency || "INR").toUpperCase();
             setReceipt({
                 invoice: r.invoiceNumber,
                 paymentId: r.paymentId,
@@ -781,11 +935,15 @@ function WalletContent() {
                 packageName: r.item,
                 baseAmountFormatted: r.baseAmountFormatted,
                 discountFormatted: r.discountFormatted,
+                bonusFormatted: r.bonusFormatted,
                 taxFormatted: r.taxFormatted,
                 gatewayFeeFormatted: r.gatewayFeeFormatted,
                 amountFormatted: r.totalPaidFormatted,
-                creditsFormatted: r.baseAmountFormatted,
-                currency: r.currency,
+                creditsFormatted:
+                    r.creditsFormatted ||
+                    r.walletCreditFormatted ||
+                    (cur === "USD" ? `${r.baseAmountFormatted} (credited in INR)` : r.baseAmountFormatted),
+                currency: cur,
                 date: new Date(r.issuedAt).toLocaleString(),
                 userEmail: r.customerEmail,
             });
@@ -838,10 +996,22 @@ function WalletContent() {
     const pendingWalletPayment = payments.find(
         (p) => (p.status === "created" || p.status === "authorized") && !p.creditedAt && (p.purchaseType ?? "wallet_topup") !== "subscription",
     );
-                const blockingWalletPayment =
-                    pendingWalletPayment && (pendingWalletPayment.status === "authorized" || Boolean(pendingWalletPayment.gatewayPaymentId))
-                        ? pendingWalletPayment
-                        : null;
+    const blockingWalletPayment =
+        pendingWalletPayment && (pendingWalletPayment.status === "authorized" || Boolean(pendingWalletPayment.gatewayPaymentId))
+            ? pendingWalletPayment
+            : null;
+    const isUsdCheckoutBlocked = currency === "USD" && (!usdCheckoutSupported || quote?.supported === false);
+    const availableMethods =
+        quote?.supportedMethods ??
+        quote?.supportedPaymentMethods ??
+        (currency === "INR"
+            ? [
+                { id: "upi", label: "UPI (GPay, PhonePe, Paytm)", supported: true },
+                { id: "rupay", label: "RuPay Debit Card", supported: true },
+                { id: "card", label: "Debit / Credit Card", supported: true },
+                { id: "netbanking", label: "NetBanking", supported: true },
+            ]
+            : [{ id: "card", label: "International Card", supported: !isUsdCheckoutBlocked }]);
 
     return (
         <div className="fade-up space-y-6 pb-12">
@@ -877,11 +1047,32 @@ function WalletContent() {
                 </div>
             </div>
 
+            {isUsdCheckoutBlocked && (
+                <Card className="border-warn/50 bg-warn/10 p-4 flex flex-wrap items-center justify-between gap-3" role="status">
+                    <div className="flex items-start gap-2.5 text-xs">
+                        <AlertTriangle className="size-4 text-warn shrink-0 mt-0.5" />
+                        <div className="space-y-0.5">
+                            <p className="font-semibold text-fg">
+                                USD / International cards pending activation — pay in INR (UPI / Domestic Cards / NetBanking)
+                            </p>
+                            <p className="text-mut">
+                                International card processing is not yet enabled on this Razorpay merchant account. Switch to INR to pay immediately via UPI, RuPay, domestic cards, or NetBanking.
+                            </p>
+                        </div>
+                    </div>
+                    <Button size="sm" onClick={() => setCurrency("INR")}>
+                        Switch to INR (₹)
+                    </Button>
+                </Card>
+            )}
+
             {pendingWalletPayment && (
                 <Card className="border-warn/50 bg-warn/10 p-4 flex flex-wrap items-center justify-between gap-3">
                     <div className="space-y-1 text-xs">
                         <div className="flex flex-wrap items-center gap-2">
-                            <Badge tone="neutral">Confirming payment</Badge>
+                            <Badge tone="neutral">
+                                {blockingWalletPayment ? "Confirming payment" : "Pending checkout session"}
+                            </Badge>
                             <span className="font-mono font-semibold text-fg">
                                 Ref: {pendingWalletPayment.invoice}
                             </span>
@@ -889,18 +1080,74 @@ function WalletContent() {
                         </div>
                         <p className="text-mut">
                             Purchase ID <span className="font-mono text-fg">{pendingWalletPayment.id}</span>
-                            {pendingWalletPayment.gatewayOrderId ? ` · Order ${pendingWalletPayment.gatewayOrderId}` : ""}.
-                            Check status before starting a new attempt to avoid paying twice.
+                            {pendingWalletPayment.gatewayOrderId ? ` · Order ${pendingWalletPayment.gatewayOrderId}` : ""}.{" "}
+                            {blockingWalletPayment
+                                ? "Payment is awaiting final bank confirmation. Check status before paying again."
+                                : "No bank attempt recorded yet — click Pay to start fresh or Check status if you completed UPI externally."}
                         </p>
                     </div>
-                    <Button
-                        size="sm"
-                        variant="secondary"
-                        loading={syncingPaymentId === pendingWalletPayment.id}
-                        onClick={() => void syncPaymentStatus(pendingWalletPayment.id)}
-                    >
-                        <RefreshCw className="size-3.5 mr-1.5" /> Check payment status
-                    </Button>
+                    <div className="flex flex-wrap items-center gap-2">
+                        {pendingWalletPayment.status === "created" && !pendingWalletPayment.gatewayPaymentId && (
+                            <Button
+                                size="sm"
+                                variant="ghost"
+                                loading={syncingPaymentId === pendingWalletPayment.id}
+                                onClick={() => void cancelPendingPayment(pendingWalletPayment.id)}
+                            >
+                                Discard &amp; retry
+                            </Button>
+                        )}
+                        <Button
+                            size="sm"
+                            variant="secondary"
+                            loading={syncingPaymentId === pendingWalletPayment.id}
+                            onClick={() => void syncPaymentStatus(pendingWalletPayment.id)}
+                        >
+                            <RefreshCw className="size-3.5 mr-1.5" /> Check payment status
+                        </Button>
+                    </div>
+                </Card>
+            )}
+
+            {checkoutError && (
+                <Card
+                    className={cx(
+                        "p-4 flex flex-wrap items-start justify-between gap-3",
+                        checkoutError.kind === "retryable_cancel"
+                            ? "border-warn/50 bg-warn/10"
+                            : "border-bad/40 bg-bad/10",
+                    )}
+                    role="alert"
+                >
+                    <div className="space-y-1 text-xs">
+                        <div className="flex flex-wrap items-center gap-2">
+                            <Badge tone={checkoutError.kind === "retryable_cancel" ? "neutral" : "bad"}>
+                                {checkoutError.kind === "provider_decline"
+                                    ? "Provider decline"
+                                    : checkoutError.kind === "bank_decline"
+                                        ? "Bank / UPI decline"
+                                        : checkoutError.kind === "international_unsupported"
+                                            ? "Currency / method unavailable"
+                                            : checkoutError.kind === "timeout"
+                                                ? "Bank timeout"
+                                                : checkoutError.kind === "retryable_cancel"
+                                                    ? "Retryable cancel"
+                                                    : "Payment notice"}
+                            </Badge>
+                            <span className="font-semibold text-fg">{checkoutError.title}</span>
+                        </div>
+                        <p className="text-mut">{checkoutError.message}</p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                        {checkoutError.kind === "international_unsupported" && currency === "USD" && (
+                            <Button size="sm" onClick={() => { setCurrency("INR"); setCheckoutError(null); }}>
+                                Pay in INR
+                            </Button>
+                        )}
+                        <Button size="sm" variant="ghost" onClick={() => setCheckoutError(null)}>
+                            Dismiss
+                        </Button>
+                    </div>
                 </Card>
             )}
 
@@ -1016,192 +1263,121 @@ function WalletContent() {
                             ))}
                         </div>
 
-                        {pendingWalletPayment && (
-                            <Card className="border-warn/50 bg-warn/10 p-4 flex flex-wrap items-center justify-between gap-3">
-                                <div className="space-y-1 text-xs">
-                                    <div className="flex flex-wrap items-center gap-2">
-                                        <Badge tone="neutral">Confirming payment</Badge>
-                                        <span className="font-mono font-semibold text-fg">
-                                            Ref: {pendingWalletPayment.invoice}
-                                        </span>
-                                        <span className="font-mono text-mut">{pendingWalletPayment.amountFormatted}</span>
-                                    </div>
-                                    <p className="text-mut">
-                                        Purchase ID <span className="font-mono text-fg">{pendingWalletPayment.id}</span>
-                                        {pendingWalletPayment.gatewayOrderId ? ` · Order ${pendingWalletPayment.gatewayOrderId}` : ""}.
-                                        Check status before starting a new attempt to avoid paying twice.
-                                    </p>
-                                </div>
-                                <div className="flex flex-wrap items-center gap-2">
-                                    {pendingWalletPayment.status === "created" && !pendingWalletPayment.gatewayPaymentId && (
-                                        <Button
-                                            size="sm"
-                                            variant="ghost"
-                                            loading={syncingPaymentId === pendingWalletPayment.id}
-                                            onClick={() => void cancelPendingPayment(pendingWalletPayment.id)}
-                                        >
-                                            Discard &amp; retry
-                                        </Button>
-                                    )}
-                                    <Button
-                                        size="sm"
-                                        variant="secondary"
-                                        loading={syncingPaymentId === pendingWalletPayment.id}
-                                        onClick={() => void syncPaymentStatus(pendingWalletPayment.id)}
-                                    >
-                                        <RefreshCw className="size-3.5 mr-1.5" /> Check payment status
+                        <div className="grid gap-3 sm:grid-cols-3">
+                            <div>
+                                <label className="text-xs text-mut">Amount ({currency})</label>
+                                <Input
+                                    type="number"
+                                    min={1}
+                                    step="1"
+                                    value={customAmountInput}
+                                    onChange={(e) => setCustomAmountInput(e.target.value)}
+                                    className="mt-1 font-mono"
+                                />
+                            </div>
+
+                            <div>
+                                <label className="text-xs text-mut">Coupon Code</label>
+                                <div className="mt-1 flex gap-1.5">
+                                    <Input
+                                        value={couponInput}
+                                        onChange={(e) => setCouponInput(e.target.value.toUpperCase())}
+                                        placeholder="OPTIONAL"
+                                        className="font-mono text-xs uppercase"
+                                    />
+                                    <Button size="sm" variant="secondary" type="button" onClick={() => setAppliedCoupon(couponInput.trim().toUpperCase())}>
+                                        Apply
                                     </Button>
                                 </div>
-                            </Card>
+                            </div>
+
+                            <div>
+                                <label className="text-xs text-mut">Preferred Method</label>
+                                <select
+                                    value={selectedPaymentMethod}
+                                    onChange={(e) => setSelectedPaymentMethod(e.target.value)}
+                                    disabled={isUsdCheckoutBlocked}
+                                    className="mt-1 h-9 w-full rounded-lg border border-line2 bg-panel2 px-2.5 text-xs text-fg disabled:opacity-60"
+                                >
+                                    {availableMethods.map((m) => (
+                                        <option key={m.id} value={m.id} disabled={m.supported === false}>
+                                            {m.label}{m.supported === false ? " (pending activation)" : ""}
+                                        </option>
+                                    ))}
+                                </select>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div className="lg:col-span-5 rounded-xl border border-line2 bg-panel2/60 p-4 space-y-3">
+                        <div className="flex items-center justify-between text-xs font-semibold text-fg">
+                            <span>Recharge Breakdown</span>
+                            <CreditCard className="size-4 text-accent" />
+                        </div>
+
+                        {quoteError ? (
+                            <div className="rounded-lg border border-bad/30 bg-bad/10 p-3 text-xs text-bad">{quoteError}</div>
+                        ) : (
+                            <dl className="space-y-2 text-xs">
+                                <div className="flex justify-between">
+                                    <dt className="text-mut">Base Recharge</dt>
+                                    <dd className="font-mono font-medium text-fg">{quote?.baseFormatted ?? "—"}</dd>
+                                </div>
+                                <div className="flex justify-between">
+                                    <dt className="text-mut">Tax ({quote?.taxPercent ?? 0}%)</dt>
+                                    <dd className="font-mono text-fg">
+                                        {quote ? formatCurrencyMinor(quote.taxPaise, currency) : formatCurrencyMinor(0, currency)}
+                                    </dd>
+                                </div>
+                                <div className="flex justify-between">
+                                    <dt className="text-mut">Gateway Fee ({quote?.gatewayFeePercent ?? 0}%)</dt>
+                                    <dd className="font-mono text-fg">
+                                        {quote ? formatCurrencyMinor(quote.gatewayFeePaise, currency) : formatCurrencyMinor(0, currency)}
+                                    </dd>
+                                </div>
+                                {(quote?.discountPaise ?? 0) > 0 && (
+                                    <div className="flex justify-between text-good">
+                                        <dt>Coupon ({quote?.couponCode})</dt>
+                                        <dd className="font-mono">-{formatCurrencyMinor(quote!.discountPaise, currency)}</dd>
+                                    </div>
+                                )}
+                                {(quote?.bonusPaise ?? 0) > 0 && (
+                                    <div className="flex justify-between text-accent">
+                                        <dt>Bonus Credits</dt>
+                                        <dd className="font-mono">+{formatCurrencyMinor(quote!.bonusPaise, currency)}</dd>
+                                    </div>
+                                )}
+                                <div className="border-t border-line pt-2 flex justify-between text-sm font-semibold">
+                                    <dt className="text-fg">Total Payable</dt>
+                                    <dd className="font-mono text-fg">{quote?.totalPayableFormatted ?? "—"}</dd>
+                                </div>
+                                <div className="flex justify-between text-sm font-semibold">
+                                    <dt className="text-accent">Wallet Credit</dt>
+                                    <dd className="font-mono text-good">{quote?.walletCreditFormatted ?? "—"}</dd>
+                                </div>
+                            </dl>
                         )}
 
-                        <div>
-                            <label className="text-xs text-mut">Coupon Code</label>
-                            <div className="mt-1 flex gap-1.5">
-                                <Input
-                                    value={couponInput}
-                                    onChange={(e) => setCouponInput(e.target.value.toUpperCase())}
-                                    placeholder="OPTIONAL"
-                                    className="font-mono text-xs uppercase"
-                                />
-                                <Button size="sm" variant="secondary" type="button" onClick={() => setAppliedCoupon(couponInput.trim().toUpperCase())}>
-                                    Apply
-                                </Button>
-                            </div>
-                        </div>
-
-                        <div>
-                            <label className="text-xs text-mut">Preferred Method</label>
-                            <select
-                                value={selectedPaymentMethod}
-                                onChange={(e) => setSelectedPaymentMethod(e.target.value)}
-                                className="mt-1 h-9 w-full rounded-lg border border-line2 bg-panel2 px-2.5 text-xs text-fg"
-                            >
-                                {(quote?.supportedMethods ??
-                                    (currency === "INR"
-                                        ? [
-                                            { id: "upi", label: "UPI (GPay, PhonePe, Paytm)", supported: true },
-                                            { id: "rupay", label: "RuPay Debit Card", supported: true },
-                                            { id: "card", label: "Debit / Credit Card", supported: true },
-                                            { id: "netbanking", label: "NetBanking", supported: true },
-                                        ]
-                                        : [{ id: "card", label: "International Card", supported: true }])
-                                ).map((m) => (
-                                    <option key={m.id} value={m.id}>
-                                        {m.label}
-                                    </option>
-                                ))}
-                            </select>
-                        </div>
+                        <Button
+                            className="w-full"
+                            loading={(busy && activeSlug === "custom-recharge") || quoteLoading}
+                            disabled={busy || Boolean(blockingWalletPayment) || isUsdCheckoutBlocked || quoteLoading || Boolean(quoteError) || !quote}
+                            onClick={() => void checkoutCustomAmount()}
+                        >
+                            {isUsdCheckoutBlocked
+                                ? "USD pending activation — pay in INR"
+                                : blockingWalletPayment
+                                    ? "Confirming pending payment..."
+                                    : activeSlug === "custom-recharge" && checkoutState === "VERIFYING"
+                                        ? "Confirming payment..."
+                                        : `Pay ${quote?.totalPayableFormatted ?? "Now"} via Razorpay`}
+                        </Button>
                     </div>
                 </div>
+            </Card>
 
-                <div className="lg:col-span-5 rounded-xl border border-line2 bg-panel2/60 p-4 space-y-3">
-                    <div className="flex items-center justify-between text-xs font-semibold text-fg">
-                        <span>Recharge Breakdown</span>
-                        <CreditCard className="size-4 text-accent" />
-                    </div>
-
-                    {quoteError ? (
-                        <div className="rounded-lg border border-bad/30 bg-bad/10 p-3 text-xs text-bad">{quoteError}</div>
-                    ) : (
-                        <dl className="space-y-2 text-xs">
-                            <div className="flex justify-between">
-                                <dt className="text-mut">Base Recharge</dt>
-                                <dd className="font-mono font-medium text-fg">{quote?.baseFormatted ?? "—"}</dd>
-                            </div>
-                            <div className="flex justify-between">
-                                <dt className="text-mut">Tax ({quote?.taxPercent ?? 0}%)</dt>
-                                <dd className="font-mono text-fg">{quote ? (currency === "USD" ? `$${(quote.taxPaise / 100).toFixed(2)}` : formatINR(quote.taxPaise)) : "₹0.00"}</dd>
-                            </div>
-                            <div className="flex justify-between">
-                                <dt className="text-mut">Gateway Fee ({quote?.gatewayFeePercent ?? 0}%)</dt>
-                                <dd className="font-mono text-fg">{quote ? (currency === "USD" ? `$${(quote.gatewayFeePaise / 100).toFixed(2)}` : formatINR(quote.gatewayFeePaise)) : "₹0.00"}</dd>
-                            </div>
-                            {(quote?.discountPaise ?? 0) > 0 && (
-                                <div className="flex justify-between text-good">
-                                    <dt>Coupon ({quote?.couponCode})</dt>
-                                    <dd className="font-mono">-{formatINR(quote!.discountPaise)}</dd>
-                                </div>
-
-                                <div className="lg:col-span-5 rounded-xl border border-line2 bg-panel2/60 p-4 space-y-3">
-                                    <div className="flex items-center justify-between text-xs font-semibold text-fg">
-                                        <span>Recharge Breakdown</span>
-                                        <CreditCard className="size-4 text-accent" />
-                                    </div>
-
-                                    {quoteError ? (
-                                        <div className="rounded-lg border border-bad/30 bg-bad/10 p-3 text-xs text-bad">{quoteError}</div>
-                                    ) : (
-                                        <dl className="space-y-2 text-xs">
-                                            <div className="flex justify-between">
-                                                <dt className="text-mut">Base Recharge</dt>
-                                                <dd className="font-mono font-medium text-fg">{quote?.baseFormatted ?? "—"}</dd>
-                                            </div>
-                                            <div className="flex justify-between">
-                                                <dt className="text-mut">Tax ({quote?.taxPercent ?? 0}%)</dt>
-                                                <dd className="font-mono text-fg">{quote ? (currency === "USD" ? `$${(quote.taxPaise / 100).toFixed(2)}` : formatINR(quote.taxPaise)) : "₹0.00"}</dd>
-                                            </div>
-                                            <div className="flex justify-between">
-                                                <dt className="text-mut">Gateway Fee ({quote?.gatewayFeePercent ?? 0}%)</dt>
-                                                <dd className="font-mono text-fg">{quote ? (currency === "USD" ? `$${(quote.gatewayFeePaise / 100).toFixed(2)}` : formatINR(quote.gatewayFeePaise)) : "₹0.00"}</dd>
-                                            </div>
-                                            {(quote?.discountPaise ?? 0) > 0 && (
-                                                <div className="flex justify-between text-good">
-                                                    <dt>Coupon ({quote?.couponCode})</dt>
-                                                    <dd className="font-mono">-{formatINR(quote!.discountPaise)}</dd>
-                                                </div>
-                                            )}
-                                            <div className="border-t border-line pt-2 flex justify-between text-sm font-semibold">
-                                                <dt className="text-fg">Total Payable</dt>
-                                                <dd className="font-mono text-fg">{quote?.totalPayableFormatted ?? "—"}</dd>
-                                            </div>
-                                            <div className="flex justify-between text-sm font-semibold">
-                                                <dt className="text-accent">Wallet Credit</dt>
-                                                <dd className="font-mono text-good">{quote?.walletCreditFormatted ?? "—"}</dd>
-                                            </div>
-                                        </dl>
-                                    )}
-
-                                    <Button
-                                        className="w-full"
-                                        loading={(busy && activeSlug === "custom-recharge") || quoteLoading}
-                                        disabled={busy || Boolean(blockingWalletPayment) || quoteLoading || Boolean(quoteError) || !quote}
-                                        onClick={() => void checkoutCustomAmount()}
-                                    >
-                                        {blockingWalletPayment
-                                            ? "Confirming pending payment..."
-                                            : activeSlug === "custom-recharge" && checkoutState === "VERIFYING"
-                                                ? "Confirming payment..."
-                                                : `Pay ${quote?.totalPayableFormatted ?? "Now"} via Razorpay`}
-                                    </Button>
-                                </div>
-                            </div>
-                            <div className="flex justify-between text-sm font-semibold">
-                                <dt className="text-accent">Wallet Credit</dt>
-                                <dd className="font-mono text-good">{quote?.walletCreditFormatted ?? "—"}</dd>
-                            </div>
-                        </dl>
-                    )}
-
-                    <Button
-                        className="w-full"
-                        loading={(busy && activeSlug === "custom-recharge") || quoteLoading}
-                        disabled={busy || Boolean(pendingWalletPayment) || quoteLoading || Boolean(quoteError) || !quote}
-                        onClick={() => void checkoutCustomAmount()}
-                    >
-                        {pendingWalletPayment
-                            ? "Confirming pending payment..."
-                            : activeSlug === "custom-recharge" && checkoutState === "VERIFYING"
-                                ? "Confirming payment..."
-                                : `Pay ${quote?.totalPayableFormatted ?? "Now"} via Razorpay`}
-                    </Button>
-                </div>
-        </div>
-            </Card >
-
-        {/* Account Spend Limits & Quick Link to Combo Subscriptions */ }
-        < div className = "grid gap-4 lg:grid-cols-12" >
+            {/* Account Spend Limits & Quick Link to Combo Subscriptions */}
+            <div className="grid gap-4 lg:grid-cols-12">
                 <Card className="lg:col-span-8 p-5 space-y-3">
                     <div className="flex items-center justify-between">
                         <div className="flex items-center gap-2">
@@ -1256,261 +1432,266 @@ function WalletContent() {
                         <ArrowRight className="size-3.5" />
                     </Link>
                 </Card>
-            </div >
-
-                            {packages.length === 0 ? (
-                                <EmptyState icon={<Package className="size-6" />} title="No credit packages configured." />
-                            ) : (
-                                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                                    {packages.map((p) => (
-                                        <Card key={p.slug} className="flex flex-col p-5 border-line hover:border-line2">
-                                            <div className="flex items-start justify-between gap-2">
-                                                <h3 className="text-[15px] font-semibold">{p.name}</h3>
-                                                {p.bonusPaise > 0 && <Badge tone="accent">Bonus</Badge>}
-                                            </div>
-                                            <div className="mt-2 font-mono text-2xl font-semibold tabular-nums">{p.priceFormatted}</div>
-                                            <div className="mt-1 flex-1 text-[12.5px]">
-                                                {p.bonusPaise > 0 ? (
-                                                    <span className="text-good font-medium">
-                                                        +{p.currency === "USD" ? `$${(p.bonusPaise / 100).toFixed(2)}` : formatINR(p.bonusPaise)} bonus ·{" "}
-                                                        {p.totalFormatted} total
-                                                    </span>
-                                                ) : (
-                                                    <span className="text-mut2">100% wallet credit</span>
-                                                )}
-                                            </div>
-                                            <Button
-                                                className="mt-4 w-full"
-                                                size="sm"
-                                                disabled={(busy && activeSlug !== p.slug) || Boolean(blockingWalletPayment)}
-                                                loading={busy && activeSlug === p.slug}
-                                                onClick={() => void checkoutPackage(p)}
-                                            >
-                                                {blockingWalletPayment ? "Confirming pending payment" : `Buy ${p.priceFormatted}`}
-                                            </Button>
-                                        </Card>
-                                    ))}
-                                </div>
-                            )}
-                        </section>
-
-    {
-        packages.length === 0 ? (
-            <EmptyState icon={<Package className="size-6" />} title="No credit packages configured." />
-        ) : (
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                {packages.map((p) => (
-                    <Card key={p.slug} className="flex flex-col p-5 border-line hover:border-line2">
-                        <div className="flex items-start justify-between gap-2">
-                            <h3 className="text-[15px] font-semibold">{p.name}</h3>
-                            {p.bonusPaise > 0 && <Badge tone="accent">Bonus</Badge>}
-                        </div>
-                        <div className="mt-2 font-mono text-2xl font-semibold tabular-nums">{p.priceFormatted}</div>
-                        <div className="mt-1 flex-1 text-[12.5px]">
-                            {p.bonusPaise > 0 ? (
-                                <span className="text-good font-medium">
-                                    +{p.currency === "USD" ? `$${(p.bonusPaise / 100).toFixed(2)}` : formatINR(p.bonusPaise)} bonus ·{" "}
-                                    {p.totalFormatted} total
-                                </span>
-                            ) : (
-                                <span className="text-mut2">100% wallet credit</span>
-                            )}
-                        </div>
-                        <Button
-                            className="mt-4 w-full"
-                            size="sm"
-                            disabled={(busy && activeSlug !== p.slug) || Boolean(pendingWalletPayment)}
-                            loading={busy && activeSlug === p.slug}
-                            onClick={() => void checkoutPackage(p)}
-                        >
-                            {pendingWalletPayment ? "Confirming pending payment" : `Buy ${p.priceFormatted}`}
-                        </Button>
-                    </Card>
-                ))}
             </div>
-        )
-    }
-            </section >
 
-        {/* Transaction Ledger */ }
-        < Card >
-        <div className="border-b border-line px-5 py-3.5">
-            <h2 className="text-sm font-semibold">Transaction Ledger</h2>
-            <p className="mt-0.5 text-[12.5px] text-mut">Append-only. Every wallet credit and token debit is immutable.</p>
-        </div>
-    {
-        wallet.transactions.length === 0 ? (
-            <div className="p-5">
-                <EmptyState icon={<History className="size-6" />} title="No transactions yet." />
-            </div>
-        ) : (
-            <div className="overflow-x-auto">
-                <table className="w-full text-left text-[13px]">
-                    <thead className="text-[11px] uppercase tracking-wide text-mut2">
-                        <tr className="border-b border-line">
-                            <th className="px-5 py-2.5 font-medium">When</th>
-                            <th className="px-3 py-2.5 font-medium">Type</th>
-                            <th className="px-3 py-2.5 font-medium">Amount</th>
-                            <th className="px-3 py-2.5 font-medium">Balance after</th>
-                            <th className="px-5 py-2.5 font-medium">Reference</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        {wallet.transactions.map((t) => (
-                            <tr key={t.id} className="border-b border-line/60 last:border-0 hover:bg-white/[0.03]">
-                                <td className="whitespace-nowrap px-5 py-2.5 text-mut">{timeAgo(t.createdAt)}</td>
-                                <td className="px-3 py-2.5"><Badge tone={txTone[t.type] ?? "neutral"}>{t.type}</Badge></td>
-                                <td className={cx("whitespace-nowrap px-3 py-2.5 font-mono tabular-nums", t.amountPaise >= 0 ? "text-good" : "text-bad")}>
-                                    {t.amountPaise >= 0 ? "+" : "−"}{formatINR(Math.abs(t.amountPaise))}
-                                </td>
-                                <td className="whitespace-nowrap px-3 py-2.5 font-mono tabular-nums text-mut">{formatINR(t.balanceAfterPaise)}</td>
-                                <td className="whitespace-nowrap px-5 py-2.5 font-mono text-[12px] text-mut2">{t.reference ?? "—"}</td>
-                            </tr>
-                        ))}
-                    </tbody>
-                </table>
-            </div>
-        )
-    }
-            </Card >
+            {/* Quick Credit Packs */}
+            <section className="space-y-3">
+                <div className="flex items-center justify-between">
+                    <div>
+                        <h2 className="text-sm font-semibold">Preset Credit Packs ({currency})</h2>
+                        <p className="text-xs text-mut">One-click packs with bonus promotional credits at higher volumes.</p>
+                    </div>
+                    <div className="hidden sm:flex items-center gap-1.5 rounded-full border border-line bg-panel2/60 px-3 py-1 font-mono text-[10.5px] text-mut">
+                        <ShieldCheck className="size-3 text-good" />
+                        <span>Instant Activation</span>
+                    </div>
+                </div>
 
-        {/* Payment History with Downloadable Receipts */ }
-        < Card >
-        <div className="border-b border-line px-5 py-3.5">
-            <h2 className="text-sm font-semibold">Payment History &amp; Receipts</h2>
-            <p className="mt-0.5 text-[12.5px] text-mut">Verified gateway charges with invoice receipts and status tracking.</p>
-        </div>
-    {
-        payments.length === 0 ? (
-            <div className="p-5">
-                <EmptyState icon={<Receipt className="size-6" />} title="No payments yet" body="Recharge from ₹1 above to generate your first receipt." />
-            </div>
-        ) : (
-            <div className="overflow-x-auto">
-                <table className="w-full text-left text-[13px]">
-                    <thead className="text-[11px] uppercase tracking-wide text-mut2">
-                        <tr className="border-b border-line">
-                            <th className="px-5 py-2.5 font-medium">Invoice</th>
-                            <th className="px-3 py-2.5 font-medium">Gateway</th>
-                            <th className="px-3 py-2.5 font-medium">Amount</th>
-                            <th className="px-3 py-2.5 font-medium">Status</th>
-                            <th className="px-3 py-2.5 font-medium">Created</th>
-                            <th className="px-5 py-2.5 font-medium text-right">Receipt</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        {payments.map((p) => (
-                            <tr key={p.id} className="border-b border-line/60 last:border-0 hover:bg-white/[0.03]">
-                                <td className="whitespace-nowrap px-5 py-2.5 font-mono text-[12px]">{p.invoice}</td>
-                                <td className="px-3 py-2.5 text-mut">{p.gateway}</td>
-                                <td className="whitespace-nowrap px-3 py-2.5 font-mono tabular-nums">{p.amountFormatted}</td>
-                                <td className="px-3 py-2.5">
-                                    <div className="flex flex-col items-start gap-0.5">
-                                        <Badge tone={p.status === "captured" ? "good" : p.status === "failed" || p.status === "refunded" || p.needsReview ? "bad" : "neutral"}>
-                                            {p.status === "captured"
-                                                ? p.purchaseType === "subscription"
-                                                    ? "Plan active"
-                                                    : "Wallet credited"
-                                                : p.status === "created" || p.status === "authorized"
-                                                    ? "Confirming payment"
-                                                    : p.status}
-                                        </Badge>
-                                        {(p.failureReason || p.reviewReason) && (
-                                            <span
-                                                className="max-w-[260px] truncate text-[11px] text-bad/80"
-                                                title={p.reviewReason || p.failureReason || ""}
-                                            >
-                                                {p.reviewReason || p.failureReason}
+                {packages.length === 0 ? (
+                    <EmptyState icon={<Package className="size-6" />} title="No credit packages configured." />
+                ) : (
+                    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                        {packages.map((p) => {
+                            const pkgCurrency = (p.currency || currency).toUpperCase() === "USD" ? "USD" : "INR";
+                            const pkgBlocked = pkgCurrency === "USD" && !usdCheckoutSupported;
+                            return (
+                                <Card key={p.slug} className="flex flex-col p-5 border-line hover:border-line2">
+                                    <div className="flex items-start justify-between gap-2">
+                                        <h3 className="text-[15px] font-semibold">{p.name}</h3>
+                                        {p.bonusPaise > 0 && <Badge tone="accent">Bonus</Badge>}
+                                    </div>
+                                    <div className="mt-2 font-mono text-2xl font-semibold tabular-nums">{p.priceFormatted}</div>
+                                    <div className="mt-1 flex-1 text-[12.5px]">
+                                        {p.bonusPaise > 0 ? (
+                                            <span className="text-good font-medium">
+                                                +{formatCurrencyMinor(p.bonusPaise, pkgCurrency)} bonus · {p.totalFormatted} total
                                             </span>
+                                        ) : (
+                                            <span className="text-mut2">100% wallet credit</span>
                                         )}
                                     </div>
-                                </td>
-                                <td className="whitespace-nowrap px-3 py-2.5 text-mut">{timeAgo(p.createdAt)}</td>
-                                <td className="whitespace-nowrap px-5 py-2.5 text-right space-x-1">
-                                    {(p.status === "created" || p.status === "authorized" || p.status === "failed" || p.needsReview) && (
-                                        <Button
-                                            size="sm"
-                                            variant="secondary"
-                                            loading={syncingPaymentId === p.id}
-                                            onClick={() => void syncPaymentStatus(p.id)}
-                                        >
-                                            <RefreshCw className="size-3 mr-1" /> Check payment status
-                                        </Button>
-                                    )}
-                                    <Button size="sm" variant="ghost" onClick={() => void openStoredReceipt(p.id)}>
-                                        <Download className="size-3.5 mr-1" /> Receipt
+                                    <Button
+                                        className="mt-4 w-full"
+                                        size="sm"
+                                        disabled={(busy && activeSlug !== p.slug) || Boolean(blockingWalletPayment) || pkgBlocked}
+                                        loading={busy && activeSlug === p.slug}
+                                        onClick={() => void checkoutPackage(p)}
+                                    >
+                                        {pkgBlocked
+                                            ? "Pay in INR (USD pending)"
+                                            : blockingWalletPayment
+                                                ? "Confirming pending payment"
+                                                : `Buy ${p.priceFormatted}`}
                                     </Button>
-                                </td>
-                            </tr>
-                        ))}
-                    </tbody>
-                </table>
-            </div>
-        )
-    }
-            </Card >
-
-        {/* Receipt Modal */ }
-        < Modal open = {!!receipt
-} onClose = {() => setReceipt(null)} title = "Payment Receipt" >
-    { receipt && (
-        <div className="space-y-4">
-            <div className="flex items-center gap-2 rounded-lg border border-good/30 bg-good/10 p-3 text-good text-sm">
-                <CheckCircle2 className="size-5 shrink-0" />
-                <div>
-                    <p className="font-semibold">Payment Confirmed &amp; Verified</p>
-                    <p className="text-[12px] text-good/80">Server-verified Razorpay transaction recorded in your ledger.</p>
-                </div>
-            </div>
-
-            <div className="rounded-xl border border-line bg-panel2/60 p-4 font-mono text-xs space-y-2">
-                <div className="flex justify-between border-b border-line/60 pb-2">
-                    <span className="text-mut">Invoice #:</span>
-                    <span className="font-bold text-fg">{receipt.invoice}</span>
-                </div>
-                <div className="flex justify-between border-b border-line/60 pb-2">
-                    <span className="text-mut">Payment ID:</span>
-                    <span className="text-fg">{receipt.gatewayPaymentId || receipt.paymentId}</span>
-                </div>
-                {receipt.orderId && (
-                    <div className="flex justify-between border-b border-line/60 pb-2">
-                        <span className="text-mut">Order ID:</span>
-                        <span className="text-fg">{receipt.orderId}</span>
+                                </Card>
+                            );
+                        })}
                     </div>
                 )}
-                <div className="flex justify-between border-b border-line/60 pb-2">
-                    <span className="text-mut">Item:</span>
-                    <span className="text-fg">{receipt.packageName}</span>
-                </div>
-                <div className="flex justify-between border-b border-line/60 pb-2">
-                    <span className="text-mut">Amount Paid:</span>
-                    <span className="font-bold text-fg">{receipt.amountFormatted}</span>
-                </div>
-                <div className="flex justify-between border-b border-line/60 pb-2">
-                    <span className="text-mut">Credits / Value:</span>
-                    <span className="font-bold text-good">{receipt.creditsFormatted}</span>
-                </div>
-                <div className="flex justify-between">
-                    <span className="text-mut">Account:</span>
-                    <span className="text-fg">{receipt.userEmail}</span>
-                </div>
-            </div>
+            </section>
 
-            <div className="flex flex-wrap justify-end gap-2 pt-2">
-                <Button variant="secondary" size="sm" onClick={() => downloadReceiptText(receipt)}>
-                    <Download className="size-3.5 mr-1.5" /> Download .txt
-                </Button>
-                <Button variant="ghost" size="sm" onClick={() => { if (typeof window !== "undefined") window.print(); }}>
-                    <Printer className="size-3.5 mr-1.5" /> Print
-                </Button>
-                <Button size="sm" onClick={() => setReceipt(null)}>
-                    Done
-                </Button>
-            </div>
+            {/* Transaction Ledger */}
+            <Card>
+                <div className="border-b border-line px-5 py-3.5">
+                    <h2 className="text-sm font-semibold">Transaction Ledger</h2>
+                    <p className="mt-0.5 text-[12.5px] text-mut">Append-only. Every wallet credit and token debit is immutable.</p>
+                </div>
+                {wallet.transactions.length === 0 ? (
+                    <div className="p-5">
+                        <EmptyState icon={<History className="size-6" />} title="No transactions yet." />
+                    </div>
+                ) : (
+                    <div className="overflow-x-auto">
+                        <table className="w-full text-left text-[13px]">
+                            <thead className="text-[11px] uppercase tracking-wide text-mut2">
+                                <tr className="border-b border-line">
+                                    <th className="px-5 py-2.5 font-medium">When</th>
+                                    <th className="px-3 py-2.5 font-medium">Type</th>
+                                    <th className="px-3 py-2.5 font-medium">Amount</th>
+                                    <th className="px-3 py-2.5 font-medium">Balance after</th>
+                                    <th className="px-5 py-2.5 font-medium">Reference</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {wallet.transactions.map((t) => (
+                                    <tr key={t.id} className="border-b border-line/60 last:border-0 hover:bg-white/[0.03]">
+                                        <td className="whitespace-nowrap px-5 py-2.5 text-mut">{timeAgo(t.createdAt)}</td>
+                                        <td className="px-3 py-2.5"><Badge tone={txTone[t.type] ?? "neutral"}>{t.type}</Badge></td>
+                                        <td className={cx("whitespace-nowrap px-3 py-2.5 font-mono tabular-nums", t.amountPaise >= 0 ? "text-good" : "text-bad")}>
+                                            {t.amountPaise >= 0 ? "+" : "−"}{formatINR(Math.abs(t.amountPaise))}
+                                        </td>
+                                        <td className="whitespace-nowrap px-3 py-2.5 font-mono tabular-nums text-mut">{formatINR(t.balanceAfterPaise)}</td>
+                                        <td className="whitespace-nowrap px-5 py-2.5 font-mono text-[12px] text-mut2">{t.reference ?? "—"}</td>
+                                    </tr>
+                                ))}
+                            </tbody>
+                        </table>
+                    </div>
+                )}
+            </Card>
+
+            {/* Payment History with Downloadable Receipts */}
+            <Card>
+                <div className="border-b border-line px-5 py-3.5">
+                    <h2 className="text-sm font-semibold">Payment History &amp; Receipts</h2>
+                    <p className="mt-0.5 text-[12.5px] text-mut">Verified gateway charges with invoice receipts and status tracking.</p>
+                </div>
+                {payments.length === 0 ? (
+                    <div className="p-5">
+                        <EmptyState icon={<Receipt className="size-6" />} title="No payments yet" body="Recharge from ₹1 above to generate your first receipt." />
+                    </div>
+                ) : (
+                    <div className="overflow-x-auto">
+                        <table className="w-full text-left text-[13px]">
+                            <thead className="text-[11px] uppercase tracking-wide text-mut2">
+                                <tr className="border-b border-line">
+                                    <th className="px-5 py-2.5 font-medium">Invoice</th>
+                                    <th className="px-3 py-2.5 font-medium">Gateway</th>
+                                    <th className="px-3 py-2.5 font-medium">Amount</th>
+                                    <th className="px-3 py-2.5 font-medium">Status</th>
+                                    <th className="px-3 py-2.5 font-medium">Created</th>
+                                    <th className="px-5 py-2.5 font-medium text-right">Receipt</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {payments.map((p) => (
+                                    <tr key={p.id} className="border-b border-line/60 last:border-0 hover:bg-white/[0.03]">
+                                        <td className="whitespace-nowrap px-5 py-2.5 font-mono text-[12px]">{p.invoice}</td>
+                                        <td className="px-3 py-2.5 text-mut">{p.gateway}</td>
+                                        <td className="whitespace-nowrap px-3 py-2.5 font-mono tabular-nums">{p.amountFormatted}</td>
+                                        <td className="px-3 py-2.5">
+                                            <div className="flex flex-col items-start gap-0.5">
+                                                <Badge tone={p.status === "captured" ? "good" : p.status === "failed" || p.status === "refunded" || p.needsReview ? "bad" : "neutral"}>
+                                                    {p.status === "captured"
+                                                        ? p.purchaseType === "subscription"
+                                                            ? "Plan active"
+                                                            : "Wallet credited"
+                                                        : p.status === "created" || p.status === "authorized"
+                                                            ? "Confirming payment"
+                                                            : p.status}
+                                                </Badge>
+                                                {(p.failureReason || p.reviewReason) && (
+                                                    <span
+                                                        className="max-w-[260px] truncate text-[11px] text-bad/80"
+                                                        title={p.reviewReason || p.failureReason || ""}
+                                                    >
+                                                        {p.reviewReason || p.failureReason}
+                                                    </span>
+                                                )}
+                                            </div>
+                                        </td>
+                                        <td className="whitespace-nowrap px-3 py-2.5 text-mut">{timeAgo(p.createdAt)}</td>
+                                        <td className="whitespace-nowrap px-5 py-2.5 text-right space-x-1">
+                                            {(p.status === "created" || p.status === "authorized" || p.status === "failed" || p.needsReview) && (
+                                                <Button
+                                                    size="sm"
+                                                    variant="secondary"
+                                                    loading={syncingPaymentId === p.id}
+                                                    onClick={() => void syncPaymentStatus(p.id)}
+                                                >
+                                                    <RefreshCw className="size-3 mr-1" /> Check payment status
+                                                </Button>
+                                            )}
+                                            <Button size="sm" variant="ghost" onClick={() => void openStoredReceipt(p.id)}>
+                                                <Download className="size-3.5 mr-1" /> Receipt
+                                            </Button>
+                                        </td>
+                                    </tr>
+                                ))}
+                            </tbody>
+                        </table>
+                    </div>
+                )}
+            </Card>
+
+            {/* Receipt Modal */}
+            <Modal open={!!receipt} onClose={() => setReceipt(null)} title="Payment Receipt">
+                {receipt && (
+                    <div className="space-y-4">
+                        <div className="flex items-center gap-2 rounded-lg border border-good/30 bg-good/10 p-3 text-good text-sm">
+                            <CheckCircle2 className="size-5 shrink-0" />
+                            <div>
+                                <p className="font-semibold">Payment Confirmed &amp; Verified</p>
+                                <p className="text-[12px] text-good/80">Server-verified Razorpay transaction recorded in your ledger.</p>
+                            </div>
+                        </div>
+
+                        <div className="rounded-xl border border-line bg-panel2/60 p-4 font-mono text-xs space-y-2">
+                            <div className="flex justify-between border-b border-line/60 pb-2">
+                                <span className="text-mut">Invoice #:</span>
+                                <span className="font-bold text-fg">{receipt.invoice}</span>
+                            </div>
+                            <div className="flex justify-between border-b border-line/60 pb-2">
+                                <span className="text-mut">Payment ID:</span>
+                                <span className="text-fg">{receipt.gatewayPaymentId || receipt.paymentId}</span>
+                            </div>
+                            {receipt.orderId && (
+                                <div className="flex justify-between border-b border-line/60 pb-2">
+                                    <span className="text-mut">Order ID:</span>
+                                    <span className="text-fg">{receipt.orderId}</span>
+                                </div>
+                            )}
+                            <div className="flex justify-between border-b border-line/60 pb-2">
+                                <span className="text-mut">Item:</span>
+                                <span className="text-fg">{receipt.packageName}</span>
+                            </div>
+                            <div className="flex justify-between border-b border-line/60 pb-2">
+                                <span className="text-mut">Currency:</span>
+                                <span className="text-fg">{receipt.currency}</span>
+                            </div>
+                            {receipt.baseAmountFormatted && (
+                                <div className="flex justify-between border-b border-line/60 pb-2">
+                                    <span className="text-mut">Base Amount:</span>
+                                    <span className="text-fg">{receipt.baseAmountFormatted}</span>
+                                </div>
+                            )}
+                            {isNonZeroFormattedAmount(receipt.discountFormatted) && (
+                                <div className="flex justify-between border-b border-line/60 pb-2 text-good">
+                                    <span>Discount:</span>
+                                    <span>-{receipt.discountFormatted}</span>
+                                </div>
+                            )}
+                            {isNonZeroFormattedAmount(receipt.taxFormatted) && (
+                                <div className="flex justify-between border-b border-line/60 pb-2">
+                                    <span className="text-mut">Tax:</span>
+                                    <span className="text-fg">{receipt.taxFormatted}</span>
+                                </div>
+                            )}
+                            {isNonZeroFormattedAmount(receipt.gatewayFeeFormatted) && (
+                                <div className="flex justify-between border-b border-line/60 pb-2">
+                                    <span className="text-mut">Gateway Fee:</span>
+                                    <span className="text-fg">{receipt.gatewayFeeFormatted}</span>
+                                </div>
+                            )}
+                            <div className="flex justify-between border-b border-line/60 pb-2">
+                                <span className="text-mut">Amount Paid:</span>
+                                <span className="font-bold text-fg">{receipt.amountFormatted}</span>
+                            </div>
+                            <div className="flex justify-between border-b border-line/60 pb-2">
+                                <span className="text-mut">Credits / Value:</span>
+                                <span className="font-bold text-good">{receipt.creditsFormatted}</span>
+                            </div>
+                            <div className="flex justify-between">
+                                <span className="text-mut">Account:</span>
+                                <span className="text-fg">{receipt.userEmail}</span>
+                            </div>
+                        </div>
+
+                        <div className="flex flex-wrap justify-end gap-2 pt-2">
+                            <Button variant="secondary" size="sm" onClick={() => downloadReceiptText(receipt)}>
+                                <Download className="size-3.5 mr-1.5" /> Download .txt
+                            </Button>
+                            <Button variant="ghost" size="sm" onClick={() => { if (typeof window !== "undefined") window.print(); }}>
+                                <Printer className="size-3.5 mr-1.5" /> Print
+                            </Button>
+                            <Button size="sm" onClick={() => setReceipt(null)}>
+                                Done
+                            </Button>
+                        </div>
+                    </div>
+                )}
+            </Modal>
         </div>
-    )}
-            </Modal >
-        </div >
     );
 }
 

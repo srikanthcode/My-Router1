@@ -3,10 +3,12 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import {
+  AlertTriangle,
   ArrowRight,
   Building2,
   Check,
   ChevronDown,
+  Clock,
   Cpu,
   ShieldCheck,
   Sparkles,
@@ -14,6 +16,7 @@ import {
 } from "lucide-react";
 import { Badge, Button, Card, Input, Modal, useToast } from "@/components/ui";
 import { cx } from "@/lib/api";
+import { DEFAULT_USD_TO_INR_RATE } from "@/lib/pricing-engine";
 import {
   DEFAULT_PLANS,
   DEFAULT_PLANS_USD,
@@ -24,6 +27,7 @@ import {
 
 interface RechargeQuoteResponse {
   supported: boolean;
+  usdCheckoutSupported?: boolean;
   reason?: string;
   currency: "INR" | "USD";
   baseAmountMinor: number;
@@ -46,6 +50,15 @@ interface RechargeQuoteResponse {
 
 const QUICK_AMOUNTS_INR = [1, 5, 10, 20, 50, 100, 200, 500, 1000];
 const QUICK_AMOUNTS_USD = [1, 2, 5, 10, 25, 50];
+
+function formatCurrencyMinor(minor: number, currency: "INR" | "USD"): string {
+  return `${currency === "USD" ? "$" : "₹"}${(minor / 100).toFixed(2)}`;
+}
+
+function convertPaiseToUsdCents(paise: number, usdRate: number): number {
+  if (paise <= 0) return 0;
+  return Math.max(100, Math.ceil(paise / usdRate));
+}
 
 const DEFAULT_COMBO_MODELS: PlanModelDetail[] = [
   { slug: "gpt-oss-20b", name: "GPT-OSS 20B", status: "active" },
@@ -132,7 +145,14 @@ export function PricingContent({ initialPlans }: { initialPlans: PlansApiRespons
       })
       .then((q) => {
         setQuote(q);
-        setQuoteError(q.supported === false ? q.reason || "Amount is outside gateway limits." : null);
+        setQuoteError(
+          q.supported === false
+            ? q.reason ||
+                (currency === "USD" && q.usdCheckoutSupported === false
+                  ? "USD / International cards pending activation — pay in INR (UPI / Domestic Cards / NetBanking)."
+                  : "Amount is outside gateway limits.")
+            : null,
+        );
       })
       .catch((err: unknown) => {
         if ((err as { name?: string })?.name === "AbortError") return;
@@ -144,10 +164,15 @@ export function PricingContent({ initialPlans }: { initialPlans: PlansApiRespons
     return () => ctrl.abort();
   }, [customRupeesInput, currency, appliedCoupon]);
 
-  const cfg = plansData?.config;
+  const cfg = plansData?.config as (PlansApiResponse["config"] & { usdCheckoutSupported?: boolean }) | undefined;
   const dailyAllowance = cfg?.dailyAllowanceTokens ?? 1_000_000;
   const quotaTimezone = cfg?.dailyQuotaTimezone ?? "Asia/Kolkata";
-  const usdRate = cfg?.usdToInrRate ?? 85;
+  const usdRate = quote?.usdToInrRate ?? cfg?.usdToInrRate ?? DEFAULT_USD_TO_INR_RATE;
+  const usdCheckoutSupported =
+    quote?.usdCheckoutSupported === false || cfg?.usdCheckoutSupported === false
+      ? false
+      : (quote?.usdCheckoutSupported ?? cfg?.usdCheckoutSupported);
+  const isUsdCheckoutBlocked = currency === "USD" && (usdCheckoutSupported === false || quote?.supported === false);
 
   const freeModels: PlanModelDetail[] =
     cfg?.freeEligibleModelDetails && cfg.freeEligibleModelDetails.length > 0
@@ -168,7 +193,7 @@ export function PricingContent({ initialPlans }: { initialPlans: PlansApiRespons
     plansData?.items && plansData.items.length > 0
       ? plansData.items.map((p) => {
           if (currency === "USD") {
-            const usdCents = p.priceUsdCents ?? (p.pricePaise > 0 ? Math.max(100, Math.ceil(p.pricePaise / usdRate)) : 0);
+            const usdCents = p.priceUsdCents ?? convertPaiseToUsdCents(p.pricePaise, usdRate);
             return {
               ...p,
               currency: "USD",
@@ -311,6 +336,20 @@ export function PricingContent({ initialPlans }: { initialPlans: PlansApiRespons
             <ArrowRight className="size-3.5" />
           </a>
         </div>
+
+        {isUsdCheckoutBlocked && (
+          <div className="mx-auto mt-5 flex max-w-2xl flex-wrap items-center justify-between gap-3 rounded-xl border border-warn/50 bg-warn/10 px-4 py-3 text-left text-xs">
+            <div className="flex items-start gap-2">
+              <AlertTriangle className="mt-0.5 size-4 shrink-0 text-warn" />
+              <span className="text-fg">
+                <strong>USD / International cards pending activation</strong> — pay in INR (UPI / Domestic Cards / NetBanking).
+              </span>
+            </div>
+            <Button size="sm" onClick={() => setCurrency("INR")}>
+              Switch to INR (₹)
+            </Button>
+          </div>
+        )}
       </header>
 
       {/* 2. Pay Only for What You Use — Custom Recharge Widget (₹1 Minimum) */}
@@ -418,16 +457,25 @@ export function PricingContent({ initialPlans }: { initialPlans: PlansApiRespons
                           { id: "card", label: "Debit & Credit Cards", supported: true },
                           { id: "netbanking", label: "NetBanking", supported: true },
                         ]
-                      : [{ id: "card", label: "International Cards (Visa, Mastercard, Amex)", supported: true }])
-                  ).map((m) => (
-                    <span
-                      key={m.id}
-                      className="inline-flex items-center gap-1.5 rounded-md border border-line2 bg-panel px-2.5 py-1 text-[11.5px] text-mut"
-                    >
-                      <Check className="size-3 text-good" />
-                      {m.label}
-                    </span>
-                  ))}
+                      : [{ id: "card", label: "International Cards (Visa, Mastercard, Amex)", supported: !isUsdCheckoutBlocked }])
+                  ).map((m) => {
+                    const supported = m.supported !== false && !(currency === "USD" && usdCheckoutSupported === false);
+                    return (
+                      <span
+                        key={m.id}
+                        className={cx(
+                          "inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[11.5px]",
+                          supported
+                            ? "border-line2 bg-panel text-mut"
+                            : "border-warn/40 bg-warn/10 text-warn",
+                        )}
+                      >
+                        {supported ? <Check className="size-3 text-good" /> : <Clock className="size-3 text-warn" />}
+                        {m.label}
+                        {!supported ? " (pending)" : ""}
+                      </span>
+                    );
+                  })}
                 </div>
               </div>
             </div>
@@ -456,25 +504,25 @@ export function PricingContent({ initialPlans }: { initialPlans: PlansApiRespons
                   <div className="flex justify-between">
                     <dt className="text-mut">Tax ({quote?.taxPercent ?? 0}%)</dt>
                     <dd className="font-mono text-fg">
-                      {quote ? (currency === "USD" ? `$${(quote.taxPaise / 100).toFixed(2)}` : `₹${(quote.taxPaise / 100).toFixed(2)}`) : "₹0.00"}
+                      {formatCurrencyMinor(quote ? quote.taxPaise : 0, currency)}
                     </dd>
                   </div>
                   <div className="flex justify-between">
                     <dt className="text-mut">Gateway Fee ({quote?.gatewayFeePercent ?? 0}%)</dt>
                     <dd className="font-mono text-fg">
-                      {quote ? (currency === "USD" ? `$${(quote.gatewayFeePaise / 100).toFixed(2)}` : `₹${(quote.gatewayFeePaise / 100).toFixed(2)}`) : "₹0.00"}
+                      {formatCurrencyMinor(quote ? quote.gatewayFeePaise : 0, currency)}
                     </dd>
                   </div>
                   {(quote?.discountPaise ?? 0) > 0 && (
                     <div className="flex justify-between text-good">
                       <dt>Coupon Discount ({quote?.couponCode})</dt>
-                      <dd className="font-mono">-₹{(quote!.discountPaise / 100).toFixed(2)}</dd>
+                      <dd className="font-mono">-{formatCurrencyMinor(quote!.discountPaise, currency)}</dd>
                     </div>
                   )}
                   {(quote?.bonusPaise ?? 0) > 0 && (
                     <div className="flex justify-between text-accent">
                       <dt>Bonus Credits</dt>
-                      <dd className="font-mono">+₹{(quote!.bonusPaise / 100).toFixed(2)}</dd>
+                      <dd className="font-mono">+{formatCurrencyMinor(quote!.bonusPaise, currency)}</dd>
                     </div>
                   )}
                   <div className="border-t border-line pt-2.5 flex justify-between text-sm font-semibold">
@@ -490,15 +538,24 @@ export function PricingContent({ initialPlans }: { initialPlans: PlansApiRespons
                 </dl>
               )}
 
-              <Link
-                href={signedIn ? walletDeepLink : `/login?next=${encodeURIComponent(walletDeepLink)}`}
-                className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-lg bg-accent px-5 text-sm font-medium text-accent-ink transition-colors hover:bg-accent2"
-              >
-                <span>
-                  {signedIn ? `Recharge ${quote?.baseFormatted ?? `₹${validRechargeMajor ? parsedMajor : 1}`} Now` : "Sign In to Recharge Wallet"}
-                </span>
-                <ArrowRight className="size-4" />
-              </Link>
+              {isUsdCheckoutBlocked ? (
+                <Button className="w-full" onClick={() => setCurrency("INR")}>
+                  <span>Pay in INR (USD pending activation)</span>
+                  <ArrowRight className="size-4 ml-1.5" />
+                </Button>
+              ) : (
+                <Link
+                  href={signedIn ? walletDeepLink : `/login?next=${encodeURIComponent(walletDeepLink)}`}
+                  className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-lg bg-accent px-5 text-sm font-medium text-accent-ink transition-colors hover:bg-accent2"
+                >
+                  <span>
+                    {signedIn
+                      ? `Recharge ${quote?.baseFormatted ?? `${currency === "USD" ? "$" : "₹"}${validRechargeMajor ? parsedMajor : 1}`} Now`
+                      : "Sign In to Recharge Wallet"}
+                  </span>
+                  <ArrowRight className="size-4" />
+                </Link>
+              )}
               <p className="text-[11px] text-center text-mut2">
                 Instant Razorpay server-verified credit · Unused balance never expires
               </p>
@@ -570,16 +627,22 @@ export function PricingContent({ initialPlans }: { initialPlans: PlansApiRespons
                 ))}
               </ul>
 
-              <Link
-                href={
-                  signedIn
-                    ? `/dashboard/subscriptions?plan=ai-text-combo&currency=${currency}`
-                    : `/login?next=${encodeURIComponent(`/dashboard/subscriptions?plan=ai-text-combo&currency=${currency}`)}`
-                }
-                className="inline-flex h-11 w-full items-center justify-center rounded-lg bg-accent px-5 text-sm font-medium text-accent-ink transition-colors hover:bg-accent2"
-              >
-                Activate AI Text Combo ({comboPlan.priceFormatted})
-              </Link>
+              {isUsdCheckoutBlocked ? (
+                <Button className="w-full" onClick={() => setCurrency("INR")}>
+                  Pay in INR (USD pending activation)
+                </Button>
+              ) : (
+                <Link
+                  href={
+                    signedIn
+                      ? `/dashboard/subscriptions?plan=ai-text-combo&currency=${currency}`
+                      : `/login?next=${encodeURIComponent(`/dashboard/subscriptions?plan=ai-text-combo&currency=${currency}`)}`
+                  }
+                  className="inline-flex h-11 w-full items-center justify-center rounded-lg bg-accent px-5 text-sm font-medium text-accent-ink transition-colors hover:bg-accent2"
+                >
+                  Activate AI Text Combo ({comboPlan.priceFormatted})
+                </Link>
+              )}
             </div>
           </div>
 
@@ -684,6 +747,10 @@ export function PricingContent({ initialPlans }: { initialPlans: PlansApiRespons
                     <Button variant="secondary" className="w-full" onClick={() => { setInquiryDone(false); setInquiryOpen(true); }}>
                       <Building2 className="size-3.5 mr-1.5" />
                       Contact Sales
+                    </Button>
+                  ) : isUsdCheckoutBlocked ? (
+                    <Button variant={isCombo ? "primary" : "secondary"} className="w-full" onClick={() => setCurrency("INR")}>
+                      Pay in INR (USD pending)
                     </Button>
                   ) : (
                     <Link
