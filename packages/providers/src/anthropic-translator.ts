@@ -64,7 +64,8 @@ export function translateAnthropicToOpenAiRequest(
 
     if (role === "user") {
       if (Array.isArray(content)) {
-        const textParts: string[] = [];
+        const userParts: Array<Record<string, unknown>> = [];
+        let hasImage = false;
         for (const block of content) {
           if (!block || typeof block !== "object") continue;
           if (block.type === "tool_result") {
@@ -79,14 +80,43 @@ export function translateAnthropicToOpenAiRequest(
               content: resultContent,
             });
           } else if (block.type === "text") {
-            textParts.push(block.text || "");
+            userParts.push({ type: "text", text: block.text || "" });
           } else if (block.type === "image") {
-            // Forward image block
-            textParts.push(JSON.stringify(block));
+            const source = (block as { source?: { type?: string; media_type?: string; data?: string; url?: string } }).source;
+            if (source?.type === "base64" && typeof source.data === "string") {
+              const mediaType = source.media_type || "image/png";
+              userParts.push({
+                type: "image_url",
+                image_url: { url: `data:${mediaType};base64,${source.data}` },
+              });
+              hasImage = true;
+            } else if (source?.type === "url" && typeof source.url === "string") {
+              userParts.push({
+                type: "image_url",
+                image_url: { url: source.url },
+              });
+              hasImage = true;
+            } else if (typeof (block as { url?: unknown }).url === "string") {
+              userParts.push({
+                type: "image_url",
+                image_url: { url: (block as { url: string }).url },
+              });
+              hasImage = true;
+            }
+          } else if (block.type === "image_url") {
+            userParts.push({ type: "image_url", image_url: (block as { image_url: unknown }).image_url });
+            hasImage = true;
           }
         }
-        if (textParts.length > 0) {
-          openAiMessages.push({ role: "user", content: textParts.join("\n\n") });
+        if (userParts.length > 0) {
+          if (hasImage) {
+            openAiMessages.push({ role: "user", content: userParts });
+          } else {
+            openAiMessages.push({
+              role: "user",
+              content: userParts.map((p) => String(p.text ?? "")).join("\n\n"),
+            });
+          }
         }
       } else {
         openAiMessages.push({ role: "user", content: typeof content === "string" ? content : "" });
@@ -192,7 +222,7 @@ export function translateOpenAiToAnthropicResponse(
   const contentBlocks: Array<Record<string, unknown>> = [];
 
   // 1. Thinking / reasoning_content block
-  const reasoning = message.reasoning_content || message.reasoning;
+  const reasoning = message.reasoning_content || message.reasoning || message.thinking;
   if (reasoning) {
     contentBlocks.push({
       type: "thinking",
@@ -229,7 +259,9 @@ export function translateOpenAiToAnthropicResponse(
     stopReason = "end_turn";
   }
 
-  const usage = (openAiRes.usage as Record<string, number> | undefined) || {};
+  const usage = (openAiRes.usage as Record<string, unknown> | undefined) || {};
+  const promptTokens = typeof usage.prompt_tokens === "number" ? usage.prompt_tokens : 0;
+  const completionTokens = typeof usage.completion_tokens === "number" ? usage.completion_tokens : 0;
 
   return {
     id: `msg_${Math.random().toString(36).slice(2, 14)}`,
@@ -240,8 +272,8 @@ export function translateOpenAiToAnthropicResponse(
     stop_reason: stopReason,
     stop_sequence: null,
     usage: {
-      input_tokens: usage.prompt_tokens || 10,
-      output_tokens: usage.completion_tokens || 20,
+      input_tokens: promptTokens,
+      output_tokens: completionTokens,
     },
   };
 }
@@ -257,9 +289,12 @@ export class AnthropicStreamTranslator {
   private activeBlockType: "thinking" | "text" | "tool_use" | null = null;
   private activeBlockIndex: number | null = null;
   private toolIndexToBlockIndex: Map<number, number> = new Map();
+  private fallbackIdToIndex: Map<string, number> = new Map();
+  private nextFallbackToolIndex = 0;
+  private activeFallbackToolIndex: number | null = null;
   private sawToolCall = false;
   private finishReason = "stop";
-  private inputTokens = 15;
+  private inputTokens = 0;
   private outputTokens = 0;
 
   constructor(model: string) {
@@ -268,12 +303,16 @@ export class AnthropicStreamTranslator {
   }
 
   public *processChunk(chunkObj: Record<string, unknown>): Generator<string> {
+    if (chunkObj.usage && typeof (chunkObj.usage as any).prompt_tokens === "number") {
+      this.inputTokens = (chunkObj.usage as any).prompt_tokens;
+    }
+    if (chunkObj.usage && typeof (chunkObj.usage as any).completion_tokens === "number") {
+      this.outputTokens = (chunkObj.usage as any).completion_tokens;
+    }
+
     // 1. Emit message_start on the very first upstream chunk
     if (!this.messageStarted) {
       this.messageStarted = true;
-      if (chunkObj.usage && typeof (chunkObj.usage as any).prompt_tokens === "number") {
-        this.inputTokens = (chunkObj.usage as any).prompt_tokens;
-      }
       yield `event: message_start\ndata: ${JSON.stringify({
         type: "message_start",
         message: {
@@ -284,13 +323,9 @@ export class AnthropicStreamTranslator {
           content: [],
           stop_reason: null,
           stop_sequence: null,
-          usage: { input_tokens: this.inputTokens, output_tokens: 1 },
+          usage: { input_tokens: this.inputTokens, output_tokens: 0 },
         },
       })}\n\n`;
-    }
-
-    if (chunkObj.usage && typeof (chunkObj.usage as any).completion_tokens === "number") {
-      this.outputTokens = (chunkObj.usage as any).completion_tokens;
     }
 
     const choices = Array.isArray(chunkObj.choices) ? chunkObj.choices : [];
@@ -304,7 +339,7 @@ export class AnthropicStreamTranslator {
     const delta = choice.delta || {};
 
     // 2. Handle Reasoning / Thinking delta
-    const reasoning = delta.reasoning_content || delta.reasoning;
+    const reasoning = delta.reasoning_content || delta.reasoning || delta.thinking;
     if (reasoning) {
       if (this.activeBlockType !== "thinking") {
         yield* this.closeActiveBlock();
@@ -349,7 +384,27 @@ export class AnthropicStreamTranslator {
     const toolCalls = Array.isArray(delta.tool_calls) ? delta.tool_calls : [];
     for (const tc of toolCalls) {
       this.sawToolCall = true;
-      const tcIndex = typeof tc.index === "number" ? tc.index : 0;
+      let tcIndex: number;
+      if (typeof tc.index === "number") {
+        tcIndex = tc.index;
+        this.nextFallbackToolIndex = Math.max(this.nextFallbackToolIndex, tcIndex + 1);
+        this.activeFallbackToolIndex = tcIndex;
+        if (tc.id) this.fallbackIdToIndex.set(tc.id, tcIndex);
+      } else if (tc.id) {
+        const existingIdx = this.fallbackIdToIndex.get(tc.id);
+        if (existingIdx !== undefined) {
+          tcIndex = existingIdx;
+        } else {
+          tcIndex = this.nextFallbackToolIndex++;
+          this.fallbackIdToIndex.set(tc.id, tcIndex);
+        }
+        this.activeFallbackToolIndex = tcIndex;
+      } else {
+        if (this.activeFallbackToolIndex === null) {
+          this.activeFallbackToolIndex = this.nextFallbackToolIndex++;
+        }
+        tcIndex = this.activeFallbackToolIndex;
+      }
       let blockIdx = this.toolIndexToBlockIndex.get(tcIndex);
 
       if (blockIdx === undefined) {
@@ -411,7 +466,10 @@ export class AnthropicStreamTranslator {
     yield `event: message_delta\ndata: ${JSON.stringify({
       type: "message_delta",
       delta: { stop_reason: stopReason, stop_sequence: null },
-      usage: { output_tokens: Math.max(1, this.outputTokens) },
+      usage: {
+        output_tokens: this.outputTokens,
+        ...(this.inputTokens > 0 ? { input_tokens: this.inputTokens } : {}),
+      },
     })}\n\n`;
 
     yield `event: message_stop\ndata: ${JSON.stringify({ type: "message_stop" })}\n\n`;

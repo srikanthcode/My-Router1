@@ -105,8 +105,7 @@ export class CapabilityMatcher {
     profile: FrontendModelProfile,
     req: UserRequestRequirements
   ): CapabilityMatchResult {
-    const matched: (keyof CapabilityProfile)[][] = [];
-    const missing: (keyof CapabilityProfile)[] = [];
+    const matched = new Set<keyof CapabilityProfile>(profile.routingPolicy.requiredCapabilities);
     const reasons: string[] = [];
     let score = 1000;
 
@@ -121,13 +120,14 @@ export class CapabilityMatcher {
           reasons: ["Backend lacks required vision capability for image processing."],
         };
       }
+      matched.add("vision");
       score += 200;
       reasons.push("vision verified");
     }
 
     // 2. Strict Tool Calling Check
     if (req.requiresTools) {
-      if (backend.capabilities.tool_calling !== "supported") {
+      if (backend.supportsNativeTools === false || backend.capabilities.tool_calling !== "supported") {
         return {
           isCompatible: false,
           score: -10000,
@@ -136,6 +136,7 @@ export class CapabilityMatcher {
           reasons: ["Backend does not support structured tool calling."],
         };
       }
+      matched.add("tool_calling");
       score += 150;
       reasons.push("tool calling verified");
     }
@@ -143,9 +144,11 @@ export class CapabilityMatcher {
     // 3. Strict Tamil / Multilingual Check
     if (req.requiresTamil) {
       if (backend.capabilities.tamil_language === "supported") {
+        matched.add("tamil_language");
         score += 300;
         reasons.push("native Tamil verified");
       } else if (backend.capabilities.multilingual === "supported") {
+        matched.add("multilingual");
         score += 100;
         reasons.push("multilingual compatible for Tamil");
       } else {
@@ -159,10 +162,34 @@ export class CapabilityMatcher {
       }
     }
 
-    // 4. Required capabilities specified by profile routing policy
+    // 4. Reasoning & Coding preference checks
+    if (req.requiresReasoning) {
+      if (backend.supportsReasoning === false || backend.capabilities.reasoning === "unsupported") {
+        return {
+          isCompatible: false,
+          score: -5000,
+          matchedCapabilities: [],
+          missingCapabilities: ["reasoning"],
+          reasons: ["Backend does not support reasoning."],
+        };
+      }
+      if (backend.capabilities.reasoning === "supported" || backend.supportsReasoning) {
+        matched.add("reasoning");
+        score += 100;
+        reasons.push("reasoning verified");
+      }
+    }
+
+    if (req.requiresCoding && backend.capabilities.coding === "supported") {
+      matched.add("coding");
+      score += 80;
+      reasons.push("coding verified");
+    }
+
+    // 5. Required capabilities specified by profile routing policy
     for (const cap of profile.routingPolicy.requiredCapabilities) {
       const capStatus = backend.capabilities[cap];
-      if (capStatus === "unsupported") {
+      if (capStatus === "unsupported" || (cap === "tool_calling" && backend.supportsNativeTools === false)) {
         return {
           isCompatible: false,
           score: -10000,
@@ -171,11 +198,12 @@ export class CapabilityMatcher {
           reasons: [`Backend is marked unsupported for required capability: ${String(cap)}`],
         };
       } else if (capStatus === "supported") {
+        matched.add(cap);
         score += 50;
       }
     }
 
-    // 5. Backend health and latency scoring
+    // 6. Backend health and latency scoring
     if (backend.healthStatus === "degraded") {
       score -= 300;
       reasons.push("provider health degraded");
@@ -192,7 +220,7 @@ export class CapabilityMatcher {
     return {
       isCompatible: true,
       score,
-      matchedCapabilities: profile.routingPolicy.requiredCapabilities,
+      matchedCapabilities: Array.from(matched),
       missingCapabilities: [],
       reasons,
     };

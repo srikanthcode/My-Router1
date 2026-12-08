@@ -1,4 +1,7 @@
 import type { BackendModel, CapabilityProfile } from "./types.js";
+import { getUsdToInrRate } from "@pro/shared";
+
+const BASE_BACKEND_FX_RATE = 80;
 
 function makeCaps(overrides: Partial<CapabilityProfile> = {}): CapabilityProfile {
   return {
@@ -68,6 +71,7 @@ export const VERIFIED_BACKEND_MODELS: Record<string, BackendModel> = {
     costPaisePerMillion: { input: 2000, output: 8000 },
     supportsNativeTools: true,
     supportsStreamingTools: true,
+    supportsVision: true,
     supportsReasoning: true,
   },
   "openrouter/openai/gpt-4.1": {
@@ -101,6 +105,7 @@ export const VERIFIED_BACKEND_MODELS: Record<string, BackendModel> = {
     costPaisePerMillion: { input: 2000, output: 8000 },
     supportsNativeTools: true,
     supportsStreamingTools: true,
+    supportsVision: true,
     supportsReasoning: true,
   },
   "openai/gpt-4o": {
@@ -134,6 +139,7 @@ export const VERIFIED_BACKEND_MODELS: Record<string, BackendModel> = {
     costPaisePerMillion: { input: 2000, output: 8000 },
     supportsNativeTools: true,
     supportsStreamingTools: true,
+    supportsVision: true,
     supportsReasoning: true,
   },
   "openrouter/openai/gpt-4o": {
@@ -167,6 +173,7 @@ export const VERIFIED_BACKEND_MODELS: Record<string, BackendModel> = {
     costPaisePerMillion: { input: 2000, output: 8000 },
     supportsNativeTools: true,
     supportsStreamingTools: true,
+    supportsVision: true,
     supportsReasoning: true,
   },
   // ── OpenRouter Frontier Flagship Coding Models ──
@@ -201,6 +208,7 @@ export const VERIFIED_BACKEND_MODELS: Record<string, BackendModel> = {
     costPaisePerMillion: { input: 2400, output: 12000 },
     supportsNativeTools: true,
     supportsStreamingTools: true,
+    supportsVision: true,
     supportsReasoning: true,
   },
   "openrouter/anthropic/claude-3-opus": {
@@ -229,6 +237,7 @@ export const VERIFIED_BACKEND_MODELS: Record<string, BackendModel> = {
     costPaisePerMillion: { input: 12000, output: 60000 },
     supportsNativeTools: true,
     supportsStreamingTools: true,
+    supportsVision: true,
     supportsReasoning: true,
   },
   "openrouter/google/gemini-2.0-flash-001": {
@@ -537,6 +546,8 @@ export const VERIFIED_BACKEND_MODELS: Record<string, BackendModel> = {
       image_understanding: "supported",
       document_understanding: "supported",
       reasoning: "supported",
+      tool_calling: "unsupported",
+      function_calling: "unsupported",
     }),
     verified: true,
     healthStatus: "active",
@@ -627,6 +638,9 @@ export const VERIFIED_BACKEND_MODELS: Record<string, BackendModel> = {
       low_latency: "supported",
       long_context: "supported",
       multilingual: "supported",
+      reasoning: "unsupported",
+      tool_calling: "unsupported",
+      function_calling: "unsupported",
     }),
     verified: true,
     healthStatus: "active",
@@ -646,6 +660,7 @@ export const VERIFIED_BACKEND_MODELS: Record<string, BackendModel> = {
     capabilities: makeCaps({
       low_latency: "supported",
       multilingual: "supported",
+      reasoning: "unsupported",
       tool_calling: "unsupported",
       function_calling: "unsupported",
     }),
@@ -722,8 +737,33 @@ export class BackendModelRegistry {
           if (b.capabilities[cap] === "unsupported") {
             return false;
           }
+          if ((cap === "tool_calling" || cap === "function_calling") && b.supportsNativeTools === false) {
+            return false;
+          }
         }
         return true;
       });
+  }
+
+  /**
+   * Compute backend cost in integer INR paise per 1M tokens respecting the configured FX rate.
+   */
+  public static getCostPaise(
+    backendOrId: string | BackendModel,
+    usdToInrRate = getUsdToInrRate()
+  ): { input: number; output: number } {
+    const backend = typeof backendOrId === "string" ? this.get(backendOrId) : backendOrId;
+    if (!backend) return { input: 0, output: 0 };
+    if (usdToInrRate === BASE_BACKEND_FX_RATE) {
+      return { ...backend.costPaisePerMillion };
+    }
+    return {
+      input: backend.costPaisePerMillion.input > 0
+        ? Math.ceil((backend.costPaisePerMillion.input * usdToInrRate) / BASE_BACKEND_FX_RATE)
+        : 0,
+      output: backend.costPaisePerMillion.output > 0
+        ? Math.ceil((backend.costPaisePerMillion.output * usdToInrRate) / BASE_BACKEND_FX_RATE)
+        : 0,
+    };
   }
 }

@@ -1,5 +1,13 @@
 import type { FrontendModelProfile, ModelCategory, ProfileStatus } from "./types.js";
+import { getUsdToInrRate, usdToPaise } from "@pro/shared";
 import { generateProfiles } from "./catalog-generator.js";
+
+export interface ResolvedInrPricing {
+  inputPerMillion: number;
+  outputPerMillion: number;
+  cachedInputPerMillion?: number;
+  currency: "INR";
+}
 
 /**
  * Model Profile Registry (§4, §9).
@@ -38,6 +46,40 @@ export class ModelProfileRegistry {
 
   public static getByCategory(category: ModelCategory): FrontendModelProfile[] {
     return this.categoryMap.get(category) || [];
+  }
+
+  /**
+   * Resolve INR paise pricing for a profile (never returning ₹0 when paid USD prices exist).
+   */
+  public static getPricingInr(
+    idOrProfile: string | FrontendModelProfile,
+    usdToInrRate = getUsdToInrRate()
+  ): ResolvedInrPricing | null {
+    const profile = typeof idOrProfile === "string" ? this.get(idOrProfile) : idOrProfile;
+    if (!profile) return null;
+
+    const usd = profile.customerPricingUsd;
+    const inr = profile.customerPricingInr;
+
+    const inputPerMillion =
+      usd && usd.inputPerMillion > 0
+        ? usdToPaise(usd.inputPerMillion, usdToInrRate)
+        : (inr?.inputPerMillion ?? 0);
+    const outputPerMillion =
+      usd && usd.outputPerMillion > 0
+        ? usdToPaise(usd.outputPerMillion, usdToInrRate)
+        : (inr?.outputPerMillion ?? 0);
+    const cachedInputPerMillion =
+      usd?.cachedInputPerMillion !== undefined && usd.cachedInputPerMillion > 0
+        ? usdToPaise(usd.cachedInputPerMillion, usdToInrRate)
+        : inr?.cachedInputPerMillion;
+
+    return {
+      inputPerMillion,
+      outputPerMillion,
+      ...(cachedInputPerMillion !== undefined ? { cachedInputPerMillion } : {}),
+      currency: "INR",
+    };
   }
 
   public static filter(opts: {

@@ -5,6 +5,7 @@ import type {
   RoutingPolicy,
   ModelCategory,
 } from "./types.js";
+import { getUsdToInrRate, usdToPaise } from "@pro/shared";
 import { CURATED_MODELS } from "./model-alias-registry.js";
 
 function caps(overrides: Partial<CapabilityProfile> = {}): CapabilityProfile {
@@ -34,7 +35,7 @@ function caps(overrides: Partial<CapabilityProfile> = {}): CapabilityProfile {
   };
 }
 
-export function generateProfiles(): FrontendModelProfile[] {
+export function generateProfiles(usdToInrRate = getUsdToInrRate()): FrontendModelProfile[] {
   return CURATED_MODELS.map((m) => {
     const isCoding = m.category === "coding";
     const isReasoning = m.category === "reasoning";
@@ -78,6 +79,17 @@ export function generateProfiles(): FrontendModelProfile[] {
       ...(m.isFree ? ["free-tier", "1m-free-daily"] : []),
     ];
 
+    const hasUsdPricing = m.pricing.usd.prompt > 0 || m.pricing.usd.completion > 0;
+    const hasInrPricing = m.pricing.inr.prompt > 0 || m.pricing.inr.completion > 0;
+    const pricingStatus = m.isFree || hasUsdPricing || hasInrPricing ? "approved" : "pricing_pending";
+
+    const inputInr = m.pricing.usd.prompt > 0 ? usdToPaise(m.pricing.usd.prompt, usdToInrRate) : m.pricing.inr.prompt;
+    const outputInr = m.pricing.usd.completion > 0 ? usdToPaise(m.pricing.usd.completion, usdToInrRate) : m.pricing.inr.completion;
+    const cachedInr =
+      m.pricing.usd.cachedPrompt !== undefined && m.pricing.usd.cachedPrompt > 0
+        ? usdToPaise(m.pricing.usd.cachedPrompt, usdToInrRate)
+        : m.pricing.inr.cachedPrompt;
+
     return {
       id: m.slug,
       canonicalModelId: m.slug,
@@ -91,11 +103,16 @@ export function generateProfiles(): FrontendModelProfile[] {
       maxOutputTokens: m.maxOutputTokens,
       pricingTier: isCoding ? "code" : isReasoning ? "reason" : m.category === "fast" ? "flash" : "standard",
       isFree: m.isFree,
-      pricingStatus: "approved",
+      pricingStatus,
       customerPricingUsd: {
         inputPerMillion: m.pricing.usd.prompt,
         outputPerMillion: m.pricing.usd.completion,
         cachedInputPerMillion: m.pricing.usd.cachedPrompt,
+      },
+      customerPricingInr: {
+        inputPerMillion: inputInr,
+        outputPerMillion: outputInr,
+        cachedInputPerMillion: cachedInr,
       },
       upstreamCostUsd: {
         inputPerMillion: Number((m.pricing.usd.prompt * 0.7).toFixed(4)),

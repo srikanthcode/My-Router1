@@ -57,13 +57,13 @@ export class FallbackManager {
     // 4. Record health cooldown for 429 or 5xx
     const isRateLimit = failure.status === 429;
     const cooldownMs = isRateLimit ? 15000 : 45000;
-    ProviderHealthMonitor.recordFailure(
-      failure.backendId,
-      failure.provider,
-      failure.message,
-      failure.status,
-      cooldownMs
-    );
+    ProviderHealthMonitor.recordFailure({
+      backendId: failure.backendId,
+      provider: failure.provider,
+      error: failure.message,
+      status: failure.status,
+      cooldownMs,
+    });
 
     // 5. Pick next candidate from fallback chain
     for (let i = chainIndex + 1; i < fallbackChain.length; i++) {
@@ -93,14 +93,17 @@ export class FallbackManager {
       };
     }
 
-    // 6. Guaranteed Universal Fallback: deepseek-v4.1-flash as the ultimate last resort
+    // 6. Guaranteed Universal Fallback: deepseek-v4.1-flash as the ultimate last resort (when modality-compatible)
     const universal = BackendModelRegistry.get("prorouter/deepseek-v4.1-flash");
     if (universal && failure.backendId !== universal.id) {
-      return {
-        action: "next_provider",
-        nextBackend: universal,
-        reason: `Guaranteed universal fallback to deepseek-v4.1-flash after upstream failure (${failure.status}: ${failure.message}).`,
-      };
+      const universalMatch = CapabilityMatcher.match(universal, profile, {});
+      if (universalMatch.isCompatible) {
+        return {
+          action: "next_provider",
+          nextBackend: universal,
+          reason: `Guaranteed universal fallback to deepseek-v4.1-flash after upstream failure (${failure.status}: ${failure.message}).`,
+        };
+      }
     }
 
     // No eligible backends remaining in fallback chain

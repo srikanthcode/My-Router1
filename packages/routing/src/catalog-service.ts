@@ -1,6 +1,38 @@
 import type { FrontendModelProfile, ModelCategory } from "./types.js";
-import { ModelProfileRegistry } from "./profile-registry.js";
-import { resolvePromotionalCanonicalId } from "@pro/shared";
+import { ModelProfileRegistry, type ResolvedInrPricing } from "./profile-registry.js";
+import { getUsdToInrRate, resolvePromotionalCanonicalId, usdToPaise } from "@pro/shared";
+
+/**
+ * Compute INR paise pricing for a frontend profile without falling back to ₹0
+ * when paid USD prices exist. Respects the shared FX rate helper from @pro/shared.
+ */
+export function resolveProfilePricingInr(
+  profile: FrontendModelProfile,
+  usdToInrRate = getUsdToInrRate()
+): ResolvedInrPricing {
+  const usd = profile.customerPricingUsd;
+  const inr = profile.customerPricingInr;
+
+  const inputPerMillion =
+    usd && usd.inputPerMillion > 0
+      ? usdToPaise(usd.inputPerMillion, usdToInrRate)
+      : (inr?.inputPerMillion ?? 0);
+  const outputPerMillion =
+    usd && usd.outputPerMillion > 0
+      ? usdToPaise(usd.outputPerMillion, usdToInrRate)
+      : (inr?.outputPerMillion ?? 0);
+  const cachedInputPerMillion =
+    usd?.cachedInputPerMillion !== undefined && usd.cachedInputPerMillion > 0
+      ? usdToPaise(usd.cachedInputPerMillion, usdToInrRate)
+      : inr?.cachedInputPerMillion;
+
+  return {
+    inputPerMillion,
+    outputPerMillion,
+    ...(cachedInputPerMillion !== undefined ? { cachedInputPerMillion } : {}),
+    currency: "INR",
+  };
+}
 
 export interface CatalogQueryOptions {
   query?: string;
@@ -65,7 +97,7 @@ export class ModelCatalogService {
     if (opts.category && opts.category !== "all") {
       const cat = opts.category.toLowerCase().trim();
       if (cat === "budget") {
-        list = list.filter((m) => (m.customerPricingUsd?.inputPerMillion ?? 0) <= 0.30);
+        list = list.filter((m) => (m.customerPricingUsd?.inputPerMillion ?? Infinity) <= 0.30);
       } else if (cat === "premium") {
         list = list.filter((m) => (m.customerPricingUsd?.inputPerMillion ?? 0) >= 1.00);
       } else if (cat === "multimodal") {
@@ -113,14 +145,20 @@ export class ModelCatalogService {
     } else if (sort === "lowest_input" || sort === "price_asc") {
       list.sort(
         (a, b) =>
-          (a.customerPricingUsd?.inputPerMillion ?? 0) -
-          (b.customerPricingUsd?.inputPerMillion ?? 0)
+          (a.customerPricingUsd?.inputPerMillion ?? Infinity) -
+          (b.customerPricingUsd?.inputPerMillion ?? Infinity)
       );
-    } else if (sort === "lowest_output" || sort === "price_desc") {
+    } else if (sort === "lowest_output") {
       list.sort(
         (a, b) =>
-          (b.customerPricingUsd?.outputPerMillion ?? 0) -
-          (a.customerPricingUsd?.outputPerMillion ?? 0)
+          (a.customerPricingUsd?.outputPerMillion ?? Infinity) -
+          (b.customerPricingUsd?.outputPerMillion ?? Infinity)
+      );
+    } else if (sort === "price_desc") {
+      list.sort(
+        (a, b) =>
+          (b.customerPricingUsd?.outputPerMillion ?? -1) -
+          (a.customerPricingUsd?.outputPerMillion ?? -1)
       );
     } else if (sort === "highest_context") {
       list.sort((a, b) => b.contextWindow - a.contextWindow);
@@ -183,6 +221,15 @@ export class ModelCatalogService {
 
   public static getById(id: string): FrontendModelProfile | undefined {
     return ModelProfileRegistry.get(id);
+  }
+
+  public static getPricingInr(
+    idOrProfile: string | FrontendModelProfile,
+    usdToInrRate = getUsdToInrRate()
+  ): ResolvedInrPricing | null {
+    const profile = typeof idOrProfile === "string" ? ModelProfileRegistry.get(idOrProfile) : idOrProfile;
+    if (!profile) return null;
+    return resolveProfilePricingInr(profile, usdToInrRate);
   }
 
   public static getCategories(): Array<{ key: ModelCategory; label: string; count: number }> {

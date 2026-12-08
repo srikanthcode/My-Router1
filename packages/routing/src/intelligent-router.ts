@@ -97,18 +97,25 @@ export class IntelligentModelRouter {
         profile.routingPolicy.requiredCapabilities
       );
 
-      // Score candidates
-      const scored = compatibleBackends
+      // Score compatible candidates, preferring healthy ones when available
+      const compatibleScored = compatibleBackends
         .map((b) => ({
           backend: b,
           match: CapabilityMatcher.match(b, profile, req),
+          healthy: ProviderHealthMonitor.isAvailable(b.id, b.provider),
         }))
         .filter((item) => item.match.isCompatible)
-        .sort((a, b) => b.match.score - a.match.score);
+        .sort((a, b) => {
+          if (a.healthy !== b.healthy) return a.healthy ? -1 : 1;
+          return b.match.score - a.match.score;
+        });
 
-      if (scored.length > 0) {
-        primaryBackend = scored[0]!.backend;
-        trace.push(`fallback_primary_selected=${primaryBackend.id} score=${scored[0]!.match.score}`);
+      const healthyCandidate = compatibleScored.find((item) => item.healthy) ?? compatibleScored[0];
+      if (healthyCandidate) {
+        primaryBackend = healthyCandidate.backend;
+        trace.push(
+          `fallback_primary_selected=${primaryBackend.id} score=${healthyCandidate.match.score} healthy=${healthyCandidate.healthy}`
+        );
       } else {
         // Absolute fallback to primary gateway
         primaryBackend = BackendModelRegistry.get("prorouter/deepseek-v4.1-flash")!;

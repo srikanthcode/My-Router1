@@ -1,16 +1,102 @@
 import type { ChatMessage, ToolCall, Usage, UsageSource } from "@pro/shared";
 import {
   ProviderError,
+  StreamIdleTimeoutError,
   type AdapterChatParams,
   type AdapterConfig,
+  type ChatResult,
   type HealthResult,
   type ProviderAdapter,
   type StreamEvent,
   estimateUsage,
   parseSse,
+  sanitizeUpstreamErrorMessage,
 } from "./adapter.js";
 
 const ANTHROPIC_VERSION = "2023-06-01";
+
+function convertOpenAiContentPartToAnthropic(part: unknown): Record<string, unknown> {
+  if (typeof part === "string") {
+    return { type: "text", text: part };
+  }
+  if (!part || typeof part !== "object") {
+    return { type: "text", text: String(part ?? "") };
+  }
+  const p = part as Record<string, unknown>;
+  if (p.type === "text") {
+    return { type: "text", text: typeof p.text === "string" ? p.text : "" };
+  }
+  if (p.type === "image" && p.source && typeof p.source === "object") {
+    return { type: "image", source: p.source };
+  }
+  if (p.type === "image_url" || p.image_url !== undefined) {
+    const rawUrl =
+      typeof p.image_url === "string"
+        ? p.image_url
+        : p.image_url && typeof p.image_url === "object"
+          ? (p.image_url as { url?: unknown }).url
+          : undefined;
+    if (typeof rawUrl === "string") {
+      const dataMatch = rawUrl.match(
+        /^data:([a-zA-Z0-9.+_-]+\/[a-zA-Z0-9.+_-]+)(?:;[^,]*)?;base64,([\s\S]+)$/i,
+      );
+      if (dataMatch) {
+        return {
+          type: "image",
+          source: {
+            type: "base64",
+            media_type: dataMatch[1],
+            data: dataMatch[2].replace(/\s+/g, ""),
+          },
+        };
+      }
+      if (/^https?:\/\//i.test(rawUrl)) {
+        return {
+          type: "image",
+          source: {
+            type: "url",
+            url: rawUrl,
+          },
+        };
+      }
+    }
+    return { type: "text", text: "[unsupported image_url]" };
+  }
+  if (typeof p.text === "string") {
+    return { type: "text", text: p.text };
+  }
+  return p;
+}
+
+function parseToolArgumentsForAnthropic(
+  rawArgs: unknown,
+  toolName: string,
+  toolId: string,
+): Record<string, unknown> {
+  if (rawArgs === undefined || rawArgs === null) return {};
+  if (typeof rawArgs === "string") {
+    if (!rawArgs.trim()) return {};
+    try {
+      const parsed = JSON.parse(rawArgs);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        return parsed as Record<string, unknown>;
+      }
+      return { value: parsed };
+    } catch (err) {
+      console.warn(
+        `[AnthropicAdapter] Invalid JSON arguments for tool_use ${toolName || "unknown"} (${toolId || "unknown"}): ${(err as Error).message}`,
+      );
+      return {
+        _raw: rawArgs,
+        _parseError: (err as Error).message,
+      };
+    }
+  }
+  if (typeof rawArgs === "object" && !Array.isArray(rawArgs)) {
+    return rawArgs as Record<string, unknown>;
+  }
+  return { value: rawArgs };
+}
 
 /** Anthropic Messages API adapter — normalizes to ProRouter's OpenAI-style interface. */
 export class AnthropicAdapter implements ProviderAdapter {
@@ -19,12 +105,14 @@ export class AnthropicAdapter implements ProviderAdapter {
   private readonly baseUrl: string;
   private readonly apiKey?: string;
   private readonly timeoutMs: number;
+  private readonly streamIdleTimeoutMs: number;
 
   constructor(config: AdapterConfig) {
     this.providerSlug = config.providerSlug;
     this.baseUrl = config.endpointUrl.replace(/\/+$/, "");
     this.apiKey = config.apiKey;
     this.timeoutMs = config.timeoutMs ?? 60000;
+    this.streamIdleTimeoutMs = config.streamIdleTimeoutMs ?? this.timeoutMs;
   }
 
   private headers(): Record<string, string> {
@@ -58,6 +146,7 @@ export class AnthropicAdapter implements ProviderAdapter {
               type: "tool_result",
               tool_use_id: toolUseId,
               content: contentStr,
+              ...((m as any).is_error ? { is_error: true } : {}),
             },
           ],
         });
@@ -73,18 +162,13 @@ export class AnthropicAdapter implements ProviderAdapter {
             blocks.push({ type: "text", text });
           }
           for (const tc of toolCalls) {
-            let inputObj: Record<string, unknown> = {};
-            try {
-              inputObj = typeof tc.function?.arguments === "string"
-                ? JSON.parse(tc.function.arguments)
-                : (tc.function?.arguments || {});
-            } catch {
-              inputObj = {};
-            }
+            const toolId = tc.id || "toolu_unknown";
+            const toolName = tc.function?.name || "tool";
+            const inputObj = parseToolArgumentsForAnthropic(tc.function?.arguments, toolName, toolId);
             blocks.push({
               type: "tool_use",
-              id: tc.id || "toolu_unknown",
-              name: tc.function?.name || "tool",
+              id: toolId,
+              name: toolName,
               input: inputObj,
             });
           }
@@ -104,7 +188,10 @@ export class AnthropicAdapter implements ProviderAdapter {
 
       // User messages
       if (Array.isArray(m.content)) {
-        rawOut.push({ role: "user", content: m.content });
+        rawOut.push({
+          role: "user",
+          content: m.content.map((part) => convertOpenAiContentPartToAnthropic(part)),
+        });
       } else {
         const text = typeof m.content === "string" ? m.content : "";
         rawOut.push({ role: "user", content: text });
@@ -158,8 +245,19 @@ export class AnthropicAdapter implements ProviderAdapter {
           body.tool_choice = { type: "auto" };
         } else if (params.toolChoice === "required") {
           body.tool_choice = { type: "any" };
+        } else if (
+          params.toolChoice === "none" ||
+          (typeof params.toolChoice === "object" && (params.toolChoice as any).type === "none")
+        ) {
+          body.tool_choice = { type: "none" };
         } else if (typeof params.toolChoice === "object" && (params.toolChoice as any).function?.name) {
           body.tool_choice = { type: "tool", name: (params.toolChoice as any).function.name };
+        } else if (
+          typeof params.toolChoice === "object" &&
+          (params.toolChoice as any).type === "tool" &&
+          (params.toolChoice as any).name
+        ) {
+          body.tool_choice = { type: "tool", name: (params.toolChoice as any).name };
         }
       }
     }
@@ -183,7 +281,7 @@ export class AnthropicAdapter implements ProviderAdapter {
     throw new ProviderError(
       this.providerSlug,
       res.status === 429 ? "rate_limited" : res.status >= 500 ? "server_error" : "request_rejected",
-      detail.slice(0, 500) || `Upstream returned HTTP ${res.status}`,
+      sanitizeUpstreamErrorMessage(detail, res.status),
       res.status,
       res.status === 429 || res.status >= 500 || res.status === 401 || res.status === 403,
     );
@@ -195,11 +293,14 @@ export class AnthropicAdapter implements ProviderAdapter {
     return "stop";
   }
 
-  async chat(params: AdapterChatParams, signal?: AbortSignal) {
+  async chat(params: AdapterChatParams, signal?: AbortSignal): Promise<ChatResult> {
+    if (signal?.aborted) {
+      throw new ProviderError(this.providerSlug, "client_aborted", "Client aborted request", 499, false);
+    }
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), this.timeoutMs);
     const onAbort = () => controller.abort();
-    signal?.addEventListener("abort", onAbort);
+    signal?.addEventListener("abort", onAbort, { once: true });
     try {
       const res = await fetch(`${this.baseUrl}/messages`, {
         method: "POST",
@@ -209,11 +310,16 @@ export class AnthropicAdapter implements ProviderAdapter {
       });
       if (!res.ok) await this.fail(res);
       const json = (await res.json()) as {
+        id?: string;
         content?: Array<{ type: string; text?: string; thinking?: string; id?: string; name?: string; input?: unknown }>;
         stop_reason?: string;
         usage?: { input_tokens?: number; output_tokens?: number; cache_read_input_tokens?: number; cache_creation_input_tokens?: number };
       };
       const text = (json.content ?? []).filter((b) => b.type === "text").map((b) => b.text ?? "").join("");
+      const thinkingText = (json.content ?? [])
+        .filter((b) => b.type === "thinking")
+        .map((b) => b.thinking ?? "")
+        .join("");
       const toolCalls: ToolCall[] = (json.content ?? [])
         .filter((b) => b.type === "tool_use")
         .map((b, i) => ({
@@ -224,7 +330,11 @@ export class AnthropicAdapter implements ProviderAdapter {
             arguments: typeof b.input === "string" ? b.input : JSON.stringify(b.input ?? {}),
           },
         }));
-      const estimated = estimateUsage({ messages: params.messages, completion: text });
+      const estimated = estimateUsage({
+        messages: params.messages,
+        completion: text,
+        reasoning: thinkingText || undefined,
+      });
       const cachedTokens = json.usage?.cache_read_input_tokens ?? 0;
       const usage: Usage = {
         prompt_tokens: json.usage?.input_tokens ?? estimated.prompt_tokens,
@@ -234,14 +344,25 @@ export class AnthropicAdapter implements ProviderAdapter {
       };
       usage.total_tokens = usage.prompt_tokens + usage.completion_tokens;
       const usageSource: UsageSource = json.usage ? "upstream" : "estimated";
-      return { content: text, toolCalls, finishReason: AnthropicAdapter.mapStopReason(json.stop_reason), usage, usageSource };
+      return {
+        content: text,
+        ...(thinkingText ? { reasoningContent: thinkingText } : {}),
+        toolCalls,
+        finishReason: AnthropicAdapter.mapStopReason(json.stop_reason),
+        usage,
+        usageSource,
+        upstreamRequestId: json.id,
+      };
     } catch (err) {
       if (err instanceof ProviderError) throw err;
+      if (signal?.aborted) {
+        throw new ProviderError(this.providerSlug, "client_aborted", "Client aborted request", 499, false);
+      }
       const aborted = err instanceof Error && err.name === "AbortError";
       throw new ProviderError(
         this.providerSlug,
         aborted ? "timeout" : "network_error",
-        aborted ? "Provider timed out" : `Network error: ${(err as Error).message}`,
+        aborted ? "Provider timed out" : `Network error: ${sanitizeUpstreamErrorMessage((err as Error).message)}`,
         0,
         true,
       );
@@ -252,10 +373,13 @@ export class AnthropicAdapter implements ProviderAdapter {
   }
 
   async *chatStream(params: AdapterChatParams, signal?: AbortSignal): AsyncGenerator<StreamEvent> {
+    if (signal?.aborted) {
+      throw new ProviderError(this.providerSlug, "client_aborted", "Client aborted request", 499, false);
+    }
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), this.timeoutMs);
     const onAbort = () => controller.abort();
-    signal?.addEventListener("abort", onAbort);
+    signal?.addEventListener("abort", onAbort, { once: true });
     try {
       const res = await fetch(`${this.baseUrl}/messages`, {
         method: "POST",
@@ -266,7 +390,7 @@ export class AnthropicAdapter implements ProviderAdapter {
       clearTimeout(timer);
       if (!res.ok) await this.fail(res);
       if (!res.body) throw new ProviderError(this.providerSlug, "empty_body", "Empty streaming response", 502);
-      yield { type: "start" };
+      yield { type: "start", upstreamRequestId: res.headers.get("x-request-id") ?? undefined };
       let inputTokens = 0;
       let outputTokens = 0;
       let cachedTokens = 0;
@@ -277,7 +401,11 @@ export class AnthropicAdapter implements ProviderAdapter {
       // to sequential OpenAI tool_calls index (0, 1, 2...).
       const toolBlockIndexMap = new Map<number, number>();
       let nextToolCallIndex = 0;
-      for await (const data of parseSse(res.body)) {
+      for await (const data of parseSse(res.body, {
+        idleTimeoutMs: this.streamIdleTimeoutMs,
+        signal: controller.signal,
+        onIdleTimeout: () => controller.abort(),
+      })) {
         let event: Record<string, unknown>;
         try {
           event = JSON.parse(data);
@@ -291,8 +419,14 @@ export class AnthropicAdapter implements ProviderAdapter {
           cachedTokens = msg?.usage?.cache_read_input_tokens ?? 0;
           if (typeof msg?.usage?.input_tokens === "number") sawUsage = true;
         } else if (type === "content_block_start") {
-          const block = event.content_block as { type?: string; id?: string; name?: string; input?: unknown } | undefined;
-          if (block?.type === "tool_use") {
+          const block = event.content_block as
+            | { type?: string; id?: string; name?: string; input?: unknown; text?: string; thinking?: string }
+            | undefined;
+          if (block?.type === "thinking" && block.thinking) {
+            yield { type: "reasoning_delta", text: block.thinking };
+          } else if (block?.type === "text" && block.text) {
+            yield { type: "delta", text: block.text };
+          } else if (block?.type === "tool_use") {
             sawToolUse = true;
             const blockIdx = typeof event.index === "number" ? event.index : nextToolCallIndex;
             const tcIdx = nextToolCallIndex++;
@@ -330,7 +464,13 @@ export class AnthropicAdapter implements ProviderAdapter {
           }
         } else if (type === "error") {
           const err = event.error as { message?: string } | undefined;
-          throw new ProviderError(this.providerSlug, "stream_error", err?.message ?? "Anthropic stream error", 502, true);
+          throw new ProviderError(
+            this.providerSlug,
+            "stream_error",
+            sanitizeUpstreamErrorMessage(err?.message ?? "Anthropic stream error"),
+            502,
+            true,
+          );
         } else if (type === "message_stop") {
           break;
         }
@@ -350,11 +490,16 @@ export class AnthropicAdapter implements ProviderAdapter {
       yield { type: "done", finishReason: sawToolUse && finishReason === "stop" ? "tool_calls" : finishReason };
     } catch (err) {
       if (err instanceof ProviderError) throw err;
-      const aborted = err instanceof Error && err.name === "AbortError";
+      if (signal?.aborted) {
+        throw new ProviderError(this.providerSlug, "client_aborted", "Client aborted request", 499, false);
+      }
+      const isTimeout = err instanceof StreamIdleTimeoutError || (err instanceof Error && err.name === "AbortError");
       throw new ProviderError(
         this.providerSlug,
-        aborted ? "timeout" : "network_error",
-        aborted ? "Provider timed out while streaming" : `Network error: ${(err as Error).message}`,
+        isTimeout ? "timeout" : "network_error",
+        isTimeout
+          ? "Provider timed out while streaming"
+          : `Network error: ${sanitizeUpstreamErrorMessage((err as Error).message)}`,
         0,
         true,
       );
@@ -364,9 +509,9 @@ export class AnthropicAdapter implements ProviderAdapter {
     }
   }
 
-  async listModels(): Promise<string[]> {
+  async listModels(signal?: AbortSignal): Promise<string[]> {
     try {
-      const res = await fetch(`${this.baseUrl}/models`, { headers: this.headers() });
+      const res = await fetch(`${this.baseUrl}/models`, { headers: this.headers(), signal });
       if (!res.ok) return [];
       const json = (await res.json()) as { data?: Array<{ id: string }> };
       return (json.data ?? []).map((m) => m.id);
@@ -375,20 +520,24 @@ export class AnthropicAdapter implements ProviderAdapter {
     }
   }
 
-  async healthCheck(): Promise<HealthResult> {
+  async healthCheck(signal?: AbortSignal): Promise<HealthResult> {
     const start = Date.now();
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
+    const onAbort = () => controller.abort();
+    signal?.addEventListener("abort", onAbort, { once: true });
     try {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 8000);
       const res = await fetch(`${this.baseUrl}/models`, { headers: this.headers(), signal: controller.signal });
-      clearTimeout(timer);
       const latencyMs = Date.now() - start;
       if (res.ok) return { available: true, latencyMs };
       if (res.status === 401) return { available: false, latencyMs, message: "Invalid API key" };
       if (res.status === 404) return { available: true, latencyMs, message: "Endpoint reachable" };
       return { available: false, latencyMs, message: `HTTP ${res.status}` };
     } catch (err) {
-      return { available: false, latencyMs: Date.now() - start, message: (err as Error).message };
+      return { available: false, latencyMs: Date.now() - start, message: sanitizeUpstreamErrorMessage((err as Error).message) };
+    } finally {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
     }
   }
 }

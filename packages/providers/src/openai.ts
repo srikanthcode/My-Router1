@@ -1,6 +1,7 @@
 import type { ChatMessage, ToolCall, Usage, UsageSource } from "@pro/shared";
 import {
   ProviderError,
+  StreamIdleTimeoutError,
   type AdapterChatParams,
   type AdapterConfig,
   type ChatResult,
@@ -9,22 +10,63 @@ import {
   type StreamEvent,
   estimateUsage,
   parseSse,
+  sanitizeUpstreamErrorMessage,
 } from "./adapter.js";
 
-/** Removes residual upstream markup tags and channel tokens (such as DeepSeek DSML or channel tokens) */
+const KNOWN_SPECIAL_TOKENS_RE =
+  /<[｜|](?:im_start|im_end|endoftext|end_of_text|eot_id|start_header_id|end_header_id|begin▁of▁sentence|end▁of▁sentence|begin_of_text|tool_calls?_section_(?:begin|end)|tool_call_(?:begin|end|argument_begin|argument_end)|assistant|system|user|thought|channel|pad|unk|bos|eos)[｜|]>/gi;
+
+/** Removes residual upstream markup tags and channel tokens (such as DeepSeek DSML or channel tokens) without corrupting valid `<|...|>` in code or tool arguments. */
 export function cleanSpecialTokens(text: string): string {
   if (!text) return text;
   return text
     .replace(/(?:assistant)?<[｜|]channel[｜|]>[a-zA-Z0-9_-]*/gi, "")
-    .replace(/<[｜|][\s\S]*?[｜|]>/g, "")
-    .replace(/<\/?(?:｜|\|)[^>]*>/g, "")
-    .replace(/<\|channel\|>[a-zA-Z0-9_-]*/gi, "");
+    .replace(/<\/?[｜|]DSML[｜|][^>\r\n]*>/gi, "")
+    .replace(/<\/?｜[^｜\r\n<>]{1,64}｜>/g, "")
+    .replace(/<\/?｜[^>\r\n]*>/g, "")
+    .replace(KNOWN_SPECIAL_TOKENS_RE, "");
 }
 
-/** Checks whether a tool name is a leaked channel token rather than an actual tool */
-export function isChannelTokenToolCall(name?: string): boolean {
+export interface ChannelTokenCheckOptions {
+  declaredToolNames?: ReadonlySet<string> | readonly string[];
+}
+
+/** Checks whether a tool name is a leaked channel token rather than an actual declared tool. */
+export function isChannelTokenToolCall(
+  name?: string,
+  optionsOrDeclared?: ChannelTokenCheckOptions | ReadonlySet<string> | readonly string[],
+): boolean {
   if (!name) return false;
-  return /^(?:assistant)?<[｜|]channel[｜|]>/i.test(name) || /<\|channel\|>/i.test(name) || name.trim() === "final";
+  const trimmed = name.trim();
+  if (/^(?:assistant)?<[｜|]channel[｜|]>/i.test(trimmed) || /<\|channel\|>/i.test(trimmed)) {
+    return true;
+  }
+  if (trimmed === "final") {
+    let declared: ReadonlySet<string> | readonly string[] | undefined;
+    if (optionsOrDeclared instanceof Set || Array.isArray(optionsOrDeclared)) {
+      declared = optionsOrDeclared;
+    } else if (optionsOrDeclared && typeof optionsOrDeclared === "object") {
+      declared = (optionsOrDeclared as ChannelTokenCheckOptions).declaredToolNames;
+    }
+    if (declared) {
+      const isDeclared = Array.isArray(declared) ? declared.includes("final") : (declared as ReadonlySet<string>).has("final");
+      if (isDeclared) return false;
+    }
+    return true;
+  }
+  return false;
+}
+
+function collectDeclaredToolNames(tools?: unknown[]): Set<string> {
+  const names = new Set<string>();
+  if (!Array.isArray(tools)) return names;
+  for (const t of tools) {
+    if (!t || typeof t !== "object") continue;
+    const obj = t as { name?: unknown; function?: { name?: unknown } };
+    const name = typeof obj.function?.name === "string" ? obj.function.name : typeof obj.name === "string" ? obj.name : undefined;
+    if (name) names.add(name.trim());
+  }
+  return names;
 }
 
 /** OpenAI-compatible adapter — works for OpenAI, Groq, Mistral, Ollama, OpenRouter, etc. */
@@ -34,12 +76,14 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
   protected readonly baseUrl: string;
   protected readonly apiKey?: string;
   protected readonly timeoutMs: number;
+  protected readonly streamIdleTimeoutMs: number;
 
   constructor(config: AdapterConfig) {
     this.providerSlug = config.providerSlug;
     this.baseUrl = config.endpointUrl.replace(/\/+$/, "");
     this.apiKey = config.apiKey;
     this.timeoutMs = config.timeoutMs ?? 60000;
+    this.streamIdleTimeoutMs = config.streamIdleTimeoutMs ?? this.timeoutMs;
   }
 
   protected headers(): Record<string, string> {
@@ -121,17 +165,21 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
     throw new ProviderError(
       this.providerSlug,
       res.status === 429 ? "rate_limited" : res.status >= 500 ? "server_error" : "request_rejected",
-      detail.slice(0, 500) || `Upstream returned HTTP ${res.status}`,
+      sanitizeUpstreamErrorMessage(detail, res.status),
       res.status,
       retryable,
     );
   }
 
   async chat(params: AdapterChatParams, signal?: AbortSignal): Promise<ChatResult> {
+    if (signal?.aborted) {
+      throw new ProviderError(this.providerSlug, "client_aborted", "Client aborted request", 499, false);
+    }
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), this.timeoutMs);
     const onAbort = () => controller.abort();
-    signal?.addEventListener("abort", onAbort);
+    signal?.addEventListener("abort", onAbort, { once: true });
+    const declaredToolNames = collectDeclaredToolNames(params.tools);
     try {
       const res = await fetch(`${this.baseUrl}/chat/completions`, {
         method: "POST",
@@ -141,15 +189,28 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
       });
       if (!res.ok) await this.fail(res);
       const json = (await res.json()) as {
-        choices?: Array<{ message?: { content?: string | null; tool_calls?: ToolCall[] }; finish_reason?: string }>;
+        choices?: Array<{
+          message?: {
+            content?: string | null;
+            reasoning_content?: string | null;
+            reasoning?: string | null;
+            thinking?: string | null;
+            tool_calls?: ToolCall[];
+          };
+          finish_reason?: string;
+        }>;
         usage?: Usage;
         id?: string;
       };
       const choice = json.choices?.[0];
       const content = cleanSpecialTokens(choice?.message?.content ?? "");
+      const rawReasoning =
+        choice?.message?.reasoning_content ?? choice?.message?.reasoning ?? choice?.message?.thinking;
+      const reasoningContent =
+        typeof rawReasoning === "string" && rawReasoning ? cleanSpecialTokens(rawReasoning) : undefined;
       const rawToolCalls = choice?.message?.tool_calls ?? [];
       const toolCalls = rawToolCalls
-        .filter((tc) => !isChannelTokenToolCall(tc.function?.name))
+        .filter((tc) => !isChannelTokenToolCall(tc.function?.name, { declaredToolNames }))
         .map((tc, idx) => {
           const rawArgs = tc.function?.arguments as unknown;
           const normalizedArgs =
@@ -169,10 +230,13 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
             },
           };
         });
-      const usage = json.usage ?? estimateUsage({ messages: params.messages, completion: content });
+      const usage =
+        json.usage ??
+        estimateUsage({ messages: params.messages, completion: content, reasoning: reasoningContent });
       const usageSource: UsageSource = json.usage ? "upstream" : "estimated";
       return {
         content,
+        ...(reasoningContent ? { reasoningContent } : {}),
         toolCalls,
         finishReason: toolCalls.length > 0 ? "tool_calls" : (choice?.finish_reason ?? "stop"),
         usage,
@@ -181,11 +245,14 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
       };
     } catch (err) {
       if (err instanceof ProviderError) throw err;
+      if (signal?.aborted) {
+        throw new ProviderError(this.providerSlug, "client_aborted", "Client aborted request", 499, false);
+      }
       const aborted = err instanceof Error && err.name === "AbortError";
       throw new ProviderError(
         this.providerSlug,
         aborted ? "timeout" : "network_error",
-        aborted ? "Provider timed out" : `Network error: ${(err as Error).message}`,
+        aborted ? "Provider timed out" : `Network error: ${sanitizeUpstreamErrorMessage((err as Error).message)}`,
         0,
         true,
       );
@@ -196,10 +263,14 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
   }
 
   async *chatStream(params: AdapterChatParams, signal?: AbortSignal): AsyncGenerator<StreamEvent> {
+    if (signal?.aborted) {
+      throw new ProviderError(this.providerSlug, "client_aborted", "Client aborted request", 499, false);
+    }
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), this.timeoutMs);
     const onAbort = () => controller.abort();
-    signal?.addEventListener("abort", onAbort);
+    signal?.addEventListener("abort", onAbort, { once: true });
+    const declaredToolNames = collectDeclaredToolNames(params.tools);
     try {
       const res = await fetch(`${this.baseUrl}/chat/completions`, {
         method: "POST",
@@ -215,14 +286,22 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
       let finishReason = "stop";
       let sawToolCalls = false;
       const seenToolIndices = new Map<number, string>();
-      let fallbackToolIndex = 0;
-      for await (const data of parseSse(res.body)) {
+      const fallbackIdToIndex = new Map<string, number>();
+      let nextFallbackToolIndex = 0;
+      let activeFallbackToolIndex: number | null = null;
+      for await (const data of parseSse(res.body, {
+        idleTimeoutMs: this.streamIdleTimeoutMs,
+        signal: controller.signal,
+        onIdleTimeout: () => controller.abort(),
+      })) {
         if (data === "[DONE]") break;
         let chunk: {
           choices?: Array<{
             delta?: {
               content?: string | null;
               reasoning?: string;
+              reasoning_content?: string;
+              thinking?: string;
               tool_calls?: Array<{ index?: number; id?: string; function?: { name?: string; arguments?: unknown } }>;
             };
             finish_reason?: string | null;
@@ -239,7 +318,7 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
         if (!choice) continue;
         if (choice.finish_reason) finishReason = choice.finish_reason;
         const delta = choice.delta;
-        const reasoning = delta?.reasoning ?? (delta as { reasoning_content?: string })?.reasoning_content;
+        const reasoning = delta?.reasoning ?? delta?.reasoning_content ?? delta?.thinking;
         if (reasoning) yield { type: "reasoning_delta", text: reasoning };
         if (delta?.content) {
           const cleanedContent = cleanSpecialTokens(delta.content);
@@ -247,13 +326,30 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
         }
         for (const tc of delta?.tool_calls ?? []) {
           const rawName = tc.function?.name;
-          if (rawName && isChannelTokenToolCall(rawName)) {
+          if (rawName && isChannelTokenToolCall(rawName, { declaredToolNames })) {
             continue;
           }
           sawToolCalls = true;
-          const tcIndex = typeof tc.index === "number" ? tc.index : fallbackToolIndex;
-          if (typeof tc.index !== "number" && tc.id) {
-            fallbackToolIndex++;
+          let tcIndex: number;
+          if (typeof tc.index === "number") {
+            tcIndex = tc.index;
+            nextFallbackToolIndex = Math.max(nextFallbackToolIndex, tcIndex + 1);
+            activeFallbackToolIndex = tcIndex;
+            if (tc.id) fallbackIdToIndex.set(tc.id, tcIndex);
+          } else if (tc.id) {
+            const existingIdx = fallbackIdToIndex.get(tc.id);
+            if (existingIdx !== undefined) {
+              tcIndex = existingIdx;
+            } else {
+              tcIndex = nextFallbackToolIndex++;
+              fallbackIdToIndex.set(tc.id, tcIndex);
+            }
+            activeFallbackToolIndex = tcIndex;
+          } else {
+            if (activeFallbackToolIndex === null) {
+              activeFallbackToolIndex = nextFallbackToolIndex++;
+            }
+            tcIndex = activeFallbackToolIndex;
           }
           let emitId = tc.id;
           if (!seenToolIndices.has(tcIndex)) {
@@ -277,11 +373,16 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
       yield { type: "done", finishReason: sawToolCalls ? "tool_calls" : finishReason };
     } catch (err) {
       if (err instanceof ProviderError) throw err;
-      const aborted = err instanceof Error && err.name === "AbortError";
+      if (signal?.aborted) {
+        throw new ProviderError(this.providerSlug, "client_aborted", "Client aborted request", 499, false);
+      }
+      const isTimeout = err instanceof StreamIdleTimeoutError || (err instanceof Error && err.name === "AbortError");
       throw new ProviderError(
         this.providerSlug,
-        aborted ? "timeout" : "network_error",
-        aborted ? "Provider timed out while streaming" : `Network error: ${(err as Error).message}`,
+        isTimeout ? "timeout" : "network_error",
+        isTimeout
+          ? "Provider timed out while streaming"
+          : `Network error: ${sanitizeUpstreamErrorMessage((err as Error).message)}`,
         0,
         true,
       );

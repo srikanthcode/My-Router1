@@ -90,6 +90,11 @@ export interface FrontendModelProfile {
     outputPerMillion: number;
     cachedInputPerMillion?: number;
   };
+  customerPricingInr?: {
+    inputPerMillion: number;
+    outputPerMillion: number;
+    cachedInputPerMillion?: number;
+  };
   upstreamCostUsd?: {
     inputPerMillion: number;
     outputPerMillion: number;

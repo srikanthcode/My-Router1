@@ -2,11 +2,12 @@ import type { ToolCall, Usage, UsageSource } from "@pro/shared";
 import {
   ProviderError,
   estimateUsage,
+  sanitizeUpstreamErrorMessage,
   type AdapterChatParams,
   type ChatResult,
   type StreamEvent,
 } from "./adapter.js";
-import { OpenAICompatibleAdapter } from "./openai.js";
+import { OpenAICompatibleAdapter, cleanSpecialTokens } from "./openai.js";
 
 /**
  * FreeModels adapter (§12) — OpenAI-compatible gateway behind freemodels.pro.
@@ -39,10 +40,13 @@ export class FreemodelsAdapter extends OpenAICompatibleAdapter {
         true,
       );
     }
+    if (signal?.aborted) {
+      throw new ProviderError(this.providerSlug, "client_aborted", "Client aborted request", 499, false);
+    }
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), this.timeoutMs);
     const onAbort = () => controller.abort();
-    signal?.addEventListener("abort", onAbort);
+    signal?.addEventListener("abort", onAbort, { once: true });
     try {
       const res = await fetch(`${this.baseUrl}/chat/completions`, {
         method: "POST",
@@ -54,19 +58,30 @@ export class FreemodelsAdapter extends OpenAICompatibleAdapter {
       const json = (await res.json()) as {
         content?: string | null;
         choices?: Array<{
-          message?: { content?: string | null; tool_calls?: ToolCall[] };
+          message?: {
+            content?: string | null;
+            reasoning_content?: string | null;
+            reasoning?: string | null;
+            tool_calls?: ToolCall[];
+          };
           finish_reason?: string;
         }>;
         usage?: Usage;
         id?: string;
       };
       const choice = json.choices?.[0];
-      const content = choice?.message?.content ?? json.content ?? "";
+      const content = cleanSpecialTokens(choice?.message?.content ?? json.content ?? "");
+      const rawReasoning = choice?.message?.reasoning_content ?? choice?.message?.reasoning;
+      const reasoningContent =
+        typeof rawReasoning === "string" && rawReasoning ? cleanSpecialTokens(rawReasoning) : undefined;
       const toolCalls = choice?.message?.tool_calls ?? [];
-      const usage = json.usage ?? estimateUsage({ messages: params.messages, completion: content });
+      const usage =
+        json.usage ??
+        estimateUsage({ messages: params.messages, completion: content, reasoning: reasoningContent });
       const usageSource: UsageSource = json.usage ? "upstream" : "estimated";
       return {
         content,
+        ...(reasoningContent ? { reasoningContent } : {}),
         toolCalls,
         finishReason: choice?.finish_reason ?? "stop",
         usage,
@@ -75,11 +90,14 @@ export class FreemodelsAdapter extends OpenAICompatibleAdapter {
       };
     } catch (err) {
       if (err instanceof ProviderError) throw err;
+      if (signal?.aborted) {
+        throw new ProviderError(this.providerSlug, "client_aborted", "Client aborted request", 499, false);
+      }
       const aborted = err instanceof Error && err.name === "AbortError";
       throw new ProviderError(
         this.providerSlug,
         aborted ? "timeout" : "network_error",
-        aborted ? "Provider timed out" : `Network error: ${(err as Error).message}`,
+        aborted ? "Provider timed out" : `Network error: ${sanitizeUpstreamErrorMessage((err as Error).message)}`,
         0,
         true,
       );
