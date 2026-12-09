@@ -1,9 +1,7 @@
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
-import { and, desc, eq, gt, sql } from "drizzle-orm";
+import { and, desc, eq, gt, lte, ne, sql } from "drizzle-orm";
 import {
   allowanceReservations,
-  couponRedemptions,
-  coupons,
   getDb,
   notifications,
   payments,
@@ -27,11 +25,13 @@ import {
   type ProFairUsePolicy,
 } from "@pro/shared";
 import { checkRateLimit } from "./ratelimit.js";
+import { InternationalPaymentsDisabledError, isUsdCheckoutSupported } from "./razorpay-capability.js";
 import { ensureRazorpayOrderForPayment } from "./razorpay-reconciler.js";
 import { getNumber, getSetting } from "./settings.js";
 import { getDailyQuotaTimezone } from "./daily-entitlement.js";
 import { getUsdToInrRate } from "./pricing.js";
 import { eventHub } from "./events.js";
+import { evaluateCouponForCheckout, redeemCouponInTx } from "./wallet.js";
 
 export interface AllowanceSummary {
   allowanceId: string;
@@ -255,12 +255,43 @@ export async function getActiveSubscriptionState(userId: string): Promise<Active
       .limit(1);
     const a = allowRows[0];
     if (a) {
-      const remaining = Math.max(0, Number(a.budgetPaise) - Number(a.usedPaise) - Number(a.reservedPaise));
+      await db
+        .update(allowanceReservations)
+        .set({ status: "expired", updatedAt: now })
+        .where(
+          and(
+            eq(allowanceReservations.allowanceId, a.id),
+            eq(allowanceReservations.status, "active"),
+            lte(allowanceReservations.expiresAt, now),
+          ),
+        )
+        .catch(() => {});
+
+      const activeResRows = await db
+        .select({ amount: allowanceReservations.amountPaise })
+        .from(allowanceReservations)
+        .where(
+          and(
+            eq(allowanceReservations.allowanceId, a.id),
+            eq(allowanceReservations.status, "active"),
+            gt(allowanceReservations.expiresAt, now),
+          ),
+        );
+      const liveReservedPaise = activeResRows.reduce((s, r) => s + Math.max(0, Number(r.amount)), 0);
+      if (liveReservedPaise !== Number(a.reservedPaise)) {
+        await db
+          .update(subscriptionAllowances)
+          .set({ reservedPaise: liveReservedPaise, updatedAt: now })
+          .where(eq(subscriptionAllowances.id, a.id))
+          .catch(() => {});
+      }
+
+      const remaining = Math.max(0, Number(a.budgetPaise) - Number(a.usedPaise) - liveReservedPaise);
       allowanceSummary = {
         allowanceId: a.id,
         budgetPaise: Number(a.budgetPaise),
         usedPaise: Number(a.usedPaise),
-        reservedPaise: Number(a.reservedPaise),
+        reservedPaise: liveReservedPaise,
         remainingPaise: remaining,
         tokensUsed: Number(a.tokensUsed ?? 0),
         status: a.status,
@@ -386,7 +417,7 @@ export async function reserveSubscriptionAllowance(params: {
     const spilloverPaise = Math.max(0, est - reservedPaise);
 
     if (reservedPaise > 0) {
-      await tx
+      const inserted = await tx
         .insert(allowanceReservations)
         .values({
           allowanceId: params.allowanceId,
@@ -396,15 +427,29 @@ export async function reserveSubscriptionAllowance(params: {
           status: "active",
           expiresAt,
         })
-        .onConflictDoNothing({ target: allowanceReservations.requestId });
+        .onConflictDoNothing({ target: allowanceReservations.requestId })
+        .returning({ id: allowanceReservations.id, amountPaise: allowanceReservations.amountPaise });
 
-      await tx
-        .update(subscriptionAllowances)
-        .set({
-          reservedPaise: activeSum + reservedPaise,
-          updatedAt: new Date(),
-        })
-        .where(eq(subscriptionAllowances.id, params.allowanceId));
+      if (inserted.length > 0) {
+        await tx
+          .update(subscriptionAllowances)
+          .set({
+            reservedPaise: activeSum + reservedPaise,
+            updatedAt: new Date(),
+          })
+          .where(eq(subscriptionAllowances.id, params.allowanceId));
+      } else {
+        const [existingRes] = await tx
+          .select({ amountPaise: allowanceReservations.amountPaise })
+          .from(allowanceReservations)
+          .where(eq(allowanceReservations.requestId, params.requestId));
+        return {
+          reservedPaise: Number(existingRes?.amountPaise ?? 0),
+          spilloverPaise: Math.max(0, est - Number(existingRes?.amountPaise ?? 0)),
+          remainingPaise: remainingBefore,
+          budgetPaise: budget,
+        };
+      }
     }
 
     return {
@@ -431,6 +476,14 @@ export async function settleSubscriptionAllowance(params: {
   const actual = Math.max(0, Math.round(params.actualAmountPaise));
 
   const res = await db.transaction(async (tx: any) => {
+    // Lock allowance before reservation to keep lock ordering consistent with reserveSubscriptionAllowance
+    const allowRows = await tx
+      .select()
+      .from(subscriptionAllowances)
+      .where(eq(subscriptionAllowances.id, params.allowanceId))
+      .for("update");
+    const allowance = allowRows[0];
+
     const resRows = await tx
       .select()
       .from(allowanceReservations)
@@ -447,12 +500,6 @@ export async function settleSubscriptionAllowance(params: {
       };
     }
 
-    const allowRows = await tx
-      .select()
-      .from(subscriptionAllowances)
-      .where(eq(subscriptionAllowances.id, params.allowanceId))
-      .for("update");
-    const allowance = allowRows[0];
     if (!allowance) {
       return {
         allowanceDeductedPaise: 0,
@@ -463,13 +510,29 @@ export async function settleSubscriptionAllowance(params: {
       };
     }
 
-    const reservedAmt = Number(reservation?.amountPaise ?? 0);
+    const now = new Date();
+    const otherActiveRows = await tx
+      .select({ amount: allowanceReservations.amountPaise })
+      .from(allowanceReservations)
+      .where(
+        and(
+          eq(allowanceReservations.allowanceId, params.allowanceId),
+          eq(allowanceReservations.status, "active"),
+          gt(allowanceReservations.expiresAt, now),
+          ne(allowanceReservations.requestId, params.requestId),
+        ),
+      );
+    const otherActiveReserved = otherActiveRows.reduce(
+      (s: number, r: { amount: number }) => s + Math.max(0, Number(r.amount)),
+      0,
+    );
+
     const budget = Number(allowance.budgetPaise);
     const currentUsed = Number(allowance.usedPaise);
-    const availablePlusReserved = Math.max(0, budget - currentUsed);
-    const deducted = Math.min(actual, availablePlusReserved);
+    const unencumberedPool = Math.max(0, budget - currentUsed - otherActiveReserved);
+    const deducted = Math.min(actual, unencumberedPool);
     const newUsed = currentUsed + deducted;
-    const newReserved = Math.max(0, Number(allowance.reservedPaise) - reservedAmt);
+    const newReserved = otherActiveReserved;
     const remainingAfter = Math.max(0, budget - newUsed);
     const isExhausted = remainingAfter <= 0;
     const notifyExhausted = isExhausted && !allowance.exhaustedNotifiedAt;
@@ -481,15 +544,15 @@ export async function settleSubscriptionAllowance(params: {
         reservedPaise: newReserved,
         tokensUsed: Number(allowance.tokensUsed ?? 0) + Math.max(0, params.tokensUsed),
         status: isExhausted ? "exhausted" : "active",
-        ...(notifyExhausted ? { exhaustedNotifiedAt: new Date() } : {}),
-        updatedAt: new Date(),
+        ...(notifyExhausted ? { exhaustedNotifiedAt: now } : {}),
+        updatedAt: now,
       })
       .where(eq(subscriptionAllowances.id, params.allowanceId));
 
     if (reservation) {
       await tx
         .update(allowanceReservations)
-        .set({ status: "settled", settledPaise: deducted, updatedAt: new Date() })
+        .set({ status: "settled", settledPaise: deducted, updatedAt: now })
         .where(eq(allowanceReservations.id, reservation.id));
     }
 
@@ -647,7 +710,7 @@ export async function activateSubscriptionInTx(
   params: {
     userId: string;
     planSlug: string;
-    paymentId: string;
+    paymentId?: string | null;
     gatewayOrderId?: string | null;
     gatewayPaymentId?: string | null;
     gatewaySubscriptionId?: string | null;
@@ -682,9 +745,10 @@ export async function activateSubscriptionInTx(
     .select()
     .from(subscriptions)
     .where(eq(subscriptions.userId, params.userId))
-    .orderBy(desc(subscriptions.createdAt));
+    .orderBy(desc(subscriptions.createdAt))
+    .for("update");
 
-  const current = existing[0];
+  const current = existing.find((s: any) => s.status === "active") ?? existing[0];
   const isSamePlanRenewal =
     current &&
     current.status === "active" &&
@@ -695,6 +759,7 @@ export async function activateSubscriptionInTx(
   const baseStart = isSamePlanRenewal && current.expiresAt ? current.expiresAt : now;
   const expiresAt = new Date(baseStart.getTime() + durationDays * 24 * 60 * 60 * 1000);
 
+  const safePaymentId = params.paymentId ?? null;
   let subId: string;
   if (current) {
     await tx
@@ -706,7 +771,7 @@ export async function activateSubscriptionInTx(
         gateway: "razorpay",
         gatewayOrderId: params.gatewayOrderId ?? current.gatewayOrderId,
         gatewaySubscriptionId: params.gatewaySubscriptionId ?? current.gatewaySubscriptionId,
-        lastPaymentId: params.paymentId,
+        lastPaymentId: safePaymentId ?? current.lastPaymentId,
         cancelAtPeriodEnd: false,
         cancelledAt: null,
         renewedAt: now,
@@ -730,7 +795,7 @@ export async function activateSubscriptionInTx(
         gateway: "razorpay",
         gatewayOrderId: params.gatewayOrderId ?? null,
         gatewaySubscriptionId: params.gatewaySubscriptionId ?? null,
-        lastPaymentId: params.paymentId,
+        lastPaymentId: safePaymentId,
         cancelAtPeriodEnd: false,
         autoRenew: Boolean(params.autoRenew),
         allowWalletOverage: Boolean(params.allowWalletOverage),
@@ -773,20 +838,12 @@ export async function activateSubscriptionInTx(
   }
 
   if (params.couponId) {
-    await tx
-      .insert(couponRedemptions)
-      .values({
-        couponId: params.couponId,
-        userId: params.userId,
-        paymentId: params.paymentId,
-        discountAppliedPaise: params.discountPaise ?? 0,
-      })
-      .catch(() => {});
-    await tx
-      .update(coupons)
-      .set({ usedCount: sql`${coupons.usedCount} + 1` })
-      .where(eq(coupons.id, params.couponId))
-      .catch(() => {});
+    await redeemCouponInTx(tx, {
+      couponId: params.couponId,
+      userId: params.userId,
+      paymentId: safePaymentId,
+      discountAppliedPaise: params.discountPaise ?? 0,
+    });
   }
 
   return {
@@ -805,7 +862,7 @@ export async function activateSubscriptionInTx(
 export async function activateSubscriptionForPayment(params: {
   userId: string;
   planSlug: string;
-  paymentId: string;
+  paymentId?: string | null;
   gatewayOrderId?: string | null;
   gatewayPaymentId?: string | null;
   gatewaySubscriptionId?: string | null;
@@ -854,50 +911,29 @@ export async function createProCheckoutOrder(params: {
   }
 
   const currency = params.currency ?? "INR";
-  const proCfg = await getProFairUseConfig();
-  let effectiveInrPaise = plan.pricePaise;
-  if (requestedSlug === "pro-unlimited") {
-    effectiveInrPaise = proCfg.pricePaise;
+  if (currency === "USD" && !(await isUsdCheckoutSupported({ fetchImpl: params.fetchImpl }))) {
+    throw new InternationalPaymentsDisabledError();
   }
-
-  let couponDiscountPaise = 0;
-  let couponId: string | null = null;
-  let normalizedCouponCode: string | null = null;
-  if (params.couponCode?.trim()) {
-    const code = params.couponCode.trim().toUpperCase();
-    const cRows = await db.select().from(coupons).where(eq(coupons.code, code));
-    const c = cRows[0];
-    const now = new Date();
-    if (!c || !c.active) throw new ApiError("invalid_request", `Coupon '${code}' is invalid or inactive.`);
-    if (c.expiresAt && c.expiresAt <= now) throw new ApiError("invalid_request", `Coupon '${code}' has expired.`);
-    if (c.appliesTo !== "all" && c.appliesTo !== "subscription") {
-      throw new ApiError("invalid_request", `Coupon '${code}' is not valid for subscriptions.`);
-    }
-    if (effectiveInrPaise < c.minOrderPaise) {
-      throw new ApiError("invalid_request", `Coupon '${code}' requires minimum ${formatMoney(c.minOrderPaise)}.`);
-    }
-    if (c.discountType === "percent") {
-      couponDiscountPaise = Math.max(0, Math.min(effectiveInrPaise - 100, Math.floor((effectiveInrPaise * c.discountValue) / 100)));
-    } else if (c.discountType === "fixed_paise") {
-      couponDiscountPaise = Math.max(0, Math.min(effectiveInrPaise - 100, c.discountValue));
-    }
-    couponId = c.id;
-    normalizedCouponCode = c.code;
-  }
-
-  const netInrPaise = Math.max(100, effectiveInrPaise - couponDiscountPaise);
-  const usdRate = await getUsdToInrRate();
-  const amountMinor =
-    currency === "USD"
-      ? requestedSlug === "pro-unlimited"
-        ? proCfg.priceUsdCents
-        : Math.max(100, Math.ceil(netInrPaise / usdRate))
-      : netInrPaise;
 
   if (params.idempotencyKey) {
     const existing = await db.select().from(payments).where(eq(payments.idempotencyKey, params.idempotencyKey));
     if (existing[0]) {
       const existingPayment = existing[0];
+      if (existingPayment.userId !== params.userId) {
+        throw new ApiError("forbidden", "This idempotency key belongs to another account.");
+      }
+      const existingMeta = (existingPayment.metadata ?? {}) as { planSlug?: string };
+      if (
+        existingPayment.purchaseType !== "subscription" ||
+        existingMeta.planSlug !== plan.slug ||
+        existingPayment.currency !== currency
+      ) {
+        throw new ApiError(
+          "invalid_request",
+          "This idempotency key is already used for a different subscription checkout. Use a new key.",
+        );
+      }
+
       let orderId = existingPayment.gatewayOrderId;
       if (!orderId && env.razorpayKeyId && env.razorpayKeySecret) {
         const ensured = await ensureRazorpayOrderForPayment({
@@ -917,6 +953,11 @@ export async function createProCheckoutOrder(params: {
         paymentId: existingPayment.id,
         invoice: existingPayment.invoiceNumber,
         amountPaise: existingPayment.amountPaise,
+        discountPaise: existingPayment.discountPaise,
+        amountFormatted:
+          existingPayment.currency === "USD"
+            ? `$${(existingPayment.amountPaise / 100).toFixed(2)}`
+            : formatMoney(existingPayment.amountPaise),
         currency: existingPayment.currency,
         gateway: "razorpay",
         gatewayOrderId: orderId,
@@ -926,6 +967,30 @@ export async function createProCheckoutOrder(params: {
       };
     }
   }
+
+  const proCfg = await getProFairUseConfig();
+  const usdRate = await getUsdToInrRate();
+  const effectiveInrPaise = requestedSlug === "pro-unlimited" ? proCfg.pricePaise : plan.pricePaise;
+  const baseCheckoutMinor =
+    currency === "USD"
+      ? requestedSlug === "pro-unlimited"
+        ? proCfg.priceUsdCents
+        : Math.max(100, Math.ceil(effectiveInrPaise / usdRate))
+      : effectiveInrPaise;
+
+  const couponEval = await evaluateCouponForCheckout({
+    code: params.couponCode,
+    userId: params.userId,
+    baseAmountMinor: baseCheckoutMinor,
+    currency,
+    usdToInrRate: usdRate,
+    target: "subscription",
+  });
+
+  const amountMinor = Math.max(100, baseCheckoutMinor - couponEval.discountMinor);
+  const couponId = couponEval.coupon?.id ?? null;
+  const normalizedCouponCode = couponEval.code;
+  const couponDiscountPaise = couponEval.discountMinor;
 
   if (!env.razorpayKeyId || !env.razorpayKeySecret) {
     throw new ApiError(
@@ -959,11 +1024,14 @@ export async function createProCheckoutOrder(params: {
         planSlug: plan.slug,
         planId: plan.id,
         currency,
+        lockedUsdToInrRate: currency === "USD" ? usdRate : 1,
+        creditedInrPaise: currency === "USD" ? Math.round(amountMinor * usdRate) : amountMinor,
         durationDays,
         autoRenew: Boolean(params.autoRenew),
         allowWalletOverage: Boolean(params.allowWalletOverage),
         couponId,
         discountPaise: couponDiscountPaise,
+        discountInrPaise: couponEval.discountInrPaise,
         monthlyAllowancePaise: plan.slug === "ai-text-combo" ? proCfg.textComboAllowancePaise : plan.monthlyAllowancePaise,
       },
     })

@@ -13,8 +13,12 @@ async function main() {
     return;
   }
 
-  console.log("[reconciler] Ensuring PostgreSQL schema migrations are up to date...");
-  await runMigrations();
+  if (process.env.SKIP_STARTUP_MIGRATIONS === "true" || (env.isProd && process.env.RUN_RECONCILE_MIGRATIONS !== "true")) {
+    console.log("[reconciler] Skipping startup migrations on cron tick.");
+  } else {
+    console.log("[reconciler] Ensuring PostgreSQL schema migrations are up to date...");
+    await runMigrations();
+  }
 
   const summary = await runRazorpayRecoveryBatch({
     limit: Number(process.env.RAZORPAY_RECONCILE_BATCH_SIZE || 25),

@@ -2,18 +2,15 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import { and, asc, desc, eq, inArray, isNotNull, isNull, lte, or, sql } from "drizzle-orm";
 import {
   auditLogs,
-  couponRedemptions,
-  coupons,
   getDb,
   payments,
-  plans,
   subscriptions,
 } from "@pro/database";
 import { ApiError, env, formatMoney } from "@pro/shared";
 import { eventHub } from "./events.js";
 import { getUsdToInrRate } from "./pricing.js";
 import { activateSubscriptionInTx } from "./subscription.js";
-import { creditWalletInTx, debitWithinTx } from "./wallet.js";
+import { creditWalletInTx, debitWithinTx, redeemCouponInTx } from "./wallet.js";
 
 export type CaptureMode = "auto" | "manual";
 
@@ -137,31 +134,43 @@ async function lookupOrphanQrPayments(params: {
   authHeader: string;
   fetchImpl: typeof fetch;
 }): Promise<RazorpayPaymentObject[]> {
+  const PAGE_SIZE = 50;
+  const MAX_PAGES = 5;
   try {
     const fromSec = Math.max(0, Math.floor(params.payment.createdAt.getTime() / 1000) - 60);
-    const res = await params.fetchImpl(
-      `https://api.razorpay.com/v1/payments?count=25&from=${fromSec}`,
-      {
-        method: "GET",
-        headers: { authorization: params.authHeader },
-        signal: AbortSignal.timeout(8000),
-      },
-    );
-    if (!res.ok) return [];
-    const data = (await res.json()) as { items?: RazorpayPaymentObject[] };
-    const candidates = Array.isArray(data?.items) ? data.items : [];
-    return candidates.filter((p) => {
-      if (p.order_id) return false;
-      const notes = p.notes ?? {};
-      const matchesRef =
-        notes.prorouter_payment_id === params.payment.id ||
-        notes.uno_payment_id === params.payment.id ||
-        notes.invoice === params.payment.invoiceNumber;
-      if (!matchesRef) return false;
-      if (Number(p.amount) !== params.expectedAmount) return false;
-      if (p.currency && p.currency.toUpperCase() !== params.expectedCurrency) return false;
-      return true;
-    });
+    const matched: RazorpayPaymentObject[] = [];
+
+    for (let page = 0; page < MAX_PAGES; page++) {
+      const skip = page * PAGE_SIZE;
+      const skipParam = skip > 0 ? `&skip=${skip}` : "";
+      const res = await params.fetchImpl(
+        `https://api.razorpay.com/v1/payments?count=${PAGE_SIZE}${skipParam}&from=${fromSec}`,
+        {
+          method: "GET",
+          headers: { authorization: params.authHeader },
+          signal: AbortSignal.timeout(8000),
+        },
+      );
+      if (!res.ok) break;
+      const data = (await res.json()) as { items?: RazorpayPaymentObject[] };
+      const candidates = Array.isArray(data?.items) ? data.items : [];
+      for (const p of candidates) {
+        if (p.order_id) continue;
+        const notes = p.notes ?? {};
+        const matchesRef =
+          notes.prorouter_payment_id === params.payment.id ||
+          notes.uno_payment_id === params.payment.id ||
+          notes.invoice === params.payment.invoiceNumber;
+        if (!matchesRef) continue;
+        if (Number(p.amount) !== params.expectedAmount) continue;
+        if (p.currency && p.currency.toUpperCase() !== params.expectedCurrency) continue;
+        matched.push(p);
+      }
+      if (matched.length > 0 || candidates.length < PAGE_SIZE) {
+        break;
+      }
+    }
+    return matched;
   } catch {
     return [];
   }
@@ -304,6 +313,8 @@ export async function fulfillCapturedPaymentAtomic(params: {
     flow?: string;
     bonusPaise?: number;
     walletCreditMinor?: number;
+    lockedUsdToInrRate?: number;
+    creditedInrPaise?: number;
     couponId?: string | null;
     discountPaise?: number;
     currency?: string;
@@ -387,8 +398,19 @@ export async function fulfillCapturedPaymentAtomic(params: {
       const isUSD = (payment.currency || paymentMeta.currency) === "USD";
       const baseCredit = Number(payment.baseAmountMinor) > 0 ? Number(payment.baseAmountMinor) : Number(payment.amountPaise);
       const rawCreditMinor = Number(paymentMeta.walletCreditMinor ?? baseCredit + bonus);
-      const usdRate = await getUsdToInrRate();
-      const totalCredit = isUSD ? Math.round(rawCreditMinor * usdRate) : rawCreditMinor;
+      const lockedRate = Number(paymentMeta.lockedUsdToInrRate ?? 0);
+      const usdRate = isUSD
+        ? Number.isFinite(lockedRate) && lockedRate > 0
+          ? lockedRate
+          : await getUsdToInrRate()
+        : 1;
+      const lockedCreditedInr = Number(paymentMeta.creditedInrPaise ?? 0);
+      const totalCredit =
+        Number.isFinite(lockedCreditedInr) && lockedCreditedInr > 0
+          ? Math.round(lockedCreditedInr)
+          : isUSD
+            ? Math.round(rawCreditMinor * usdRate)
+            : rawCreditMinor;
 
       const creditRes = await creditWalletInTx(tx, {
         userId: payment.userId,
@@ -404,24 +426,18 @@ export async function fulfillCapturedPaymentAtomic(params: {
           taxPaise: Number(payment.taxPaise ?? 0),
           gatewayFeePaise: Number(payment.gatewayFeePaise ?? 0),
           discountPaise: Number(payment.discountPaise ?? 0),
+          lockedUsdToInrRate: usdRate,
+          creditedInrPaise: totalCredit,
         },
       });
 
       if (!creditRes.deduped && paymentMeta.couponId) {
-        await tx
-          .insert(couponRedemptions)
-          .values({
-            couponId: paymentMeta.couponId,
-            userId: payment.userId,
-            paymentId: payment.id,
-            discountAppliedPaise: Number(payment.discountPaise ?? 0),
-          })
-          .catch(() => {});
-        await tx
-          .update(coupons)
-          .set({ usedCount: sql`${coupons.usedCount} + 1` })
-          .where(eq(coupons.id, paymentMeta.couponId))
-          .catch(() => {});
+        await redeemCouponInTx(tx, {
+          couponId: paymentMeta.couponId,
+          userId: payment.userId,
+          paymentId: payment.id,
+          discountAppliedPaise: Number(payment.discountPaise ?? 0),
+        });
       }
 
       return {
@@ -529,55 +545,131 @@ export async function applyRefundForPaymentAtomic(params: {
 
   const res = await db.transaction(async (tx: any) => {
     const now = new Date();
-    const updated = await tx
-      .update(payments)
-      .set({
-        status: "refunded",
-        refundedAt: now,
-        refundId,
-        failureReason: reason.slice(0, 200),
-        nextReconcileAt: null,
-        updatedAt: now,
-      })
-      .where(and(eq(payments.id, payment.id), eq(payments.status, "captured")))
-      .returning();
-
-    if (updated.length === 0) {
+    const lockedRows = await tx
+      .select()
+      .from(payments)
+      .where(eq(payments.id, payment.id))
+      .for("update");
+    const current = lockedRows[0];
+    if (!current || (current.status !== "captured" && current.status !== "refunded")) {
       return { idempotent: true };
     }
 
-    const meta = (payment.metadata ?? {}) as Record<string, unknown>;
-    const isSubscription = payment.purchaseType === "subscription" || meta.flow === "subscription";
+    const meta = (current.metadata ?? {}) as Record<string, unknown>;
+    const processedRefundIds = Array.isArray(meta.processedRefundIds)
+      ? meta.processedRefundIds.map((v) => String(v))
+      : current.refundId
+        ? [String(current.refundId)]
+        : [];
+    if (processedRefundIds.includes(refundId) || current.refundId === refundId) {
+      return { idempotent: true };
+    }
+
+    const paidTotalMinor = Math.max(1, Number(current.amountPaise));
+    const previousRefundedTotal = Number.isFinite(Number(meta.refundedMinorTotal))
+      ? Math.max(0, Number(meta.refundedMinorTotal))
+      : current.status === "refunded"
+        ? paidTotalMinor
+        : 0;
+    if (previousRefundedTotal >= paidTotalMinor) {
+      return { idempotent: true };
+    }
+
+    const requestedMinor = Math.max(0, Math.round(refundAmountPaise));
+    const deltaRefundMinor = refundId.startsWith("rzp_sync_")
+      ? Math.max(0, Math.min(paidTotalMinor, requestedMinor) - previousRefundedTotal)
+      : Math.min(requestedMinor, Math.max(0, paidTotalMinor - previousRefundedTotal));
+    if (deltaRefundMinor <= 0) {
+      return { idempotent: true };
+    }
+
+    const newRefundedTotal = previousRefundedTotal + deltaRefundMinor;
+    const isFullRefund = newRefundedTotal >= paidTotalMinor;
+    const isSubscription = current.purchaseType === "subscription" || meta.flow === "subscription";
+
+    let clawbackInrPaise = 0;
+    const alreadyClawedBack = Number.isFinite(Number(meta.clawedBackInrPaise))
+      ? Math.max(0, Number(meta.clawedBackInrPaise))
+      : 0;
+
+    if (!isSubscription) {
+      const lockedCreditedInr = Number(meta.creditedInrPaise ?? 0);
+      let creditedInrPaise = Number.isFinite(lockedCreditedInr) && lockedCreditedInr > 0 ? Math.round(lockedCreditedInr) : 0;
+      if (creditedInrPaise <= 0) {
+        const creditMinor = Number(
+          meta.walletCreditMinor ??
+            (Number(current.baseAmountMinor) > 0 ? current.baseAmountMinor : current.amountPaise),
+        );
+        const isUSD = (current.currency || meta.currency) === "USD";
+        const lockedRate = Number(meta.lockedUsdToInrRate ?? 0);
+        const usdRate = isUSD
+          ? Number.isFinite(lockedRate) && lockedRate > 0
+            ? lockedRate
+            : await getUsdToInrRate()
+          : 1;
+        creditedInrPaise = isUSD ? Math.round(creditMinor * usdRate) : creditMinor;
+      }
+      const targetTotalClawback = Math.round(creditedInrPaise * (newRefundedTotal / paidTotalMinor));
+      clawbackInrPaise = Math.max(0, targetTotalClawback - alreadyClawedBack);
+    }
+
+    await tx
+      .update(payments)
+      .set({
+        status: isFullRefund ? "refunded" : "captured",
+        refundedAt: now,
+        refundId,
+        failureReason: reason.slice(0, 200),
+        nextReconcileAt: isFullRefund ? null : current.nextReconcileAt,
+        metadata: {
+          ...meta,
+          processedRefundIds: [...processedRefundIds, refundId],
+          refundedMinorTotal: newRefundedTotal,
+          clawedBackInrPaise: alreadyClawedBack + clawbackInrPaise,
+          partialRefund: !isFullRefund,
+        },
+        updatedAt: now,
+      })
+      .where(eq(payments.id, current.id));
 
     if (isSubscription) {
-      await tx
-        .update(subscriptions)
-        .set({ status: "cancelled", lifecycleStatus: "canceled", autoRenew: false, cancelledAt: now })
-        .where(eq(subscriptions.lastPaymentId, payment.id));
-    } else {
-      const creditMinor = Number(meta.walletCreditMinor ?? payment.baseAmountMinor ?? refundAmountPaise);
-      const isUSD = (payment.currency || meta.currency) === "USD";
-      const usdRate = isUSD ? await getUsdToInrRate() : 1;
-      const inrClawback = isUSD ? Math.round(creditMinor * usdRate) : creditMinor;
-      const clampedRefund = Math.min(refundAmountPaise, inrClawback);
-      if (clampedRefund > 0) {
-        await debitWithinTx(tx, {
-          userId: payment.userId,
-          amountPaise: clampedRefund,
-          type: "refund",
-          reference: `refund:${payment.invoiceNumber}`,
-          idempotencyKey: `refund:${payment.id}:${refundId}`,
-          metadata: { kind: "razorpay_refund", paymentId: payment.id, refundId, reason },
-        });
+      if (isFullRefund) {
+        await tx
+          .update(subscriptions)
+          .set({ status: "cancelled", lifecycleStatus: "canceled", autoRenew: false, cancelledAt: now })
+          .where(eq(subscriptions.lastPaymentId, current.id));
       }
+    } else if (clawbackInrPaise > 0) {
+      await debitWithinTx(tx, {
+        userId: current.userId,
+        amountPaise: clawbackInrPaise,
+        type: "refund",
+        reference: `refund:${current.invoiceNumber}`,
+        idempotencyKey: `refund:${current.id}:${refundId}`,
+        metadata: {
+          kind: "razorpay_refund",
+          paymentId: current.id,
+          refundId,
+          refundAmountMinor: deltaRefundMinor,
+          cumulativeRefundedMinor: newRefundedTotal,
+          reason,
+        },
+      });
     }
 
     await tx.insert(auditLogs).values({
-      actorUserId: payment.userId,
+      actorUserId: current.userId,
       action: "payment.refund_reconciled",
       targetType: "payment",
-      targetId: payment.id,
-      metadata: { refundAmountPaise, refundId, reason } as Record<string, unknown>,
+      targetId: current.id,
+      metadata: {
+        refundAmountPaise: deltaRefundMinor,
+        cumulativeRefundedMinor: newRefundedTotal,
+        isFullRefund,
+        clawbackInrPaise,
+        refundId,
+        reason,
+      } as Record<string, unknown>,
     });
 
     return { idempotent: false };
@@ -782,18 +874,33 @@ export async function reconcilePaymentRecord(
       );
       if (pRes.ok) {
         const pObj = (await pRes.json()) as RazorpayPaymentObject;
-        if (pObj.status === "refunded" || Number(pObj.amount_refunded ?? 0) >= Number(payment.amountPaise)) {
+        const refundedMinor = Number(pObj.amount_refunded ?? 0);
+        const recordedRefunded = Number(((payment.metadata ?? {}) as Record<string, unknown>).refundedMinorTotal ?? 0);
+        if (pObj.status === "refunded" || refundedMinor > recordedRefunded) {
           const rfndRes = await applyRefundForPaymentAtomic({
             payment,
-            refundId: `rzp_sync_${pObj.id}`,
-            refundAmountPaise: Number(pObj.amount_refunded ?? payment.amountPaise),
+            refundId: `rzp_sync_${pObj.id}_${refundedMinor}`,
+            refundAmountPaise: refundedMinor > 0 ? refundedMinor : Number(payment.amountPaise),
             reason: "Provider refund reconciled via Razorpay API",
           });
+          const isFull = pObj.status === "refunded" || refundedMinor >= Number(payment.amountPaise);
+          if (isFull) {
+            return {
+              ok: true,
+              state: "refunded",
+              synced: !rfndRes.idempotent,
+              status: "refunded",
+              amountPaise: Number(payment.amountPaise),
+              paymentId: payment.id,
+              gatewayOrderId: orderId,
+              gatewayPaymentId: payment.gatewayPaymentId,
+            };
+          }
           return {
             ok: true,
-            state: "refunded",
+            state: "already_fulfilled",
             synced: !rfndRes.idempotent,
-            status: "refunded",
+            status: "captured",
             amountPaise: Number(payment.amountPaise),
             paymentId: payment.id,
             gatewayOrderId: orderId,
@@ -1121,6 +1228,61 @@ export async function reconcilePaymentRecord(
                 expiresAt: fin.expiresAt,
               };
             }
+            if (freshObj.status === "refunded") {
+              const reasonMsg = "Authorized payment was already refunded at Razorpay.";
+              await db
+                .update(payments)
+                .set({
+                  status: "refunded",
+                  gatewayPaymentId: authItem.id,
+                  refundedAt: now,
+                  failureReason: reasonMsg,
+                  reconcileAttempts: nextAttemptNumber,
+                  lastReconciledAt: now,
+                  nextReconcileAt: null,
+                  updatedAt: now,
+                })
+                .where(and(eq(payments.id, payment.id), isNull(payments.creditedAt)))
+                .catch(() => {});
+              return {
+                ok: true,
+                state: "refunded",
+                synced: true,
+                status: "refunded",
+                amountPaise: expectedAmount,
+                paymentId: payment.id,
+                gatewayOrderId: orderId,
+                gatewayPaymentId: authItem.id,
+                failureReason: reasonMsg,
+              };
+            }
+            if (freshObj.status === "failed") {
+              const failReason = formatFailureReason(freshObj);
+              await db
+                .update(payments)
+                .set({
+                  status: "failed",
+                  gatewayPaymentId: authItem.id,
+                  failureReason: failReason,
+                  reconcileAttempts: nextAttemptNumber,
+                  lastReconciledAt: now,
+                  nextReconcileAt: null,
+                  updatedAt: now,
+                })
+                .where(and(eq(payments.id, payment.id), isNull(payments.creditedAt)))
+                .catch(() => {});
+              return {
+                ok: true,
+                state: "failed",
+                synced: true,
+                status: "failed",
+                amountPaise: expectedAmount,
+                paymentId: payment.id,
+                gatewayOrderId: orderId,
+                gatewayPaymentId: authItem.id,
+                failureReason: failReason,
+              };
+            }
           }
         }
       } catch {
@@ -1238,6 +1400,36 @@ export async function reconcilePaymentRecord(
     };
   }
 
+  // Cancelled/failed orders with zero attempts during post-dismiss grace window:
+  // check a few times inside 15m for late QRv2 UPI settlements, then clear nextReconcileAt cleanly.
+  if (!hasInFlightCreated && items.length === 0 && payment.status === "failed") {
+    const withinGrace = Date.now() - payment.createdAt.getTime() <= 15 * 60_000 && nextAttemptNumber < 4;
+    const retryAt = withinGrace ? new Date(Date.now() + 180_000) : null;
+    await db
+      .update(payments)
+      .set({
+        reconcileAttempts: nextAttemptNumber,
+        lastReconciledAt: now,
+        nextReconcileAt: retryAt,
+        updatedAt: now,
+      })
+      .where(eq(payments.id, payment.id))
+      .catch(() => {});
+    return {
+      ok: true,
+      state: "failed",
+      synced: false,
+      status: "failed",
+      amountPaise: expectedAmount,
+      paymentId: payment.id,
+      gatewayOrderId: orderId,
+      gatewayPaymentId: payment.gatewayPaymentId,
+      failureReason: payment.failureReason,
+      retryScheduled: Boolean(retryAt),
+      retryAfterMs: retryAt ? retryAt.getTime() - Date.now() : undefined,
+    };
+  }
+
   // Unattempted unpaid checkout older than 15 minutes with zero attempts on Razorpay -> expire cleanly
   if (!hasInFlightCreated && items.length === 0 && payment.status === "created" && Date.now() - payment.createdAt.getTime() > 15 * 60_000) {
     const expiredReason = "Checkout session expired before any payment attempt.";
@@ -1336,12 +1528,20 @@ export async function cancelAbandonedPaymentRecord(
 
   const db = await getDb();
   const reason = "Checkout cancelled before payment was completed.";
+  // Keep a short 15-minute post-dismiss grace window for fresh orders in case a QRv2 UPI payment settles right after dismiss
+  const [existingRow] = await db
+    .select({ createdAt: payments.createdAt })
+    .from(payments)
+    .where(eq(payments.id, rec.paymentId));
+  const ageMs = existingRow ? Date.now() - existingRow.createdAt.getTime() : 15 * 60_000;
+  const graceNextReconcileAt = ageMs < 15 * 60_000 ? new Date(Date.now() + 2 * 60_000) : null;
+
   const [updated] = await db
     .update(payments)
     .set({
       status: "failed",
       failureReason: reason,
-      nextReconcileAt: null,
+      nextReconcileAt: graceNextReconcileAt,
       updatedAt: new Date(),
     })
     .where(and(eq(payments.id, rec.paymentId), isNull(payments.creditedAt)))
@@ -1448,18 +1648,25 @@ export async function reconcilePendingPaymentsForUser(userId: string, fetchImpl?
           eq(payments.userId, userId),
           eq(payments.gateway, "razorpay"),
           isNull(payments.creditedAt),
+          eq(payments.needsReview, false),
           or(
-            inArray(payments.status, ["created", "authorized"]),
+            and(
+              inArray(payments.status, ["created", "authorized"]),
+              or(isNull(payments.nextReconcileAt), lte(payments.nextReconcileAt, now)),
+            ),
             and(eq(payments.status, "failed"), isNotNull(payments.nextReconcileAt), lte(payments.nextReconcileAt, now)),
           ),
         ),
       )
       .orderBy(desc(payments.createdAt))
-      .limit(15);
+      .limit(5);
 
     if (pending.length === 0) return;
     for (const p of pending) {
-      await reconcilePaymentRecord(p, { fetchImpl }).catch(() => null);
+      const res = await reconcilePaymentRecord(p, { respectBackoff: true, fetchImpl }).catch(() => null);
+      if (res?.retryAfterMs && res.retryAfterMs >= 60_000 && res.state === "confirming") {
+        break;
+      }
     }
   } catch {
     /* best-effort on dashboard read */

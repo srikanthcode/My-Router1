@@ -1,6 +1,6 @@
-import { and, desc, eq, gte, gt, sql } from "drizzle-orm";
-import { apiKeys, getDb, requests, walletReservations, wallets, walletTransactions } from "@pro/database";
-import { ApiError, DAILY_QUOTA_TIMEZONE, formatMoney, getStartOfDayForTimezone } from "@pro/shared";
+import { and, desc, eq, gte, gt, ne, sql } from "drizzle-orm";
+import { apiKeys, couponRedemptions, coupons, getDb, requests, walletReservations, wallets, walletTransactions } from "@pro/database";
+import { ApiError, DAILY_QUOTA_TIMEZONE, formatMoney, getStartOfDayForTimezone, getTodayKeyForTimezone } from "@pro/shared";
 import { eventHub } from "./events.js";
 
 export interface CreditParams {
@@ -67,7 +67,13 @@ export async function creditWallet(
 ): Promise<{ balancePaise: number; transactionId: string; deduped: boolean }> {
   if (params.amountPaise <= 0) throw new ApiError("invalid_request", "Credit amount must be positive");
   const db = await getDb();
-  const res = await db.transaction(async (tx: any) => creditWalletInTx(tx, params));
+  let res: { balancePaise: number; transactionId: string; deduped: boolean };
+  try {
+    res = await db.transaction(async (tx: any) => creditWalletInTx(tx, params));
+  } catch (err) {
+    if (!isUniqueViolation(err) || !params.idempotencyKey) throw err;
+    res = await db.transaction(async (tx: any) => creditWalletInTx(tx, params));
+  }
 
   if (!res.deduped) {
     eventHub.publish(params.userId, "wallet.balance.updated", {
@@ -93,6 +99,8 @@ export interface DebitParams {
   reference?: string;
   idempotencyKey?: string;
   metadata?: Record<string, unknown>;
+  /** Balance floor held by other active reservations that this debit must not consume. */
+  protectedFloorPaise?: number;
 }
 
 /**
@@ -135,7 +143,9 @@ export async function debitWithinTx(
     .where(eq(wallets.userId, params.userId))
     .for("update");
   const oldBalance: number = locked[0]?.balancePaise ?? 0;
-  const deducted = Math.min(amount, Math.max(0, oldBalance));
+  const protectedFloor = Math.max(0, Math.round(params.protectedFloorPaise ?? 0));
+  const spendableBalance = Math.max(0, oldBalance - protectedFloor);
+  const deducted = Math.min(amount, spendableBalance);
   if (deducted === 0) {
     return { balancePaise: oldBalance, deductedPaise: 0, transactionId: null, deduped: false };
   }
@@ -340,6 +350,15 @@ export async function settleReservation(params: {
 
   const settle = async () =>
     db.transaction(async (tx: any) => {
+      // Lock wallet row before reservation rows to keep lock order identical to reserveBalance
+      await ensureWallet(tx, params.userId);
+      const walletRows = await tx
+        .select()
+        .from(wallets)
+        .where(eq(wallets.userId, params.userId))
+        .for("update");
+      const currentBalance: number = walletRows[0]?.balancePaise ?? 0;
+
       const lockedReservations = await tx
         .select()
         .from(walletReservations)
@@ -355,14 +374,13 @@ export async function settleReservation(params: {
         .from(walletTransactions)
         .where(eq(walletTransactions.idempotencyKey, idempotencyKey));
       const existing = existingRows[0];
-      const walletRows = await tx.select().from(wallets).where(eq(wallets.userId, params.userId));
-      const currentBalance: number = walletRows[0]?.balancePaise ?? 0;
 
       if (existing) {
+        const recordedDeducted = Math.max(0, -existing.amountPaise);
         if (reservation && reservation.status === "active") {
           await tx
             .update(walletReservations)
-            .set({ status: "settled", settledPaise: Math.max(0, -existing.amountPaise), updatedAt: new Date() })
+            .set({ status: "settled", settledPaise: recordedDeducted, updatedAt: new Date() })
             .where(
               and(
                 eq(walletReservations.requestId, params.requestId),
@@ -373,11 +391,27 @@ export async function settleReservation(params: {
         }
         return {
           balancePaise: currentBalance,
-          deductedPaise: Math.max(0, -existing.amountPaise),
+          deductedPaise: recordedDeducted,
           transactionId: existing.id,
           deduped: true,
         };
       }
+
+      const otherActiveRows = await tx
+        .select({ amount: walletReservations.amountPaise })
+        .from(walletReservations)
+        .where(
+          and(
+            eq(walletReservations.userId, params.userId),
+            eq(walletReservations.status, "active"),
+            gt(walletReservations.expiresAt, new Date()),
+            ne(walletReservations.requestId, params.requestId),
+          )
+        );
+      const otherReservedPaise = otherActiveRows.reduce(
+        (sum: number, r: { amount: number }) => sum + Math.max(0, Number(r.amount)),
+        0,
+      );
 
       const debit = await debitWithinTx(tx, {
         userId: params.userId,
@@ -385,12 +419,13 @@ export async function settleReservation(params: {
         reference: params.reference ?? params.requestId,
         idempotencyKey,
         metadata: params.metadata,
+        protectedFloorPaise: otherReservedPaise,
       });
 
       if (reservation && reservation.status === "active") {
         await tx
           .update(walletReservations)
-          .set({ status: "settled", settledPaise: actual, updatedAt: new Date() })
+          .set({ status: "settled", settledPaise: debit.deductedPaise, updatedAt: new Date() })
           .where(
             and(
               eq(walletReservations.requestId, params.requestId),
@@ -472,11 +507,20 @@ export interface WalletFinancialSummary {
   lowBalanceWarning: boolean;
 }
 
+function getStartOfMonthForTimezone(timeZone = DAILY_QUOTA_TIMEZONE, d = new Date()): Date {
+  const todayKey = getTodayKeyForTimezone(timeZone, d);
+  const [yearStr, monthStr] = todayKey.split("-");
+  const year = Number(yearStr);
+  const month = Number(monthStr);
+  const noonDay1 = new Date(Date.UTC(year, month - 1, 1, 12, 0, 0, 0));
+  return getStartOfDayForTimezone(timeZone, noonDay1);
+}
+
 export async function getWalletFinancialSummary(userId: string): Promise<WalletFinancialSummary> {
   const db = await getDb();
   const now = new Date();
   const startOfDay = getStartOfDayForTimezone(DAILY_QUOTA_TIMEZONE, now);
-  const startOfMonth = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+  const startOfMonth = getStartOfMonthForTimezone(DAILY_QUOTA_TIMEZONE, now);
 
   const [walletRows, reservedBalancePaise, txRows, [todayRow], [monthRow]] = await Promise.all([
     db.select().from(wallets).where(eq(wallets.userId, userId)),
@@ -571,16 +615,18 @@ export async function enforceSpendLimitsBeforeRequest(params: {
       `Estimated request cost (${formatMoney(est)}) exceeds your account maximum request limit (${formatMoney(summary.maxRequestCostPaise)}).`,
     );
   }
-  if (summary.dailySpendLimitPaise !== null && summary.todayUsagePaise + est > summary.dailySpendLimitPaise) {
+  const effectiveTodaySpend = summary.todayUsagePaise + summary.reservedBalancePaise;
+  if (summary.dailySpendLimitPaise !== null && effectiveTodaySpend + est > summary.dailySpendLimitPaise) {
     throw new ApiError(
       "rate_limit_exceeded",
-      `Daily account spend limit reached (${formatMoney(summary.todayUsagePaise)} / ${formatMoney(summary.dailySpendLimitPaise)}).`,
+      `Daily account spend limit reached (${formatMoney(effectiveTodaySpend)} / ${formatMoney(summary.dailySpendLimitPaise)}).`,
     );
   }
-  if (summary.monthlySpendLimitPaise !== null && summary.currentMonthUsagePaise + est > summary.monthlySpendLimitPaise) {
+  const effectiveMonthSpend = summary.currentMonthUsagePaise + summary.reservedBalancePaise;
+  if (summary.monthlySpendLimitPaise !== null && effectiveMonthSpend + est > summary.monthlySpendLimitPaise) {
     throw new ApiError(
       "rate_limit_exceeded",
-      `Monthly account spend limit reached (${formatMoney(summary.currentMonthUsagePaise)} / ${formatMoney(summary.monthlySpendLimitPaise)}).`,
+      `Monthly account spend limit reached (${formatMoney(effectiveMonthSpend)} / ${formatMoney(summary.monthlySpendLimitPaise)}).`,
     );
   }
 }
@@ -598,4 +644,163 @@ export async function recordApiKeySpend(apiKeyId: string | null | undefined, amo
     })
     .where(eq(apiKeys.id, apiKeyId))
     .catch(() => { });
+}
+
+export interface EvaluatedCoupon {
+  coupon: typeof coupons.$inferSelect | null;
+  discountMinor: number;
+  discountInrPaise: number;
+  bonusMinor: number;
+  bonusInrPaise: number;
+  code: string | null;
+}
+
+/**
+ * Unified coupon validation & currency-aware discount/bonus pricing for both
+ * wallet recharges and subscription checkouts.
+ */
+export async function evaluateCouponForCheckout(params: {
+  code?: string;
+  userId: string | null;
+  baseAmountMinor: number;
+  currency: "INR" | "USD";
+  usdToInrRate: number;
+  target: "wallet" | "subscription";
+}): Promise<EvaluatedCoupon> {
+  const cleanCode = params.code?.trim().toUpperCase();
+  if (!cleanCode) {
+    return { coupon: null, discountMinor: 0, discountInrPaise: 0, bonusMinor: 0, bonusInrPaise: 0, code: null };
+  }
+
+  const db = await getDb();
+  const rows = await db.select().from(coupons).where(eq(coupons.code, cleanCode));
+  const c = rows[0];
+  const now = new Date();
+  if (!c || !c.active) {
+    throw new ApiError("invalid_request", `Coupon code '${cleanCode}' is invalid or inactive.`);
+  }
+  if (c.startsAt && c.startsAt > now) {
+    throw new ApiError("invalid_request", `Coupon '${cleanCode}' is not active yet.`);
+  }
+  if (c.expiresAt && c.expiresAt <= now) {
+    throw new ApiError("invalid_request", `Coupon '${cleanCode}' has expired.`);
+  }
+  if (c.appliesTo !== "all" && c.appliesTo !== params.target) {
+    throw new ApiError("invalid_request", `Coupon '${cleanCode}' is not valid for ${params.target} purchases.`);
+  }
+  if (c.maxUses !== null && c.usedCount >= c.maxUses) {
+    throw new ApiError("invalid_request", `Coupon '${cleanCode}' has reached its redemption limit.`);
+  }
+
+  const rate = Number.isFinite(params.usdToInrRate) && params.usdToInrRate > 0 ? params.usdToInrRate : 97.0;
+  const baseAmountInrPaise =
+    params.currency === "USD" ? Math.round(params.baseAmountMinor * rate) : params.baseAmountMinor;
+  if (baseAmountInrPaise < c.minOrderPaise) {
+    throw new ApiError("invalid_request", `Coupon '${cleanCode}' requires a minimum amount of ${formatMoney(c.minOrderPaise)}.`);
+  }
+
+  if (params.userId) {
+    const userUses = await db
+      .select({ n: sql<number>`count(*)::int` })
+      .from(couponRedemptions)
+      .where(and(eq(couponRedemptions.couponId, c.id), eq(couponRedemptions.userId, params.userId)));
+    if (Number(userUses[0]?.n ?? 0) >= c.perUserLimit) {
+      throw new ApiError("invalid_request", `You have already used coupon '${cleanCode}'.`);
+    }
+  }
+
+  let discountMinor = 0;
+  let bonusMinor = 0;
+  const maxDiscountMinor = Math.max(0, params.baseAmountMinor - 100);
+
+  if (c.discountType === "percent") {
+    discountMinor = Math.max(0, Math.min(maxDiscountMinor, Math.floor((params.baseAmountMinor * c.discountValue) / 100)));
+  } else if (c.discountType === "fixed_paise") {
+    const converted = params.currency === "USD" ? Math.floor(c.discountValue / rate) : c.discountValue;
+    discountMinor = Math.max(0, Math.min(maxDiscountMinor, converted));
+  } else if (c.discountType === "bonus_paise") {
+    if (params.target === "wallet") {
+      bonusMinor = params.currency === "USD" ? Math.floor(c.discountValue / rate) : Math.max(0, c.discountValue);
+    }
+  }
+
+  const discountInrPaise = params.currency === "USD" ? Math.round(discountMinor * rate) : discountMinor;
+  const bonusInrPaise = params.currency === "USD" ? Math.round(bonusMinor * rate) : bonusMinor;
+
+  return {
+    coupon: c,
+    discountMinor,
+    discountInrPaise,
+    bonusMinor,
+    bonusInrPaise,
+    code: c.code,
+  };
+}
+
+/**
+ * Atomically records a coupon redemption inside an existing payment fulfillment
+ * transaction using a row lock (`FOR UPDATE`) on `coupons` and conflict-safe insert.
+ */
+export async function redeemCouponInTx(
+  tx: any,
+  params: {
+    couponId?: string | null;
+    userId: string;
+    paymentId?: string | null;
+    discountAppliedPaise?: number;
+  },
+): Promise<{ redeemed: boolean }> {
+  if (!params.couponId) return { redeemed: false };
+
+  const locked = await tx
+    .select()
+    .from(coupons)
+    .where(eq(coupons.id, params.couponId))
+    .for("update");
+  const c = locked[0];
+  if (!c) return { redeemed: false };
+
+  if (params.paymentId) {
+    const existingForPayment = await tx
+      .select({ id: couponRedemptions.id })
+      .from(couponRedemptions)
+      .where(and(eq(couponRedemptions.couponId, c.id), eq(couponRedemptions.paymentId, params.paymentId)));
+    if (existingForPayment.length > 0) {
+      return { redeemed: false };
+    }
+  }
+
+  if (c.maxUses !== null && c.usedCount >= c.maxUses) {
+    return { redeemed: false };
+  }
+
+  const userUsesRows = await tx
+    .select({ n: sql<number>`count(*)::int` })
+    .from(couponRedemptions)
+    .where(and(eq(couponRedemptions.couponId, c.id), eq(couponRedemptions.userId, params.userId)));
+  if (Number(userUsesRows[0]?.n ?? 0) >= c.perUserLimit) {
+    return { redeemed: false };
+  }
+
+  const inserted = await tx
+    .insert(couponRedemptions)
+    .values({
+      couponId: c.id,
+      userId: params.userId,
+      paymentId: params.paymentId ?? null,
+      discountAppliedPaise: Math.max(0, Math.round(params.discountAppliedPaise ?? 0)),
+    })
+    .onConflictDoNothing()
+    .returning({ id: couponRedemptions.id });
+
+  if (inserted.length === 0) {
+    return { redeemed: false };
+  }
+
+  await tx
+    .update(coupons)
+    .set({ usedCount: sql`${coupons.usedCount} + 1` })
+    .where(eq(coupons.id, c.id));
+
+  return { redeemed: true };
 }

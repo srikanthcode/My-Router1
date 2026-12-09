@@ -6,6 +6,7 @@ import { ApiError, env, formatMoney } from "@pro/shared";
 import { requireUser } from "../lib/auth.js";
 import { getDailyAllowanceLimit, getDailyFreeQuota, getDailyQuotaTimezone, getConfiguredFreeModels } from "../lib/daily-entitlement.js";
 import { getUsdToInrRate } from "../lib/pricing.js";
+import { isUsdCheckoutSupported } from "../lib/razorpay-capability.js";
 import {
   createProCheckoutOrder,
   getActiveSubscriptionState,
@@ -19,19 +20,22 @@ import {
   verifyCheckoutAndReconcile,
 } from "../lib/razorpay-reconciler.js";
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 /**
  * Public plan catalogue + subscription lifecycle endpoints (§23, §46).
  */
 export async function planRoutes(app: FastifyInstance) {
   app.get("/plans", async () => {
     const db = await getDb();
-    const [rows, proCfg, dailyAllowanceTokens, dailyQuotaTimezone, configuredFreeModels, usdRate] = await Promise.all([
+    const [rows, proCfg, dailyAllowanceTokens, dailyQuotaTimezone, configuredFreeModels, usdRate, usdCheckoutSupported] = await Promise.all([
       db.select().from(plans).where(eq(plans.active, true)).orderBy(plans.sortOrder),
       getProFairUseConfig(),
       getDailyAllowanceLimit(),
       getDailyQuotaTimezone(),
       getConfiguredFreeModels(),
       getUsdToInrRate(),
+      isUsdCheckoutSupported(),
     ]);
 
     const allSlugs = Array.from(
@@ -62,6 +66,7 @@ export async function planRoutes(app: FastifyInstance) {
       });
 
     return {
+      usdCheckoutSupported,
       config: {
         dailyAllowanceTokens,
         dailyQuotaTimezone,
@@ -71,6 +76,7 @@ export async function planRoutes(app: FastifyInstance) {
         textComboModels: proCfg.textComboModels,
         textComboModelDetails: resolveModels(proCfg.textComboModels),
         usdToInrRate: usdRate,
+        usdCheckoutSupported,
         fairUsePolicy: proCfg.fairUse,
       },
       items: rows.map((p) => {
@@ -128,10 +134,11 @@ export async function planRoutes(app: FastifyInstance) {
     const user = await requireUser(request);
     await reconcilePendingPaymentsForUser(user.id);
     const db = await getDb();
-    const [subState, dailyFree, proCfg, recentSubPayments] = await Promise.all([
+    const [subState, dailyFree, proCfg, usdCheckoutSupported, recentSubPayments] = await Promise.all([
       getActiveSubscriptionState(user.id),
       getDailyFreeQuota(user.id),
       getProFairUseConfig(),
+      isUsdCheckoutSupported(),
       db
         .select()
         .from(payments)
@@ -173,6 +180,7 @@ export async function planRoutes(app: FastifyInstance) {
     };
 
     return {
+      usdCheckoutSupported,
       subscription: subState,
       allowance: subState.allowance,
       dailyFreeQuota: dailyFree,
@@ -302,6 +310,7 @@ export async function planRoutes(app: FastifyInstance) {
   app.post("/subscriptions/payments/:id/sync", async (request) => {
     const user = await requireUser(request);
     const { id } = request.params as { id: string };
+    if (!UUID_RE.test(id)) throw new ApiError("not_found", "Subscription payment not found.");
     const db = await getDb();
     const [payment] = await db.select().from(payments).where(eq(payments.id, id));
     if (!payment || payment.userId !== user.id) {
@@ -320,6 +329,7 @@ export async function planRoutes(app: FastifyInstance) {
   app.post("/subscriptions/payments/:id/cancel", async (request) => {
     const user = await requireUser(request);
     const { id } = request.params as { id: string };
+    if (!UUID_RE.test(id)) throw new ApiError("not_found", "Subscription payment not found.");
     const db = await getDb();
     const [payment] = await db.select().from(payments).where(eq(payments.id, id));
     if (!payment || payment.userId !== user.id) {

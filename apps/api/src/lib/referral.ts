@@ -475,12 +475,13 @@ export async function settlePromotionalTokens(params: {
     const curRes = Number(row.reservedTokens ?? 0);
     const curSpent = Number(row.spentTokens ?? 0);
 
-    // Deduct up to what was reserved (or available if slightly varied, bounded by curAvail)
-    const maxCoverable = Math.min(curAvail, Math.max(reserved, Math.min(actual, curAvail)));
-    const settled = Math.min(actual, maxCoverable);
+    // Never deduct tokens held by other concurrent in-flight reservations
+    const otherReserved = Math.max(0, curRes - reserved);
+    const unencumberedAvail = Math.max(0, curAvail - otherReserved);
+    const settled = Math.min(actual, unencumberedAvail);
     const spillover = Math.max(0, actual - settled);
     const nextAvail = Math.max(0, curAvail - settled);
-    const nextRes = Math.max(0, curRes - reserved);
+    const nextRes = otherReserved;
     const nextSpent = curSpent + settled;
 
     await tx
