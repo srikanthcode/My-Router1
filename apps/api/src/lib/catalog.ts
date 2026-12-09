@@ -2,7 +2,7 @@ import { desc, eq, gte, or, sql } from "drizzle-orm";
 import { getDb, modelCapabilities, modelLimits, modelPricing, modelProviders, models, providers, providerHealth } from "@pro/database";
 import type { ModelCapabilities, ModelDto, ModelPricing, ProviderDto } from "@pro/shared";
 import { getUsdToInrRate, loadActivePricingTiers, resolveEffectivePricing, type EffectivePricing } from "./pricing.js";
-import { ModelProfileRegistry } from "@pro/routing";
+import { ModelProfileRegistry, resolveProfilePricingInr } from "@pro/routing";
 
 export interface ModelFilters {
   q?: string;
@@ -21,8 +21,15 @@ export async function listModels(filters: ModelFilters = {}): Promise<{ items: M
   const conditions = [];
   conditions.push(sql`${models.status} IN ('active','coming_soon')`);
   if (filters.q) {
-    const q = `%${filters.q.toLowerCase()}%`;
-    conditions.push(or(sql`lower(${models.name}) LIKE ${q}`, sql`lower(${models.slug}) LIKE ${q}`, sql`lower(${models.description}) LIKE ${q}`)!);
+    const escaped = filters.q.toLowerCase().replace(/[\\%_]/g, "\\$&");
+    const q = `%${escaped}%`;
+    conditions.push(
+      or(
+        sql`lower(${models.name}) LIKE ${q} ESCAPE '\\'`,
+        sql`lower(${models.slug}) LIKE ${q} ESCAPE '\\'`,
+        sql`lower(${models.description}) LIKE ${q} ESCAPE '\\'`,
+      )!,
+    );
   }
   if (filters.provider) {
     const p = (await db.select().from(providers).where(eq(providers.slug, filters.provider)))[0];
@@ -56,7 +63,7 @@ export async function listModels(filters: ModelFilters = {}): Promise<{ items: M
     .leftJoin(providers, eq(providers.id, models.providerId))
     .where(where)
     .orderBy(orderBy)
-    .limit(Math.min(filters.limit ?? 60, 200))
+    .limit(Math.min(filters.limit ?? 60, 1000))
     .offset(filters.offset ?? 0);
 
   const linkRows = await db.select().from(modelProviders);
@@ -115,7 +122,7 @@ export async function listModels(filters: ModelFilters = {}): Promise<{ items: M
         type: "chat",
         status: "active",
         isFree: p.isFree,
-        pricing: { inputPerMillion: 0, outputPerMillion: 0, currency: "INR" },
+        pricing: resolveProfilePricingInr(p, usdToInrRate),
         capabilities: {
           modalities: p.capabilities.vision === "supported" ? ["text", "image"] : ["text"],
           streaming: p.capabilities.streaming === "supported",
@@ -176,6 +183,7 @@ export async function getModelDetail(slug: string): Promise<{
   if (!row) {
     const profile = ModelProfileRegistry.get(slug);
     if (!profile) return null;
+    const usdToInrRate = await getUsdToInrRate();
     const dto: ModelDto = {
       id: profile.id,
       slug: profile.id,
@@ -186,7 +194,7 @@ export async function getModelDetail(slug: string): Promise<{
       type: "chat",
       status: "active",
       isFree: profile.isFree,
-      pricing: { inputPerMillion: 0, outputPerMillion: 0, currency: "INR" },
+      pricing: resolveProfilePricingInr(profile, usdToInrRate),
       capabilities: {
         modalities: profile.capabilities.vision === "supported" ? ["text", "image"] : ["text"],
         streaming: profile.capabilities.streaming === "supported",

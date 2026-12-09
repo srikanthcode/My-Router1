@@ -1,11 +1,11 @@
 import type { FastifyInstance } from "fastify";
 import { and, gte, sql } from "drizzle-orm";
 import { z } from "zod";
-import { ApiError, DEFAULT_USD_TO_INR_DISPLAY_RATE, calculateModelPricing, isStrictlyPromotionalEligible } from "@pro/shared";
+import { ApiError, calculateModelPricing, isStrictlyPromotionalEligible } from "@pro/shared";
 import { getDb, requests, users } from "@pro/database";
 import { getProviderDetail, getModelDetail, listModels, listProviders } from "../lib/catalog.js";
-import { getNumber } from "../lib/settings.js";
-import { ModelCatalogService, ModelProfileRegistry } from "@pro/routing";
+import { getUsdToInrRate } from "../lib/pricing.js";
+import { ModelCatalogService, ModelProfileRegistry, resolveProfilePricingInr } from "@pro/routing";
 
 function truthy(v: unknown): boolean {
   return v === true || v === "true" || v === "1" || v === 1;
@@ -68,26 +68,96 @@ export async function catalogRoutes(app: FastifyInstance) {
   // ── Provider Metadata & Directory ──
   const listProvidersHandler = async () => {
     const all = ModelProfileRegistry.getAll();
-    const providerMap = new Map<string, { provider: string; modelCount: number; verifiedCostCount: number }>();
+    const usdToInrRate = await getUsdToInrRate();
+    const providerMap = new Map<
+      string,
+      {
+        provider: string;
+        modelCount: number;
+        verifiedCostCount: number;
+        minInputPaise: number;
+        minOutputPaise: number;
+        hasPaidPricing: boolean;
+      }
+    >();
     for (const m of all) {
       const p = m.provider || (m.routingPolicy?.preferredProvider ?? m.routingPolicy?.primaryBackend?.split("/")[0]) || "other";
-      const entry = providerMap.get(p) ?? { provider: p, modelCount: 0, verifiedCostCount: 0 };
+      const entry = providerMap.get(p) ?? {
+        provider: p,
+        modelCount: 0,
+        verifiedCostCount: 0,
+        minInputPaise: Infinity,
+        minOutputPaise: Infinity,
+        hasPaidPricing: false,
+      };
       entry.modelCount++;
       if (m.upstreamCostUsd) entry.verifiedCostCount++;
+      const inr = resolveProfilePricingInr(m, usdToInrRate);
+      if (inr.inputPerMillion > 0 || inr.outputPerMillion > 0) {
+        entry.hasPaidPricing = true;
+        if (inr.inputPerMillion < entry.minInputPaise) entry.minInputPaise = inr.inputPerMillion;
+        if (inr.outputPerMillion < entry.minOutputPaise) entry.minOutputPaise = inr.outputPerMillion;
+      }
       providerMap.set(p, entry);
     }
     const dbProviders = await listProviders().catch(() => []);
+    const dbBySlug = new Map(dbProviders.map((dp: any) => [dp.slug, dp]));
+    const seenSlugs = new Set<string>();
+
+    const providersList = Array.from(providerMap.values()).map((p) => {
+      seenSlugs.add(p.provider);
+      const found = dbBySlug.get(p.provider);
+      return {
+        id: found?.id ?? p.provider,
+        slug: p.provider,
+        name: found?.name ?? p.provider.toUpperCase(),
+        modelCount: Math.max(p.modelCount, found?.modelCount ?? 0),
+        verifiedCostCount: p.verifiedCostCount,
+        status: found?.status ?? "active",
+        region: found?.region ?? "Global",
+        priority: found?.priority ?? 50,
+        retentionPolicy: found?.retentionPolicy ?? "Zero data retention",
+        supportedCapabilities:
+          found?.supportedCapabilities?.length
+            ? found.supportedCapabilities
+            : ["chat", "streaming", "tool_calls"],
+        description: found?.description ?? `${found?.name ?? p.provider.toUpperCase()} upstream inference provider`,
+        uptimePercent: found?.uptimePercent ?? null,
+        avgLatencyMs: found?.avgLatencyMs ?? null,
+        throughputTps: found?.throughputTps ?? null,
+        defaultPricingInr: p.hasPaidPricing
+          ? {
+              inputPerMillion: Number.isFinite(p.minInputPaise) ? p.minInputPaise : 0,
+              outputPerMillion: Number.isFinite(p.minOutputPaise) ? p.minOutputPaise : 0,
+              currency: "INR" as const,
+            }
+          : { inputPerMillion: 0, outputPerMillion: 0, currency: "INR" as const },
+      };
+    });
+
+    for (const dp of dbProviders) {
+      if (seenSlugs.has(dp.slug)) continue;
+      providersList.push({
+        id: dp.id,
+        slug: dp.slug,
+        name: dp.name,
+        modelCount: dp.modelCount,
+        verifiedCostCount: 0,
+        status: dp.status,
+        region: dp.region ?? "Global",
+        priority: dp.priority ?? 50,
+        retentionPolicy: dp.retentionPolicy ?? "Zero data retention",
+        supportedCapabilities: dp.supportedCapabilities ?? ["chat", "streaming"],
+        description: dp.description ?? `${dp.name} upstream inference provider`,
+        uptimePercent: dp.uptimePercent ?? null,
+        avgLatencyMs: dp.avgLatencyMs ?? null,
+        throughputTps: dp.throughputTps ?? null,
+        defaultPricingInr: { inputPerMillion: 0, outputPerMillion: 0, currency: "INR" as const },
+      });
+    }
+
     return {
-      providers: Array.from(providerMap.values()).map((p) => {
-        const found = dbProviders.find((dp: any) => dp.slug === p.provider);
-        return {
-          slug: p.provider,
-          name: found?.name ?? p.provider.toUpperCase(),
-          modelCount: p.modelCount,
-          verifiedCostCount: p.verifiedCostCount,
-          status: found?.status ?? "active",
-        };
-      }),
+      providers: providersList.sort((a, b) => a.priority - b.priority),
     };
   };
 
@@ -135,7 +205,7 @@ export async function catalogRoutes(app: FastifyInstance) {
       sort: q.sort || "rank",
     });
 
-    const displayRate = await getNumber("USD_TO_INR_RATE", DEFAULT_USD_TO_INR_DISPLAY_RATE);
+    const displayRate = await getUsdToInrRate();
 
     const pricingItems = res.items.map((m) => {
       const inputUsd = m.customerPricingUsd?.inputPerMillion ?? 0;
@@ -189,7 +259,7 @@ export async function catalogRoutes(app: FastifyInstance) {
     if (!model) throw new ApiError("model_not_found", `Model '${id}' not found.`);
 
     const isPromo = isStrictlyPromotionalEligible(model.id);
-    const displayRate = DEFAULT_USD_TO_INR_DISPLAY_RATE;
+    const displayRate = await getUsdToInrRate();
 
     const calc = calculateModelPricing(
       {

@@ -7,6 +7,8 @@
  * (1 = highest, from plans.queue_priority).
  */
 
+import { ApiError } from "@pro/shared";
+
 interface Waiter {
   id: number;
   modelKey: string;
@@ -61,18 +63,25 @@ export function probeQueue(modelKey: string, priority: number): QueueStatus {
 
 /**
  * Acquire a slot for a free-model request. Resolves when the request may
- * proceed; caller MUST call release() in a finally block.
+ * proceed; caller MUST call releaseSlot() in a finally block.
  */
 export async function acquireSlot(
   modelKey: string,
   concurrency: number,
   priority: number,
   onStatus?: (status: QueueStatus) => void,
+  signal?: AbortSignal,
+  timeoutMs = 120_000,
 ): Promise<{ queueWaitMs: number; positionAtEntry: number }> {
+  if (signal?.aborted) {
+    throw new ApiError("queue_unavailable", "Request aborted while waiting in queue.");
+  }
+
+  const effectiveConcurrency = Number.isFinite(concurrency) && concurrency > 0 ? Math.floor(concurrency) : 1;
   const s = state(modelKey);
   const startedAt = Date.now();
 
-  if (s.running < concurrency && s.waiting.length === 0) {
+  if (s.running < effectiveConcurrency && s.waiting.length === 0) {
     s.running++;
     onStatus?.({ position: 0, running: s.running, waiting: 0, estimatedWaitMs: 0, ready: true });
     return { queueWaitMs: 0, positionAtEntry: 0 };
@@ -80,7 +89,62 @@ export async function acquireSlot(
 
   const positionAtEntry = probeQueue(modelKey, priority).position;
   await new Promise<void>((resolve, reject) => {
-    const waiter: Waiter = { id: nextId++, modelKey, priority, enqueuedAt: Date.now(), resolve, reject };
+    let settled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+
+    const cleanup = () => {
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      signal?.removeEventListener("abort", onAbort);
+    };
+
+    const removeWaiter = () => {
+      const idx = s.waiting.indexOf(waiter);
+      if (idx >= 0) s.waiting.splice(idx, 1);
+    };
+
+    const onAbort = () => {
+      if (settled) return;
+      settled = true;
+      removeWaiter();
+      cleanup();
+      reject(new ApiError("queue_unavailable", "Client disconnected while waiting in queue."));
+    };
+
+    const waiter: Waiter = {
+      id: nextId++,
+      modelKey,
+      priority,
+      enqueuedAt: Date.now(),
+      resolve: () => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        resolve();
+      },
+      reject: (err) => {
+        if (settled) return;
+        settled = true;
+        removeWaiter();
+        cleanup();
+        reject(err);
+      },
+    };
+
+    if (timeoutMs > 0 && Number.isFinite(timeoutMs)) {
+      timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        removeWaiter();
+        cleanup();
+        reject(new ApiError("queue_unavailable", "Free-model queue wait timed out. Please retry shortly.", { retryAfter: 5 }));
+      }, timeoutMs);
+    }
+
+    signal?.addEventListener("abort", onAbort, { once: true });
+
     s.waiting.push(waiter);
     s.waiting.sort((a, b) => a.priority - b.priority || a.enqueuedAt - b.enqueuedAt);
     const pos = s.waiting.indexOf(waiter) + 1;

@@ -2,34 +2,18 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { and, desc, eq, gt, sql } from "drizzle-orm";
 import { apiKeys, getDb, modelProviders, models, plans, promotionalActivations, providers, requestAttempts, requests, subscriptions } from "@pro/database";
-import { ApiError, requestCost, env, formatMoney, type ChatMessage, type Usage, type UsageSource, applyPersonaToMessages, sanitizeModelOutput, resolvePromotionalCanonicalId, isDailyFreeEligible, resolveDailyFreeEligibleId } from "@pro/shared";
+import { ApiError, env, type ChatMessage, type Usage, type UsageSource, sanitizeModelOutput } from "@pro/shared";
 import { estimateTokens, isChannelTokenToolCall, cleanSpecialTokens } from "@pro/providers";
 import { routeRequest, ModelProfileRegistry, ModelBehaviorEngine, CodingIntentDetector, isAgentOrStructuredRequest } from "@pro/routing";
 import { getActiveAstra } from "../lib/auth.js";
 import { authenticateRequest, enforceRateLimits } from "../lib/request-auth.js";
-import { consumeFreeQuota } from "../lib/freequota.js";
-import { reserveDailyFreeTokens, settleDailyFreeTokens, releaseDailyFreeTokens, resolveConfiguredFreeModelSlug } from "../lib/daily-entitlement.js";
-import {
-  isModelEligibleForReferralTokens,
-  releasePromotionalTokens,
-  reservePromotionalTokens,
-  settlePromotionalTokens,
-} from "../lib/referral.js";
-import {
-  getActiveSubscriptionState,
-  isModelCoveredByPlan,
-  isModelCoveredByProUnlimited,
-  checkProFairUse,
-  reserveSubscriptionAllowance,
-  settleSubscriptionAllowance,
-  releaseSubscriptionAllowance,
-} from "../lib/subscription.js";
+import { getActiveSubscriptionState } from "../lib/subscription.js";
+import { countMessageTokens, releaseGatewayReservations, reserveGatewayBilling, settleGatewayBilling } from "../lib/gateway-billing.js";
 import { convertResponsesPayloadToChat, ChatSseToResponsesTranslator, buildNonStreamingResponseObject } from "../lib/responses-translator.js";
 import { acquireSlot, probeQueue, releaseSlot, type QueueStatus } from "../lib/queue.js";
-import { assertAffordable, debitWallet, reserveBalance, settleReservation, releaseReservation, enforceSpendLimitsBeforeRequest } from "../lib/wallet.js";
 import { eventHub } from "../lib/events.js";
 import { extractHints, executeChat, hydrateCandidates, loadModelContext, resolveAutoModel, resolveModelInput, streamChat } from "../lib/pipeline.js";
-import { getFlag, getNumber } from "../lib/settings.js";
+import { getFlag } from "../lib/settings.js";
 import { getUsdToInrRate, resolveEffectivePricing } from "../lib/pricing.js";
 import { getModelDetail, listModels } from "../lib/catalog.js";
 import { buildRequestDiagnosticTrace } from "../lib/diagnostics.js";
@@ -72,16 +56,6 @@ interface PlanInfo {
   queuePriority: number;
 }
 
-function countMessageTokens(messages: ChatMessage[]): number {
-  let chars = 0;
-  for (const m of messages) {
-    if (typeof m.content === "string") chars += m.content.length;
-    else if (Array.isArray(m.content)) for (const p of m.content) if (p.text) chars += p.text.length;
-    chars += 8;
-  }
-  return Math.max(1, Math.ceil(chars / 4));
-}
-
 function newRequestId(): string {
   return `req_${randomBytes(12).toString("hex")}`;
 }
@@ -93,7 +67,7 @@ export async function chatRoutes(app: FastifyInstance) {
   // made configured models appear unavailable, while the old detail endpoint
   // misleadingly returned Pro Router Nova for every unknown model ID.
   app.get("/v1/models", async (_request, reply) => {
-    const catalog = await listModels({ limit: 200, sort: "popularity" });
+    const catalog = await listModels({ limit: 1000, sort: "popularity" });
     const data = catalog.items.map((model) => {
       const caps = model.capabilities;
       const toolCalling = Boolean(caps?.toolCalls);
@@ -143,20 +117,20 @@ export async function chatRoutes(app: FastifyInstance) {
     if (!detail) {
       const profile = ModelProfileRegistry.get(id) || ModelProfileRegistry.get(resolvedSlug);
       if (profile) {
+        const toolCalling = profile.capabilities.tool_calling === "supported";
         reply.header("Access-Control-Allow-Origin", "*");
         return reply.send({
           id: profile.id,
           object: "model",
           created: Math.floor(Date.now() / 1000),
-          owned_by: "openai",
+          owned_by: profile.provider || "prorouter",
           name: profile.name,
           context_window: profile.contextWindow,
           context_length: profile.contextWindow,
           max_output_tokens: profile.maxOutputTokens,
           max_completion_tokens: profile.maxOutputTokens,
           supported_parameters: [
-            "tools",
-            "tool_choice",
+            ...(toolCalling ? ["tools", "tool_choice", "parallel_tool_calls"] : []),
             "temperature",
             "top_p",
             "max_tokens",
@@ -166,9 +140,11 @@ export async function chatRoutes(app: FastifyInstance) {
           ],
           capabilities: {
             streaming: profile.capabilities.streaming === "supported",
-            tool_calls: profile.capabilities.tool_calling === "supported",
+            tool_calls: toolCalling,
+            function_calling: toolCalling,
             vision: profile.capabilities.vision === "supported",
             reasoning: profile.capabilities.reasoning === "supported",
+            structured_outputs: profile.capabilities.json_structured === "supported",
             json_mode: true,
           },
         });
@@ -178,8 +154,8 @@ export async function chatRoutes(app: FastifyInstance) {
       });
     }
     const model = detail.model;
-    const caps = model.capabilities as unknown as Record<string, unknown> | undefined;
-    const toolCalling = caps?.tool_calling !== false && caps?.tools !== false;
+    const caps = model.capabilities;
+    const toolCalling = Boolean(caps?.toolCalls);
     reply.header("Access-Control-Allow-Origin", "*");
     return reply.send({
       id: model.slug,
@@ -192,8 +168,7 @@ export async function chatRoutes(app: FastifyInstance) {
       max_output_tokens: model.maxOutputTokens,
       max_completion_tokens: model.maxOutputTokens,
       supported_parameters: [
-        "tools",
-        "tool_choice",
+        ...(toolCalling ? ["tools", "tool_choice", "parallel_tool_calls"] : []),
         "temperature",
         "top_p",
         "max_tokens",
@@ -203,9 +178,11 @@ export async function chatRoutes(app: FastifyInstance) {
       ],
       capabilities: {
         tool_calls: toolCalling,
-        streaming: true,
+        function_calling: toolCalling,
+        streaming: Boolean(caps?.streaming ?? true),
         reasoning: Boolean(caps?.reasoning),
         vision: Boolean(caps?.vision),
+        structured_outputs: Boolean(caps?.structuredOutputs),
       },
     });
   });
@@ -306,193 +283,22 @@ export async function chatRoutes(app: FastifyInstance) {
       queuePriority: subState.queuePriority,
     };
     const fallbackEnabled = await getFlag("provider_fallback", true);
-
-    const configuredFreeModelSlug = await resolveConfiguredFreeModelSlug(slug);
-    const coveredByProUnlimited =
-      subState.isProUnlimited && isModelCoveredByProUnlimited(slug, subState.eligibleModels);
-    const coveredByMeteredPlan =
-      !coveredByProUnlimited &&
-      subState.hasMeteredAllowance &&
-      Boolean(subState.allowance?.allowanceId) &&
-      isModelCoveredByPlan(slug, subState.eligibleModels);
-
-    let freeTokensReserved = 0;
-    let promoTokensReserved = 0;
-    let allowanceIdUsed: string | null = null;
-    let allowanceReservedPaise = 0;
-    let hasReservation = false;
-    let fairUseFlagged = false;
-    let isFree = Boolean(ctx.model.isFree);
-    const eligibleForReferralTokens =
-      !coveredByProUnlimited && (await isModelEligibleForReferralTokens(slug, Boolean(ctx.model.isFree)));
-
-    const inputTokens = countMessageTokens(messages);
+    const inputTokens = countMessageTokens(messages, effectiveTools);
     const maxOut = Math.min(body.max_tokens ?? body.max_completion_tokens ?? 4096, ctx.model.maxOutputTokens);
-    const estimatedTotalTokens = inputTokens + maxOut;
-
-    if (coveredByMeteredPlan && subState.allowance) {
-      const feePercent = await getNumber("PLATFORM_FEE_PERCENT", 0);
-      const estPaise = Math.max(
-        1,
-        requestCost({
-          inputTokens,
-          outputTokens: maxOut,
-          inputPricePerMillion: effectivePricing.pricing.inputPerMillion,
-          outputPricePerMillion: effectivePricing.pricing.outputPerMillion,
-          cachedInputPricePerMillion: effectivePricing.pricing.cachedInputPerMillion,
-          platformFeePercent: feePercent,
-        }),
-      );
-      const allowRes = await reserveSubscriptionAllowance({
-        allowanceId: subState.allowance.allowanceId,
-        userId: auth.user.id,
-        requestId,
-        amountPaise: estPaise,
-      });
-      allowanceIdUsed = subState.allowance.allowanceId;
-      allowanceReservedPaise = allowRes.reservedPaise;
-
-      if (allowRes.spilloverPaise > 0) {
-        if (!subState.allowWalletOverage) {
-          if (allowanceReservedPaise > 0) {
-            await releaseSubscriptionAllowance({ allowanceId: allowanceIdUsed, userId: auth.user.id, requestId }).catch(() => { });
-            allowanceReservedPaise = 0;
-          }
-          throw new ApiError(
-            "insufficient_balance",
-            `Your ${subState.planName} monthly allowance (${formatMoney(subState.allowance.budgetPaise)}) is exhausted (${formatMoney(subState.allowance.remainingPaise)} remaining). Authorize wallet overage in Dashboard → Subscriptions or recharge your wallet to continue.`,
-          );
-        }
-        try {
-          await enforceSpendLimitsBeforeRequest({ userId: auth.user.id, apiKey: auth.apiKey, estimatedPaise: allowRes.spilloverPaise });
-          await reserveBalance({ userId: auth.user.id, requestId, amountPaise: allowRes.spilloverPaise });
-          hasReservation = true;
-        } catch (resErr) {
-          if (allowanceReservedPaise > 0) {
-            await releaseSubscriptionAllowance({ allowanceId: allowanceIdUsed, userId: auth.user.id, requestId }).catch(() => { });
-            allowanceReservedPaise = 0;
-          }
-          throw resErr;
-        }
-      }
-      isFree = false;
-    } else if (coveredByProUnlimited) {
-      const fairUse = await checkProFairUse({
-        userId: auth.user.id,
-        fairUse: subState.fairUsePolicy,
-        estimatedInputTokens: inputTokens,
-        requestedMaxTokens: maxOut,
-      });
-      fairUseFlagged = fairUse.fairUseFlagged;
-      isFree = true;
-    } else if (configuredFreeModelSlug) {
-      const freeRes = await reserveDailyFreeTokens({
-        userId: auth.user.id,
-        modelSlug: configuredFreeModelSlug,
-        estimatedTokens: estimatedTotalTokens,
-      });
-      freeTokensReserved = freeRes.reservedTokens;
-
-      let remainingTokens = freeRes.spilloverTokens;
-      if (remainingTokens > 0 && eligibleForReferralTokens) {
-        const promoRes = await reservePromotionalTokens({
-          userId: auth.user.id,
-          estimatedTokens: remainingTokens,
-        });
-        promoTokensReserved = promoRes.reservedTokens;
-        remainingTokens = promoRes.spilloverTokens;
-      }
-
-      if (remainingTokens > 0) {
-        const spilloverRatio = remainingTokens / Math.max(1, estimatedTotalTokens);
-        const feePercent = await getNumber("PLATFORM_FEE_PERCENT", 0);
-        const totalEstimated = requestCost({
-          inputTokens,
-          outputTokens: maxOut,
-          inputPricePerMillion: effectivePricing.pricing.inputPerMillion,
-          outputPricePerMillion: effectivePricing.pricing.outputPerMillion,
-          cachedInputPricePerMillion: effectivePricing.pricing.cachedInputPerMillion,
-          platformFeePercent: feePercent,
-        });
-        const spilloverCost = Math.ceil(totalEstimated * spilloverRatio);
-        try {
-          await enforceSpendLimitsBeforeRequest({ userId: auth.user.id, apiKey: auth.apiKey, estimatedPaise: spilloverCost });
-          await reserveBalance({ userId: auth.user.id, requestId, amountPaise: spilloverCost });
-          hasReservation = true;
-        } catch (resErr) {
-          await releaseDailyFreeTokens({
-            userId: auth.user.id,
-            modelSlug: configuredFreeModelSlug,
-            reservedTokens: freeTokensReserved,
-          });
-          freeTokensReserved = 0;
-          if (promoTokensReserved > 0) {
-            await releasePromotionalTokens({ userId: auth.user.id, reservedTokens: promoTokensReserved });
-            promoTokensReserved = 0;
-          }
-          if (resErr instanceof ApiError && resErr.code === "insufficient_balance") {
-            throw new ApiError(
-              "free_quota_exceeded",
-              `Daily free quota (${freeRes.dailyLimit.toLocaleString()} tokens/day across your selected free models, currently '${configuredFreeModelSlug}') exhausted for this account. Resets daily at 00:00 IST (${freeRes.timezone}). Upgrade your plan or recharge your wallet (from ₹1) to continue.`,
-              { retryAfter: 3600 },
-            );
-          }
-          throw resErr;
-        }
-        isFree = false;
-      } else {
-        isFree = true;
-      }
-    } else if (isFree) {
-      const modelLimitsRow = ctx.limits;
-      const quota = await consumeFreeQuota(auth.user.id, {
-        perMinute: plan.freeRpm,
-        perHour: (modelLimitsRow?.perHour ?? 30) * plan.freeRpm,
-        perDay: (modelLimitsRow?.perDay ?? 200) * plan.freeRpm,
-      });
-      if (!quota.allowed) {
-        throw new ApiError("free_quota_exceeded", `Free ${quota.window} quota reached (${quota.limit}). Upgrade your plan or add wallet credits to continue.`, { retryAfter: quota.retryAfterSec });
-      }
-    } else {
-      let remainingTokensToBill = estimatedTotalTokens;
-      if (eligibleForReferralTokens) {
-        const promoRes = await reservePromotionalTokens({
-          userId: auth.user.id,
-          estimatedTokens: estimatedTotalTokens,
-        });
-        promoTokensReserved = promoRes.reservedTokens;
-        remainingTokensToBill = promoRes.spilloverTokens;
-      }
-
-      if (remainingTokensToBill > 0) {
-        // Paid model (or partial spillover beyond promotional tokens): enforce limits + reserve balance before upstream dispatch
-        const spilloverRatio = remainingTokensToBill / Math.max(1, estimatedTotalTokens);
-        const feePercent = await getNumber("PLATFORM_FEE_PERCENT", 0);
-        const totalEstimated = requestCost({
-          inputTokens,
-          outputTokens: maxOut,
-          inputPricePerMillion: effectivePricing.pricing.inputPerMillion,
-          outputPricePerMillion: effectivePricing.pricing.outputPerMillion,
-          cachedInputPricePerMillion: effectivePricing.pricing.cachedInputPerMillion,
-          platformFeePercent: feePercent,
-        });
-        const estimated = Math.ceil(totalEstimated * spilloverRatio);
-        try {
-          await enforceSpendLimitsBeforeRequest({ userId: auth.user.id, apiKey: auth.apiKey, estimatedPaise: estimated });
-          await reserveBalance({ userId: auth.user.id, requestId, amountPaise: estimated });
-          hasReservation = true;
-        } catch (err) {
-          if (promoTokensReserved > 0) {
-            await releasePromotionalTokens({ userId: auth.user.id, reservedTokens: promoTokensReserved });
-            promoTokensReserved = 0;
-          }
-          throw err;
-        }
-        isFree = false;
-      } else {
-        isFree = true;
-      }
-    }
+    const billing = await reserveGatewayBilling({
+      userId: auth.user.id,
+      apiKey: auth.apiKey,
+      requestId,
+      slug,
+      modelIsFree: Boolean(ctx.model.isFree),
+      modelLimitsRow: ctx.limits,
+      subState,
+      effectivePricing,
+      inputTokens,
+      maxOut,
+    });
+    const isFree = billing.isFree;
+    const fairUseFlagged = billing.fairUseFlagged;
 
     const stream = body.stream === true;
     let queueWaitMs = 0;
@@ -501,389 +307,208 @@ export async function chatRoutes(app: FastifyInstance) {
     let slotServiceStart = 0;
     let sseStarted = false;
 
-    eventHub.publish(auth.user.id, "usage.request.started", {
-      requestId,
-      model: slug,
-      stream,
-    });
-
-    // Routing (§11)
-    const decision = routeRequest(candidates, {
-      planSlug: plan.slug,
-      fallbackEnabled,
-      preferFree: isFree,
-      requiresTools,
-    });
-    if (!decision) {
-      if (freeTokensReserved > 0) await releaseDailyFreeTokens({ userId: auth.user.id, modelSlug: configuredFreeModelSlug ?? slug, reservedTokens: freeTokensReserved }).catch(() => { });
-      if (promoTokensReserved > 0) await releasePromotionalTokens({ userId: auth.user.id, reservedTokens: promoTokensReserved }).catch(() => { });
-      if (allowanceIdUsed && allowanceReservedPaise > 0) await releaseSubscriptionAllowance({ allowanceId: allowanceIdUsed, userId: auth.user.id, requestId }).catch(() => { });
-      if (hasReservation) await releaseReservation({ userId: auth.user.id, requestId }).catch(() => { });
-      throw new ApiError("provider_unavailable", `All providers for '${ctx.model.name}' are currently unhealthy. Please retry shortly.`);
-    }
-
-    const isAgentRequest =
-      requiresTools ||
-      isAgentOrStructuredRequest(request, request.body as Record<string, unknown>);
-    const hasClientSystemPrompt = (messages as unknown as ChatMessage[]).some(
-      (m) => m?.role === "system" && typeof m?.content === "string" && m.content.trim().length > 0
-    );
-    const isGreetingTurn = !isAgentRequest && CodingIntentDetector.isGreetingInput(messages as unknown as ChatMessage[]);
-    const isCodingTask = !isAgentRequest && !isGreetingTurn && CodingIntentDetector.isCodingIntent(messages as unknown as ChatMessage[]);
-    let effectiveMessages = messages as unknown as ChatMessage[];
-    if (!isAgentRequest && !hasClientSystemPrompt && isCodingTask) {
-      const intent = CodingIntentDetector.detectIntent(messages as unknown as ChatMessage[]);
-      const directive = CodingIntentDetector.buildCodingDirective(intent);
-      effectiveMessages = [
-        { role: "system", content: directive } as ChatMessage,
-        ...messages as unknown as ChatMessage[],
-      ];
-    }
-
-    const adapterParams = {
-      model: decision.primary.upstreamModelId,
-      // Pass client messages verbatim (with coding directive when client system prompt is absent)
-      messages: effectiveMessages,
-      stream,
-      temperature: body.temperature,
-      topP: body.top_p,
-      maxTokens: body.max_tokens ?? body.max_completion_tokens,
-      stop: Array.isArray(body.stop) ? body.stop : body.stop ? [body.stop] : undefined,
-      tools: effectiveTools,
-      toolChoice: effectiveToolChoice,
-      parallelToolCalls: (body as any).parallel_tool_calls,
-      responseFormat: body.response_format,
-      seed: body.seed,
-      raw: (request.body && typeof request.body === "object" ? request.body : body) as never,
+    const abortController = new AbortController();
+    const abortRequest = () => {
+      if (!abortController.signal.aborted) abortController.abort();
     };
+    if (request.signal?.aborted) abortRequest();
+    else request.signal?.addEventListener("abort", abortRequest, { once: true });
+    const onResClose = () => {
+      if (!reply.raw?.writableEnded) abortRequest();
+    };
+    if (typeof reply.raw?.on === "function") {
+      reply.raw.on("close", onResClose);
+    }
 
-    const endpointLabel =
-      typeof request.headers["x-prorouter-endpoint"] === "string"
-        ? request.headers["x-prorouter-endpoint"]
-        : "/v1/chat/completions";
-
-    // Insert the request record up-front so attempts & diagnostics can reference it.
-    const db = await getDb();
-    await db.insert(requests).values({
-      id: requestId,
-      userId: auth.user.id,
-      apiKeyId: auth.apiKey?.id ?? null,
-      modelId: ctx.model.id,
-      providerId: decision.primary.providerId,
-      requestedModel: body.model,
-      providerModel: decision.primary.upstreamModelId,
-      endpoint: endpointLabel,
-      requestMethod: request.method,
-      toolCount: effectiveTools?.length ?? 0,
-      fairUseFlagged,
-      diagnosticTrace: buildRequestDiagnosticTrace({
+    let decision: ReturnType<typeof routeRequest> = null;
+    try {
+      eventHub.publish(auth.user.id, "usage.request.started", {
         requestId,
-        endpoint: endpointLabel,
-        toolsReceived: requiresTools,
-        toolsForwarded: Boolean(adapterParams.tools && adapterParams.tools.length > 0),
-        providerReturnedToolCalls: false,
-        toolCallsPreserved: false,
-        streaming: stream,
-        usageSource: "none",
-        toolCount: effectiveTools?.length ?? 0,
-        toolChoice: effectiveToolChoice,
-        resolvedProvider: decision.primary.providerSlug,
-        providerModel: decision.primary.upstreamModelId,
-        retryCount: 0,
-        completed: false,
-      }),
-      status: "queued",
-      route: resolved.auto ? "auto" : resolved.forcedProvider ? "direct" : "direct",
-      streaming: stream,
-      isFree,
-      usageSource: "none",
-      ip: request.ip,
-    });
+        model: slug,
+        stream,
+      });
 
-    let billingSource: "free_tier" | "promotional_tokens" | "subscription_allowance" | "wallet_overage" | "wallet" =
-      promoTokensReserved > 0 ? "promotional_tokens" : isFree ? "free_tier" : "wallet";
-
-    const finalize = async (params: {
-      usage: Usage;
-      usageSource?: UsageSource;
-      providerId: string;
-      providerSlug: string;
-      providerModelId?: string;
-      retryCount?: number;
-      providerReturnedToolCalls?: boolean;
-      toolCallsPreserved?: boolean;
-      ttftMs: number | null;
-      errorCode?: string;
-      errorMessage?: string;
-      httpStatus?: number;
-      status?: "success" | "error";
-    }) => {
-      const usage = params.usage;
-      const usageSource = params.usageSource ?? "none";
-      const billEstimated = usageSource === "estimated" ? await getFlag("BILL_ESTIMATED_USAGE", false) : false;
-      let cost = 0;
-      const totalActualTokens = usage.total_tokens || (usage.prompt_tokens + usage.completion_tokens);
-
-      if (params.errorCode) {
-        // Failed request: release free tokens, subscription allowance, and wallet reservations
-        if (freeTokensReserved > 0) {
-          await releaseDailyFreeTokens({
-            userId: auth.user.id,
-            modelSlug: configuredFreeModelSlug ?? slug,
-            reservedTokens: freeTokensReserved,
-          }).catch(() => { });
-          freeTokensReserved = 0;
-        }
-        if (promoTokensReserved > 0) {
-          await releasePromotionalTokens({
-            userId: auth.user.id,
-            reservedTokens: promoTokensReserved,
-          }).catch(() => { });
-          promoTokensReserved = 0;
-        }
-        if (allowanceIdUsed && allowanceReservedPaise > 0) {
-          await releaseSubscriptionAllowance({
-            allowanceId: allowanceIdUsed,
-            userId: auth.user.id,
-            requestId,
-          }).catch(() => { });
-          allowanceReservedPaise = 0;
-        }
-        if (hasReservation) {
-          await releaseReservation({ userId: auth.user.id, requestId }).catch(() => { });
-          hasReservation = false;
-        }
-      } else {
-        let spilloverPaidTokens = coveredByProUnlimited ? 0 : totalActualTokens;
-        const cachedIn = usage.prompt_tokens_details?.cached_tokens ?? 0;
-        const reasoningOut = usage.completion_tokens_details?.reasoning_tokens ?? 0;
-
-        if (allowanceIdUsed && coveredByMeteredPlan && (usage.prompt_tokens > 0 || usage.completion_tokens > 0) && (usageSource === "upstream" || billEstimated)) {
-          const feePercent = await getNumber("PLATFORM_FEE_PERCENT", 0);
-          const actualPlanCost = requestCost({
-            inputTokens: usage.prompt_tokens,
-            outputTokens: usage.completion_tokens,
-            cachedInputTokens: cachedIn,
-            reasoningTokens: reasoningOut,
-            inputPricePerMillion: effectivePricing.pricing.inputPerMillion,
-            outputPricePerMillion: effectivePricing.pricing.outputPerMillion,
-            cachedInputPricePerMillion: effectivePricing.pricing.cachedInputPerMillion,
-            platformFeePercent: feePercent,
-          });
-          const allowSettle = await settleSubscriptionAllowance({
-            allowanceId: allowanceIdUsed,
-            userId: auth.user.id,
-            requestId,
-            actualAmountPaise: actualPlanCost,
-            tokensUsed: totalActualTokens,
-          });
-          let walletDeducted = 0;
-          if (allowSettle.spilloverPaidPaise > 0 && subState.allowWalletOverage) {
-            if (hasReservation) {
-              const s = await settleReservation({
-                userId: auth.user.id,
-                requestId,
-                actualAmountPaise: allowSettle.spilloverPaidPaise,
-                reference: requestId,
-                metadata: { model: slug, provider: params.providerSlug, overageFor: subState.planSlug },
-              });
-              walletDeducted = s.deductedPaise;
-              hasReservation = false;
-            } else {
-              const d = await debitWallet({
-                userId: auth.user.id,
-                amountPaise: allowSettle.spilloverPaidPaise,
-                reference: requestId,
-                idempotencyKey: `usage:${requestId}`,
-                metadata: { model: slug, provider: params.providerSlug, overageFor: subState.planSlug },
-              });
-              walletDeducted = d.deductedPaise;
-            }
-          } else if (hasReservation) {
-            await releaseReservation({ userId: auth.user.id, requestId }).catch(() => { });
-            hasReservation = false;
-          }
-          cost = allowSettle.allowanceDeductedPaise + walletDeducted;
-          billingSource = walletDeducted > 0 ? "wallet_overage" : "subscription_allowance";
-        } else {
-          if (allowanceIdUsed && allowanceReservedPaise > 0) {
-            await releaseSubscriptionAllowance({ allowanceId: allowanceIdUsed, userId: auth.user.id, requestId }).catch(() => { });
-          }
-
-          if (freeTokensReserved > 0) {
-            const settlement = await settleDailyFreeTokens({
-              userId: auth.user.id,
-              modelSlug: configuredFreeModelSlug ?? slug,
-              reservedTokens: freeTokensReserved,
-              actualTokens: totalActualTokens,
-              inputTokens: usage.prompt_tokens,
-              outputTokens: usage.completion_tokens,
-            });
-            spilloverPaidTokens = settlement.spilloverPaidTokens;
-            if (spilloverPaidTokens === 0) {
-              isFree = true;
-            }
-          }
-
-          if (promoTokensReserved > 0 && spilloverPaidTokens > 0) {
-            const promoSettle = await settlePromotionalTokens({
-              userId: auth.user.id,
-              requestId,
-              reservedTokens: promoTokensReserved,
-              actualTokens: spilloverPaidTokens,
-              modelSlug: slug,
-              providerSlug: params.providerSlug,
-            });
-            spilloverPaidTokens = promoSettle.spilloverPaidTokens;
-            if (promoSettle.promoTokensSettled > 0 && spilloverPaidTokens === 0) {
-              isFree = true;
-              billingSource = "promotional_tokens";
-            } else if (promoSettle.promoTokensSettled > 0) {
-              billingSource = "wallet";
-            }
-          } else if (promoTokensReserved > 0 && spilloverPaidTokens === 0) {
-            await releasePromotionalTokens({ userId: auth.user.id, reservedTokens: promoTokensReserved }).catch(() => { });
-          }
-
-          if (spilloverPaidTokens > 0 && !isFree && (usage.prompt_tokens > 0 || usage.completion_tokens > 0) && (usageSource === "upstream" || billEstimated)) {
-            const feePercent = await getNumber("PLATFORM_FEE_PERCENT", 0);
-            const paidRatio = spilloverPaidTokens / Math.max(1, totalActualTokens);
-            const paidInput = Math.round(usage.prompt_tokens * paidRatio);
-            const paidOutput = Math.round(usage.completion_tokens * paidRatio);
-            const paidCached = Math.round(cachedIn * paidRatio);
-            const paidReasoning = Math.round(reasoningOut * paidRatio);
-
-            cost = requestCost({
-              inputTokens: paidInput,
-              outputTokens: paidOutput,
-              cachedInputTokens: paidCached,
-              reasoningTokens: paidReasoning,
-              inputPricePerMillion: effectivePricing.pricing.inputPerMillion,
-              outputPricePerMillion: effectivePricing.pricing.outputPerMillion,
-              cachedInputPricePerMillion: effectivePricing.pricing.cachedInputPerMillion,
-              platformFeePercent: feePercent,
-            });
-
-            if (hasReservation) {
-              const settlement = await settleReservation({
-                userId: auth.user.id,
-                requestId,
-                actualAmountPaise: cost,
-                reference: requestId,
-                metadata: { model: slug, provider: params.providerSlug },
-              });
-              cost = settlement.deductedPaise;
-              hasReservation = false;
-            } else {
-              const debit = await debitWallet({
-                userId: auth.user.id,
-                amountPaise: cost,
-                reference: requestId,
-                idempotencyKey: `usage:${requestId}`,
-                metadata: { model: slug, provider: params.providerSlug },
-              });
-              cost = debit.deductedPaise;
-            }
-          } else if (hasReservation) {
-            await releaseReservation({ userId: auth.user.id, requestId }).catch(() => { });
-            hasReservation = false;
-          }
-        }
+      // Routing (§11)
+      decision = routeRequest(candidates, {
+        planSlug: plan.slug,
+        fallbackEnabled,
+        preferFree: isFree,
+        requiresTools,
+      });
+      if (!decision) {
+        await releaseGatewayReservations(billing);
+        throw new ApiError("provider_unavailable", `All providers for '${ctx.model.name}' are currently unhealthy. Please retry shortly.`);
       }
 
-      await db.update(requests).set({
-        status: params.status ?? (params.errorCode ? "error" : "success"),
-        httpStatus: params.httpStatus ?? (params.errorCode ? 502 : 200),
-        latencyMs: Date.now() - startedAt,
-        ttftMs: params.ttftMs,
-        queueWaitMs,
-        inputTokens: usage.prompt_tokens,
-        outputTokens: usage.completion_tokens,
-        totalTokens: usage.total_tokens,
-        cachedTokens: usage.prompt_tokens_details?.cached_tokens ?? 0,
-        reasoningTokens: usage.completion_tokens_details?.reasoning_tokens ?? 0,
-        providerModel: params.providerModelId ?? decision.primary.upstreamModelId,
-        retryCount: params.retryCount ?? 0,
-        completedAt: new Date(),
+      const isAgentRequest =
+        requiresTools ||
+        isAgentOrStructuredRequest(request, request.body as Record<string, unknown>);
+      const hasClientSystemPrompt = (messages as unknown as ChatMessage[]).some(
+        (m) => m?.role === "system" && typeof m?.content === "string" && m.content.trim().length > 0
+      );
+      const isGreetingTurn = !isAgentRequest && CodingIntentDetector.isGreetingInput(messages as unknown as ChatMessage[]);
+      const isCodingTask = !isAgentRequest && !isGreetingTurn && CodingIntentDetector.isCodingIntent(messages as unknown as ChatMessage[]);
+      let effectiveMessages = messages as unknown as ChatMessage[];
+      if (!isAgentRequest && !hasClientSystemPrompt && isCodingTask) {
+        const intent = CodingIntentDetector.detectIntent(messages as unknown as ChatMessage[]);
+        const directive = CodingIntentDetector.buildCodingDirective(intent);
+        effectiveMessages = [
+          { role: "system", content: directive } as ChatMessage,
+          ...messages as unknown as ChatMessage[],
+        ];
+      }
+
+      const adapterParams = {
+        model: decision.primary.upstreamModelId,
+        // Pass client messages verbatim (with coding directive when client system prompt is absent)
+        messages: effectiveMessages,
+        stream,
+        temperature: body.temperature,
+        topP: body.top_p,
+        maxTokens: body.max_tokens ?? body.max_completion_tokens,
+        stop: Array.isArray(body.stop) ? body.stop : body.stop ? [body.stop] : undefined,
+        tools: effectiveTools,
+        toolChoice: effectiveToolChoice,
+        parallelToolCalls: (body as any).parallel_tool_calls,
+        responseFormat: body.response_format,
+        seed: body.seed,
+        raw: (request.body && typeof request.body === "object" ? request.body : body) as never,
+      };
+
+      const endpointLabel =
+        typeof request.headers["x-prorouter-endpoint"] === "string"
+          ? request.headers["x-prorouter-endpoint"]
+          : "/v1/chat/completions";
+
+      // Insert the request record up-front so attempts & diagnostics can reference it.
+      const db = await getDb();
+      await db.insert(requests).values({
+        id: requestId,
+        userId: auth.user.id,
+        apiKeyId: auth.apiKey?.id ?? null,
+        modelId: ctx.model.id,
+        providerId: decision.primary.providerId,
+        requestedModel: body.model,
+        providerModel: decision.primary.upstreamModelId,
+        endpoint: endpointLabel,
+        requestMethod: request.method,
+        toolCount: effectiveTools?.length ?? 0,
+        fairUseFlagged,
         diagnosticTrace: buildRequestDiagnosticTrace({
           requestId,
           endpoint: endpointLabel,
           toolsReceived: requiresTools,
           toolsForwarded: Boolean(adapterParams.tools && adapterParams.tools.length > 0),
-          providerReturnedToolCalls: Boolean(params.providerReturnedToolCalls),
-          toolCallsPreserved: Boolean(params.toolCallsPreserved),
+          providerReturnedToolCalls: false,
+          toolCallsPreserved: false,
           streaming: stream,
-          usageSource,
+          usageSource: "none",
           toolCount: effectiveTools?.length ?? 0,
           toolChoice: effectiveToolChoice,
-          resolvedProvider: params.providerSlug,
-          providerModel: params.providerModelId ?? decision.primary.upstreamModelId,
-          retryCount: params.retryCount ?? 0,
-          completed: !params.errorCode,
+          resolvedProvider: decision.primary.providerSlug,
+          providerModel: decision.primary.upstreamModelId,
+          retryCount: 0,
+          completed: false,
         }),
-        costPaise: cost,
-        usageSource,
-        errorCode: params.errorCode ?? null,
-        errorMessage: params.errorMessage ?? null,
-        providerId: params.providerId,
-      }).where(eq(requests.id, requestId));
-      if (auth.apiKey && auth.apiKey.id !== "admin-master-key") {
-        await db.update(apiKeys).set({ requestCount: sql`${apiKeys.requestCount} + 1`, spendPaise: sql`${apiKeys.spendPaise} + ${cost}`, lastUsedAt: new Date() }).where(eq(apiKeys.id, auth.apiKey.id)).catch(() => { });
-      }
+        status: "queued",
+        route: resolved.auto ? "auto" : resolved.forcedProvider ? "direct" : "direct",
+        streaming: stream,
+        isFree,
+        usageSource: "none",
+        ip: request.ip,
+      });
 
-      if (params.errorCode) {
-        eventHub.publish(auth.user.id, "usage.request.failed", {
-          requestId,
-          model: slug,
-          error: params.errorMessage || params.errorCode,
+      const activeDecision = decision;
+
+      const finalize = async (params: {
+        usage: Usage;
+        usageSource?: UsageSource;
+        providerId: string;
+        providerSlug: string;
+        providerModelId?: string;
+        retryCount?: number;
+        providerReturnedToolCalls?: boolean;
+        toolCallsPreserved?: boolean;
+        ttftMs: number | null;
+        errorCode?: string;
+        errorMessage?: string;
+        httpStatus?: number;
+        status?: "success" | "error";
+      }) => {
+        const usage = params.usage;
+        const usageSource = params.usageSource ?? "none";
+        const { costPaise: cost } = await settleGatewayBilling(billing, {
+          usage,
+          usageSource,
+          providerSlug: params.providerSlug,
+          errorCode: params.errorCode,
         });
-      } else {
-        eventHub.publish(auth.user.id, "usage.request.completed", {
-          requestId,
-          model: slug,
-          totalTokens: usage.total_tokens,
-          inputTokens: usage.prompt_tokens,
-          outputTokens: usage.completion_tokens,
-          costPaise: cost,
+
+        await db.update(requests).set({
+          status: params.status ?? (params.errorCode ? "error" : "success"),
+          httpStatus: params.httpStatus ?? (params.errorCode ? 502 : 200),
           latencyMs: Date.now() - startedAt,
           ttftMs: params.ttftMs,
-        });
-      }
-
-      return cost;
-    };
-
-    const recordFailedAttempts = async (err: unknown): Promise<number> => {
-      const failedAttempts = (err as { attempts?: Array<{ providerId: string; providerModelId?: string; status: string; httpStatus: number | null; latencyMs: number; retryReason?: string | null; error: string | null }> })?.attempts ?? [];
-      for (const [i, a] of failedAttempts.entries()) {
-        await db.insert(requestAttempts).values({
-          requestId,
-          providerId: a.providerId,
-          providerModelId: a.providerModelId ?? null,
-          attempt: i + 1,
-          status: a.status,
-          httpStatus: a.httpStatus,
-          latencyMs: a.latencyMs,
-          retryReason: a.retryReason ?? null,
-          error: a.error,
-        }).catch(() => undefined);
-      }
-      return Math.max(0, failedAttempts.length - 1);
-    };
-
-    try {
-      if (!stream) {
-        // Queue for free models
-        if (isFree) {
-          const concurrency = ctx.limits?.concurrency ?? plan.concurrency;
-          const slot = await acquireSlot(slug, concurrency, plan.queuePriority);
-          acquired = true;
-          acquiredKey = slug;
-          queueWaitMs = slot.queueWaitMs;
-          slotServiceStart = Date.now();
+          queueWaitMs,
+          inputTokens: usage.prompt_tokens,
+          outputTokens: usage.completion_tokens,
+          totalTokens: usage.total_tokens,
+          cachedTokens: usage.prompt_tokens_details?.cached_tokens ?? 0,
+          reasoningTokens: usage.completion_tokens_details?.reasoning_tokens ?? 0,
+          providerModel: params.providerModelId ?? activeDecision.primary.upstreamModelId,
+          retryCount: params.retryCount ?? 0,
+          completedAt: new Date(),
+          diagnosticTrace: buildRequestDiagnosticTrace({
+            requestId,
+            endpoint: endpointLabel,
+            toolsReceived: requiresTools,
+            toolsForwarded: Boolean(adapterParams.tools && adapterParams.tools.length > 0),
+            providerReturnedToolCalls: Boolean(params.providerReturnedToolCalls),
+            toolCallsPreserved: Boolean(params.toolCallsPreserved),
+            streaming: stream,
+            usageSource,
+            toolCount: effectiveTools?.length ?? 0,
+            toolChoice: effectiveToolChoice,
+            resolvedProvider: params.providerSlug,
+            providerModel: params.providerModelId ?? activeDecision.primary.upstreamModelId,
+            retryCount: params.retryCount ?? 0,
+            completed: !params.errorCode,
+          }),
+          costPaise: cost,
+          usageSource,
+          errorCode: params.errorCode ?? null,
+          errorMessage: params.errorMessage ?? null,
+          providerId: params.providerId,
+        }).where(eq(requests.id, requestId));
+        if (auth.apiKey && auth.apiKey.id !== "admin-master-key") {
+          await db.update(apiKeys).set({ requestCount: sql`${apiKeys.requestCount} + 1`, spendPaise: sql`${apiKeys.spendPaise} + ${cost}`, lastUsedAt: new Date() }).where(eq(apiKeys.id, auth.apiKey.id)).catch(() => { });
         }
-        const result = await executeChat(decision, adapterParams, request.signal);
-        for (const [i, a] of result.attempts.entries()) {
+
+        if (params.errorCode) {
+          eventHub.publish(auth.user.id, "usage.request.failed", {
+            requestId,
+            model: slug,
+            error: params.errorMessage || params.errorCode,
+          });
+        } else {
+          eventHub.publish(auth.user.id, "usage.request.completed", {
+            requestId,
+            model: slug,
+            totalTokens: usage.total_tokens,
+            inputTokens: usage.prompt_tokens,
+            outputTokens: usage.completion_tokens,
+            costPaise: cost,
+            latencyMs: Date.now() - startedAt,
+            ttftMs: params.ttftMs,
+          });
+        }
+
+        return cost;
+      };
+
+      const recordFailedAttempts = async (err: unknown): Promise<number> => {
+        const failedAttempts = (err as { attempts?: Array<{ providerId: string; providerModelId?: string; status: string; httpStatus: number | null; latencyMs: number; retryReason?: string | null; error: string | null }> })?.attempts ?? [];
+        for (const [i, a] of failedAttempts.entries()) {
           await db.insert(requestAttempts).values({
             requestId,
             providerId: a.providerId,
@@ -894,344 +519,476 @@ export async function chatRoutes(app: FastifyInstance) {
             latencyMs: a.latencyMs,
             retryReason: a.retryReason ?? null,
             error: a.error,
+          }).catch(() => undefined);
+        }
+        return Math.max(0, failedAttempts.length - 1);
+      };
+
+      try {
+        if (!stream) {
+          // Queue for free models
+          if (billing.isFree) {
+            const concurrency = ctx.limits?.concurrency ?? plan.concurrency;
+            const slot = await acquireSlot(slug, concurrency, plan.queuePriority, undefined, abortController.signal);
+            acquired = true;
+            acquiredKey = slug;
+            queueWaitMs = slot.queueWaitMs;
+            slotServiceStart = Date.now();
+          }
+          const result = await executeChat(activeDecision, adapterParams, abortController.signal);
+          for (const [i, a] of result.attempts.entries()) {
+            await db.insert(requestAttempts).values({
+              requestId,
+              providerId: a.providerId,
+              providerModelId: a.providerModelId ?? null,
+              attempt: i + 1,
+              status: a.status,
+              httpStatus: a.httpStatus,
+              latencyMs: a.latencyMs,
+              retryReason: a.retryReason ?? null,
+              error: a.error,
+            });
+          }
+          const { kept: guardedToolCalls, extractedText } = filterNonStreamingToolCalls(
+            (result.toolCalls || []) as Array<{ function?: { name?: string; arguments?: unknown } }>,
+            declaredToolNames,
+          );
+          const hasToolCalls = guardedToolCalls.length > 0;
+          const cost = await finalize({
+            usage: result.usage,
+            usageSource: result.usageSource,
+            providerId: result.providerId,
+            providerSlug: result.providerSlug,
+            providerModelId: result.providerModelId,
+            retryCount: Math.max(0, result.attempts.length - 1),
+            providerReturnedToolCalls: result.toolCalls.length > 0,
+            toolCallsPreserved: hasToolCalls,
+            ttftMs: null,
+          });
+          reply.header("x-prorouter-usage-source", result.usageSource);
+          const created = Math.floor(Date.now() / 1000);
+          // Normalize finish_reason: if upstream said "stop" but tool calls present, correct it;
+          // if an undeclared pseudo-tool like "finish" was suppressed leaving 0 calls, report "stop".
+          const normalizedFinishReason = (result.finishReason === "stop" && hasToolCalls)
+            ? "tool_calls"
+            : (result.finishReason === "tool_calls" && !hasToolCalls)
+              ? "stop"
+              : result.finishReason;
+          const sanitizedContent = (() => {
+            const profile = ModelProfileRegistry.get(slug);
+            let base = isAgentRequest
+              ? result.content
+              : sanitizeModelOutput(result.content, ctx.model.name);
+            if (!base && extractedText) base = extractedText;
+            if (profile) base = ModelBehaviorEngine.sanitizeOutput(base, profile);
+            return base;
+          })();
+          app.log.info({
+            tag: "coding_agent_telemetry",
+            requestId,
+            model: body.model,
+            resolvedSlug: slug,
+            stream: false,
+            requiresTools,
+            toolCount: effectiveTools?.length ?? 0,
+            providerSlug: result.providerSlug,
+            finishReason: normalizedFinishReason,
+            latencyMs: Date.now() - startedAt,
+          });
+          return reply.send({
+            id: requestId,
+            object: "chat.completion",
+            created,
+            model: body.model || slug,
+            choices: [{
+              index: 0, message: {
+                role: "assistant",
+                // When tool calls are present and content is empty, set content to null
+                // (not "") to match OpenAI spec — agents check for null to detect pure tool responses
+                content: hasToolCalls && !sanitizedContent ? null : (sanitizedContent || null),
+                ...(result.reasoningContent ? { reasoning_content: result.reasoningContent } : {}),
+                tool_calls: hasToolCalls ? guardedToolCalls : undefined,
+              }, finish_reason: normalizedFinishReason
+            }],
+            usage: result.usage,
+            uno: {
+              request_id: requestId,
+              provider: result.providerSlug,
+              route: activeDecision.trace,
+              queue_wait_ms: queueWaitMs,
+              cost_paise: cost,
+              is_free: billing.isFree,
+              billing_source: billing.billingSource,
+              usage_source: result.usageSource,
+            },
           });
         }
-        const { kept: guardedToolCalls, extractedText } = filterNonStreamingToolCalls(
-          (result.toolCalls || []) as Array<{ function?: { name?: string; arguments?: unknown } }>,
-          declaredToolNames,
-        );
-        const hasToolCalls = guardedToolCalls.length > 0;
-        const cost = await finalize({
-          usage: result.usage,
-          usageSource: result.usageSource,
-          providerId: result.providerId,
-          providerSlug: result.providerSlug,
-          providerModelId: result.providerModelId,
-          retryCount: Math.max(0, result.attempts.length - 1),
-          providerReturnedToolCalls: result.toolCalls.length > 0,
-          toolCallsPreserved: hasToolCalls,
-          ttftMs: null,
+
+        // ── SSE streaming (§14) ─────────────────────────────────────────
+        reply.hijack();
+        sseStarted = true;
+        const res = reply.raw;
+        res.writeHead(200, {
+          "content-type": "text/event-stream; charset=utf-8",
+          "cache-control": "no-cache, no-transform",
+          connection: "keep-alive",
+          "x-request-id": requestId,
+          "x-accel-buffering": "no",
         });
-        reply.header("x-prorouter-usage-source", result.usageSource);
+        const write = (payload: unknown) => res.write(`data: ${JSON.stringify(payload)}\n\n`);
+        const chunkId = `chatcmpl-${requestId.slice(4)}`;
         const created = Math.floor(Date.now() / 1000);
-        // Normalize finish_reason: if upstream said "stop" but tool calls present, correct it;
-        // if an undeclared pseudo-tool like "finish" was suppressed leaving 0 calls, report "stop".
-        const normalizedFinishReason = (result.finishReason === "stop" && hasToolCalls)
-          ? "tool_calls"
-          : (result.finishReason === "tool_calls" && !hasToolCalls)
-            ? "stop"
-            : result.finishReason;
-        const sanitizedContent = (() => {
-          const profile = ModelProfileRegistry.get(slug);
-          let base = isAgentRequest
-            ? result.content
-            : sanitizeModelOutput(result.content, ctx.model.name);
-          if (!base && extractedText) base = extractedText;
-          if (profile) base = ModelBehaviorEngine.sanitizeOutput(base, profile);
-          return base;
-        })();
+        const oaiChunk = (delta: Record<string, unknown>, finish: string | null = null) => ({
+          id: chunkId, object: "chat.completion.chunk", created, model: body.model || slug,
+          choices: [{ index: 0, delta, finish_reason: finish }],
+        });
+
+        // Real queue status events (§59) — only emit non-standard uno_queue JSON
+        // chunks when calling from the web dashboard without client API keys or tools.
+        // Emitting non-standard chunks into coding agent tool streams breaks client SSE parsers.
+        const emitQueueEvents = !effectiveTools?.length && !auth.apiKey;
+        if (billing.isFree) {
+          const status = probeQueue(slug, plan.queuePriority);
+          if (emitQueueEvents) {
+            write({ uno_queue: { model: slug, ...status, message: status.ready ? "Ready — instant response" : "Provider capacity limited" } });
+          }
+          const concurrency = ctx.limits?.concurrency ?? plan.concurrency;
+          const slot = await acquireSlot(slug, concurrency, plan.queuePriority, (s: QueueStatus) => {
+            if (emitQueueEvents) {
+              write({ uno_queue: { model: slug, ...s, message: s.ready ? "Ready — instant response" : "Provider capacity limited" } });
+            }
+          }, abortController.signal);
+          acquired = true;
+          acquiredKey = slug;
+          queueWaitMs = slot.queueWaitMs;
+          slotServiceStart = Date.now();
+          if (emitQueueEvents) {
+            write({ uno_queue: { model: slug, position: 0, ready: true, estimatedWaitMs: 0, waitedMs: queueWaitMs, message: "Ready — starting response" } });
+          }
+        }
+
+        // Do not emit any synthetic assistant chunk before the upstream produces
+        // a real content/reasoning/tool delta; keep socket alive via SSE comments.
+        let sentRoleAnnouncement = false;
+        const ensureRoleAnnouncement = () => {
+          if (!sentRoleAnnouncement) {
+            sentRoleAnnouncement = true;
+            write(oaiChunk({ role: "assistant" }));
+          }
+        };
+        let usage: Usage = { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 };
+        let usageSource: UsageSource = "none";
+        let ttftMs: number | null = null;
+        let contentSoFar = "";
+        let toolPayloadSoFar = "";
+        let finishReason = "stop";
+        let hasSeenToolCalls = false;
+        let hasUpstreamToolCalls = false;
+        const blockedToolIndices = new Map<number, { name: string; args: string }>();
+        const channelBlockedIndices = new Set<number>();
+        const knownToolIndices = new Set<number>();
+        const pendingToolStarts = new Map<number, { id?: string; chunks: string[] }>();
+        let providerSlug = activeDecision.primary.providerSlug;
+        let outcomeProviderId: string | null = null;
+        let outcomeProviderModelId: string | undefined;
+        let outcomeRetryCount = 0;
+        // Keep long reasoning/tool-planning streams alive while the provider is
+        // thinking. SSE comments are protocol-safe and are ignored by clients.
+        const heartbeatTimer = setInterval(() => {
+          if (!res.destroyed && !res.writableEnded) res.write(": keep-alive\n\n");
+        }, 15_000);
+
+        const flushToolStart = (
+          tcIdx: number,
+          toolName: string,
+          id?: string,
+          bufferedArgs: string[] = [],
+          currentArgs?: string,
+        ) => {
+          if (ttftMs === null) ttftMs = Date.now() - startedAt;
+          ensureRoleAnnouncement();
+          hasSeenToolCalls = true;
+          toolPayloadSoFar += toolName;
+
+          const tcFunc: Record<string, string> = { name: toolName };
+          if (bufferedArgs.length === 0 && currentArgs !== undefined) {
+            tcFunc.arguments = currentArgs;
+            toolPayloadSoFar += currentArgs;
+          }
+          const tcEntry: Record<string, unknown> = { index: tcIdx, function: tcFunc };
+          if (id !== undefined) {
+            tcEntry.id = id;
+            tcEntry.type = "function";
+          }
+          write(oaiChunk({ tool_calls: [tcEntry] }));
+
+          if (bufferedArgs.length > 0) {
+            const combined = bufferedArgs.join("") + (currentArgs ?? "");
+            if (combined) {
+              toolPayloadSoFar += combined;
+              write(oaiChunk({ tool_calls: [{ index: tcIdx, function: { arguments: combined } }] }));
+            }
+          }
+        };
+
+        try {
+          const outcome = await (async () => {
+            const iterator = streamChat(activeDecision, adapterParams, undefined, abortController.signal);
+            while (true) {
+              const step = await iterator.next();
+              if (step.done) return step.value;
+              const ev = step.value;
+              if (ev.type === "start") {
+                // Standard initial connection event
+              } else if (ev.type === "delta") {
+                if (ttftMs === null) ttftMs = Date.now() - startedAt;
+                ensureRoleAnnouncement();
+                const profile = ModelProfileRegistry.get(slug);
+                let sanitizedText = isAgentRequest ? ev.text : sanitizeModelOutput(ev.text, ctx.model.name);
+                if (profile) sanitizedText = ModelBehaviorEngine.sanitizeOutput(sanitizedText, profile);
+                contentSoFar += sanitizedText;
+                write(oaiChunk({ content: sanitizedText }));
+              } else if (ev.type === "reasoning_delta") {
+                ensureRoleAnnouncement();
+                const profile = ModelProfileRegistry.get(slug);
+                let sanitizedReasoning = isAgentRequest ? ev.text : sanitizeModelOutput(ev.text, ctx.model.name);
+                if (profile) sanitizedReasoning = ModelBehaviorEngine.sanitizeOutput(sanitizedReasoning, profile);
+                write(oaiChunk({ reasoning_content: sanitizedReasoning }));
+              } else if (ev.type === "tool_call_delta") {
+                const tcIdx = typeof ev.index === "number" ? ev.index : 0;
+                const cleanedArgs = ev.arguments !== undefined ? cleanSpecialTokens(ev.arguments) : undefined;
+
+                if (ev.name !== undefined) {
+                  const cleanedName = cleanSpecialTokens(ev.name);
+                  if (
+                    isChannelTokenToolCall(ev.name, { declaredToolNames }) ||
+                    isChannelTokenToolCall(cleanedName, { declaredToolNames })
+                  ) {
+                    channelBlockedIndices.add(tcIdx);
+                    pendingToolStarts.delete(tcIdx);
+                    continue;
+                  }
+                  hasUpstreamToolCalls = true;
+                  if (isUndeclaredPseudoTool(cleanedName, declaredToolNames)) {
+                    const pending = pendingToolStarts.get(tcIdx);
+                    pendingToolStarts.delete(tcIdx);
+                    const prevArgs = pending ? pending.chunks.join("") : "";
+                    blockedToolIndices.set(tcIdx, { name: cleanedName, args: prevArgs + (cleanedArgs ?? "") });
+                    continue;
+                  }
+                  knownToolIndices.add(tcIdx);
+                  const pending = pendingToolStarts.get(tcIdx);
+                  pendingToolStarts.delete(tcIdx);
+                  flushToolStart(tcIdx, cleanedName, pending?.id ?? ev.id, pending?.chunks ?? [], cleanedArgs);
+                } else {
+                  if (channelBlockedIndices.has(tcIdx)) {
+                    continue;
+                  }
+                  const blocked = blockedToolIndices.get(tcIdx);
+                  if (blocked) {
+                    if (cleanedArgs !== undefined) blocked.args += cleanedArgs;
+                    continue;
+                  }
+                  if (knownToolIndices.has(tcIdx)) {
+                    hasUpstreamToolCalls = true;
+                    const tcFunc: Record<string, string> = {};
+                    if (cleanedArgs !== undefined) {
+                      tcFunc.arguments = cleanedArgs;
+                      toolPayloadSoFar += cleanedArgs;
+                    }
+                    const tcEntry: Record<string, unknown> = { index: tcIdx, function: tcFunc };
+                    if (ev.id !== undefined) {
+                      tcEntry.id = ev.id;
+                      tcEntry.type = "function";
+                    }
+                    write(oaiChunk({ tool_calls: [tcEntry] }));
+                    hasSeenToolCalls = true;
+                  } else {
+                    // Buffer chunk 1 until ev.name arrives so blocked pseudo-tools or channel tokens never leak ev.id
+                    hasUpstreamToolCalls = true;
+                    let pending = pendingToolStarts.get(tcIdx);
+                    if (!pending) {
+                      pending = { id: ev.id, chunks: [] };
+                      pendingToolStarts.set(tcIdx, pending);
+                    } else if (ev.id && !pending.id) {
+                      pending.id = ev.id;
+                    }
+                    if (cleanedArgs !== undefined) {
+                      pending.chunks.push(cleanedArgs);
+                    }
+                  }
+                }
+              } else if (ev.type === "usage") {
+                usage = ev.usage;
+                usageSource = ev.usageSource;
+              } else if (ev.type === "done") {
+                for (const [pendingIdx, pending] of pendingToolStarts.entries()) {
+                  knownToolIndices.add(pendingIdx);
+                  flushToolStart(pendingIdx, "tool", pending.id, pending.chunks);
+                }
+                pendingToolStarts.clear();
+                // Normalize finish_reason: if the upstream model said "stop" but
+                // tool call deltas were streamed, the actual reason is "tool_calls";
+                // if only suppressed pseudo-tools appeared, normalize to "stop".
+                finishReason = (ev.finishReason === "stop" && hasSeenToolCalls)
+                  ? "tool_calls"
+                  : (ev.finishReason === "tool_calls" && !hasSeenToolCalls)
+                    ? "stop"
+                    : ev.finishReason;
+              }
+            }
+          })();
+          clearInterval(heartbeatTimer);
+          providerSlug = outcome.providerSlug;
+          outcomeProviderId = outcome.providerId;
+          outcomeProviderModelId = outcome.providerModelId;
+          outcomeRetryCount = Math.max(0, outcome.attempts.length - 1);
+          usage = outcome.usage;
+          usageSource = outcome.usageSource;
+          // Final normalize: upstream may report "stop" even after tool calls,
+          // or "tool_calls" when all calls were suppressed pseudo-tools.
+          finishReason = (outcome.finishReason === "stop" && hasSeenToolCalls)
+            ? "tool_calls"
+            : (outcome.finishReason === "tool_calls" && !hasSeenToolCalls)
+              ? "stop"
+              : outcome.finishReason;
+          for (const [i, a] of outcome.attempts.entries()) {
+            await db.insert(requestAttempts).values({
+              requestId,
+              providerId: a.providerId,
+              providerModelId: a.providerModelId ?? null,
+              attempt: i + 1,
+              status: a.status,
+              httpStatus: a.httpStatus,
+              latencyMs: a.latencyMs,
+              retryReason: a.retryReason ?? null,
+              error: a.error,
+            });
+          }
+        } catch (err) {
+          clearInterval(heartbeatTimer);
+          const retryCount = await recordFailedAttempts(err);
+          const aborted = abortController.signal.aborted;
+          const message = aborted
+            ? "Client disconnected"
+            : err instanceof ApiError
+              ? err.message
+              : "Upstream provider error.";
+          if (!aborted) {
+            write({ error: { code: "provider_error", message, request_id: requestId } });
+          }
+          await finalize({ usage, usageSource, providerId: activeDecision.primary.providerId, providerSlug, retryCount, ttftMs, errorCode: aborted ? "client_aborted" : err instanceof ApiError ? err.code : "provider_error", errorMessage: message, httpStatus: aborted ? 499 : 502, status: "error" }).catch(() => undefined);
+          res.end();
+          return;
+        }
+
+        ensureRoleAnnouncement();
+        if (!contentSoFar && blockedToolIndices.size > 0) {
+          for (const blocked of blockedToolIndices.values()) {
+            const extracted = extractTextFromSuppressedToolArgs(blocked.args);
+            if (extracted) {
+              if (ttftMs === null) ttftMs = Date.now() - startedAt;
+              contentSoFar += extracted;
+              write(oaiChunk({ content: extracted }));
+              break;
+            }
+          }
+        }
+        write(oaiChunk({}, finishReason));
+        if (usage.total_tokens === 0) {
+          const completionEst = Math.max(1, estimateTokens(contentSoFar + toolPayloadSoFar));
+          const promptEst = countMessageTokens(messages, effectiveTools);
+          usage = {
+            prompt_tokens: promptEst,
+            completion_tokens: completionEst,
+            total_tokens: promptEst + completionEst,
+          };
+          usageSource = "estimated";
+        }
+        const cost = await finalize({
+          usage,
+          usageSource,
+          providerId: outcomeProviderId ?? activeDecision.primary.providerId,
+          providerSlug,
+          providerModelId: outcomeProviderModelId,
+          retryCount: outcomeRetryCount,
+          providerReturnedToolCalls: hasUpstreamToolCalls,
+          toolCallsPreserved: hasSeenToolCalls,
+          ttftMs,
+        });
         app.log.info({
           tag: "coding_agent_telemetry",
           requestId,
           model: body.model,
           resolvedSlug: slug,
-          stream: false,
+          stream: true,
           requiresTools,
           toolCount: effectiveTools?.length ?? 0,
-          providerSlug: result.providerSlug,
-          finishReason: normalizedFinishReason,
+          providerSlug,
+          finishReason,
           latencyMs: Date.now() - startedAt,
         });
-        return reply.send({
-          id: requestId,
-          object: "chat.completion",
+        const includeUnoMetadata = !isAgentRequest && !requiresTools && !auth.apiKey;
+        write({
+          id: chunkId,
+          object: "chat.completion.chunk",
           created,
           model: body.model || slug,
-          choices: [{
-            index: 0, message: {
-              role: "assistant",
-              // When tool calls are present and content is empty, set content to null
-              // (not "") to match OpenAI spec — agents check for null to detect pure tool responses
-              content: hasToolCalls && !sanitizedContent ? null : (sanitizedContent || null),
-              tool_calls: hasToolCalls ? guardedToolCalls : undefined,
-            }, finish_reason: normalizedFinishReason
-          }],
-          usage: result.usage,
-          uno: {
-            request_id: requestId,
-            provider: result.providerSlug,
-            route: decision.trace,
-            queue_wait_ms: queueWaitMs,
-            cost_paise: cost,
-            is_free: isFree,
-            billing_source: billingSource,
-            usage_source: result.usageSource,
-          },
+          choices: [],
+          usage,
+          ...(includeUnoMetadata
+            ? {
+                uno: {
+                  request_id: requestId,
+                  provider: providerSlug,
+                  cost_paise: cost,
+                  is_free: billing.isFree,
+                  queue_wait_ms: queueWaitMs,
+                  route: activeDecision.trace,
+                  usage_source: usageSource,
+                },
+              }
+            : {}),
         });
-      }
-
-      // ── SSE streaming (§14) ─────────────────────────────────────────
-      reply.hijack();
-      sseStarted = true;
-      const res = reply.raw;
-      res.writeHead(200, {
-        "content-type": "text/event-stream; charset=utf-8",
-        "cache-control": "no-cache, no-transform",
-        connection: "keep-alive",
-        "x-request-id": requestId,
-        "x-accel-buffering": "no",
-      });
-      const write = (payload: unknown) => res.write(`data: ${JSON.stringify(payload)}\n\n`);
-      const chunkId = `chatcmpl-${requestId.slice(4)}`;
-      const created = Math.floor(Date.now() / 1000);
-      const oaiChunk = (delta: Record<string, unknown>, finish: string | null = null) => ({
-        id: chunkId, object: "chat.completion.chunk", created, model: body.model || slug,
-        choices: [{ index: 0, delta, finish_reason: finish }],
-      });
-
-      // Real queue status events (§59) — only emit non-standard uno_queue JSON
-      // chunks when calling from the web dashboard without client API keys or tools.
-      // Emitting non-standard chunks into coding agent tool streams breaks client SSE parsers.
-      const emitQueueEvents = !effectiveTools?.length && !auth.apiKey;
-      if (isFree) {
-        const status = probeQueue(slug, plan.queuePriority);
-        if (emitQueueEvents) {
-          write({ uno_queue: { model: slug, ...status, message: status.ready ? "Ready — instant response" : "Provider capacity limited" } });
-        }
-        const concurrency = ctx.limits?.concurrency ?? plan.concurrency;
-        const slot = await acquireSlot(slug, concurrency, plan.queuePriority, (s: QueueStatus) => {
-          if (emitQueueEvents) {
-            write({ uno_queue: { model: slug, ...s, message: s.ready ? "Ready — instant response" : "Provider capacity limited" } });
-          }
-        });
-        acquired = true;
-        acquiredKey = slug;
-        queueWaitMs = slot.queueWaitMs;
-        slotServiceStart = Date.now();
-        if (emitQueueEvents) {
-          write({ uno_queue: { model: slug, position: 0, ready: true, estimatedWaitMs: 0, waitedMs: queueWaitMs, message: "Ready — starting response" } });
-        }
-      }
-
-      // Do not emit any synthetic assistant chunk before the upstream produces
-      // a real content/reasoning/tool delta; keep socket alive via SSE comments.
-      let sentRoleAnnouncement = false;
-      const ensureRoleAnnouncement = () => {
-        if (!sentRoleAnnouncement) {
-          sentRoleAnnouncement = true;
-          write(oaiChunk({ role: "assistant" }));
-        }
-      };
-      let usage: Usage = { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 };
-      let usageSource: UsageSource = "none";
-      let ttftMs: number | null = null;
-      let contentSoFar = "";
-      let toolPayloadSoFar = "";
-      let finishReason = "stop";
-      let hasSeenToolCalls = false;
-      let hasUpstreamToolCalls = false;
-      const blockedToolIndices = new Map<number, { name: string; args: string }>();
-      let providerSlug = decision.primary.providerSlug;
-      let outcomeProviderId: string | null = null;
-      let outcomeProviderModelId: string | undefined;
-      let outcomeRetryCount = 0;
-      // Keep long reasoning/tool-planning streams alive while the provider is
-      // thinking. SSE comments are protocol-safe and are ignored by clients.
-      const heartbeatTimer = setInterval(() => {
-        if (!res.destroyed && !res.writableEnded) res.write(": keep-alive\n\n");
-      }, 15_000);
-
-      try {
-        const outcome = await (async () => {
-          const iterator = streamChat(decision, adapterParams, undefined, request.signal);
-          while (true) {
-            const step = await iterator.next();
-            if (step.done) return step.value;
-            const ev = step.value;
-            if (ev.type === "start") {
-              // Standard initial connection event
-            } else if (ev.type === "delta") {
-              if (ttftMs === null) ttftMs = Date.now() - startedAt;
-              ensureRoleAnnouncement();
-              const profile = ModelProfileRegistry.get(slug);
-              let sanitizedText = isAgentRequest ? ev.text : sanitizeModelOutput(ev.text, ctx.model.name);
-              if (profile) sanitizedText = ModelBehaviorEngine.sanitizeOutput(sanitizedText, profile);
-              contentSoFar += sanitizedText;
-              write(oaiChunk({ content: sanitizedText }));
-            } else if (ev.type === "reasoning_delta") {
-              ensureRoleAnnouncement();
-              const profile = ModelProfileRegistry.get(slug);
-              let sanitizedReasoning = isAgentRequest ? ev.text : sanitizeModelOutput(ev.text, ctx.model.name);
-              if (profile) sanitizedReasoning = ModelBehaviorEngine.sanitizeOutput(sanitizedReasoning, profile);
-              write(oaiChunk({ reasoning_content: sanitizedReasoning }));
-            } else if (ev.type === "tool_call_delta") {
-              if (ev.name !== undefined && isChannelTokenToolCall(ev.name)) {
-                continue;
-              }
-              hasUpstreamToolCalls = true;
-              const tcIdx = typeof ev.index === "number" ? ev.index : 0;
-              if (ev.name !== undefined && isUndeclaredPseudoTool(cleanSpecialTokens(ev.name), declaredToolNames)) {
-                blockedToolIndices.set(tcIdx, { name: cleanSpecialTokens(ev.name), args: ev.arguments ? cleanSpecialTokens(ev.arguments) : "" });
-                continue;
-              }
-              const blocked = blockedToolIndices.get(tcIdx);
-              if (blocked) {
-                if (ev.arguments !== undefined) blocked.args += cleanSpecialTokens(ev.arguments);
-                continue;
-              }
-              if (ttftMs === null) ttftMs = Date.now() - startedAt;
-              ensureRoleAnnouncement();
-              // Build tool_call delta preserving exact OpenAI SSE schema.
-              // Only include fields that are actually present so agents can
-              // distinguish name-initialization chunks from argument chunks.
-              const tcFunc: Record<string, string> = {};
-              if (ev.name !== undefined) {
-                tcFunc.name = cleanSpecialTokens(ev.name);
-                toolPayloadSoFar += tcFunc.name;
-              }
-              if (ev.arguments !== undefined) {
-                tcFunc.arguments = cleanSpecialTokens(ev.arguments);
-                toolPayloadSoFar += tcFunc.arguments;
-              }
-              const tcEntry: Record<string, unknown> = { index: ev.index, function: tcFunc };
-              if (ev.id !== undefined) {
-                tcEntry.id = ev.id;
-                tcEntry.type = "function";
-              }
-              write(oaiChunk({ tool_calls: [tcEntry] }));
-              hasSeenToolCalls = true;
-            } else if (ev.type === "usage") {
-              usage = ev.usage;
-              usageSource = ev.usageSource;
-            } else if (ev.type === "done") {
-              // Normalize finish_reason: if the upstream model said "stop" but
-              // tool call deltas were streamed, the actual reason is "tool_calls";
-              // if only suppressed pseudo-tools appeared, normalize to "stop".
-              finishReason = (ev.finishReason === "stop" && hasSeenToolCalls)
-                ? "tool_calls"
-                : (ev.finishReason === "tool_calls" && !hasSeenToolCalls)
-                  ? "stop"
-                  : ev.finishReason;
-            }
-          }
-        })();
-        clearInterval(heartbeatTimer);
-        providerSlug = outcome.providerSlug;
-        outcomeProviderId = outcome.providerId;
-        outcomeProviderModelId = outcome.providerModelId;
-        outcomeRetryCount = Math.max(0, outcome.attempts.length - 1);
-        usage = outcome.usage;
-        usageSource = outcome.usageSource;
-        // Final normalize: upstream may report "stop" even after tool calls,
-        // or "tool_calls" when all calls were suppressed pseudo-tools.
-        finishReason = (outcome.finishReason === "stop" && hasSeenToolCalls)
-          ? "tool_calls"
-          : (outcome.finishReason === "tool_calls" && !hasSeenToolCalls)
-            ? "stop"
-            : outcome.finishReason;
-        for (const [i, a] of outcome.attempts.entries()) {
-          await db.insert(requestAttempts).values({
-            requestId,
-            providerId: a.providerId,
-            providerModelId: a.providerModelId ?? null,
-            attempt: i + 1,
-            status: a.status,
-            httpStatus: a.httpStatus,
-            latencyMs: a.latencyMs,
-            retryReason: a.retryReason ?? null,
-            error: a.error,
-          });
-        }
-      } catch (err) {
-        clearInterval(heartbeatTimer);
-        const retryCount = await recordFailedAttempts(err);
-        const aborted = request.signal.aborted;
-        const message = aborted
-          ? "Client disconnected"
-          : err instanceof ApiError
-            ? err.message
-            : "Upstream provider error.";
-        if (!aborted) {
-          write({ error: { code: "provider_error", message, request_id: requestId } });
-        }
-        await finalize({ usage, usageSource, providerId: decision.primary.providerId, providerSlug, retryCount, ttftMs, errorCode: aborted ? "client_aborted" : err instanceof ApiError ? err.code : "provider_error", errorMessage: message, httpStatus: aborted ? 499 : 502, status: "error" }).catch(() => undefined);
+        res.write("data: [DONE]\n\n");
         res.end();
         return;
-      }
-
-      ensureRoleAnnouncement();
-      if (!contentSoFar && blockedToolIndices.size > 0) {
-        for (const blocked of blockedToolIndices.values()) {
-          const extracted = extractTextFromSuppressedToolArgs(blocked.args);
-          if (extracted) {
-            if (ttftMs === null) ttftMs = Date.now() - startedAt;
-            contentSoFar += extracted;
-            write(oaiChunk({ content: extracted }));
-            break;
+      } catch (err) {
+        const retryCount = await recordFailedAttempts(err);
+        const aborted = abortController.signal.aborted;
+        const apiErr = err instanceof ApiError
+          ? err
+          : new ApiError("provider_error", aborted ? "Client disconnected" : "Upstream provider error.");
+        if (sseStarted) {
+          try {
+            reply.raw.write(`data: ${JSON.stringify({ error: apiErr.toBody(requestId).error })}\n\n`);
+            reply.raw.write("data: [DONE]\n\n");
+            reply.raw.end();
+          } catch {
+            /* connection already gone */
           }
+          if (decision) {
+            await finalize({ usage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 }, providerId: decision.primary.providerId, providerSlug: decision.primary.providerSlug, retryCount, ttftMs: null, errorCode: apiErr.code, errorMessage: apiErr.message, httpStatus: apiErr.status, status: "error" }).catch(() => undefined);
+          } else {
+            await releaseGatewayReservations(billing);
+          }
+          return;
         }
-      }
-      write(oaiChunk({}, finishReason));
-      if (usage.total_tokens === 0) {
-        const completionEst = Math.max(1, estimateTokens(contentSoFar + toolPayloadSoFar));
-        const promptEst = countMessageTokens(messages);
-        usage = {
-          prompt_tokens: promptEst,
-          completion_tokens: completionEst,
-          total_tokens: promptEst + completionEst,
-        };
-        usageSource = "estimated";
-      }
-      const cost = await finalize({
-        usage,
-        usageSource,
-        providerId: outcomeProviderId ?? decision.primary.providerId,
-        providerSlug,
-        providerModelId: outcomeProviderModelId,
-        retryCount: outcomeRetryCount,
-        providerReturnedToolCalls: hasUpstreamToolCalls,
-        toolCallsPreserved: hasSeenToolCalls,
-        ttftMs,
-      });
-      app.log.info({
-        tag: "coding_agent_telemetry",
-        requestId,
-        model: body.model,
-        resolvedSlug: slug,
-        stream: true,
-        requiresTools,
-        toolCount: effectiveTools?.length ?? 0,
-        providerSlug,
-        finishReason,
-        latencyMs: Date.now() - startedAt,
-      });
-      write({ id: chunkId, object: "chat.completion.chunk", created, model: body.model || slug, choices: [], usage, uno: { request_id: requestId, provider: providerSlug, cost_paise: cost, is_free: isFree, queue_wait_ms: queueWaitMs, route: decision.trace, usage_source: usageSource } });
-      res.write("data: [DONE]\n\n");
-      res.end();
-      return;
-    } catch (err) {
-      const retryCount = await recordFailedAttempts(err);
-      const aborted = request.signal.aborted;
-      const apiErr = err instanceof ApiError
-        ? err
-        : new ApiError("provider_error", aborted ? "Client disconnected" : "Upstream provider error.");
-      if (sseStarted) {
-        try {
-          reply.raw.write(`data: ${JSON.stringify({ error: apiErr.toBody(requestId).error })}\n\n`);
-          reply.raw.write("data: [DONE]\n\n");
-          reply.raw.end();
-        } catch {
-          /* connection already gone */
+        if (decision) {
+          await finalize({ usage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 }, providerId: decision.primary.providerId, providerSlug: decision.primary.providerSlug, retryCount, ttftMs: null, errorCode: apiErr.code, errorMessage: apiErr.message, httpStatus: apiErr.status, status: "error" }).catch(() => undefined);
+        } else {
+          await releaseGatewayReservations(billing);
         }
-        await finalize({ usage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 }, providerId: decision.primary.providerId, providerSlug: decision.primary.providerSlug, retryCount, ttftMs: null, errorCode: apiErr.code, errorMessage: apiErr.message, httpStatus: apiErr.status, status: "error" }).catch(() => undefined);
-        return;
+        throw apiErr;
       }
-      await finalize({ usage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 }, providerId: decision.primary.providerId, providerSlug: decision.primary.providerSlug, retryCount, ttftMs: null, errorCode: apiErr.code, errorMessage: apiErr.message, httpStatus: apiErr.status, status: "error" }).catch(() => undefined);
-      throw apiErr;
     } finally {
-      if (hasReservation) {
-        await releaseReservation({ userId: auth.user.id, requestId }).catch(() => { });
+      request.signal?.removeEventListener("abort", abortRequest);
+      if (typeof reply.raw?.off === "function") {
+        reply.raw.off("close", onResClose);
+      } else if (typeof reply.raw?.removeListener === "function") {
+        reply.raw.removeListener("close", onResClose);
       }
+      await releaseGatewayReservations(billing);
       if (acquired) releaseSlot(acquiredKey, slotServiceStart ? Date.now() - slotServiceStart : 0);
     }
   };
@@ -1241,128 +998,177 @@ export async function chatRoutes(app: FastifyInstance) {
   // Registered directly (not via app.inject) so SSE streams incrementally.
   app.post("/chat/completions", handleChatCompletions);
 
-  const forwardableHeaders = (raw: unknown): Record<string, string> => {
-    const out: Record<string, string> = {};
-    if (!raw || typeof raw !== "object") return out;
-    for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
-      const lk = k.toLowerCase();
-      if (lk === "content-length" || lk === "transfer-encoding" || lk === "host") continue;
-      if (typeof v === "string") out[lk] = v;
-    }
-    return out;
-  };
-
   // ── OpenAI Responses API (/v1/responses & /responses) for Codex & SDKs ──
   const handleResponses = async (request: FastifyRequest, reply: FastifyReply) => {
     const rawBody = (request.body && typeof request.body === "object"
       ? { ...(request.body as Record<string, unknown>) }
       : {}) as Record<string, unknown>;
-    const normalizedPayload = convertResponsesPayloadToChat(rawBody);
-    const requestedModel = String(normalizedPayload.model || "deepseek-v4.1-flash");
 
-    if (normalizedPayload.stream !== true) {
-      const res = await app.inject({
-        method: "POST",
-        url: "/v1/chat/completions",
-        headers: {
-          ...forwardableHeaders(request.headers),
-          "x-prorouter-endpoint": "/v1/responses",
-        },
-        payload: normalizedPayload,
-      });
-      reply.code(res.statusCode);
-      for (const [k, v] of Object.entries(res.headers)) {
-        const lk = k.toLowerCase();
-        if (v !== undefined && lk !== "content-length" && lk !== "transfer-encoding") {
-          reply.header(k, v as string);
-        }
-      }
-      if (res.statusCode >= 400) {
-        return reply.send(res.rawPayload);
-      }
-      try {
-        const chatJson = JSON.parse(res.rawPayload.toString("utf8")) as Record<string, any>;
-        return reply.send(buildNonStreamingResponseObject(chatJson, newRequestId()));
-      } catch {
-        return reply.send(res.rawPayload);
-      }
+    if (typeof rawBody.previous_response_id === "string" && rawBody.previous_response_id.trim()) {
+      throw new ApiError(
+        "invalid_request",
+        "Stateful 'previous_response_id' continuation is not supported on this stateless gateway; pass prior conversation items in 'input' instead.",
+      );
     }
 
-    // Streaming: run the canonical chat handler in-process with a translating
-    // sink so Responses clients receive deltas token-by-token instead of a
-    // buffered blob at the end.
+    const normalizedPayload = convertResponsesPayloadToChat(rawBody);
+    if (!Array.isArray(normalizedPayload.messages) || normalizedPayload.messages.length === 0) {
+      throw new ApiError(
+        "invalid_request",
+        "Request must include a non-empty 'input' or 'messages' array.",
+      );
+    }
+    if (!normalizedPayload.model) {
+      throw new ApiError("invalid_request", "Missing required 'model' parameter.");
+    }
+    const requestedModel = String(normalizedPayload.model);
+
+    const respAbort = new AbortController();
+    const abortResp = () => {
+      if (!respAbort.signal.aborted) respAbort.abort();
+    };
+    if (request.signal?.aborted) abortResp();
+    else request.signal?.addEventListener("abort", abortResp, { once: true });
+    const onRespClose = () => {
+      if (!reply.raw?.writableEnded) abortResp();
+    };
+    if (typeof reply.raw?.on === "function") {
+      reply.raw.on("close", onRespClose);
+    }
+
     const syntheticRequest = Object.create(request) as FastifyRequest;
     syntheticRequest.body = normalizedPayload;
     Object.defineProperty(syntheticRequest, "method", { value: "POST", configurable: true });
+    Object.defineProperty(syntheticRequest, "signal", { value: respAbort.signal, configurable: true });
     syntheticRequest.headers = {
       ...request.headers,
       "x-prorouter-endpoint": "/v1/responses",
     };
 
-    const recordedHeaders: Record<string, string> = {};
-    let translator: ChatSseToResponsesTranslator | null = null;
-    let started = false;
-
-    const start = (headers: Record<string, string | number>) => {
-      if (started) return;
-      started = true;
-      reply.hijack();
-      for (const [k, v] of Object.entries(recordedHeaders)) reply.raw.setHeader(k, v);
-      reply.raw.writeHead(200, headers);
-      translator = new ChatSseToResponsesTranslator((chunk) => reply.raw.write(chunk), requestedModel);
-    };
-
-    const sink = {
-      destroyed: false,
-      writableEnded: false,
-      writeHead(_status: number, headers: Record<string, string | number>) {
-        start(headers);
-        return sink;
-      },
-      write(chunk: string | Buffer) {
-        if (!started) start({ "content-type": "text/event-stream; charset=utf-8" });
-        translator?.push(typeof chunk === "string" ? chunk : chunk.toString("utf8"));
-        return true;
-      },
-      end() {
-        if (!started) start({ "content-type": "text/event-stream; charset=utf-8" });
-        if (!sink.writableEnded) {
-          sink.writableEnded = true;
-          translator?.finish();
-          reply.raw.end();
-        }
-        return sink;
-      },
-      on() { return sink; },
-      once() { return sink; },
-      emit() { return false; },
-    };
-
-    const fakeReply = {
-      header(name: string, value: unknown) {
-        recordedHeaders[name] = String(value);
-        return fakeReply;
-      },
-      hijack() { /* real hijack happens in start() */ },
-      raw: sink,
-      code() { return fakeReply; },
-      send() { return fakeReply; },
-    };
-
     try {
-      await handleChatCompletions(syntheticRequest, fakeReply as unknown as FastifyReply);
-    } catch (err) {
-      if (!started) throw err;
-      try {
-        sink.end();
-      } catch {
-        /* connection already gone */
+      if (normalizedPayload.stream !== true) {
+        let statusCode = 200;
+        let sentPayload: unknown = undefined;
+        const capturedHeaders: Record<string, string> = {};
+        const nonStreamReply = {
+          header(name: string, value: unknown) {
+            capturedHeaders[name.toLowerCase()] = String(value);
+            return nonStreamReply;
+          },
+          code(status: number) {
+            statusCode = status;
+            return nonStreamReply;
+          },
+          send(payload: unknown) {
+            sentPayload = payload;
+            return nonStreamReply;
+          },
+          raw: reply.raw,
+        };
+
+        await handleChatCompletions(syntheticRequest, nonStreamReply as unknown as FastifyReply);
+
+        for (const [k, v] of Object.entries(capturedHeaders)) {
+          if (k !== "content-length" && k !== "transfer-encoding") {
+            reply.header(k, v);
+          }
+        }
+        reply.code(statusCode);
+        if (statusCode >= 400 || !sentPayload || typeof sentPayload !== "object") {
+          return reply.send(sentPayload);
+        }
+        return reply.send(buildNonStreamingResponseObject(sentPayload as Record<string, any>, newRequestId()));
       }
-      return;
-    }
-    if (!started) {
-      start({ "content-type": "text/event-stream; charset=utf-8" });
-      sink.end();
+
+      // Streaming: run the canonical chat handler in-process with a translating
+      // sink so Responses clients receive deltas token-by-token instead of a
+      // buffered blob at the end.
+      const recordedHeaders: Record<string, string> = {};
+      let translator: ChatSseToResponsesTranslator | null = null;
+      let started = false;
+
+      const start = (headers: Record<string, string | number>) => {
+        if (started) return;
+        started = true;
+        reply.hijack();
+        for (const [k, v] of Object.entries(recordedHeaders)) reply.raw.setHeader(k, v);
+        reply.raw.writeHead(200, headers);
+        translator = new ChatSseToResponsesTranslator((chunk) => reply.raw.write(chunk), requestedModel);
+      };
+
+      const sink = {
+        destroyed: false,
+        writableEnded: false,
+        writeHead(_status: number, headers: Record<string, string | number>) {
+          start(headers);
+          return sink;
+        },
+        write(chunk: string | Buffer) {
+          if (!started) start({ "content-type": "text/event-stream; charset=utf-8" });
+          translator?.push(typeof chunk === "string" ? chunk : chunk.toString("utf8"));
+          return true;
+        },
+        end() {
+          if (!started) start({ "content-type": "text/event-stream; charset=utf-8" });
+          if (!sink.writableEnded) {
+            sink.writableEnded = true;
+            translator?.finish();
+            reply.raw.end();
+          }
+          return sink;
+        },
+        on(event: string, listener: (...args: any[]) => void) {
+          if (event === "close" && typeof reply.raw?.on === "function") reply.raw.on("close", listener);
+          return sink;
+        },
+        once(event: string, listener: (...args: any[]) => void) {
+          if (event === "close" && typeof reply.raw?.once === "function") reply.raw.once("close", listener);
+          return sink;
+        },
+        off(event: string, listener: (...args: any[]) => void) {
+          if (event === "close" && typeof reply.raw?.off === "function") reply.raw.off("close", listener);
+          return sink;
+        },
+        removeListener(event: string, listener: (...args: any[]) => void) {
+          if (event === "close" && typeof reply.raw?.removeListener === "function") reply.raw.removeListener("close", listener);
+          return sink;
+        },
+        emit() { return false; },
+      };
+
+      const fakeReply = {
+        header(name: string, value: unknown) {
+          recordedHeaders[name] = String(value);
+          return fakeReply;
+        },
+        hijack() { /* real hijack happens in start() */ },
+        raw: sink,
+        code() { return fakeReply; },
+        send() { return fakeReply; },
+      };
+
+      try {
+        await handleChatCompletions(syntheticRequest, fakeReply as unknown as FastifyReply);
+      } catch (err) {
+        if (!started) throw err;
+        try {
+          sink.end();
+        } catch {
+          /* connection already gone */
+        }
+        return;
+      }
+      if (!started) {
+        start({ "content-type": "text/event-stream; charset=utf-8" });
+        sink.end();
+      }
+    } finally {
+      request.signal?.removeEventListener("abort", abortResp);
+      if (typeof reply.raw?.off === "function") {
+        reply.raw.off("close", onRespClose);
+      } else if (typeof reply.raw?.removeListener === "function") {
+        reply.raw.removeListener("close", onRespClose);
+      }
     }
   };
   app.post("/v1/responses", handleResponses);

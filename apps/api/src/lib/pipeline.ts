@@ -1,7 +1,7 @@
 import { and, desc, eq, inArray, or, sql } from "drizzle-orm";
-import { decryptSecret, env, ApiError, type ChatMessage, type Usage, type UsageSource } from "@pro/shared";
+import { decryptSecret, env, ApiError, usdToPaise, type ChatMessage, type Usage, type UsageSource } from "@pro/shared";
 import { createAdapter, ProviderError, type AdapterChatParams, type ProviderAdapter, type StreamEvent } from "@pro/providers";
-import { routeRequest, selectAutoModel, type RouteCandidate, type RouteDecision, ModelProfileRegistry, IntelligentModelRouter, ProviderHealthMonitor, ModelBehaviorEngine } from "@pro/routing";
+import { routeRequest, selectAutoModel, type RouteCandidate, type RouteDecision, ModelProfileRegistry, IntelligentModelRouter, ProviderHealthMonitor, ModelBehaviorEngine, resolveProfilePricingInr } from "@pro/routing";
 import { getDb, modelProviders, models, providerCredentials, providers, providerHealth, modelPricing, modelCapabilities, modelLimits, pricingTiers } from "@pro/database";
 import { getUsdToInrRate, resolveEffectivePricing, type PricingTierRow } from "./pricing.js";
 
@@ -149,8 +149,18 @@ export async function resolveModelInput(input: string): Promise<{ auto: boolean;
     const idx = raw.indexOf("/");
     const maybeProvider = raw.slice(0, idx);
     const slug = raw.slice(idx + 1);
-    if (maybeProvider !== "uno" && maybeProvider !== "prorouter" && maybeProvider !== "deepseek-ai") {
-      return { auto: false, slug, forcedProvider: maybeProvider };
+    const routingProviders = new Set([
+      "prorouter-gateway",
+      "openrouter",
+      "requesty",
+      "nabh",
+      "groq",
+      "local-stub",
+      "freemodels",
+    ]);
+    if (routingProviders.has(maybeProvider.toLowerCase())) {
+      const aliasedSlug = MODEL_ALIASES[slug.toLowerCase()] ?? slug;
+      return { auto: false, slug: aliasedSlug, forcedProvider: maybeProvider.toLowerCase() };
     }
     raw = slug;
   }
@@ -201,12 +211,17 @@ export async function loadModelContext(slug: string): Promise<ModelContext | nul
         .where(eq(models.slug, "deepseek-v4.1-flash-1017"));
       const baseRow = fallbackRows[0];
 
-      const inPriceUsd = profile.customerPricingUsd?.inputPerMillion ?? 0.20;
-      const outPriceUsd = profile.customerPricingUsd?.outputPerMillion ?? 0.80;
-      const cachedPriceUsd = profile.customerPricingUsd?.cachedInputPerMillion;
-      const inputPaise = Math.ceil(inPriceUsd * 80 * 100);
-      const outputPaise = Math.ceil(outPriceUsd * 80 * 100);
-      const cachedPaise = cachedPriceUsd !== undefined ? Math.ceil(cachedPriceUsd * 80 * 100) : 0;
+      const usdToInrRate = await getUsdToInrRate();
+      const resolvedInr = resolveProfilePricingInr(profile, usdToInrRate);
+      const inputPaise =
+        !profile.isFree && resolvedInr.inputPerMillion === 0 && resolvedInr.outputPerMillion === 0
+          ? usdToPaise(0.20, usdToInrRate)
+          : resolvedInr.inputPerMillion;
+      const outputPaise =
+        !profile.isFree && resolvedInr.inputPerMillion === 0 && resolvedInr.outputPerMillion === 0
+          ? usdToPaise(0.80, usdToInrRate)
+          : resolvedInr.outputPerMillion;
+      const cachedPaise = resolvedInr.cachedInputPerMillion ?? 0;
 
       return {
         model: {
@@ -295,7 +310,8 @@ export async function hydrateCandidates(
   const tier = model?.pricingTier
     ? (await db.select().from(pricingTiers).where(eq(pricingTiers.slug, model.pricingTier)))[0] ?? null
     : null;
-  const effective = model ? resolveEffectivePricing(model, pricing ?? null, tier, await getUsdToInrRate()) : null;
+  const usdToInrRate = await getUsdToInrRate();
+  const effective = model ? resolveEffectivePricing(model, pricing ?? null, tier, usdToInrRate) : null;
   const providerIds = linkRows.map((l) => l.provider.id);
   const healthRows = providerIds.length ? await db.select().from(providerHealth).where(inArray(providerHealth.providerId, providerIds)).orderBy(desc(providerHealth.checkedAt)) : [];
   const latestHealth = new Map<string, typeof providerHealth.$inferSelect>();
@@ -313,6 +329,8 @@ export async function hydrateCandidates(
       const allProviders = await db.select().from(providers);
       const providerBySlug = new Map(allProviders.map((p) => [p.slug, p]));
       const dynamicCandidates: RouteCandidate[] = [];
+
+      const profilePricing = resolveProfilePricingInr(profile, usdToInrRate);
 
       for (let i = 0; i < chain.length; i++) {
         const backend = chain[i];
@@ -337,15 +355,16 @@ export async function hydrateCandidates(
           linkStatus: "active",
           timeoutMs: dbProvider.timeoutMs,
           retryCount: dbProvider.retryCount,
+          capabilities: dbProvider.capabilities ?? [],
           health: {
             available: isHealthy,
             latencyMs: 180 + i * 50,
             successRateBp: isHealthy ? 10000 : 5000,
             checkedAt: new Date(),
           },
-          inputPerMillion: 0,
-          outputPerMillion: 0,
-          isFree: true,
+          inputPerMillion: profilePricing.inputPerMillion,
+          outputPerMillion: profilePricing.outputPerMillion,
+          isFree: profile.isFree,
         });
       }
       if (dynamicCandidates.length > 0) return dynamicCandidates;
@@ -697,6 +716,7 @@ export async function getAdapter(candidate: RouteCandidate, apiKeyOverride?: str
 
 export interface ExecutionResult {
   content: string;
+  reasoningContent?: string;
   toolCalls: unknown[];
   finishReason: string;
   usage: Usage;
@@ -740,7 +760,11 @@ export async function executeChat(decision: RouteDecision, params: AdapterChatPa
       try {
         const adapter = await getAdapter(candidate, currentApiKey);
         const result = await adapter.chat({ ...params, model: effectiveUpstreamModel }, signal);
-        ProviderHealthMonitor.recordSuccess(candidate.providerSlug, Date.now() - startedAt);
+        ProviderHealthMonitor.recordSuccess({
+          backendId: candidate.providerSlug,
+          provider: candidate.providerSlug,
+          latencyMs: Date.now() - startedAt,
+        });
         attempts.push({ providerId: candidate.providerId, providerSlug: candidate.providerSlug, providerModelId: effectiveUpstreamModel, status: "success", httpStatus: 200, latencyMs: Date.now() - startedAt, error: null });
         return { ...result, providerSlug: candidate.providerSlug, providerId: candidate.providerId, providerModelId: effectiveUpstreamModel, attempts };
       } catch (err) {
@@ -748,9 +772,34 @@ export async function executeChat(decision: RouteDecision, params: AdapterChatPa
           throw new ProviderError(candidate.providerSlug, "client_aborted", "Client disconnected", 499, false);
         }
         const pErr = err instanceof ProviderError ? err : new ProviderError(candidate.providerSlug, "unknown", (err as Error).message, 500);
-        lastError = pErr;
-        ProviderHealthMonitor.recordFailure(candidate.providerSlug, pErr.code, Date.now() - startedAt);
+        const lowerMsg = (pErr.message || "").toLowerCase();
+        const isClientSchemaError =
+          pErr.httpStatus === 400 &&
+          (lowerMsg.includes("invalid json") ||
+            lowerMsg.includes("malformed") ||
+            lowerMsg.includes("invalid_request_error") ||
+            lowerMsg.includes("schema") ||
+            lowerMsg.includes("messages[") ||
+            lowerMsg.includes("maximum context length") ||
+            lowerMsg.includes("context_length_exceeded"));
+        lastError = isClientSchemaError
+          ? new ProviderError(pErr.providerSlug, pErr.code, pErr.message, 400, false)
+          : pErr;
+        if (!isClientSchemaError) {
+          ProviderHealthMonitor.recordFailure({
+            backendId: candidate.providerSlug,
+            provider: candidate.providerSlug,
+            error: pErr.code,
+            status: pErr.httpStatus || pErr.code,
+            latencyMs: Date.now() - startedAt,
+          });
+        }
         attempts.push({ providerId: candidate.providerId, providerSlug: candidate.providerSlug, providerModelId: effectiveUpstreamModel, status: "failed", httpStatus: pErr.httpStatus || null, latencyMs: Date.now() - startedAt, retryReason: pErr.code, error: pErr.message });
+
+        if (isClientSchemaError) {
+          candidateFailed = true;
+          break;
+        }
 
         if (isHostUnreachableError(pErr)) {
           markPipelineHostDown(candidate.providerSlug, 120_000);
@@ -758,33 +807,12 @@ export async function executeChat(decision: RouteDecision, params: AdapterChatPa
           break;
         }
 
-        const lowerMsg = (pErr.message || "").toLowerCase();
-        if (
-          candidate.providerSlug === "nabh" &&
-          effectiveUpstreamModel !== "gpt-oss-20b" &&
-          (pErr.httpStatus === 404 || lowerMsg.includes("not available on the free plan"))
-        ) {
-          effectiveUpstreamModel = "gpt-oss-20b";
-          kIdx -= 1;
-          continue;
-        }
-        if (
-          candidate.providerSlug === "requesty" &&
-          effectiveUpstreamModel !== "nvidia/nemotron-3.5-lightning-30b-a3b" &&
-          (pErr.httpStatus === 404 || pErr.httpStatus === 402 || pErr.httpStatus === 400)
-        ) {
-          effectiveUpstreamModel = "nvidia/nemotron-3.5-lightning-30b-a3b";
-          kIdx -= 1;
-          continue;
-        }
-
         if (pErr.httpStatus === 401 || pErr.httpStatus === 403) markPipelineKeyCooldown(candidate.providerSlug, currentApiKey, 86_400_000);
         else if (pErr.httpStatus === 429) markPipelineKeyCooldown(candidate.providerSlug, currentApiKey, 60_000);
 
         const canTryNextKey =
           kIdx < keysToTry.length - 1 &&
-          (pErr.httpStatus === 400 ||
-            pErr.httpStatus === 401 ||
+          (pErr.httpStatus === 401 ||
             pErr.httpStatus === 402 ||
             pErr.httpStatus === 403 ||
             pErr.httpStatus === 404 ||
@@ -872,7 +900,11 @@ export async function* streamChat(
           onMeta?.(value);
           yield value;
         }
-        ProviderHealthMonitor.recordSuccess(candidate.providerSlug, Date.now() - startedAt);
+        ProviderHealthMonitor.recordSuccess({
+          backendId: candidate.providerSlug,
+          provider: candidate.providerSlug,
+          latencyMs: Date.now() - startedAt,
+        });
         attempts.push({ providerId: candidate.providerId, providerSlug: candidate.providerSlug, providerModelId: effectiveUpstreamModel, status: "success", httpStatus: 200, latencyMs: Date.now() - startedAt, error: null });
         return { providerSlug: candidate.providerSlug, providerId: candidate.providerId, providerModelId: effectiveUpstreamModel, usage, usageSource, finishReason, attempts };
       } catch (err) {
@@ -880,12 +912,41 @@ export async function* streamChat(
           throw new ProviderError(candidate.providerSlug, "client_aborted", "Client disconnected", 499, false);
         }
         const pErr = err instanceof ProviderError ? err : new ProviderError(candidate.providerSlug, "unknown", (err as Error).message, 500);
-        lastError = pErr;
-        ProviderHealthMonitor.recordFailure(candidate.providerSlug, pErr.code, Date.now() - startedAt);
+        const lowerMsg = (pErr.message || "").toLowerCase();
+        const isStreamOptionsReject =
+          !omitStreamOptions &&
+          pErr.httpStatus === 400 &&
+          (lowerMsg.includes("stream_options") || lowerMsg.includes("include_usage"));
+        const isClientSchemaError =
+          !isStreamOptionsReject &&
+          pErr.httpStatus === 400 &&
+          (lowerMsg.includes("invalid json") ||
+            lowerMsg.includes("malformed") ||
+            lowerMsg.includes("invalid_request_error") ||
+            lowerMsg.includes("schema") ||
+            lowerMsg.includes("messages[") ||
+            lowerMsg.includes("maximum context length") ||
+            lowerMsg.includes("context_length_exceeded"));
+        lastError = isClientSchemaError
+          ? new ProviderError(pErr.providerSlug, pErr.code, pErr.message, 400, false)
+          : pErr;
+        if (!isStreamOptionsReject && !isClientSchemaError) {
+          ProviderHealthMonitor.recordFailure({
+            backendId: candidate.providerSlug,
+            provider: candidate.providerSlug,
+            error: pErr.code,
+            status: pErr.httpStatus || pErr.code,
+            latencyMs: Date.now() - startedAt,
+          });
+        }
         attempts.push({ providerId: candidate.providerId, providerSlug: candidate.providerSlug, providerModelId: effectiveUpstreamModel, status: "failed", httpStatus: pErr.httpStatus || null, latencyMs: Date.now() - startedAt, retryReason: pErr.code, error: pErr.message });
         if (started) {
           yield { type: "done", finishReason: "error" };
           throw pErr;
+        }
+        if (isClientSchemaError) {
+          candidateFailed = true;
+          break;
         }
         if (isHostUnreachableError(pErr)) {
           markPipelineHostDown(candidate.providerSlug, 120_000);
@@ -893,27 +954,8 @@ export async function* streamChat(
           break;
         }
 
-        const lowerMsg = (pErr.message || "").toLowerCase();
-        if (!omitStreamOptions && pErr.httpStatus === 400 && (lowerMsg.includes("stream_options") || lowerMsg.includes("include_usage"))) {
+        if (isStreamOptionsReject) {
           omitStreamOptions = true;
-          kIdx -= 1;
-          continue;
-        }
-        if (
-          candidate.providerSlug === "nabh" &&
-          effectiveUpstreamModel !== "gpt-oss-20b" &&
-          (pErr.httpStatus === 404 || lowerMsg.includes("not available on the free plan"))
-        ) {
-          effectiveUpstreamModel = "gpt-oss-20b";
-          kIdx -= 1;
-          continue;
-        }
-        if (
-          candidate.providerSlug === "requesty" &&
-          effectiveUpstreamModel !== "nvidia/nemotron-3.5-lightning-30b-a3b" &&
-          (pErr.httpStatus === 404 || pErr.httpStatus === 402 || pErr.httpStatus === 400)
-        ) {
-          effectiveUpstreamModel = "nvidia/nemotron-3.5-lightning-30b-a3b";
           kIdx -= 1;
           continue;
         }
@@ -923,8 +965,7 @@ export async function* streamChat(
 
         const canTryNextKey =
           kIdx < keysToTry.length - 1 &&
-          (pErr.httpStatus === 400 ||
-            pErr.httpStatus === 401 ||
+          (pErr.httpStatus === 401 ||
             pErr.httpStatus === 402 ||
             pErr.httpStatus === 403 ||
             pErr.httpStatus === 404 ||

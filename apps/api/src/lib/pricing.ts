@@ -1,6 +1,6 @@
 import { and, eq } from "drizzle-orm";
 import { getDb, modelPricing, pricingTiers } from "@pro/database";
-import { usdCentsToPaise, type ModelPricing } from "@pro/shared";
+import { usdCentsToPaise, getUsdToInrRate as getSharedUsdToInrRate, type ModelPricing } from "@pro/shared";
 import { getNumber } from "./settings.js";
 
 export type PricingTierRow = typeof pricingTiers.$inferSelect;
@@ -50,7 +50,7 @@ export function resolveEffectivePricing(
 }
 
 export async function getUsdToInrRate(): Promise<number> {
-  return getNumber("USD_TO_INR_RATE", 97);
+  return getNumber("USD_TO_INR_RATE", getSharedUsdToInrRate());
 }
 
 export async function loadActivePricingTiers(): Promise<Map<string, PricingTierRow>> {

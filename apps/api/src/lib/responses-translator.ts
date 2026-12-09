@@ -36,6 +36,12 @@ export function convertResponsesPayloadToChat(rawBody: Record<string, unknown>):
           continue;
         }
 
+        if (item.type === "reasoning") {
+          // Reasoning items are assistant-side thinking traces from prior turns;
+          // do not coerce them into user messages or break pending tool_calls grouping.
+          continue;
+        }
+
         if (item.type === "function_call") {
           const callId = item.call_id || item.id || `call_${randomBytes(6).toString("hex")}`;
           pendingAssistantToolCalls.push({
@@ -142,6 +148,10 @@ export class ChatSseToResponsesTranslator {
   private readonly createdAt = Math.floor(Date.now() / 1000);
   private readonly baseResponse: Record<string, unknown>;
   private buffer = "";
+  private reasoningAdded = false;
+  private readonly reasoningItemId = `rs_${randomBytes(8).toString("hex")}`;
+  private reasoningOutputIndex = 0;
+  private fullReasoning = "";
   private messageAdded = false;
   private messageOutputIndex = 0;
   private fullText = "";
@@ -218,6 +228,41 @@ export class ChatSseToResponsesTranslator {
     const choice = chunk.choices?.[0];
     const delta = choice?.delta;
     if (!delta) return;
+
+    const reasoningDelta =
+      typeof delta.reasoning_content === "string"
+        ? delta.reasoning_content
+        : typeof delta.reasoning === "string"
+          ? delta.reasoning
+          : "";
+    if (reasoningDelta.length > 0) {
+      if (!this.reasoningAdded) {
+        this.reasoningAdded = true;
+        this.reasoningOutputIndex = this.nextOutputIndex++;
+        this.emit("response.output_item.added", {
+          output_index: this.reasoningOutputIndex,
+          item: {
+            id: this.reasoningItemId,
+            type: "reasoning",
+            status: "in_progress",
+            summary: [],
+          },
+        });
+        this.emit("response.reasoning_summary_part.added", {
+          item_id: this.reasoningItemId,
+          output_index: this.reasoningOutputIndex,
+          summary_index: 0,
+          part: { type: "summary_text", text: "" },
+        });
+      }
+      this.fullReasoning += reasoningDelta;
+      this.emit("response.reasoning_summary_text.delta", {
+        item_id: this.reasoningItemId,
+        output_index: this.reasoningOutputIndex,
+        summary_index: 0,
+        delta: reasoningDelta,
+      });
+    }
 
     if (typeof delta.content === "string" && delta.content.length > 0) {
       if (!this.messageAdded) {
@@ -315,7 +360,33 @@ export class ChatSseToResponsesTranslator {
       return;
     }
 
-    const finalOutput: Array<Record<string, unknown>> = [];
+    const orderedOutput: Array<{ index: number; item: Record<string, unknown> }> = [];
+
+    if (this.reasoningAdded) {
+      this.emit("response.reasoning_summary_text.done", {
+        item_id: this.reasoningItemId,
+        output_index: this.reasoningOutputIndex,
+        summary_index: 0,
+        text: this.fullReasoning,
+      });
+      this.emit("response.reasoning_summary_part.done", {
+        item_id: this.reasoningItemId,
+        output_index: this.reasoningOutputIndex,
+        summary_index: 0,
+        part: { type: "summary_text", text: this.fullReasoning },
+      });
+      const completedReasoning = {
+        id: this.reasoningItemId,
+        type: "reasoning",
+        status: "completed",
+        summary: [{ type: "summary_text", text: this.fullReasoning }],
+      };
+      this.emit("response.output_item.done", {
+        output_index: this.reasoningOutputIndex,
+        item: completedReasoning,
+      });
+      orderedOutput.push({ index: this.reasoningOutputIndex, item: completedReasoning });
+    }
 
     if (this.messageAdded) {
       this.emit("response.output_text.done", {
@@ -341,7 +412,7 @@ export class ChatSseToResponsesTranslator {
         output_index: this.messageOutputIndex,
         item: completedMsg,
       });
-      finalOutput.push(completedMsg);
+      orderedOutput.push({ index: this.messageOutputIndex, item: completedMsg });
     }
 
     for (const state of this.toolItems.values()) {
@@ -363,8 +434,11 @@ export class ChatSseToResponsesTranslator {
         output_index: state.outputIndex,
         item: completedCall,
       });
-      finalOutput.push(completedCall);
+      orderedOutput.push({ index: state.outputIndex, item: completedCall });
     }
+
+    orderedOutput.sort((a, b) => a.index - b.index);
+    const finalOutput = orderedOutput.map((o) => o.item);
 
     const promptTokens = Number(this.finalUsage?.prompt_tokens ?? 0);
     const completionTokens = Number(this.finalUsage?.completion_tokens ?? 0);
@@ -414,7 +488,21 @@ export function buildNonStreamingResponseObject(
 ): Record<string, unknown> {
   const msg = chatJson?.choices?.[0]?.message || {};
   const outputText = typeof msg.content === "string" ? msg.content : "";
+  const reasoningText =
+    typeof msg.reasoning_content === "string"
+      ? msg.reasoning_content
+      : typeof msg.reasoning === "string"
+        ? msg.reasoning
+        : "";
   const outputItems: any[] = [];
+  if (reasoningText) {
+    outputItems.push({
+      id: "rs_" + String(chatJson.id || fallbackId).replace(/^req_/, ""),
+      type: "reasoning",
+      status: "completed",
+      summary: [{ type: "summary_text", text: reasoningText }],
+    });
+  }
   if (outputText) {
     outputItems.push({
       id: "msg_" + String(chatJson.id || fallbackId).replace(/^req_/, ""),
