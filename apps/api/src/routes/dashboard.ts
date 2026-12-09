@@ -1,39 +1,106 @@
 import type { FastifyInstance } from "fastify";
+import { z } from "zod";
 import { and, desc, eq, gte, sql } from "drizzle-orm";
 import { apiKeys, freeUsage, getDb, models, notifications, providers, requestAttempts, requests } from "@pro/database";
 import { ApiError, formatMoney } from "@pro/shared";
 import { requireUser } from "../lib/auth.js";
-import { peekFreeQuota } from "../lib/freequota.js";
 import { getBalance } from "../lib/wallet.js";
 import { getDailyFreeQuota } from "../lib/daily-entitlement.js";
 import { getActiveSubscriptionState } from "../lib/subscription.js";
+import { getUsdToInrRate } from "../lib/pricing.js";
 import { queueSnapshot } from "../lib/queue.js";
 import { plans, subscriptions, astraEntitlements, incidents, providerHealth } from "@pro/database";
 import { and as and2, eq as eq2, gte as gte2 } from "drizzle-orm";
+
+const uuidSchema = z.string().uuid();
+
+function parseOptionalApiKeyId(raw?: string): string | null {
+  if (!raw || raw === "all" || raw === "All API keys") return null;
+  return uuidSchema.parse(raw);
+}
 
 export async function dashboardRoutes(app: FastifyInstance) {
   // Overview for the dashboard home (§84)
   app.get("/dashboard/overview", async (request) => {
     const user = await requireUser(request);
+    const q = z
+      .object({
+        time: z.string().max(40).optional(),
+        model: z.string().max(120).optional(),
+        apiKeyId: z.string().max(64).optional(),
+      })
+      .parse(request.query ?? {});
+
     const db = await getDb();
     const now = new Date();
     const startOfDay = new Date(now.getFullYear(), now.getMonth(), now.getDate());
     const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
 
-    const balance = await getBalance(user.id);
-    const [subscriptionState, dailyFreeQuota] = await Promise.all([
+    const timeKey = (q.time ?? "").trim().toLowerCase();
+    let windowStart: Date | null = startOfMonth;
+    let daysToShow = 4;
+    if (timeKey === "today" || timeKey === "24h") {
+      windowStart = startOfDay;
+      daysToShow = 1;
+    } else if (timeKey === "last 7 days" || timeKey === "7d") {
+      windowStart = new Date(now.getTime() - 7 * 86400_000);
+      daysToShow = 7;
+    } else if (timeKey === "last 30 days" || timeKey === "30d") {
+      windowStart = new Date(now.getTime() - 30 * 86400_000);
+      daysToShow = 30;
+    } else if (timeKey === "all time" || timeKey === "all") {
+      windowStart = null;
+      daysToShow = 30;
+    }
+
+    const modelFilter = q.model && q.model !== "By Model" && q.model !== "all" ? q.model.trim() : null;
+    const apiKeyFilter = parseOptionalApiKeyId(q.apiKeyId);
+
+    const [balance, subscriptionState, dailyFreeQuota, usdToInrRate] = await Promise.all([
+      getBalance(user.id),
       getActiveSubscriptionState(user.id),
       getDailyFreeQuota(user.id),
+      getUsdToInrRate(),
     ]);
-    const [today] = await db.select({ n: sql<number>`count(*)::int`, tokens: sql<number>`coalesce(sum(${requests.totalTokens}),0)::int`, cost: sql<number>`coalesce(sum(${requests.costPaise}),0)::bigint` }).from(requests).where(and(eq(requests.userId, user.id), gte(requests.createdAt, startOfDay)));
-    const [monthStats] = await db.select({
-      n: sql<number>`count(*)::int`,
-      tokens: sql<number>`coalesce(sum(${requests.totalTokens}),0)::int`,
-      cost: sql<number>`coalesce(sum(${requests.costPaise}),0)::bigint`,
-      avgLatencyMs: sql<number>`coalesce(avg(${requests.latencyMs}),0)::float`,
-    }).from(requests).where(and(eq(requests.userId, user.id), gte(requests.createdAt, startOfMonth)));
+    const paisePerUsd = Math.max(1, usdToInrRate * 100);
 
-    const [keys] = await db.select({ n: sql<number>`count(*)::int` }).from(apiKeys).where(and(eq(apiKeys.userId, user.id), sql`${apiKeys.revokedAt} IS NULL`));
+    const todayConditions = [eq(requests.userId, user.id), gte(requests.createdAt, startOfDay)];
+    if (apiKeyFilter) todayConditions.push(eq(requests.apiKeyId, apiKeyFilter));
+    if (modelFilter) todayConditions.push(sql`coalesce(${models.slug}, ${requests.requestedModel}, 'unknown') = ${modelFilter}`);
+
+    const [today] = await db
+      .select({
+        n: sql<number>`count(*)::int`,
+        tokens: sql<number>`coalesce(sum(${requests.totalTokens}),0)::int`,
+        cost: sql<number>`coalesce(sum(${requests.costPaise}),0)::bigint`,
+      })
+      .from(requests)
+      .leftJoin(models, eq2(models.id, requests.modelId))
+      .where(and(...todayConditions));
+
+    const windowConditions = [eq(requests.userId, user.id)];
+    if (windowStart) windowConditions.push(gte(requests.createdAt, windowStart));
+    if (apiKeyFilter) windowConditions.push(eq(requests.apiKeyId, apiKeyFilter));
+    if (modelFilter) windowConditions.push(sql`coalesce(${models.slug}, ${requests.requestedModel}, 'unknown') = ${modelFilter}`);
+
+    const [monthStats] = await db
+      .select({
+        n: sql<number>`count(*)::int`,
+        tokens: sql<number>`coalesce(sum(${requests.totalTokens}),0)::int`,
+        cost: sql<number>`coalesce(sum(${requests.costPaise}),0)::bigint`,
+        avgLatencyMs: sql<number>`coalesce(avg(${requests.latencyMs}),0)::float`,
+      })
+      .from(requests)
+      .leftJoin(models, eq2(models.id, requests.modelId))
+      .where(and(...windowConditions));
+
+    const userKeyRows = await db
+      .select({ id: apiKeys.id, name: apiKeys.name, prefix: apiKeys.prefix, revokedAt: apiKeys.revokedAt })
+      .from(apiKeys)
+      .where(eq(apiKeys.userId, user.id))
+      .orderBy(desc(apiKeys.createdAt));
+    const activeKeyRows = userKeyRows.filter((k) => !k.revokedAt);
+
     const subRows = await db.select({ plan: plans }).from(subscriptions).innerJoin(plans, eq2(subscriptions.planId, plans.id)).where(eq2(subscriptions.userId, user.id));
     const plan = subRows.find((s) => s.plan)?.plan ?? null;
     const [freeToday] = await db.select({ n: sql<number>`coalesce(sum(count),0)::int` }).from(freeUsage).where(eq2(freeUsage.userId, user.id));
@@ -41,40 +108,46 @@ export async function dashboardRoutes(app: FastifyInstance) {
     const astra = astraRows[0] ?? null;
 
     const totalMonthRequests = monthStats?.n ?? 0;
-    const modelUsageRows = await db.select({
-      id: models.slug,
-      requests: sql<number>`count(*)::int`,
-      tokens: sql<number>`coalesce(sum(${requests.totalTokens}),0)::int`,
-      costPaise: sql<number>`coalesce(sum(${requests.costPaise}),0)::bigint`,
-    }).from(requests)
+    const modelUsageRows = await db
+      .select({
+        id: sql<string>`coalesce(${models.slug}, ${requests.requestedModel}, 'unknown')`,
+        requests: sql<number>`count(*)::int`,
+        tokens: sql<number>`coalesce(sum(${requests.totalTokens}),0)::int`,
+        costPaise: sql<number>`coalesce(sum(${requests.costPaise}),0)::bigint`,
+      })
+      .from(requests)
       .leftJoin(models, eq2(models.id, requests.modelId))
-      .where(and(eq2(requests.userId, user.id), gte2(requests.createdAt, startOfMonth)))
-      .groupBy(models.slug)
+      .where(and(...windowConditions))
+      .groupBy(sql`coalesce(${models.slug}, ${requests.requestedModel}, 'unknown')`)
       .orderBy(desc(sql`count(*)`));
 
     const PALETTE = ["#3b82f6", "#10b981", "#8b5cf6", "#f59e0b", "#06b6d4", "#ec4899", "#6366f1", "#14b8a6", "#f97316", "#84cc16"];
     const modelsList = modelUsageRows
-      .filter((r) => r.id)
+      .filter((r) => r.id && r.id !== "unknown")
       .map((r, idx) => ({
-        id: r.id!,
-        spend: Number(((Number(r.costPaise) / 8500)).toFixed(2)),
+        id: r.id,
+        spend: Number((Number(r.costPaise) / paisePerUsd).toFixed(2)),
         requests: r.requests,
         tokens: r.tokens,
         sharePercent: totalMonthRequests > 0 ? Number(((r.requests / totalMonthRequests) * 100).toFixed(1)) : 0,
         color: PALETTE[idx % PALETTE.length],
       }));
 
-    // Last 4 days series
-    const daysToShow = 4;
-    const since4Days = new Date(Date.now() - (daysToShow - 1) * 86400_000);
-    const recentRows = await db.select({
-      createdAt: requests.createdAt,
-      model: models.slug,
-      totalTokens: requests.totalTokens,
-      costPaise: requests.costPaise,
-    }).from(requests)
+    const sinceSeries = new Date(Date.now() - (daysToShow - 1) * 86400_000);
+    const seriesConditions = [eq(requests.userId, user.id), gte2(requests.createdAt, windowStart && windowStart > sinceSeries ? windowStart : sinceSeries)];
+    if (apiKeyFilter) seriesConditions.push(eq(requests.apiKeyId, apiKeyFilter));
+    if (modelFilter) seriesConditions.push(sql`coalesce(${models.slug}, ${requests.requestedModel}, 'unknown') = ${modelFilter}`);
+
+    const recentRows = await db
+      .select({
+        createdAt: requests.createdAt,
+        model: sql<string>`coalesce(${models.slug}, ${requests.requestedModel}, 'unknown')`,
+        totalTokens: requests.totalTokens,
+        costPaise: requests.costPaise,
+      })
+      .from(requests)
       .leftJoin(models, eq2(models.id, requests.modelId))
-      .where(and(eq2(requests.userId, user.id), gte2(requests.createdAt, since4Days)));
+      .where(and(...seriesConditions));
 
     const monthNames = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
     const dailySeries: Array<{
@@ -103,7 +176,7 @@ export async function dashboardRoutes(app: FastifyInstance) {
       for (const r of dayRecords) {
         dayReqs += 1;
         dayTokens += r.totalTokens || 0;
-        const spend = (r.costPaise || 0) / 8500;
+        const spend = (r.costPaise || 0) / paisePerUsd;
         daySpend += spend;
         const mKey = r.model || "unknown";
         if (!breakdown[mKey]) {
@@ -126,9 +199,17 @@ export async function dashboardRoutes(app: FastifyInstance) {
 
     // Heatmap: past 365 days
     const sinceYear = new Date(Date.now() - 365 * 86400_000);
-    const yearRows = await db.select({
-      createdAt: requests.createdAt,
-    }).from(requests).where(and(eq2(requests.userId, user.id), gte2(requests.createdAt, sinceYear)));
+    const yearConditions = [eq2(requests.userId, user.id), gte2(requests.createdAt, sinceYear)];
+    if (apiKeyFilter) yearConditions.push(eq(requests.apiKeyId, apiKeyFilter));
+    if (modelFilter) yearConditions.push(sql`coalesce(${models.slug}, ${requests.requestedModel}, 'unknown') = ${modelFilter}`);
+
+    const yearRows = await db
+      .select({
+        createdAt: requests.createdAt,
+      })
+      .from(requests)
+      .leftJoin(models, eq2(models.id, requests.modelId))
+      .where(and(...yearConditions));
 
     const activeDaysMap: Record<string, number> = {};
     for (const r of yearRows) {
@@ -141,6 +222,7 @@ export async function dashboardRoutes(app: FastifyInstance) {
     return {
       balancePaise: balance,
       balanceFormatted: formatMoney(balance),
+      usdToInrRate,
       today: { requests: today?.n ?? 0, tokens: today?.tokens ?? 0, costPaise: Number(today?.cost ?? 0) },
       month: { requests: totalMonthRequests, tokens: monthStats?.tokens ?? 0, costPaise: Number(monthStats?.cost ?? 0) },
       avgLatencySec,
@@ -148,7 +230,8 @@ export async function dashboardRoutes(app: FastifyInstance) {
       dailySeries,
       activeDaysCount,
       activeDaysMap,
-      activeKeys: keys?.n ?? 0,
+      activeKeys: activeKeyRows.length,
+      apiKeys: activeKeyRows.map((k) => ({ id: k.id, name: k.name, prefix: k.prefix })),
       freeUsed: freeToday?.n ?? 0,
       dailyFreeQuota,
       subscription: subscriptionState,
@@ -168,11 +251,32 @@ export async function dashboardRoutes(app: FastifyInstance) {
   // Time series for dashboard charts — real data only (§80)
   app.get("/dashboard/series", async (request) => {
     const user = await requireUser(request);
-    const q = request.query as { days?: string };
-    const days = Math.min(Math.max(Number(q.days ?? 7), 1), 90);
+    const q = z
+      .object({
+        days: z.coerce.number().int().min(1).max(90).default(7),
+        model: z.string().max(120).optional(),
+        apiKeyId: z.string().max(64).optional(),
+      })
+      .parse(request.query ?? {});
+    const days = q.days;
+    const modelFilter = q.model && q.model !== "By Model" && q.model !== "all" ? q.model.trim() : null;
+    const apiKeyFilter = parseOptionalApiKeyId(q.apiKeyId);
     const db = await getDb();
     const since = new Date(Date.now() - days * 86400_000);
-    const rows = await db.select().from(requests).where(and(eq(requests.userId, user.id), gte(requests.createdAt, since)));
+    const conditions = [eq(requests.userId, user.id), gte(requests.createdAt, since)];
+    if (apiKeyFilter) conditions.push(eq(requests.apiKeyId, apiKeyFilter));
+    if (modelFilter) conditions.push(sql`coalesce(${models.slug}, ${requests.requestedModel}, 'unknown') = ${modelFilter}`);
+
+    const rows = await db
+      .select({
+        createdAt: requests.createdAt,
+        totalTokens: requests.totalTokens,
+        costPaise: requests.costPaise,
+        status: requests.status,
+      })
+      .from(requests)
+      .leftJoin(models, eq2(models.id, requests.modelId))
+      .where(and(...conditions));
     const buckets = new Map<string, { date: string; requests: number; tokens: number; costPaise: number; errors: number }>();
     for (let i = 0; i < days; i++) {
       const d = new Date(Date.now() - (days - 1 - i) * 86400_000);
@@ -194,14 +298,21 @@ export async function dashboardRoutes(app: FastifyInstance) {
   // Activity / request log (§17)
   app.get("/dashboard/activity", async (request) => {
     const user = await requireUser(request);
-    const q = request.query as { limit?: string; offset?: string; status?: string; model?: string; days?: string };
+    const q = z
+      .object({
+        limit: z.coerce.number().int().min(1).max(100).default(25),
+        offset: z.coerce.number().int().min(0).max(100_000).default(0),
+        status: z.string().max(32).optional(),
+        model: z.string().max(120).optional(),
+        days: z.coerce.number().int().min(1).max(365).optional(),
+      })
+      .parse(request.query ?? {});
     const db = await getDb();
     const conditions = [eq(requests.userId, user.id)];
     if (q.status === "errors" || q.status === "error" || q.status === "failed") conditions.push(eq(requests.status, "error"));
     if (q.status === "success") conditions.push(eq(requests.status, "success"));
     if (q.days) {
-      const days = Math.min(Math.max(Number(q.days) || 30, 1), 365);
-      conditions.push(gte(requests.createdAt, new Date(Date.now() - days * 86400_000)));
+      conditions.push(gte(requests.createdAt, new Date(Date.now() - q.days * 86400_000)));
     }
     if (q.model && q.model !== "all") {
       conditions.push(sql`coalesce(${models.slug}, ${requests.requestedModel}, 'unknown') = ${q.model}`);
@@ -211,8 +322,8 @@ export async function dashboardRoutes(app: FastifyInstance) {
       .leftJoin(providers, eq2(providers.id, requests.providerId))
       .where(and(...conditions))
       .orderBy(desc(requests.createdAt))
-      .limit(Math.min(Number(q.limit ?? 25), 100))
-      .offset(Number(q.offset ?? 0));
+      .limit(q.limit)
+      .offset(q.offset);
     const [total] = await db
       .select({ n: sql<number>`count(*)::int` })
       .from(requests)
@@ -254,7 +365,7 @@ export async function dashboardRoutes(app: FastifyInstance) {
   // Request inspector (§36)
   app.get("/dashboard/activity/:id", async (request) => {
     const user = await requireUser(request);
-    const { id } = request.params as { id: string };
+    const { id } = z.object({ id: z.string().trim().min(1).max(128).regex(/^[\w-]+$/) }).parse(request.params);
     const db = await getDb();
     const rows = await db.select({ r: requests, m: models, p: providers, k: apiKeys }).from(requests)
       .leftJoin(models, eq2(models.id, requests.modelId))
@@ -320,8 +431,8 @@ export async function dashboardRoutes(app: FastifyInstance) {
   // Usage aggregates by model/provider (strictly scoped to the authenticated user)
   app.get("/dashboard/usage", async (request) => {
     const user = await requireUser(request);
-    const q = request.query as { days?: string };
-    const days = Math.min(Math.max(Number(q?.days ?? 30) || 30, 1), 365);
+    const q = z.object({ days: z.coerce.number().int().min(1).max(365).default(30) }).parse(request.query ?? {});
+    const days = q.days;
     const db = await getDb();
     const now = new Date();
     const startOfUtcDay = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));

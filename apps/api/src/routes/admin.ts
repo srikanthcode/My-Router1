@@ -1,14 +1,114 @@
 import type { FastifyInstance } from "fastify";
+import { randomUUID } from "node:crypto";
+import dns from "node:dns/promises";
+import net from "node:net";
 import { z } from "zod";
-import { and, desc, eq, gte, sql } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, sql } from "drizzle-orm";
 import { astraCampaigns, astraEntitlements, auditLogs, coupons, couponRedemptions, creditPackages, dailyFreeTokenUsage, featureFlags, giftCodeRedemptions, giftCodes, getDb, modelCapabilities, modelLimits, modelPricing, modelProviders, models, notifications, paymentWebhooks, payments, plans, planVersions, pricingTiers, providerCredentials, providers, providerHealth, requests, subscriptionAllowances, subscriptions, systemSettings, users, wallets, walletTransactions, requestAttempts, pricingAuditLogs, pricingSyncLogs, providerCosts, pricingVersions, exchangeRates } from "@pro/database";
-import { ApiError, DAILY_FREE_ELIGIBLE_MODELS, DAILY_QUOTA_TIMEZONE, PRO_UNLIMITED_DURATION_DAYS, PRO_UNLIMITED_PRICE_PAISE, PRO_UNLIMITED_PRICE_USD_CENTS, encryptSecret, env, formatMoney, randomCode, calculateModelPricing, calculateTokenPrice, DEFAULT_USD_TO_INR_DISPLAY_RATE, isStrictlyPromotionalEligible } from "@pro/shared";
-import { requireRole, requireUser } from "../lib/auth.js";
-import { creditWallet, debitWallet } from "../lib/wallet.js";
+import { ApiError, DAILY_FREE_ELIGIBLE_MODELS, DAILY_QUOTA_TIMEZONE, PRO_UNLIMITED_DURATION_DAYS, PRO_UNLIMITED_PRICE_PAISE, PRO_UNLIMITED_PRICE_USD_CENTS, encryptSecret, env, formatMoney, randomCode, calculateModelPricing, calculateTokenPrice, DEFAULT_USD_TO_INR_DISPLAY_RATE, isStrictlyPromotionalEligible, generateDeterministicAccountNumber } from "@pro/shared";
+import { requireRole, requireUser, revokeAllUserSessions } from "../lib/auth.js";
+import { creditWallet, debitWithinTx } from "../lib/wallet.js";
+import { eventHub } from "../lib/events.js";
 import { applyRefundForPaymentAtomic, reconcilePaymentRecord } from "../lib/razorpay-reconciler.js";
 import { getAdapter } from "../lib/pipeline.js";
+import { getUsdToInrRate } from "../lib/pricing.js";
 import { getNumber, loadSettings } from "../lib/settings.js";
+import { checkRateLimit } from "../lib/ratelimit.js";
 import { ProviderHealthMonitor, ModelProfileRegistry, IntelligentModelRouter, ModelCatalogService } from "@pro/routing";
+
+const uuidParamSchema = z.object({ id: z.string().uuid() });
+
+function isPrivateOrReservedIpv4(ip: string): boolean {
+  const parts = ip.split(".").map((p) => Number(p));
+  if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return true;
+  const [a, b] = parts;
+  if (a === 0 || a === 10 || a === 127) return true;
+  if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT
+  if (a === 169 && b === 254) return true; // Link-local / cloud metadata
+  if (a === 172 && b >= 16 && b <= 31) return true; // RFC1918
+  if (a === 192 && b === 168) return true; // RFC1918
+  if (a === 192 && b === 0 && (parts[2] === 0 || parts[2] === 2)) return true;
+  if (a === 198 && (b === 18 || b === 19)) return true;
+  if (a >= 224) return true; // Multicast / reserved
+  return false;
+}
+
+function isPrivateOrReservedIp(rawIp: string): boolean {
+  const ip = rawIp.toLowerCase().replace(/^\[|\]$/g, "").split("%")[0] || "";
+  if (net.isIPv4(ip)) return isPrivateOrReservedIpv4(ip);
+  if (!net.isIPv6(ip)) return true;
+  if (ip === "::" || ip === "::1") return true;
+  if (ip.startsWith("::ffff:")) {
+    return isPrivateOrReservedIpv4(ip.slice("::ffff:".length));
+  }
+  if (ip.startsWith("fc") || ip.startsWith("fd")) return true; // ULA
+  if (/^fe[89ab]/.test(ip)) return true; // Link-local
+  if (ip.startsWith("ff")) return true; // Multicast
+  return false;
+}
+
+async function assertSafeProviderEndpointUrl(rawUrl: string): Promise<void> {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    throw new ApiError("invalid_request", "Invalid provider endpoint URL.");
+  }
+  if (parsed.username || parsed.password) {
+    throw new ApiError("invalid_request", "Provider endpoint URL must not embed credentials.");
+  }
+  const hostname = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  const isAllowedTestStub = Boolean(
+    process.env.VITEST &&
+      process.env.STUB_PORT &&
+      parsed.protocol === "http:" &&
+      hostname === "127.0.0.1" &&
+      parsed.port === process.env.STUB_PORT,
+  );
+  if (isAllowedTestStub) return;
+
+  if (parsed.protocol !== "https:") {
+    throw new ApiError("invalid_request", "Provider endpoint URL must use HTTPS.");
+  }
+  if (
+    hostname === "localhost" ||
+    hostname.endsWith(".localhost") ||
+    hostname.endsWith(".local") ||
+    hostname.endsWith(".internal") ||
+    hostname === "metadata" ||
+    hostname === "metadata.google.internal"
+  ) {
+    throw new ApiError("invalid_request", "Provider endpoint URL cannot target local or internal hosts.");
+  }
+  if (net.isIP(hostname)) {
+    if (isPrivateOrReservedIp(hostname)) {
+      throw new ApiError("invalid_request", "Provider endpoint URL cannot target private, loopback, or metadata IPs.");
+    }
+    return;
+  }
+  try {
+    const resolved = await dns.lookup(hostname, { all: true });
+    if (resolved.some((addr) => isPrivateOrReservedIp(addr.address))) {
+      throw new ApiError("invalid_request", "Provider endpoint URL resolves to a private or reserved IP address.");
+    }
+  } catch (err) {
+    if (err instanceof ApiError) throw err;
+    // If DNS lookup fails (e.g., offline test environment), allow valid non-local HTTPS hostnames at save time.
+  }
+}
+
+function sanitizeGatewayError(status: number, bodyText: string): string {
+  try {
+    const parsed = JSON.parse(bodyText) as { error?: { description?: string; code?: string; message?: string } };
+    const detail = parsed?.error?.description || parsed?.error?.message || parsed?.error?.code;
+    if (detail) {
+      return `Razorpay refund failed (${status}): ${String(detail).replace(/<[^>]*>/g, "").slice(0, 140)}`;
+    }
+  } catch {
+    // non-JSON response
+  }
+  return `Razorpay refund failed with status ${status}.`;
+}
 
 /** Run a live health check against a provider and persist the result (§43). */
 export async function runHealthCheck(providerId: string) {
@@ -16,6 +116,7 @@ export async function runHealthCheck(providerId: string) {
   const rows = await db.select().from(providers).where(eq(providers.id, providerId));
   const provider = rows[0];
   if (!provider) throw new ApiError("not_found", "Provider not found.");
+  await assertSafeProviderEndpointUrl(provider.endpointUrl);
   const creds = await db.select().from(providerCredentials).where(eq(providerCredentials.providerId, providerId));
   const candidate = {
     linkId: "", providerId: provider.id, providerSlug: provider.slug, providerName: provider.name,
@@ -95,39 +196,110 @@ async function assertPricingTier(slug: string) {
 export async function adminRoutes(app: FastifyInstance) {
   // ── Overview / analytics (§56) ─────────────────────────────────────
   app.get("/admin/overview", async (request) => {
-    await requireRole(request, ["admin", "support"]);
+    const admin = await requireRole(request, ["admin", "support"]);
+    const rl = checkRateLimit(`admin:${admin.id}:overview`, 120, 60);
+    if (!rl.allowed) throw new ApiError("rate_limit_exceeded", "Too many admin requests.", { retryAfter: rl.retryAfterSec });
     const db = await getDb();
     const since = new Date(Date.now() - 30 * 86400_000);
-    const [userCount] = await db.select({ n: sql<number>`count(*)::int` }).from(users);
-    const [reqCount] = await db.select({ n: sql<number>`count(*)::int` }).from(requests).where(gte(requests.createdAt, since));
-    const revenue = await db.select({ total: sql<number>`coalesce(sum(${payments.amountPaise}),0)::bigint` }).from(payments).where(eq(payments.status, "captured"));
-    const spend = await db.select({ total: sql<number>`coalesce(sum(-${walletTransactions.amountPaise}),0)::bigint` }).from(walletTransactions).where(eq(walletTransactions.type, "usage"));
-    const balance = await db.select({ total: sql<number>`coalesce(sum(${wallets.balancePaise}),0)::bigint` }).from(wallets);
-    const [redemptions] = await db.select({ n: sql<number>`count(*)::int` }).from(giftCodeRedemptions);
-    const [ents] = await db.select({ n: sql<number>`count(*)::int` }).from(astraEntitlements).where(gte(astraEntitlements.expiresAt, new Date()));
-    const [freeReqs] = await db.select({ n: sql<number>`count(*)::int` }).from(requests).where(and(gte(requests.createdAt, since), eq(requests.isFree, true)));
+    const [
+      [userCount],
+      [reqAgg],
+      revenue,
+      spend,
+      balance,
+      [redemptions],
+      [ents],
+      [freeReqs],
+      paymentCounts,
+      topModelRows,
+      usdToInrRate,
+    ] = await Promise.all([
+      db.select({ n: sql<number>`count(*)::int` }).from(users),
+      db
+        .select({
+          total: sql<number>`count(*)::int`,
+          successCount: sql<number>`coalesce(sum(case when ${requests.status} = 'success' then 1 else 0 end),0)::int`,
+          totalTokens: sql<number>`coalesce(sum(${requests.totalTokens}),0)::bigint`,
+          revenuePaise: sql<number>`coalesce(sum(${requests.costPaise}),0)::bigint`,
+        })
+        .from(requests)
+        .where(gte(requests.createdAt, since)),
+      db.select({ total: sql<number>`coalesce(sum(${payments.amountPaise}),0)::bigint` }).from(payments).where(eq(payments.status, "captured")),
+      db.select({ total: sql<number>`coalesce(sum(-${walletTransactions.amountPaise}),0)::bigint` }).from(walletTransactions).where(eq(walletTransactions.type, "usage")),
+      db.select({ total: sql<number>`coalesce(sum(${wallets.balancePaise}),0)::bigint` }).from(wallets),
+      db.select({ n: sql<number>`count(*)::int` }).from(giftCodeRedemptions),
+      db.select({ n: sql<number>`count(*)::int` }).from(astraEntitlements).where(gte(astraEntitlements.expiresAt, new Date())),
+      db.select({ n: sql<number>`count(*)::int` }).from(requests).where(and(gte(requests.createdAt, since), eq(requests.isFree, true))),
+      db
+        .select({
+          captured: sql<number>`coalesce(sum(case when ${payments.status} = 'captured' then 1 else 0 end),0)::int`,
+          failed: sql<number>`coalesce(sum(case when ${payments.status} = 'failed' then 1 else 0 end),0)::int`,
+        })
+        .from(payments),
+      db
+        .select({
+          modelId: sql<string>`coalesce(${models.slug}, ${requests.requestedModel}, 'unknown')`,
+          name: sql<string>`coalesce(max(${models.name}), max(${requests.requestedModel}), 'unknown')`,
+          provider: sql<string>`coalesce(max(${providers.name}), max(${providers.slug}), 'prorouter')`,
+          requests: sql<number>`count(*)::int`,
+          tokens: sql<number>`coalesce(sum(${requests.totalTokens}),0)::bigint`,
+          revenuePaise: sql<number>`coalesce(sum(${requests.costPaise}),0)::bigint`,
+        })
+        .from(requests)
+        .leftJoin(models, eq(models.id, requests.modelId))
+        .leftJoin(providers, eq(providers.id, requests.providerId))
+        .where(gte(requests.createdAt, since))
+        .groupBy(sql`coalesce(${models.slug}, ${requests.requestedModel}, 'unknown')`)
+        .orderBy(desc(sql`count(*)`))
+        .limit(10),
+      getUsdToInrRate(),
+    ]);
+
+    const totalReqs = reqAgg?.total ?? 0;
+    const successReqs = reqAgg?.successCount ?? 0;
+    const capturedCount = paymentCounts[0]?.captured ?? 0;
+    const failedCount = paymentCounts[0]?.failed ?? 0;
+    const totalPaymentAttempts = capturedCount + failedCount;
+
     return {
       users: userCount?.n ?? 0,
-      requests30d: reqCount?.n ?? 0,
+      totalUsers: userCount?.n ?? 0,
+      requests30d: totalReqs,
+      successRequests30d: successReqs,
+      successRatePercent: totalReqs > 0 ? Number(((successReqs / totalReqs) * 100).toFixed(2)) : 100,
+      totalTokens30d: Number(reqAgg?.totalTokens ?? 0),
       freeRequests30d: freeReqs?.n ?? 0,
       revenuePaise: Number(revenue[0]?.total ?? 0),
       revenueFormatted: formatMoney(Number(revenue[0]?.total ?? 0)),
+      usageRevenuePaise30d: Number(reqAgg?.revenuePaise ?? 0),
+      usdToInrRate,
       creditsConsumedPaise: Number(spend[0]?.total ?? 0),
       walletBalancePaise: Number(balance[0]?.total ?? 0),
       astraRedemptions: redemptions?.n ?? 0,
       activeAstraUsers: ents?.n ?? 0,
+      capturedPaymentsCount: capturedCount,
+      failedPaymentsCount: failedCount,
+      paymentSuccessRatePercent: totalPaymentAttempts > 0 ? Number(((capturedCount / totalPaymentAttempts) * 100).toFixed(1)) : 100,
+      topModels: topModelRows.map((m) => ({
+        modelId: m.modelId,
+        name: m.name,
+        provider: m.provider,
+        requests: m.requests,
+        tokens: Number(m.tokens),
+        revenuePaise: Number(m.revenuePaise),
+      })),
     };
   });
 
   app.get("/admin/requests", async (request) => {
     await requireRole(request, ["admin", "support"]);
-    const q = request.query as { limit?: string };
+    const q = z.object({ limit: z.coerce.number().int().min(1).max(200).default(50) }).parse(request.query ?? {});
     const db = await getDb();
     const rows = await db.select({ r: requests, u: email(users), m: slug(models), p: slug(providers) }).from(requests)
       .leftJoin(users, eq(users.id, requests.userId))
       .leftJoin(models, eq(models.id, requests.modelId))
       .leftJoin(providers, eq(providers.id, requests.providerId))
-      .orderBy(desc(requests.createdAt)).limit(Math.min(Number(q.limit ?? 50), 200));
+      .orderBy(desc(requests.createdAt)).limit(q.limit);
     return { items: rows.map((x) => ({ id: x.r.id, createdAt: x.r.createdAt.toISOString(), user: x.u, model: x.m, provider: x.p, status: x.r.status, httpStatus: x.r.httpStatus, latencyMs: x.r.latencyMs, costPaise: x.r.costPaise, tokens: x.r.totalTokens, errorCode: x.r.errorCode })) };
   });
 
@@ -143,6 +315,7 @@ export async function adminRoutes(app: FastifyInstance) {
   app.post("/admin/providers", async (request, reply) => {
     const admin = await requireRole(request, ["admin"]);
     const body = providerSchema.parse(request.body);
+    await assertSafeProviderEndpointUrl(body.endpointUrl);
     const db = await getDb();
     const rows = await db.insert(providers).values(body).returning();
     await db.insert(auditLogs).values({ actorUserId: admin.id, action: "provider.create", targetType: "provider", targetId: rows[0].id, metadata: { slug: body.slug } });
@@ -151,8 +324,9 @@ export async function adminRoutes(app: FastifyInstance) {
 
   app.patch("/admin/providers/:id", async (request) => {
     const admin = await requireRole(request, ["admin"]);
-    const { id } = request.params as { id: string };
-    const body = providerSchema.partial().partial().parse(request.body);
+    const { id } = uuidParamSchema.parse(request.params);
+    const body = providerSchema.partial().parse(request.body);
+    if (body.endpointUrl) await assertSafeProviderEndpointUrl(body.endpointUrl);
     const db = await getDb();
     const rows = await db.update(providers).set({ ...body, updatedAt: new Date() }).where(eq(providers.id, id)).returning();
     if (!rows[0]) throw new ApiError("not_found", "Provider not found.");
@@ -163,7 +337,7 @@ export async function adminRoutes(app: FastifyInstance) {
   // Store an encrypted credential — value never returned again (§42)
   app.put("/admin/providers/:id/credential", async (request) => {
     const admin = await requireRole(request, ["admin"]);
-    const { id } = request.params as { id: string };
+    const { id } = uuidParamSchema.parse(request.params);
     const body = z.object({ apiKey: z.string().min(1).max(512) }).parse(request.body);
     const db = await getDb();
     const prov = await db.select().from(providers).where(eq(providers.id, id));
@@ -177,7 +351,7 @@ export async function adminRoutes(app: FastifyInstance) {
 
   app.post("/admin/providers/:id/check", async (request) => {
     await requireRole(request, ["admin", "support"]);
-    const { id } = request.params as { id: string };
+    const { id } = uuidParamSchema.parse(request.params);
     return runHealthCheck(id);
   });
 
@@ -219,7 +393,7 @@ export async function adminRoutes(app: FastifyInstance) {
 
   app.patch("/admin/models/:id", async (request) => {
     const admin = await requireRole(request, ["admin"]);
-    const { id } = request.params as { id: string };
+    const { id } = uuidParamSchema.parse(request.params);
     const body = z.object({
       name: z.string().optional(), description: z.string().optional(), status: z.enum(["active", "coming_soon", "disabled", "archived"]).optional(),
       isFree: z.boolean().optional(), rank: z.number().int().optional(), contextWindow: z.number().int().optional(),
@@ -260,7 +434,7 @@ export async function adminRoutes(app: FastifyInstance) {
 
   app.patch("/admin/pricing-tiers/:id", async (request) => {
     const admin = await requireRole(request, ["admin"]);
-    const { id } = request.params as { id: string };
+    const { id } = uuidParamSchema.parse(request.params);
     const body = pricingTierPatchSchema.parse(request.body);
     const db = await getDb();
     const rows = await db.update(pricingTiers).set({ ...body, updatedAt: new Date() }).where(eq(pricingTiers.id, id)).returning();
@@ -272,44 +446,111 @@ export async function adminRoutes(app: FastifyInstance) {
   // ── Users (§3) ─────────────────────────────────────────────────────
   app.get("/admin/users", async (request) => {
     await requireRole(request, ["admin", "support"]);
-    const q = request.query as { q?: string; limit?: string };
+    const q = z
+      .object({
+        q: z.string().max(120).optional(),
+        limit: z.coerce.number().int().min(1).max(200).default(50),
+      })
+      .parse(request.query ?? {});
     const db = await getDb();
-    let rows;
-    if (q.q) {
-      const pattern = `%${q.q.toLowerCase()}%`;
-      rows = await db.select().from(users).where(sql`lower(${users.email}) LIKE ${pattern}`).orderBy(desc(users.createdAt)).limit(Math.min(Number(q.limit ?? 50), 200));
+    let userRows;
+    if (q.q && q.q.trim()) {
+      const escaped = q.q.trim().toLowerCase().replace(/[\\%_]/g, "\\$&");
+      const pattern = `%${escaped}%`;
+      userRows = await db
+        .select()
+        .from(users)
+        .where(sql`lower(${users.email}) LIKE ${pattern} ESCAPE '\\'`)
+        .orderBy(desc(users.createdAt))
+        .limit(q.limit);
     } else {
-      rows = await db.select().from(users).orderBy(desc(users.createdAt)).limit(Math.min(Number(q.limit ?? 50), 200));
+      userRows = await db.select().from(users).orderBy(desc(users.createdAt)).limit(q.limit);
     }
-    return { items: rows.map((u) => ({ id: u.id, email: u.email, name: u.name, role: u.role, status: u.status, createdAt: u.createdAt.toISOString() })) };
+
+    const userIds = userRows.map((u) => u.id);
+    const balanceMap = new Map<string, number>();
+    const planMap = new Map<string, string>();
+    if (userIds.length > 0) {
+      const [walletRows, subRows] = await Promise.all([
+        db
+          .select({ userId: wallets.userId, balancePaise: wallets.balancePaise })
+          .from(wallets)
+          .where(inArray(wallets.userId, userIds)),
+        db
+          .select({ userId: subscriptions.userId, planSlug: plans.slug })
+          .from(subscriptions)
+          .innerJoin(plans, eq(subscriptions.planId, plans.id))
+          .where(and(inArray(subscriptions.userId, userIds), eq(subscriptions.status, "active"))),
+      ]);
+      for (const w of walletRows) balanceMap.set(w.userId, w.balancePaise);
+      for (const s of subRows) planMap.set(s.userId, s.planSlug);
+    }
+
+    const enriched = userRows.map((u) => ({
+      id: u.id,
+      accountNumber: generateDeterministicAccountNumber(u.email || u.id),
+      email: u.email,
+      name: u.name,
+      role: u.role,
+      status: u.status,
+      balancePaise: balanceMap.get(u.id) ?? 0,
+      plan: planMap.get(u.id) ?? "free",
+      createdAt: u.createdAt.toISOString(),
+    }));
+    return { items: enriched, users: enriched };
   });
 
   app.patch("/admin/users/:id", async (request) => {
     const admin = await requireRole(request, ["admin", "support"]);
-    const { id } = request.params as { id: string };
+    const { id } = uuidParamSchema.parse(request.params);
     const body = z.object({ status: z.enum(["active", "suspended", "pending"]).optional(), role: z.enum(["user", "admin", "support"]).optional() }).parse(request.body);
     if (body.role && admin.role !== "admin") throw new ApiError("forbidden", "Only admins can change roles.");
     if (body.role && id === admin.id) throw new ApiError("invalid_request", "You cannot change your own role.");
     const db = await getDb();
+    const existingRows = await db.select().from(users).where(eq(users.id, id));
+    const target = existingRows[0];
+    if (!target) throw new ApiError("not_found", "User not found.");
+    if (target.role === "admin" && admin.role !== "admin") {
+      throw new ApiError("forbidden", "Only admins can modify admin accounts.");
+    }
     const rows = await db.update(users).set({ ...body, updatedAt: new Date() }).where(eq(users.id, id)).returning();
     if (!rows[0]) throw new ApiError("not_found", "User not found.");
+    if (body.status === "suspended") {
+      await revokeAllUserSessions(id);
+    }
     await db.insert(auditLogs).values({ actorUserId: admin.id, action: "user.update", targetType: "user", targetId: id, metadata: body as Record<string, unknown> });
     return { user: { id: rows[0].id, email: rows[0].email, status: rows[0].status, role: rows[0].role } };
   });
 
-  // Manual wallet adjustment (§18) — idempotent via creditWallet
+  // Manual wallet adjustment (§18) — atomic via creditWallet / debitWithinTx
   app.post("/admin/users/:id/wallet", async (request) => {
     const admin = await requireRole(request, ["admin"]);
-    const { id } = request.params as { id: string };
+    const { id } = uuidParamSchema.parse(request.params);
     const body = z.object({ amountPaise: z.number().int().min(-1_000_000_000).max(1_000_000_000).refine((n) => n !== 0, "Amount cannot be zero"), reason: z.string().min(3).max(200) }).parse(request.body);
     const db = await getDb();
     const target = await db.select().from(users).where(eq(users.id, id));
     if (!target[0]) throw new ApiError("not_found", "User not found.");
+    const idempotencyKey = `adj:${admin.id}:${randomUUID()}`;
     if (body.amountPaise > 0) {
-      await creditWallet({ userId: id, amountPaise: body.amountPaise, type: "adjustment", reference: `admin:${admin.id}`, idempotencyKey: `adj:${admin.id}:${Date.now()}`, metadata: { reason: body.reason } });
+      await creditWallet({ userId: id, amountPaise: body.amountPaise, type: "adjustment", reference: `admin:${admin.id}`, idempotencyKey, metadata: { reason: body.reason } });
     } else if (body.amountPaise < 0) {
-      await db.insert(walletTransactions).values({ userId: id, type: "adjustment", amountPaise: body.amountPaise, balanceAfterPaise: -1, reference: `admin:${admin.id}`, metadata: { reason: body.reason } });
-      await db.update(wallets).set({ balancePaise: sql`GREATEST(${wallets.balancePaise} + ${body.amountPaise}, 0)`, updatedAt: new Date() }).where(eq(wallets.userId, id));
+      const debitRes = await db.transaction((tx: any) =>
+        debitWithinTx(tx, {
+          userId: id,
+          amountPaise: Math.abs(body.amountPaise),
+          type: "adjustment",
+          reference: `admin:${admin.id}`,
+          idempotencyKey,
+          metadata: { reason: body.reason },
+        }),
+      );
+      if (!debitRes.deduped && debitRes.deductedPaise > 0) {
+        eventHub.publish(id, "wallet.balance.updated", {
+          balancePaise: debitRes.balancePaise,
+          balanceFormatted: formatMoney(debitRes.balancePaise),
+          currency: "INR",
+        });
+      }
     }
     await db.insert(auditLogs).values({ actorUserId: admin.id, action: "wallet.adjust", targetType: "user", targetId: id, metadata: { amountPaise: body.amountPaise, reason: body.reason } });
     const w = await db.select().from(wallets).where(eq(wallets.userId, id));
@@ -372,7 +613,7 @@ export async function adminRoutes(app: FastifyInstance) {
 
   app.patch("/admin/promotions/astra/codes/:id", async (request) => {
     const admin = await requireRole(request, ["admin"]);
-    const { id } = request.params as { id: string };
+    const { id } = uuidParamSchema.parse(request.params);
     const body = z.object({ status: z.enum(["active", "suspended", "revoked"]) }).parse(request.body);
     const db = await getDb();
     const rows = await db.update(giftCodes).set({ status: body.status }).where(eq(giftCodes.id, id)).returning();
@@ -480,7 +721,7 @@ export async function adminRoutes(app: FastifyInstance) {
 
   const updatePlanHandler = async (request: any) => {
     const admin = await requireRole(request, ["admin"]);
-    const { id } = request.params as { id: string };
+    const { id } = uuidParamSchema.parse(request.params);
     const body = z
       .object({
         name: z.string().min(2).max(96).optional(),
@@ -623,7 +864,7 @@ export async function adminRoutes(app: FastifyInstance) {
 
   const updateCouponHandler = async (request: any) => {
     const admin = await requireRole(request, ["admin"]);
-    const { id } = request.params as { id: string };
+    const { id } = uuidParamSchema.parse(request.params);
     const body = z
       .object({
         description: z.string().max(240).optional(),
@@ -672,7 +913,7 @@ export async function adminRoutes(app: FastifyInstance) {
 
   app.patch("/admin/packages/:id", async (request) => {
     const admin = await requireRole(request, ["admin"]);
-    const { id } = request.params as { id: string };
+    const { id } = uuidParamSchema.parse(request.params);
     const body = z.object({ name: z.string().optional(), pricePaise: z.number().int().min(0).optional(), bonusPaise: z.number().int().min(0).optional(), active: z.boolean().optional() }).parse(request.body);
     const db = await getDb();
     const rows = await db.update(creditPackages).set(body).where(eq(creditPackages.id, id)).returning();
@@ -856,7 +1097,7 @@ export async function adminRoutes(app: FastifyInstance) {
         operationalReserve: body.operationalReserve ?? 0.10,
       },
       reason: body.reason,
-    }).catch(() => { });
+    });
 
     return {
       ok: true,
@@ -926,7 +1167,7 @@ export async function adminRoutes(app: FastifyInstance) {
         pricingStatus: body.pricingStatus,
       },
       reason: body.reason,
-    }).catch(() => { });
+    });
 
     return {
       ok: true,
@@ -944,8 +1185,8 @@ export async function adminRoutes(app: FastifyInstance) {
   app.post("/api/admin/pricing/bulk-update", bulkUpdatePricingHandler);
 
   const syncPricingHandler = async (request: any) => {
-    const admin = await requireRole(request, ["admin"]);
-    const body = (request.body || {}) as { provider?: string };
+    await requireRole(request, ["admin"]);
+    const body = z.object({ provider: z.string().trim().min(1).max(64).optional() }).parse(request.body ?? {});
     const provider = body.provider || "all";
 
     const all = ModelProfileRegistry.getAll();
@@ -1066,8 +1307,13 @@ export async function adminRoutes(app: FastifyInstance) {
   // ── Request Diagnostics & Observability (§Phase 4) ──
   const getDiagnosticsHandler = async (request: any) => {
     await requireRole(request, ["admin", "support"]);
-    const q = (request.query || {}) as { limit?: string; status?: string };
-    const limit = Math.min(200, Math.max(1, Number(q.limit ?? 50)));
+    const q = z
+      .object({
+        limit: z.coerce.number().int().min(1).max(200).default(50),
+        status: z.string().max(32).optional(),
+      })
+      .parse(request.query ?? {});
+    const limit = q.limit;
     const db = await getDb();
 
     const rows = await db
@@ -1314,7 +1560,7 @@ export async function adminRoutes(app: FastifyInstance) {
   // Admin: configure upstream routing / provider mapping for a designated model
   app.put("/admin/models/:id/providers", async (request) => {
     const admin = await requireRole(request, ["admin"]);
-    const { id } = request.params as { id: string };
+    const { id } = uuidParamSchema.parse(request.params);
     const body = z
       .object({
         publicSlug: z.string().min(1).max(120).optional(),
@@ -1481,7 +1727,7 @@ export async function adminRoutes(app: FastifyInstance) {
   // Admin: update subscription lifecycle status (active, past_due, suspended, canceled, expired)
   const updateAdminSubscriptionHandler = async (request: any) => {
     const admin = await requireRole(request, ["admin"]);
-    const { id } = request.params as { id: string };
+    const { id } = uuidParamSchema.parse(request.params);
     const body = z
       .object({
         lifecycleStatus: z.enum(["active", "past_due", "suspended", "canceled", "expired"]).optional(),
@@ -1532,7 +1778,7 @@ export async function adminRoutes(app: FastifyInstance) {
   // Admin: issue Razorpay refund or record refund with wallet/ledger reconciliation
   const refundPaymentHandler = async (request: any) => {
     const admin = await requireRole(request, ["admin"]);
-    const { id } = request.params as { id: string };
+    const { id } = uuidParamSchema.parse(request.params);
     const body = z
       .object({
         refundAmountPaise: z.number().int().min(100).optional(),
@@ -1560,10 +1806,12 @@ export async function adminRoutes(app: FastifyInstance) {
         method: "POST",
         headers: { Authorization: `Basic ${auth}`, "Content-Type": "application/json" },
         body: JSON.stringify({ amount: refundPaise, notes: { reason: body.reason, adminId: admin.id } }),
+        signal: AbortSignal.timeout(10_000),
       });
       if (!rzpRes.ok) {
         const text = await rzpRes.text().catch(() => "");
-        throw new ApiError("upstream_error", `Razorpay refund failed (${rzpRes.status}): ${text.slice(0, 200)}`);
+        request.log?.warn?.({ status: rzpRes.status, paymentId: payment.id, body: text.slice(0, 300) }, "razorpay refund upstream error");
+        throw new ApiError("upstream_error", sanitizeGatewayError(rzpRes.status, text));
       }
       const data = (await rzpRes.json()) as { id?: string };
       if (data.id) refundId = data.id;
@@ -1591,7 +1839,7 @@ export async function adminRoutes(app: FastifyInstance) {
 
   const reconcileAdminPaymentHandler = async (request: any) => {
     const admin = await requireRole(request, ["admin"]);
-    const { id } = request.params as { id: string };
+    const { id } = uuidParamSchema.parse(request.params);
     const db = await getDb();
     const [payment] = await db.select().from(payments).where(eq(payments.id, id));
     if (!payment) throw new ApiError("not_found", "Payment not found.");

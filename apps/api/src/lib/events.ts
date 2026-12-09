@@ -69,7 +69,12 @@ class EventHub {
       data: { connected: true, serverTime: new Date().toISOString() },
     });
 
+    let cleaned = false;
     const cleanup = () => {
+      if (cleaned) return;
+      cleaned = true;
+      reply.raw.off?.("close", cleanup);
+      reply.raw.off?.("error", cleanup);
       const userConns = this.clients.get(userId);
       if (userConns) {
         userConns.delete(conn);
@@ -82,6 +87,25 @@ class EventHub {
     reply.raw.on("close", cleanup);
     reply.raw.on("error", cleanup);
     return cleanup;
+  }
+
+  public close(): void {
+    if (this.heartbeatInterval) {
+      clearInterval(this.heartbeatInterval);
+      this.heartbeatInterval = null;
+    }
+    for (const conns of this.clients.values()) {
+      for (const conn of conns) {
+        try {
+          if (!conn.reply.raw.writableEnded && !conn.reply.raw.destroyed) {
+            conn.reply.raw.end();
+          }
+        } catch {
+          // Ignore already-closed sockets
+        }
+      }
+    }
+    this.clients.clear();
   }
 
   public publish(userId: string, type: string, data: Record<string, unknown>): DashboardEvent {

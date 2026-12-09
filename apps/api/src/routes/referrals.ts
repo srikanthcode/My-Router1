@@ -1,5 +1,8 @@
 import type { FastifyInstance } from "fastify";
-import { requireUser, resolveSessionUser } from "../lib/auth.js";
+import { z } from "zod";
+import { ApiError } from "@pro/shared";
+import { requireSessionUser, resolveSessionUser } from "../lib/auth.js";
+import { checkRateLimit } from "../lib/ratelimit.js";
 import {
   awardPendingReferralOnSignIn,
   extractValidReferralCookieCode,
@@ -7,6 +10,10 @@ import {
   resolveReferralCodeOwner,
   setReferralCookie,
 } from "../lib/referral.js";
+
+const codeParamsSchema = z.object({
+  code: z.string().trim().min(1).max(32),
+});
 
 export async function referralRoutes(app: FastifyInstance) {
   /**
@@ -35,13 +42,16 @@ export async function referralRoutes(app: FastifyInstance) {
   });
 
   app.get("/referrals/resolve/:code", async (request) => {
-    const { code } = request.params as { code: string };
+    const ip = request.ip || "unknown";
+    const rl = checkRateLimit(`ip:${ip}:referrals:resolve`, 30, 60);
+    if (!rl.allowed) throw new ApiError("rate_limit_exceeded", "Too many referral lookup attempts. Try again shortly.", { retryAfter: rl.retryAfterSec });
+    const { code } = codeParamsSchema.parse(request.params);
     const owner = await resolveReferralCodeOwner(code).catch(() => null);
     return { valid: Boolean(owner), code: owner?.referralCode ?? null };
   });
 
   const getMyReferralsHandler = async (request: any) => {
-    const user = await requireUser(request);
+    const user = await requireSessionUser(request);
     // Safety recovery: if any pending reward belongs to this user's own signup or previous retry, leave clean;
     // returns current referrer's permanent code, share URL, lifetime earned vs spendable balance & privacy-safe history.
     return await getReferralDashboardSummary(user.id);
@@ -50,7 +60,9 @@ export async function referralRoutes(app: FastifyInstance) {
   app.get("/api/referrals/me", getMyReferralsHandler);
 
   app.post("/referrals/claim-pending", async (request) => {
-    const user = await requireUser(request);
+    const user = await requireSessionUser(request);
+    const rl = checkRateLimit(`user:${user.id}:referrals:claim`, 10, 60);
+    if (!rl.allowed) throw new ApiError("rate_limit_exceeded", "Too many claim attempts. Try again shortly.", { retryAfter: rl.retryAfterSec });
     const res = await awardPendingReferralOnSignIn(user.id).catch(() => ({ rewarded: false }));
     return res;
   });

@@ -1,9 +1,9 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { eq } from "drizzle-orm";
+import { eq, or } from "drizzle-orm";
 import { getDb, users, wallets, notifications, auditLogs, plans, subscriptions } from "@pro/database";
 import { ApiError, env, hashPassword, isStrongPassword, verifyPassword, isValidGmail, canonicalizeEmail, generateDeterministicAccountNumber } from "@pro/shared";
-import { createSession, destroySession, getActiveAstra, requireUser, resolveSessionUser } from "../lib/auth.js";
+import { createSession, destroySession, getActiveAstra, requireSessionUser, resolveSessionUser, revokeAllUserSessions } from "../lib/auth.js";
 import { checkRateLimit } from "../lib/ratelimit.js";
 import { getBalance } from "../lib/wallet.js";
 import { getActiveSubscriptionState } from "../lib/subscription.js";
@@ -33,7 +33,7 @@ export async function authRoutes(app: FastifyInstance) {
   app.post("/auth/register", async (request, reply) => {
     const ip = request.ip || "unknown";
     const rl = checkRateLimit(`ip:${ip}:register`, 12, 60);
-    if (!rl.allowed) throw new ApiError("rate_limit_exceeded", "Too many sign-up attempts. Try again shortly.");
+    if (!rl.allowed) throw new ApiError("rate_limit_exceeded", "Too many sign-up attempts. Try again shortly.", { retryAfter: rl.retryAfterSec });
     const body = registerSchema.parse(request.body);
     if (!isStrongPassword(body.password)) {
       throw new ApiError("invalid_request", "Password must be at least 8 characters and include a letter and a number.");
@@ -44,11 +44,33 @@ export async function authRoutes(app: FastifyInstance) {
       throw new ApiError("invalid_request", "Only official standard Google Gmail accounts (@gmail.com) are allowed. Temporary emails, dot-trick aliases, and aliases with '+' are not permitted.");
     }
     const canonical = canonicalizeEmail(email);
-    const allUsers = await db.select({ id: users.id, email: users.email }).from(users);
-    const existing = allUsers.find((u) => canonicalizeEmail(u.email) === canonical || u.email === email);
-    if (existing) throw new ApiError("invalid_request", "An account with this Gmail address already exists.");
+    const existing = await db
+      .select({ id: users.id })
+      .from(users)
+      .where(or(eq(users.canonicalEmail, canonical), eq(users.email, email)))
+      .limit(1);
+    if (existing[0]) throw new ApiError("invalid_request", "An account with this Gmail address already exists.");
 
-    const inserted = await db.insert(users).values({ email, passwordHash: await hashPassword(body.password), name: body.name ?? "", emailVerified: false }).returning();
+    let inserted: Array<typeof users.$inferSelect>;
+    try {
+      inserted = await db
+        .insert(users)
+        .values({
+          email,
+          canonicalEmail: canonical,
+          passwordHash: await hashPassword(body.password),
+          name: body.name ?? "",
+          emailVerified: false,
+        })
+        .returning();
+    } catch (err) {
+      const msg = String((err as Error)?.message ?? "");
+      const code = (err as { code?: string })?.code;
+      if (code === "23505" || msg.includes("users_canonical_email_uq") || msg.includes("users_email_uq")) {
+        throw new ApiError("invalid_request", "An account with this Gmail address already exists.");
+      }
+      throw err;
+    }
     const user = inserted[0]!;
     await db.insert(wallets).values({ userId: user.id, balancePaise: 0 }).onConflictDoNothing({ target: wallets.userId });
 
@@ -80,8 +102,9 @@ export async function authRoutes(app: FastifyInstance) {
     const authed = { id: user.id, email: user.email, name: user.name, role: user.role, status: user.status };
     await createSession(authed, reply, ip, request.headers["user-agent"]);
 
-    // Signup above automatically creates an authenticated session (first sign-in complete):
-    // credit referrer atomically if reward is pending; never block signup on transient failures.
+    // Signup above issues an authenticated session after strict Gmail validation, canonical
+    // uniqueness, and per-IP rate limiting; awardPendingReferralOnSignIn settles any pending
+    // first-touch referral reward atomically without blocking signup on transient errors.
     await awardPendingReferralOnSignIn(user.id).catch(() => null);
 
     return reply.status(201).send({ user: publicUser(authed) });
@@ -90,14 +113,17 @@ export async function authRoutes(app: FastifyInstance) {
   app.post("/auth/login", async (request, reply) => {
     const ip = request.ip || "unknown";
     const rl = checkRateLimit(`ip:${ip}:login`, 10, 60);
-    if (!rl.allowed) throw new ApiError("rate_limit_exceeded", "Too many sign-in attempts. Try again shortly.");
-    const body = z.object({ email: z.string().email(), password: z.string().min(1) }).parse(request.body);
+    if (!rl.allowed) throw new ApiError("rate_limit_exceeded", "Too many sign-in attempts. Try again shortly.", { retryAfter: rl.retryAfterSec });
+    const body = z.object({ email: z.string().email().max(254), password: z.string().min(1).max(128) }).parse(request.body);
     const db = await getDb();
     const inputEmail = body.email.toLowerCase().trim();
     const canonical = canonicalizeEmail(inputEmail);
-    const candidates = await db.select({ id: users.id, email: users.email }).from(users);
-    const match = candidates.find((u) => u.email === inputEmail || canonicalizeEmail(u.email) === canonical);
-    const user = match ? (await db.select().from(users).where(eq(users.id, match.id)))[0] : undefined;
+    const candidates = await db
+      .select()
+      .from(users)
+      .where(or(eq(users.email, inputEmail), eq(users.canonicalEmail, canonical)))
+      .limit(2);
+    const user = candidates.find((u) => u.email === inputEmail) ?? candidates[0];
     const ok = await verifyPassword(body.password, user?.passwordHash ?? DUMMY_PASSWORD_HASH);
     if (!user || !ok) throw new ApiError("unauthenticated", "Invalid email or password.");
     if (user.status === "suspended") throw new ApiError("forbidden", "This account has been suspended. Contact support.");
@@ -116,7 +142,20 @@ export async function authRoutes(app: FastifyInstance) {
     return reply.send({ ok: true });
   });
 
+  app.post("/auth/logout-all", async (request, reply) => {
+    const user = await requireSessionUser(request);
+    const ip = request.ip || "unknown";
+    await revokeAllUserSessions(user.id);
+    await destroySession(request, reply);
+    const db = await getDb();
+    await db.insert(auditLogs).values({ actorUserId: user.id, action: "auth.logout_all", targetType: "user", targetId: user.id, ip });
+    return reply.send({ ok: true });
+  });
+
   app.post("/auth/refresh", async (request, reply) => {
+    const ip = request.ip || "unknown";
+    const rl = checkRateLimit(`ip:${ip}:refresh`, 30, 60);
+    if (!rl.allowed) throw new ApiError("rate_limit_exceeded", "Too many refresh requests. Try again shortly.", { retryAfter: rl.retryAfterSec });
     const user = await resolveSessionUser(request, reply, { forceExtend: true });
     if (!user) {
       await destroySession(request, reply);
@@ -153,7 +192,9 @@ export async function authRoutes(app: FastifyInstance) {
   });
 
   app.patch("/auth/profile", async (request, reply) => {
-    const user = await requireUser(request);
+    const user = await requireSessionUser(request);
+    const rl = checkRateLimit(`user:${user.id}:profile`, 20, 60);
+    if (!rl.allowed) throw new ApiError("rate_limit_exceeded", "Too many profile updates. Try again shortly.", { retryAfter: rl.retryAfterSec });
     const body = z.object({ name: z.string().max(80).optional() }).parse(request.body);
     const db = await getDb();
     await db.update(users).set({ name: body.name ?? "", updatedAt: new Date() }).where(eq(users.id, user.id));
@@ -161,8 +202,10 @@ export async function authRoutes(app: FastifyInstance) {
   });
 
   app.post("/auth/password", async (request, reply) => {
-    const user = await requireUser(request);
-    const body = z.object({ currentPassword: z.string(), newPassword: z.string().min(8) }).parse(request.body);
+    const user = await requireSessionUser(request);
+    const rl = checkRateLimit(`user:${user.id}:password`, 5, 300);
+    if (!rl.allowed) throw new ApiError("rate_limit_exceeded", "Too many password change attempts. Try again shortly.", { retryAfter: rl.retryAfterSec });
+    const body = z.object({ currentPassword: z.string().min(1).max(128), newPassword: z.string().min(8).max(128) }).parse(request.body);
     if (!isStrongPassword(body.newPassword)) {
       throw new ApiError("invalid_request", "New password must be at least 8 characters and include a letter and a number.");
     }
@@ -171,7 +214,10 @@ export async function authRoutes(app: FastifyInstance) {
     const ok = await verifyPassword(body.currentPassword, rows[0]!.passwordHash);
     if (!ok) throw new ApiError("unauthenticated", "Current password is incorrect.");
     await db.update(users).set({ passwordHash: await hashPassword(body.newPassword), updatedAt: new Date() }).where(eq(users.id, user.id));
-    await db.insert(auditLogs).values({ actorUserId: user.id, action: "auth.password_changed", targetType: "user", targetId: user.id });
+    // Revoke all existing sessions so stolen tokens cannot survive a password change, then rotate current session.
+    await revokeAllUserSessions(user.id);
+    await createSession(user, reply, request.ip, request.headers["user-agent"]);
+    await db.insert(auditLogs).values({ actorUserId: user.id, action: "auth.password_changed", targetType: "user", targetId: user.id, ip: request.ip || "unknown" });
     return reply.send({ ok: true });
   });
 }

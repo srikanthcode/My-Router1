@@ -16,12 +16,21 @@ export async function authenticateRequest(
   request: FastifyRequest,
   opts: { optional?: boolean } = {},
 ): Promise<AuthContext | null> {
-  const fromKey = await resolveApiKey(request);
+  let fromKey = null;
+  try {
+    fromKey = await resolveApiKey(request);
+  } catch (err) {
+    if (opts.optional && err instanceof ApiError && err.code === "invalid_api_key") {
+      fromKey = null;
+    } else {
+      throw err;
+    }
+  }
   if (fromKey) return { user: fromKey.user, apiKey: fromKey.apiKey };
   const session = await resolveSessionUser(request);
   if (session) return { user: session, apiKey: null };
   if (opts.optional) return null;
-  const hasBearer = !!request.headers.authorization;
+  const hasBearer = !!request.headers.authorization || !!request.headers["x-api-key"] || !!request.headers["api-key"];
   throw new ApiError(
     hasBearer ? "invalid_api_key" : "unauthenticated",
     hasBearer ? "Invalid API key provided." : "Authentication required. Use an API key or sign in.",
@@ -30,11 +39,15 @@ export async function authenticateRequest(
 
 export function enforceRateLimits(request: FastifyRequest, auth: AuthContext) {
   const ip = request.ip || "unknown";
+  const configuredRpm = (auth.apiKey as { rateLimitRpm?: number | null } | null)?.rateLimitRpm;
+  const keyLimit = typeof configuredRpm === "number" && configuredRpm > 0 ? configuredRpm : 60;
+  const userLimit = Math.max(60, keyLimit);
+  const ipLimit = Math.max(120, keyLimit);
   const checks = [
-    { key: `ip:${ip}`, limit: 120, window: 60 },
-    { key: `user:${auth.user.id}`, limit: 60, window: 60 },
+    { key: `ip:${ip}`, limit: ipLimit, window: 60 },
+    { key: `user:${auth.user.id}`, limit: userLimit, window: 60 },
   ];
-  if (auth.apiKey) checks.push({ key: `key:${auth.apiKey.id}`, limit: 60, window: 60 });
+  if (auth.apiKey) checks.push({ key: `key:${auth.apiKey.id}`, limit: keyLimit, window: 60 });
   for (const c of checks) {
     const r = checkRateLimit(c.key, c.limit, c.window);
     if (!r.allowed) {

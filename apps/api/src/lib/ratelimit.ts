@@ -14,6 +14,7 @@ interface Bucket {
   timestamps: number[];
 }
 
+const MAX_BUCKETS = 50_000;
 const buckets = new Map<string, Bucket>();
 
 // Periodic cleanup so memory stays bounded.
@@ -25,6 +26,22 @@ setInterval(() => {
     }
   }
 }, 60_000).unref?.();
+
+function evictIfNeeded() {
+  if (buckets.size < MAX_BUCKETS) return;
+  const now = Date.now();
+  for (const [k, b] of buckets) {
+    if (b.timestamps.length === 0 || now - b.timestamps[b.timestamps.length - 1] > 300_000) {
+      buckets.delete(k);
+    }
+    if (buckets.size < MAX_BUCKETS * 0.9) return;
+  }
+  // Evict oldest insertion entries if still over cap
+  for (const k of buckets.keys()) {
+    buckets.delete(k);
+    if (buckets.size < MAX_BUCKETS * 0.9) return;
+  }
+}
 
 /**
  * Check a fixed-window-in-sliding-window limit.
@@ -39,6 +56,7 @@ export function checkRateLimit(key: string, limit: number, windowSeconds: number
   const fullKey = `${key}:${windowSeconds}`;
   let bucket = buckets.get(fullKey);
   if (!bucket) {
+    evictIfNeeded();
     bucket = { timestamps: [] };
     buckets.set(fullKey, bucket);
   }

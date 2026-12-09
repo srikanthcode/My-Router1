@@ -61,11 +61,18 @@ export async function resolveSessionUser(
   if (row.user.status === "suspended") return null;
 
   const sessionTtlMs = env.sessionTtlHours * 3600_000;
+  // Cap absolute session lifetime at 2x configured TTL so stolen tokens cannot renew forever.
+  const absoluteMaxExpiresAt = row.session.createdAt.getTime() + sessionTtlMs * 2;
+  if (now.getTime() >= absoluteMaxExpiresAt) {
+    await db.delete(sessions).where(eq(sessions.id, row.session.id)).catch(() => {});
+    return null;
+  }
+
   const remainingMs = row.session.expiresAt.getTime() - now.getTime();
   const shouldExtend = Boolean(opts?.forceExtend) || remainingMs < sessionTtlMs * 0.5;
 
   if (shouldExtend) {
-    const newExpiresAt = new Date(now.getTime() + sessionTtlMs);
+    const newExpiresAt = new Date(Math.min(now.getTime() + sessionTtlMs, absoluteMaxExpiresAt));
     await db
       .update(sessions)
       .set({ expiresAt: newExpiresAt, lastSeenAt: now })
@@ -91,6 +98,12 @@ export async function resolveSessionUser(
     role: row.user.role,
     status: row.user.status,
   };
+}
+
+/** Revoke all active sessions for a user (used on logout-all, password change, and suspension). */
+export async function revokeAllUserSessions(userId: string): Promise<void> {
+  const db = await getDb();
+  await db.delete(sessions).where(eq(sessions.userId, userId));
 }
 
 export interface ApiKeyAuth {
@@ -138,18 +151,20 @@ export async function resolveApiKey(request: FastifyRequest): Promise<ApiKeyAuth
   }
 
   // Optional operator master key. Only exact, constant-time matches of an
-  // explicitly configured environment secret are accepted — never substrings.
-  const adminCredentials = [
-    process.env.PROROUTER_MASTER_KEY,
-    process.env.PROVIDER_PROROUTER_GATEWAY_API_KEY,
-  ]
+  // explicitly configured PROROUTER_MASTER_KEY are accepted — never upstream provider keys.
+  const adminCredentials = [process.env.PROROUTER_MASTER_KEY]
     .map((value) => value?.trim())
     .filter((value): value is string => Boolean(value && value.length >= 20));
 
   const isMatchedAdmin = adminCredentials.some((candidate) => safeEqual(candidate, raw));
   if (isMatchedAdmin) {
-    const adminUserRows = await db.select().from(users).where(eq(users.role, "admin")).limit(1);
-    const adminUser = adminUserRows[0] || (await db.select().from(users).limit(1))[0];
+    // Fail closed: require an explicit active admin user; never elevate an arbitrary first user.
+    const adminUserRows = await db
+      .select()
+      .from(users)
+      .where(and(eq(users.role, "admin"), eq(users.status, "active")))
+      .limit(1);
+    const adminUser = adminUserRows[0];
     if (adminUser) {
       return {
         user: {
@@ -183,6 +198,37 @@ export async function resolveApiKey(request: FastifyRequest): Promise<ApiKeyAuth
   throw new ApiError("invalid_api_key", "Invalid API key provided.");
 }
 
+/**
+ * Require a signed-in browser session (never ordinary inference API keys).
+ * When allowMasterKey is true, the explicit PROROUTER_MASTER_KEY is also accepted.
+ */
+export async function requireSessionUser(
+  request: FastifyRequest,
+  opts: { allowMasterKey?: boolean } = {},
+): Promise<AuthedUser> {
+  if (opts.allowMasterKey) {
+    const fromKey = await resolveApiKey(request);
+    if (fromKey) {
+      if (fromKey.apiKey.id === "admin-master-key") {
+        return fromKey.user;
+      }
+      throw new ApiError("forbidden", "Session authentication is required for this endpoint.");
+    }
+  } else if (
+    typeof request.headers.authorization === "string" ||
+    typeof request.headers["x-api-key"] === "string" ||
+    typeof request.headers["api-key"] === "string"
+  ) {
+    const sessionUser = await resolveSessionUser(request);
+    if (sessionUser) return sessionUser;
+    throw new ApiError("forbidden", "Session authentication is required for this endpoint.");
+  }
+
+  const user = await resolveSessionUser(request);
+  if (!user) throw new ApiError("unauthenticated", "You must be signed in.");
+  return user;
+}
+
 /** Require a signed-in user (session cookie or API key). */
 export async function requireUser(request: FastifyRequest): Promise<AuthedUser> {
   const fromKey = await resolveApiKey(request);
@@ -193,7 +239,7 @@ export async function requireUser(request: FastifyRequest): Promise<AuthedUser> 
 }
 
 export async function requireRole(request: FastifyRequest, roles: Array<"admin" | "support">): Promise<AuthedUser> {
-  const user = await requireUser(request);
+  const user = await requireSessionUser(request, { allowMasterKey: true });
   if (!roles.includes(user.role as "admin" | "support")) {
     throw new ApiError("forbidden", "Administrator access required.");
   }

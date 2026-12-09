@@ -87,7 +87,7 @@ export async function usageRoutes(app: FastifyInstance) {
 
   app.get("/v1/usage/:request_id", async (request) => {
     const auth = await authenticateRequest(request);
-    const params = z.object({ request_id: z.string().min(1) }).parse(request.params);
+    const params = z.object({ request_id: z.string().trim().min(1).max(128).regex(/^[\w-]+$/) }).parse(request.params);
     const db = await getDb();
     const rows = await db
       .select({ request: requests, modelSlug: models.slug, providerSlug: providers.slug })

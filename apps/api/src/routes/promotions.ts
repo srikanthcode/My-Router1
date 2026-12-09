@@ -1,11 +1,18 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { and, desc, eq, gt, lt, sql } from "drizzle-orm";
-import { astraCampaigns, astraEntitlements, auditLogs, getDb, giftCodeRedemptions, giftCodes, notifications, promotionalActivations, users } from "@pro/database";
-import { ApiError, formatMoney, randomCode, PROMO_DURATION_MS, isPromotionActive, PROMOTIONAL_48H_MODELS, resolvePromotionalCanonicalId, isStrictlyPromotionalEligible, checkPromotionStatus, DAILY_FREE_ALLOWANCE_TOKENS, DAILY_FREE_ELIGIBLE_MODELS, DAILY_QUOTA_TIMEZONE, resolveDailyFreeEligibleId, isDailyFreeEligible, getNextResetTimeForTimezone } from "@pro/shared";
-import { requireUser } from "../lib/auth.js";
+import { astraCampaigns, astraEntitlements, auditLogs, getDb, giftCodeRedemptions, giftCodes, notifications } from "@pro/database";
+import { ApiError, formatMoney, randomCode, isDailyFreeEligible, resolveDailyFreeEligibleId, getNextResetTimeForTimezone } from "@pro/shared";
+import { requireSessionUser } from "../lib/auth.js";
+import { authenticateRequest } from "../lib/request-auth.js";
+import { checkRateLimit } from "../lib/ratelimit.js";
 import { getDailyFreeQuota, getConfiguredFreeModels, getDailyQuotaTimezone, getDailyAllowanceLimit } from "../lib/daily-entitlement.js";
 import { getFlag } from "../lib/settings.js";
+
+const activatePromoSchema = z.object({
+  canonicalModelId: z.string().trim().min(1).max(120).optional(),
+  modelId: z.string().trim().min(1).max(120).optional(),
+});
 
 async function getActiveCampaign() {
   const db = await getDb();
@@ -33,22 +40,23 @@ async function getOrCreatePersonalCode(userId: string, campaignId: string): Prom
 export async function promotionRoutes(app: FastifyInstance) {
   // Public campaign info (for the landing/promo UI)
   app.get("/promotions/astra", async (request) => {
+    const ip = request.ip || "unknown";
+    const rl = checkRateLimit(`ip:${ip}:promo:astra`, 60, 60);
+    if (!rl.allowed) throw new ApiError("rate_limit_exceeded", "Too many requests. Try again shortly.", { retryAfter: rl.retryAfterSec });
     const enabled = await getFlag("astra_promotion", true);
     const campaign = await getActiveCampaign();
     if (!enabled || !campaign) return { available: false, campaign: null };
     let entitlement: { activatedAt: string; expiresAt: string; daysLeft: number } | null = null;
     let myCode: string | null = null;
-    try {
-      const user = await requireUser(request);
+    const auth = await authenticateRequest(request, { optional: true }).catch(() => null);
+    if (auth) {
       const db = await getDb();
-      const ent = await db.select().from(astraEntitlements).where(and(eq(astraEntitlements.userId, user.id), eq(astraEntitlements.status, "active"), gt(astraEntitlements.expiresAt, new Date()))).orderBy(desc(astraEntitlements.activatedAt));
+      const ent = await db.select().from(astraEntitlements).where(and(eq(astraEntitlements.userId, auth.user.id), eq(astraEntitlements.status, "active"), gt(astraEntitlements.expiresAt, new Date()))).orderBy(desc(astraEntitlements.activatedAt));
       if (ent[0]) {
         const msLeft = ent[0].expiresAt.getTime() - Date.now();
         entitlement = { activatedAt: ent[0].activatedAt.toISOString(), expiresAt: ent[0].expiresAt.toISOString(), daysLeft: Math.max(0, Math.ceil(msLeft / 86400_000)) };
       }
-      myCode = await getOrCreatePersonalCode(user.id, campaign.id);
-    } catch {
-      /* unauthenticated — public view */
+      myCode = await getOrCreatePersonalCode(auth.user.id, campaign.id);
     }
     return {
       available: true,
@@ -70,7 +78,13 @@ export async function promotionRoutes(app: FastifyInstance) {
 
   // Redeem a referral/gift code (§26, §49, §50)
   app.post("/promotions/astra/redeem", async (request, reply) => {
-    const user = await requireUser(request);
+    const user = await requireSessionUser(request);
+    const ip = request.ip || "unknown";
+    const userRl = checkRateLimit(`user:${user.id}:promo:redeem`, 10, 60);
+    if (!userRl.allowed) throw new ApiError("rate_limit_exceeded", "Too many redemption attempts. Try again shortly.", { retryAfter: userRl.retryAfterSec });
+    const ipRl = checkRateLimit(`ip:${ip}:promo:redeem`, 20, 60);
+    if (!ipRl.allowed) throw new ApiError("rate_limit_exceeded", "Too many redemption attempts. Try again shortly.", { retryAfter: ipRl.retryAfterSec });
+
     const enabled = await getFlag("astra_promotion", true);
     if (!enabled) throw new ApiError("campaign_inactive", "The Astra promotion is currently inactive.");
     const body = z.object({ code: z.string().min(4).max(32) }).parse(request.body);
@@ -79,33 +93,37 @@ export async function promotionRoutes(app: FastifyInstance) {
 
     const campaign = await getActiveCampaign();
     if (!campaign) throw new ApiError("campaign_inactive", "No active Astra campaign.");
-    const codes = await db.select().from(giftCodes).where(eq(giftCodes.code, rawCode));
-    const code = codes[0];
-    if (!code) throw new ApiError("invalid_code", "This code is not valid.");
-    if (code.status !== "active") throw new ApiError("invalid_code", "This code has been suspended or revoked.");
-    if (code.expiresAt && code.expiresAt < new Date()) throw new ApiError("code_expired", "This code has expired.");
 
-    // Server-side self-redemption check — owner id NEVER comes from client (§50)
-    if (code.ownerUserId && code.ownerUserId === user.id) {
-      throw new ApiError("self_redemption_not_allowed", "You cannot redeem your own referral code. Share it with a friend instead.");
-    }
-
-    const already = await db.select().from(giftCodeRedemptions).where(and(eq(giftCodeRedemptions.codeId, code.id), eq(giftCodeRedemptions.redeemerUserId, user.id)));
-    if (already.length > 0) throw new ApiError("already_redeemed", "You have already redeemed this code.");
-
-    const maxPerCode = code.maxRedemptions ?? campaign.maxRedemptionsPerCode ?? null;
-    if (!campaign.allowMultiRedeem && code.redemptionCount > 0) {
-      throw new ApiError("already_redeemed", "This code has already been used.");
-    }
-    if (maxPerCode !== null && code.redemptionCount >= maxPerCode) {
-      throw new ApiError("invalid_code", "This code has reached its redemption limit.");
-    }
-
-    // Everything in one transaction: redemption + entitlement + counter (§47)
+    // Lock the giftCodes row with FOR UPDATE inside a single transaction to prevent concurrent over-redemption.
     const activatedAt = new Date();
     const expiresAt = new Date(activatedAt.getTime() + campaign.trialDays * 86400_000);
     try {
       await db.transaction(async (tx: any) => {
+        const codes = await tx.select().from(giftCodes).where(eq(giftCodes.code, rawCode)).for("update");
+        const code = codes[0];
+        if (!code) throw new ApiError("invalid_code", "This code is not valid.");
+        if (code.status !== "active") throw new ApiError("invalid_code", "This code has been suspended or revoked.");
+        if (code.expiresAt && code.expiresAt < activatedAt) throw new ApiError("code_expired", "This code has expired.");
+
+        // Server-side self-redemption check — owner id NEVER comes from client (§50)
+        if (code.ownerUserId && code.ownerUserId === user.id) {
+          throw new ApiError("self_redemption_not_allowed", "You cannot redeem your own referral code. Share it with a friend instead.");
+        }
+
+        const already = await tx
+          .select({ id: giftCodeRedemptions.id })
+          .from(giftCodeRedemptions)
+          .where(and(eq(giftCodeRedemptions.codeId, code.id), eq(giftCodeRedemptions.redeemerUserId, user.id)));
+        if (already.length > 0) throw new ApiError("already_redeemed", "You have already redeemed this code.");
+
+        const maxPerCode = code.maxRedemptions ?? campaign.maxRedemptionsPerCode ?? null;
+        if (!campaign.allowMultiRedeem && code.redemptionCount > 0) {
+          throw new ApiError("already_redeemed", "This code has already been used.");
+        }
+        if (maxPerCode !== null && code.redemptionCount >= maxPerCode) {
+          throw new ApiError("invalid_code", "This code has reached its redemption limit.");
+        }
+
         await tx.insert(giftCodeRedemptions).values({ campaignId: campaign.id, codeId: code.id, redeemerUserId: user.id });
         await tx.update(giftCodes).set({ redemptionCount: sql`${giftCodes.redemptionCount} + 1` }).where(eq(giftCodes.id, code.id));
         await tx.insert(astraEntitlements).values({ userId: user.id, campaignId: campaign.id, sourceCodeId: code.id, activatedAt, expiresAt, status: "active" });
@@ -137,7 +155,9 @@ export async function promotionRoutes(app: FastifyInstance) {
 
   // Referral dashboard data (§29)
   app.get("/promotions/astra/referral", async (request) => {
-    const user = await requireUser(request);
+    const user = await requireSessionUser(request);
+    const rl = checkRateLimit(`user:${user.id}:promo:referral`, 60, 60);
+    if (!rl.allowed) throw new ApiError("rate_limit_exceeded", "Too many requests. Try again shortly.", { retryAfter: rl.retryAfterSec });
     const enabled = await getFlag("referral_system", true);
     if (!enabled) throw new ApiError("forbidden", "Referral system is disabled.");
     const campaign = await getActiveCampaign();
@@ -159,8 +179,11 @@ export async function promotionRoutes(app: FastifyInstance) {
 
   // ── Permanent Daily Free-Token Entitlement (§Phase 5) ──
   const getPromoStatusHandler = async (request: any) => {
-    const q = (request.query || {}) as { modelId?: string };
-    const queryModel = q.modelId?.trim();
+    const ip = request.ip || "unknown";
+    const rl = checkRateLimit(`ip:${ip}:promo:status`, 120, 60);
+    if (!rl.allowed) throw new ApiError("rate_limit_exceeded", "Too many requests. Try again shortly.", { retryAfter: rl.retryAfterSec });
+    const q = z.object({ modelId: z.string().trim().max(120).optional() }).parse(request.query ?? {});
+    const queryModel = q.modelId;
     const configuredModels = await getConfiguredFreeModels();
     const tz = await getDailyQuotaTimezone();
     const dailyLimit = await getDailyAllowanceLimit();
@@ -192,9 +215,9 @@ export async function promotionRoutes(app: FastifyInstance) {
       },
     };
 
-    try {
-      const user = await requireUser(request);
-      const quota = await getDailyFreeQuota(user.id);
+    const auth = await authenticateRequest(request, { optional: true }).catch(() => null);
+    if (auth) {
+      const quota = await getDailyFreeQuota(auth.user.id);
       const remainingMs = Math.max(0, new Date(quota.nextResetAt).getTime() - Date.now());
       const hours = Math.floor(remainingMs / (1000 * 60 * 60));
       const minutes = Math.floor((remainingMs % (1000 * 60 * 60)) / (1000 * 60));
@@ -218,16 +241,16 @@ export async function promotionRoutes(app: FastifyInstance) {
           quotaExceeded: quota.tokensRemaining <= 0,
         },
       };
-    } catch {
-      // unauthenticated
     }
 
     return status;
   };
 
   const activatePromoHandler = async (request: any) => {
-    const user = await requireUser(request);
-    const body = (request.body || {}) as { canonicalModelId?: string; modelId?: string };
+    const user = await requireSessionUser(request);
+    const rl = checkRateLimit(`user:${user.id}:promo:activate`, 20, 60);
+    if (!rl.allowed) throw new ApiError("rate_limit_exceeded", "Too many activation requests. Try again shortly.", { retryAfter: rl.retryAfterSec });
+    const body = activatePromoSchema.parse(request.body ?? {});
     const modelToActivate = body.canonicalModelId || body.modelId;
 
     if (modelToActivate && !isDailyFreeEligible(modelToActivate)) {
