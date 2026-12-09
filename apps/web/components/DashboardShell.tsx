@@ -17,7 +17,6 @@ import {
   LogOut,
   Menu,
   MessageSquare,
-  MessagesSquare,
   Receipt,
   ScanSearch,
   ScrollText,
@@ -211,7 +210,6 @@ const nav = [
     section: "Platform", items: [
       { href: "/dashboard", label: "Overview", icon: LayoutDashboard },
       { href: "/chat", label: "Playground", icon: MessageSquare },
-      { href: "/dashboard/text", label: "Text & Reply", icon: MessagesSquare },
       { href: "/models", label: "Models", icon: Boxes },
     ]
   },
@@ -233,7 +231,7 @@ const nav = [
   },
   {
     section: "Administration", items: [
-      { href: "/dashboard/admin", label: "Admin Console", icon: ShieldCheck },
+      { href: "/dashboard/admin", label: "Admin Console", icon: ShieldCheck, roles: ["admin", "support"] as const },
     ]
   },
   {
@@ -244,7 +242,12 @@ const nav = [
   },
 ];
 
-type NavItem = (typeof nav)[number]["items"][number];
+type NavItem = {
+  href: string;
+  label: string;
+  icon: typeof LayoutDashboard;
+  roles?: readonly string[];
+};
 
 function isActivePath(pathname: string, href: string): boolean {
   return href === "/dashboard" ? pathname === "/dashboard" : pathname === href || pathname.startsWith(`${href}/`);
@@ -336,7 +339,14 @@ export function DashboardShell({ children }: { children: ReactNode }) {
 
   const unread = (notifs || []).filter((n) => !n?.readAt).length;
   const initials = (me?.user?.name?.trim() || me?.user?.email || "?").split(/\s+/).map((w) => w[0]).slice(0, 2).join("").toUpperCase();
-  const current = nav.flatMap((s) => s.items.map((i) => ({ ...i, section: s.section }))).find((i) => isActivePath(pathname, i.href));
+  const userRole = me?.user?.role || "user";
+  const visibleNav = nav
+    .map((s) => ({
+      ...s,
+      items: s.items.filter((item: NavItem) => !item.roles || item.roles.includes(userRole)),
+    }))
+    .filter((s) => s.items.length > 0);
+  const current = visibleNav.flatMap((s) => s.items.map((i) => ({ ...i, section: s.section }))).find((i) => isActivePath(pathname, i.href));
 
   return (
     <div className="min-h-screen bg-ink">
@@ -346,7 +356,7 @@ export function DashboardShell({ children }: { children: ReactNode }) {
           <Logo />
         </div>
         <nav className="flex-1 overflow-y-auto px-3 py-4" aria-label="Dashboard">
-          {nav.map((s) => (
+          {visibleNav.map((s) => (
             <div key={s.section} className="mb-5">
               <div className="mb-1.5 px-2 font-mono text-[10px] font-medium uppercase tracking-[0.16em] text-mut2">{s.section}</div>
               <div className="space-y-0.5">
@@ -380,7 +390,7 @@ export function DashboardShell({ children }: { children: ReactNode }) {
               </IconButton>
             </div>
             <nav className="flex-1 px-3 py-4" aria-label="Dashboard">
-              {nav.map((s) => (
+              {visibleNav.map((s) => (
                 <div key={s.section} className="mb-5">
                   <div className="mb-1.5 px-2 font-mono text-[10px] font-medium uppercase tracking-[0.16em] text-mut2">{s.section}</div>
                   <div className="space-y-0.5">

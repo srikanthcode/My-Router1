@@ -4,7 +4,8 @@ import { notFound } from "next/navigation";
 import { ArrowLeft, Check, Minus, Route } from "lucide-react";
 import { PublicShell } from "@/components/PublicShell";
 import { Badge, CopyButton, EmptyState } from "@/components/ui";
-import { compactNumber, fetchJson, formatPerMillion, getDefaultModelDetail, type ModelSummary } from "@/lib/server-api";
+import { compactNumber, fetchJson, formatPerMillion, getDefaultModelDetail, type ModelSummary, type PlansApiResponse } from "@/lib/server-api";
+import { DEFAULT_USD_TO_INR_RATE } from "@/lib/pricing-engine";
 
 export async function generateMetadata({ params }: { params: Promise<{ slug: string }> }): Promise<Metadata> {
   const { slug } = await params;
@@ -50,16 +51,22 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
 
 export default async function ModelDetailPage({ params }: { params: Promise<{ slug: string }> }) {
   const { slug } = await params;
-  const detail = (await fetchJson<ModelDetail>(`/models/${encodeURIComponent(slug)}`)) || getDefaultModelDetail(slug);
+  const [fetchedDetail, plansRes] = await Promise.all([
+    fetchJson<ModelDetail>(`/models/${encodeURIComponent(slug)}`),
+    fetchJson<PlansApiResponse>("/plans"),
+  ]);
+  const detail = fetchedDetail || getDefaultModelDetail(slug);
   if (!detail) notFound();
 
   const { model: m, limits, routes } = detail;
+  const usdToInrRate = plansRes?.config?.usdToInrRate ?? DEFAULT_USD_TO_INR_RATE;
+  const paisePerUsd = Math.max(100, usdToInrRate * 100);
   const apiBase = (process.env.PUBLIC_API_BASE_URL || "https://www.prorouter.in")
     .replace(/\/v1\/?$/i, "")
     .replace(/\/+$/, "");
-  const inputUsd = m.customerPricingUsd?.inputPerMillion ?? (m.pricing.inputPerMillion / 8500);
-  const outputUsd = m.customerPricingUsd?.outputPerMillion ?? (m.pricing.outputPerMillion / 8500);
-  const cachedUsd = m.customerPricingUsd?.cachedInputPerMillion ?? (m.pricing.cachedInputPerMillion ? m.pricing.cachedInputPerMillion / 8500 : undefined);
+  const inputUsd = m.customerPricingUsd?.inputPerMillion ?? (m.pricing.inputPerMillion / paisePerUsd);
+  const outputUsd = m.customerPricingUsd?.outputPerMillion ?? (m.pricing.outputPerMillion / paisePerUsd);
+  const cachedUsd = m.customerPricingUsd?.cachedInputPerMillion ?? (m.pricing.cachedInputPerMillion ? m.pricing.cachedInputPerMillion / paisePerUsd : undefined);
   const curl = `curl ${apiBase}/v1/chat/completions \\
   -H "Authorization: Bearer $PROROUTER_API_KEY" \\
   -H "Content-Type: application/json" \\
@@ -186,7 +193,7 @@ const response = await client.chat.completions.create({
           <div className="rounded-xl border border-line bg-panel p-4">
             <div className="text-[12px] text-mut">Access &amp; Billing</div>
             <div className="mt-1 font-mono text-lg font-semibold text-good">{m.isFree ? "1M Free / Day" : "Pay-As-You-Go"}</div>
-            <div className="mt-0.5 font-mono text-[11px] text-mut2">₹85.00 INR = $1.00 USD</div>
+            <div className="mt-0.5 font-mono text-[11px] text-mut2">₹{usdToInrRate.toFixed(2)} INR = $1.00 USD</div>
           </div>
         </div>
 

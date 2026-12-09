@@ -80,12 +80,13 @@ export default function ActivityPage() {
     void load();
   }, [load]);
 
-  // Live auto-refresh polling every 10 seconds
+  // Live auto-refresh polling every 20 seconds when visible
   useEffect(() => {
     if (!autoRefresh) return;
     const interval = setInterval(() => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
       void load(true);
-    }, 10000);
+    }, 20_000);
     return () => clearInterval(interval);
   }, [autoRefresh, load]);
 
@@ -157,45 +158,66 @@ export default function ActivityPage() {
       </div>
 
       {/* Live Metrics Ribbon */}
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-        <Card className="card-hover-lift p-3.5">
-          <div className="flex items-center justify-between text-[11px] uppercase tracking-wide text-mut2">
-            <span>Gateway Uptime</span>
-            <Zap className="size-3.5 text-accent" />
-          </div>
-          <div className="mt-1 font-mono text-lg font-semibold text-fg">99.99%</div>
-          <div className="text-[11px] text-good">Zero-downtime routing</div>
-        </Card>
+      {(() => {
+        const loaded = items ?? [];
+        const successCount = loaded.filter((i) => i.status === "success").length;
+        const successPct = loaded.length > 0 ? `${((successCount / loaded.length) * 100).toFixed(1)}%` : "—";
+        const ttftValues = loaded.map((i) => i.ttftMs).filter((v): v is number => typeof v === "number" && v > 0);
+        const latValues = loaded.map((i) => i.latencyMs).filter((v): v is number => typeof v === "number" && v > 0);
+        const avgTtft = ttftValues.length > 0 ? Math.round(ttftValues.reduce((a, b) => a + b, 0) / ttftValues.length) : null;
+        const avgLat = latValues.length > 0 ? Math.round(latValues.reduce((a, b) => a + b, 0) / latValues.length) : null;
+        const totalTokensWindow = loaded.reduce((a, i) => a + (i.totalTokens || 0), 0);
 
-        <Card className="card-hover-lift p-3.5">
-          <div className="flex items-center justify-between text-[11px] uppercase tracking-wide text-mut2">
-            <span>Avg Latency</span>
-            <Clock className="size-3.5 text-accent" />
-          </div>
-          <div className="mt-1 font-mono text-lg font-semibold text-fg">~195ms</div>
-          <div className="text-[11px] text-mut">TokenJuice DeepSeek TTFT</div>
-        </Card>
+        return (
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <Card className="card-hover-lift p-3.5">
+              <div className="flex items-center justify-between text-[11px] uppercase tracking-wide text-mut2">
+                <span>Success Rate</span>
+                <Zap className="size-3.5 text-accent" />
+              </div>
+              <div className="mt-1 font-mono text-lg font-semibold text-fg tabular-nums">{successPct}</div>
+              <div className="text-[11px] text-good">
+                {loaded.length > 0 ? `${successCount}/${loaded.length} recent calls` : "No calls in filter"}
+              </div>
+            </Card>
 
-        <Card className="card-hover-lift p-3.5">
-          <div className="flex items-center justify-between text-[11px] uppercase tracking-wide text-mut2">
-            <span>Requests Logged</span>
-            <Activity className="size-3.5 text-accent" />
-          </div>
-          <div className="mt-1 font-mono text-lg font-semibold text-fg">
-            {total.toLocaleString("en-IN")}
-          </div>
-          <div className="text-[11px] text-mut">Telemetry events</div>
-        </Card>
+            <Card className="card-hover-lift p-3.5">
+              <div className="flex items-center justify-between text-[11px] uppercase tracking-wide text-mut2">
+                <span>{avgTtft !== null ? "Avg TTFT" : "Avg Latency"}</span>
+                <Clock className="size-3.5 text-accent" />
+              </div>
+              <div className="mt-1 font-mono text-lg font-semibold text-fg tabular-nums">
+                {avgTtft !== null ? `${avgTtft}ms` : avgLat !== null ? `${avgLat}ms` : "—"}
+              </div>
+              <div className="text-[11px] text-mut">
+                {avgTtft !== null && avgLat !== null ? `End-to-end avg ${avgLat}ms` : "Measured per request"}
+              </div>
+            </Card>
 
-        <Card className="card-hover-lift p-3.5">
-          <div className="flex items-center justify-between text-[11px] uppercase tracking-wide text-mut2">
-            <span>Daily Free Quota</span>
-            <Sparkles className="size-3.5 text-accent" />
+            <Card className="card-hover-lift p-3.5">
+              <div className="flex items-center justify-between text-[11px] uppercase tracking-wide text-mut2">
+                <span>Requests Logged</span>
+                <Activity className="size-3.5 text-accent" />
+              </div>
+              <div className="mt-1 font-mono text-lg font-semibold text-fg tabular-nums">
+                {total.toLocaleString("en-IN")}
+              </div>
+              <div className="text-[11px] text-mut">Matching current filter</div>
+            </Card>
+
+            <Card className="card-hover-lift p-3.5">
+              <div className="flex items-center justify-between text-[11px] uppercase tracking-wide text-mut2">
+                <span>Tokens (Page)</span>
+                <Sparkles className="size-3.5 text-accent" />
+              </div>
+              <div className="mt-1 font-mono text-lg font-semibold text-good tabular-nums">
+                {totalTokensWindow.toLocaleString("en-IN")}
+              </div>
+              <div className="text-[11px] text-mut2">Across {loaded.length} visible traces</div>
+            </Card>
           </div>
-          <div className="mt-1 font-mono text-lg font-semibold text-good">1M Tokens</div>
-          <div className="text-[11px] text-mut2">DeepSeek & Qwen 27B</div>
-        </Card>
-      </div>
+        );
+      })()}
 
       {error && (
         <div className="rounded-xl border border-bad/30 bg-bad/10 p-4 text-sm text-bad" role="alert">

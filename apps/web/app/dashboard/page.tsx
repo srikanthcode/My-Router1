@@ -12,9 +12,9 @@ import {
   KeyRound,
   Layers,
   RefreshCw,
-  Users,
 } from "lucide-react";
 import { api, ApiError, cx } from "@/lib/api";
+import { DEFAULT_USD_TO_INR_RATE } from "@/lib/pricing-engine";
 import { useSession } from "@/components/DashboardShell";
 import { useDashboardEvents } from "@/lib/useDashboardEvents";
 import { Badge, Button, Card, Skeleton } from "@/components/ui";
@@ -43,6 +43,7 @@ interface OverviewTelemetry {
   month?: { requests: number; tokens: number; costPaise: number };
   today?: { requests: number; tokens: number; costPaise: number };
   avgLatencySec?: number;
+  usdToInrRate?: number;
   models?: ModelUsage[];
   dailySeries?: DailySeriesItem[];
   activeDaysCount?: number;
@@ -93,12 +94,29 @@ export default function DashboardOverviewPage() {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [metricTab, setMetricTab] = useState<"spend" | "requests" | "tokens">("requests");
   const [unitMode, setUnitMode] = useState<"count" | "percent">("count");
-  const [selectedUserFilter, setSelectedUserFilter] = useState("All users");
-  const [selectedKeyFilter, setSelectedKeyFilter] = useState("All API keys");
+  const [userKeys, setUserKeys] = useState<Array<{ id: string; name: string; prefix: string }>>([]);
+  const [selectedKeyId, setSelectedKeyId] = useState<string>("");
   const [selectedModelFilter, setSelectedModelFilter] = useState("By Model");
   const [selectedTimeFilter, setSelectedTimeFilter] = useState("This month");
   const [activeDropdown, setActiveDropdown] = useState<string | null>(null);
   const filtersRef = useRef<HTMLDivElement>(null);
+
+  const selectedKeyLabel = useMemo(() => {
+    if (!selectedKeyId) return "All API keys";
+    const found = userKeys.find((k) => k.id === selectedKeyId);
+    return found ? `${found.name} (${found.prefix})` : "Selected key";
+  }, [selectedKeyId, userKeys]);
+
+  const buildOverviewQuery = () => {
+    const query = new URLSearchParams({ time: selectedTimeFilter });
+    if (selectedModelFilter && selectedModelFilter !== "By Model") {
+      query.set("model", selectedModelFilter);
+    }
+    if (selectedKeyId) {
+      query.set("apiKeyId", selectedKeyId);
+    }
+    return query.toString();
+  };
 
   useEffect(() => {
     function onDocClick(e: MouseEvent) {
@@ -117,12 +135,18 @@ export default function DashboardOverviewPage() {
     };
   }, []);
 
+  useEffect(() => {
+    api<{ items?: Array<{ id: string; name: string; prefix: string; revokedAt?: string | null }> }>("/keys")
+      .then((res) => {
+        if (Array.isArray(res?.items)) {
+          setUserKeys(res.items.filter((k) => !k.revokedAt));
+        }
+      })
+      .catch(() => { });
+  }, []);
+
   const fetchOverview = async () => {
-    const query = new URLSearchParams({
-      time: selectedTimeFilter,
-      model: selectedModelFilter,
-    });
-    const res = await api<OverviewTelemetry>(`/dashboard/overview?${query.toString()}`);
+    const res = await api<OverviewTelemetry>(`/dashboard/overview?${buildOverviewQuery()}`);
     setTelemetry(res);
     setErrorMsg(null);
     setLoading(false);
@@ -134,11 +158,7 @@ export default function DashboardOverviewPage() {
 
     async function loadData() {
       try {
-        const query = new URLSearchParams({
-          time: selectedTimeFilter,
-          model: selectedModelFilter,
-        });
-        const res = await api<OverviewTelemetry>(`/dashboard/overview?${query.toString()}`);
+        const res = await api<OverviewTelemetry>(`/dashboard/overview?${buildOverviewQuery()}`);
         if (!isCancelled) {
           setTelemetry(res);
           setErrorMsg(null);
@@ -153,7 +173,10 @@ export default function DashboardOverviewPage() {
     }
 
     void loadData();
-    const interval = setInterval(loadData, 5000);
+    const interval = setInterval(() => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      void loadData();
+    }, 30_000);
     const onFocus = () => void loadData();
     window.addEventListener("focus", onFocus);
     return () => {
@@ -161,7 +184,7 @@ export default function DashboardOverviewPage() {
       clearInterval(interval);
       window.removeEventListener("focus", onFocus);
     };
-  }, [refresh, selectedTimeFilter, selectedModelFilter]);
+  }, [refresh, selectedTimeFilter, selectedModelFilter, selectedKeyId]);
 
   useDashboardEvents((evt) => {
     if (
@@ -176,7 +199,8 @@ export default function DashboardOverviewPage() {
 
   const spendFormatted = useMemo(() => {
     const cost = telemetry?.month?.costPaise ?? 0;
-    const usd = cost > 0 ? cost / 8500 : 0;
+    const rate = telemetry?.usdToInrRate ?? DEFAULT_USD_TO_INR_RATE;
+    const usd = cost > 0 ? cost / (rate * 100) : 0;
     return `$${usd.toFixed(2)}`;
   }, [telemetry]);
 
@@ -269,39 +293,6 @@ export default function DashboardOverviewPage() {
         </div>
 
         <div ref={filtersRef} className="flex flex-wrap items-center gap-2">
-          {/* Users */}
-          <div className="relative">
-            <button
-              type="button"
-              onClick={() => setActiveDropdown(activeDropdown === "users" ? null : "users")}
-              className="flex cursor-pointer items-center gap-2 rounded-lg border border-line2 bg-panel px-3 py-1.5 text-xs font-medium text-fg hover:border-accent/40 transition-colors"
-            >
-              <Users className="size-3.5 text-mut" />
-              <span>{selectedUserFilter}</span>
-              <ChevronDown className="size-3 text-mut2" />
-            </button>
-            {activeDropdown === "users" && (
-              <div className="absolute right-0 z-30 mt-1 w-44 rounded-lg border border-line2 bg-panel2 py-1 shadow-xl">
-                {["All users", me?.user?.email || "Personal account", "Service accounts"].map((opt) => (
-                  <button
-                    key={opt}
-                    type="button"
-                    onClick={() => {
-                      setSelectedUserFilter(opt);
-                      setActiveDropdown(null);
-                    }}
-                    className={cx(
-                      "w-full cursor-pointer px-3 py-1.5 text-left text-xs transition",
-                      selectedUserFilter === opt ? "bg-accent/10 font-semibold text-accent" : "text-mut hover:bg-white/[0.04] hover:text-fg",
-                    )}
-                  >
-                    {opt}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-
           {/* Keys */}
           <div className="relative">
             <button
@@ -310,25 +301,38 @@ export default function DashboardOverviewPage() {
               className="flex cursor-pointer items-center gap-2 rounded-lg border border-line2 bg-panel px-3 py-1.5 text-xs font-medium text-fg hover:border-accent/40 transition-colors"
             >
               <KeyRound className="size-3.5 text-mut" />
-              <span>{selectedKeyFilter}</span>
+              <span className="max-w-[160px] truncate">{selectedKeyLabel}</span>
               <ChevronDown className="size-3 text-mut2" />
             </button>
             {activeDropdown === "keys" && (
-              <div className="absolute right-0 z-30 mt-1 w-44 rounded-lg border border-line2 bg-panel2 py-1 shadow-xl">
-                {["All API keys", "Default Key", "Test Key"].map((opt) => (
+              <div className="absolute right-0 z-30 mt-1 max-h-60 w-56 overflow-y-auto rounded-lg border border-line2 bg-panel2 py-1 shadow-xl">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedKeyId("");
+                    setActiveDropdown(null);
+                  }}
+                  className={cx(
+                    "w-full cursor-pointer px-3 py-1.5 text-left text-xs transition",
+                    !selectedKeyId ? "bg-accent/10 font-semibold text-accent" : "text-mut hover:bg-white/[0.04] hover:text-fg",
+                  )}
+                >
+                  All API keys
+                </button>
+                {userKeys.map((k) => (
                   <button
-                    key={opt}
+                    key={k.id}
                     type="button"
                     onClick={() => {
-                      setSelectedKeyFilter(opt);
+                      setSelectedKeyId(k.id);
                       setActiveDropdown(null);
                     }}
                     className={cx(
-                      "w-full cursor-pointer px-3 py-1.5 text-left text-xs transition",
-                      selectedKeyFilter === opt ? "bg-accent/10 font-semibold text-accent" : "text-mut hover:bg-white/[0.04] hover:text-fg",
+                      "w-full cursor-pointer truncate px-3 py-1.5 text-left text-xs transition",
+                      selectedKeyId === k.id ? "bg-accent/10 font-semibold text-accent" : "text-mut hover:bg-white/[0.04] hover:text-fg",
                     )}
                   >
-                    {opt}
+                    {k.name} <span className="font-mono text-[10px] text-mut2">({k.prefix})</span>
                   </button>
                 ))}
               </div>
@@ -577,7 +581,10 @@ export default function DashboardOverviewPage() {
         </div>
 
         <div className="overflow-x-auto">
-          <div className="relative mt-2 h-72 min-w-[340px] w-full pt-4">
+          <div
+            className="relative mt-2 h-72 w-full pt-4"
+            style={{ minWidth: `${Math.max(340, dailySeries.length * 52)}px` }}
+          >
             <div className="pointer-events-none absolute inset-x-0 inset-y-0 flex flex-col justify-between pb-8 pr-2">
               {[maxSeriesValue, maxSeriesValue * 0.75, maxSeriesValue * 0.5, maxSeriesValue * 0.25, 0].map((tick, i) => (
                 <div key={i} className="flex items-center gap-3">
@@ -593,7 +600,10 @@ export default function DashboardOverviewPage() {
               ))}
             </div>
 
-            <div className="relative z-10 ml-12 grid h-[calc(100%-32px)] grid-cols-4 items-end gap-4">
+            <div
+              className="relative z-10 ml-12 grid h-[calc(100%-32px)] items-end gap-2 sm:gap-4"
+              style={{ gridTemplateColumns: `repeat(${Math.max(1, dailySeries.length)}, minmax(24px, 1fr))` }}
+            >
               {dailySeries.map((day, idx) => {
                 const dayTotal =
                   metricTab === "tokens"
@@ -609,7 +619,7 @@ export default function DashboardOverviewPage() {
                   <div key={day.dateKey || idx} className="flex h-full flex-col items-center justify-end">
                     {dayTotal > 0 ? (
                       <div
-                        className="flex w-12 sm:w-20 md:w-28 flex-col overflow-hidden rounded-t transition-all hover:opacity-90"
+                        className="flex w-full max-w-[4.5rem] flex-col overflow-hidden rounded-t transition-all hover:opacity-90"
                         style={{ height: `${Math.max(8, barHeightPercent)}%` }}
                       >
                         {breakdownEntries.map(([modelId, stat], segIdx) => {
@@ -634,18 +644,21 @@ export default function DashboardOverviewPage() {
                         })}
                       </div>
                     ) : (
-                      <div className="h-1 w-10 rounded-full bg-line" />
+                      <div className="h-1 w-6 sm:w-10 rounded-full bg-line" />
                     )}
                   </div>
                 );
               })}
             </div>
 
-            <div className="ml-12 grid grid-cols-4 gap-4 pt-2 text-center">
+            <div
+              className="ml-12 grid gap-2 pt-2 text-center sm:gap-4"
+              style={{ gridTemplateColumns: `repeat(${Math.max(1, dailySeries.length)}, minmax(24px, 1fr))` }}
+            >
               {dailySeries.map((day, idx) => (
                 <span
                   key={day.dateKey || idx}
-                  className={cx("text-xs", idx === dailySeries.length - 1 ? "font-medium text-fg" : "text-mut2")}
+                  className={cx("truncate text-[11px] sm:text-xs", idx === dailySeries.length - 1 ? "font-medium text-fg" : "text-mut2")}
                 >
                   {day.dateLabel}
                 </span>

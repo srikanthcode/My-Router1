@@ -10,20 +10,27 @@ export const metadata: Metadata = {
 
 const releases = [
   {
-    version: "0.1.0",
-    date: "8 October 2026",
+    version: "0.2.0",
+    date: "December 2026",
     tag: "Current",
     tone: "accent" as const,
     items: [
-      "Unified OpenAI-compatible API at /v1/chat/completions with streaming, tool calls and JSON mode.",
-      "Smart routing with health-aware provider fallback and per-model route priorities.",
-      "Free model tier with a real request queue, per-plan rate limits and queue priority.",
-      "Prepaid INR wallet with an immutable ledger, admin-configurable credit packages and bonus credit.",
-      "Razorpay checkout with signature-verified, idempotent webhooks — wallet credited exactly once.",
-      "Astra promotion: referral codes, redemption, entitlements and a 7-day trial.",
-      "Dashboard with overview, API keys, activity log, request inspector, usage analytics, wallet, referrals and settings.",
-      "Public model catalogue, provider directory, rankings, pricing and live status page.",
-      "Per-request cost reporting and request ids on every response for tracing.",
+      "Unified OpenAI (/v1/chat/completions, /v1/responses) and Anthropic (/v1/messages) compatible APIs with streaming, thinking blocks, tool calls, and JSON mode.",
+      "500+ curated model catalog with smart health-aware provider fallback, per-model route priorities, and real-time TTFT diagnostics.",
+      "Daily Free Tier providing 1,000,000 free tokens/day (resetting midnight IST) across DeepSeek V4.1 Flash and Qwen3.8-27B.",
+      "AI Text Combo subscription (₹199/mo with ₹100 metered allowance) and prepaid INR/USD wallet starting from ₹1 via Razorpay UPI & cards.",
+      "Idempotent Razorpay checkout & signature-verified webhooks with automated reconciliation and immutable ledger entries.",
+      "Dashboard with real-time overview, API key management (allowlists, spend caps, rotation), activity log, request inspector, usage analytics, and referrals.",
+    ],
+  },
+  {
+    version: "0.1.0",
+    date: "October 2026",
+    tag: "Initial",
+    tone: "neutral" as const,
+    items: [
+      "Initial launch of the ProRouter API gateway, public model directory, and developer dashboard.",
+      "Per-request cost reporting and request IDs across all completions for tracing.",
     ],
   },
 ];

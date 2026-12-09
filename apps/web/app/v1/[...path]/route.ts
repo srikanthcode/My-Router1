@@ -319,6 +319,20 @@ const DEFAULT_GATEWAY_BASE = "https://api.tokenjuice.ai/v1";
 const GATEWAY_BASE = (process.env.PROVIDER_PROROUTER_GATEWAY_BASE_URL || DEFAULT_GATEWAY_BASE).replace(/\/+$/, "");
 const GATEWAY_MODEL = process.env.PROVIDER_PROROUTER_GATEWAY_MODEL || "deepseek-ai/DeepSeek-V4.1-Flash-1017";
 
+function isGatewayModelMatch(requestedRawModel: string): boolean {
+  const req = (requestedRawModel || "").trim().toLowerCase();
+  const gw = GATEWAY_MODEL.trim().toLowerCase();
+  if (!req) return true;
+  if (req === gw) return true;
+  const reqBase = req.split("/").pop() || req;
+  const gwBase = gw.split("/").pop() || gw;
+  if (reqBase === gwBase) return true;
+  if (gwBase.includes("deepseek-v4.1-flash") && (reqBase === "deepseek-v4.1-flash" || reqBase === "pr-echo")) {
+    return true;
+  }
+  return false;
+}
+
 // Read API keys dynamically from environment variable (comma, semicolon, or space-separated)
 export function getGatewayKeyPool(): string[] {
   const envVal = process.env.PROVIDER_PROROUTER_GATEWAY_API_KEY || process.env.PROROUTER_GATEWAY_KEYS || "";
@@ -1878,7 +1892,7 @@ async function streamGateway(
   };
 
   // ── Engine 1: Primary Gateway Engine ──
-  if (isGatewayAvailable()) {
+  if (isGatewayAvailable() && isGatewayModelMatch(requestedRawModel)) {
     try {
       const upstreamUrl = `${GATEWAY_BASE.replace(/\/+$/, "")}/chat/completions`;
       const upstreamBody = buildUpstreamOpenAiBody(payload, effectiveMessages, GATEWAY_MODEL, true);
@@ -1999,22 +2013,28 @@ export function isDemoGatewayEnabled(): boolean {
   const raw = (process.env.PROROUTER_ENABLE_DEMO_GATEWAY || "").trim().toLowerCase();
   if (raw === "true" || raw === "1" || raw === "yes") return true;
   if (raw === "false" || raw === "0" || raw === "no") return false;
-  // If no external Fastify backend is configured, default the built-in gateway to enabled
-  // so standalone cloud deployments (e.g. Vercel) and development stay fully functional.
-  return !isExternalBackendAvailable() || process.env.NODE_ENV !== "production";
+  // Disable unauthenticated demo gateway in production unless explicitly enabled
+  return process.env.NODE_ENV !== "production";
 }
 
 export function getCallerCredential(req: NextRequest): {
   apiKey: string | null;
   hasSession: boolean;
+  hasValidSession: boolean;
 } {
   const bearer = (req.headers.get("authorization") || "").replace(/^Bearer\s+/i, "").trim();
   const headerKey = (req.headers.get("x-api-key") || "").trim();
   const apiKey = [headerKey, bearer].find((candidate) => candidate && candidate !== DEMO_PLACEHOLDER_KEY) || null;
   const cookie = req.headers.get("cookie") || "";
   const sessionMatch = cookie.match(/(?:^|;\s*)uno_session=([^;]+)/);
-  const hasSession = Boolean(sessionMatch && sessionMatch[1].trim());
-  return { apiKey, hasSession };
+  const sessionToken = sessionMatch ? sessionMatch[1].trim() : "";
+  const hasSession = Boolean(sessionToken);
+  const hasValidSession = Boolean(
+    sessionToken &&
+      sessionToken.length >= 32 &&
+      (/^[A-Za-z0-9_-]{32,128}$/.test(sessionToken) || /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(sessionToken)),
+  );
+  return { apiKey, hasSession, hasValidSession };
 }
 
 function backendEndpoint(subpath: string, search: string): string | null {
@@ -2024,24 +2044,40 @@ function backendEndpoint(subpath: string, search: string): string | null {
   return `${prefix}/${subpath.replace(/^\/+/, "")}${search}`;
 }
 
-function backendProxyHeaders(req: NextRequest): Headers {
+function backendProxyHeaders(req: NextRequest, preserveAnthropic = false): Headers {
   const headers = new Headers();
   for (const [name, value] of req.headers) {
     const key = name.toLowerCase();
     if (HOP_BY_HOP_HEADERS.has(key)) continue;
-    if (key === "x-api-key" || key === "anthropic-version" || key === "content-length") continue;
+    if (key === "content-length") continue;
+    if (!preserveAnthropic && (key === "x-api-key" || key === "anthropic-version")) continue;
     headers.set(name, value);
   }
   const bearer = (req.headers.get("authorization") || "").replace(/^Bearer\s+/i, "").trim();
   const headerKey = (req.headers.get("x-api-key") || "").trim();
-  const key = headerKey && headerKey !== DEMO_PLACEHOLDER_KEY
-    ? headerKey
-    : bearer && bearer !== DEMO_PLACEHOLDER_KEY
-      ? bearer
-      : "";
-  if (key) headers.set("authorization", `Bearer ${key}`);
-  else headers.delete("authorization");
-  headers.set("content-type", "application/json");
+  if (preserveAnthropic) {
+    if (headerKey === DEMO_PLACEHOLDER_KEY) headers.delete("x-api-key");
+    if (bearer === DEMO_PLACEHOLDER_KEY) headers.delete("authorization");
+    if (!headers.has("authorization") && !headers.has("x-api-key")) {
+      const key = headerKey && headerKey !== DEMO_PLACEHOLDER_KEY
+        ? headerKey
+        : bearer && bearer !== DEMO_PLACEHOLDER_KEY
+          ? bearer
+          : "";
+      if (key) headers.set("authorization", `Bearer ${key}`);
+    }
+  } else {
+    const key = headerKey && headerKey !== DEMO_PLACEHOLDER_KEY
+      ? headerKey
+      : bearer && bearer !== DEMO_PLACEHOLDER_KEY
+        ? bearer
+        : "";
+    if (key) headers.set("authorization", `Bearer ${key}`);
+    else headers.delete("authorization");
+  }
+  if (!headers.has("content-type")) {
+    headers.set("content-type", "application/json");
+  }
   return headers;
 }
 
@@ -2114,19 +2150,30 @@ async function fetchBackendWithWakeRetry(
 
 async function proxyToBackend(req: NextRequest, subpath: string): Promise<Response> {
   const target = backendEndpoint(subpath, req.nextUrl.search);
+  const isAnthropicPath = subpath === "messages" || subpath.startsWith("messages/");
   if (!target) {
-    return openAiGatewayError(503, "Backend API is not configured.", "provider_unavailable");
+    return isAnthropicPath
+      ? anthropicErrorResponse(503, "Backend API is not configured.", "api_error")
+      : openAiGatewayError(503, "Backend API is not configured.", "provider_unavailable");
   }
   let upstream: Response;
   try {
     const method = req.method;
     const bodyBuffer = method === "GET" || method === "HEAD" ? undefined : await req.arrayBuffer();
-    upstream = await fetchBackendWithWakeRetry(target, method, backendProxyHeaders(req), bodyBuffer, req.signal);
+    upstream = await fetchBackendWithWakeRetry(
+      target,
+      method,
+      backendProxyHeaders(req, isAnthropicPath),
+      bodyBuffer,
+      req.signal,
+    );
   } catch {
-    return openAiGatewayError(503, "Backend API is unavailable. Please retry shortly.", "provider_unavailable");
+    return isAnthropicPath
+      ? anthropicErrorResponse(503, "Backend API is unavailable. Please retry shortly.", "api_error")
+      : openAiGatewayError(503, "Backend API is unavailable. Please retry shortly.", "provider_unavailable");
   }
   const headers = new Headers(CORS_HEADERS);
-  for (const name of ["content-type", "x-request-id", "x-prorouter-usage-source", "retry-after"]) {
+  for (const name of ["content-type", "x-request-id", "request-id", "anthropic-request-id", "x-prorouter-usage-source", "retry-after"]) {
     const value = upstream.headers.get(name);
     if (value) headers.set(name, value);
   }
@@ -2615,7 +2662,7 @@ export async function handleV1(req: NextRequest, rawPath: string[]) {
     const useBackend = Boolean(credential.apiKey) || credential.hasSession;
 
     if (useBackend && isExternalBackendAvailable()) {
-      if (subpath === "messages") return proxyAnthropicMessages(req);
+      if (subpath === "messages") return proxyToBackend(req, "messages");
       if (subpath === "messages/count_tokens" || subpath === "count_tokens") return proxyToBackend(req, "messages/count_tokens");
       return proxyToBackend(req, subpath);
     }
@@ -2626,21 +2673,19 @@ export async function handleV1(req: NextRequest, rawPath: string[]) {
           ? anthropicErrorResponse(503, "Backend API is not configured.", "api_error")
           : openAiGatewayError(503, "Backend API is not configured.", "provider_unavailable");
       }
-      if (!credential.apiKey && !credential.hasSession) {
-        return subpath === "messages" || subpath === "messages/count_tokens" || subpath === "count_tokens"
-          ? anthropicErrorResponse(401, "Authentication required. Provide a ProRouter API key via x-api-key or Authorization: Bearer.")
-          : openAiGatewayError(401, "Authentication required. Provide a ProRouter API key.", "unauthenticated");
-      }
+      return subpath === "messages" || subpath === "messages/count_tokens" || subpath === "count_tokens"
+        ? anthropicErrorResponse(401, "Authentication required. Provide a ProRouter API key via x-api-key or Authorization: Bearer.")
+        : openAiGatewayError(401, "Authentication required. Provide a ProRouter API key.", "unauthenticated");
     }
   }
 
   // ── 1. GET /v1/models (Lists all available Pro Router models) ──
-  // Authenticated API-key callers see the backend catalog so the list matches
-  // what their key can actually use. Anonymous/demo callers keep the local
+  // Authenticated API-key and valid session callers see the backend catalog so the list matches
+  // what their key/session can actually use. Anonymous/demo callers keep the local
   // catalog so the playground works without a backend.
   if (subpath === "models" && req.method === "GET") {
     const credential = getCallerCredential(req);
-    if (credential.apiKey && isExternalBackendAvailable()) {
+    if ((credential.apiKey || credential.hasValidSession) && isExternalBackendAvailable()) {
       return proxyToBackend(req, "models");
     }
     const profileBySlug = new Map(MODEL_PROFILES_500.map((p) => [p.slug.toLowerCase(), p]));
@@ -2648,8 +2693,8 @@ export async function handleV1(req: NextRequest, rawPath: string[]) {
       const profile = profileBySlug.get(m.id.toLowerCase());
       const inputUsd = m.pricing?.input_usd_per_million ?? 0.20;
       const outputUsd = m.pricing?.output_usd_per_million ?? 0.80;
-      const inrInputPaise = Math.round(inputUsd * 85.0 * 100);
-      const inrOutputPaise = Math.round(outputUsd * 85.0 * 100);
+      const inrInputPaise = Math.round(inputUsd * 97.0 * 100);
+      const inrOutputPaise = Math.round(outputUsd * 97.0 * 100);
       const contextWin = profile?.contextWindow || (m as any).context_window || (m as any).contextWindow || 128000;
       const maxOut = profile?.maxOutputTokens || (m as any).max_output_tokens || (m as any).maxOutputTokens || 16384;
       const supportsTools = profile ? Boolean(profile.capabilities?.toolCalls) : true;
@@ -2700,7 +2745,7 @@ export async function handleV1(req: NextRequest, rawPath: string[]) {
   // ── 2. GET /v1/models/:modelId (Inspection for client tools) ──
   if (subpath.startsWith("models/") && req.method === "GET") {
     const credential = getCallerCredential(req);
-    if (credential.apiKey && isExternalBackendAvailable()) {
+    if ((credential.apiKey || credential.hasValidSession) && isExternalBackendAvailable()) {
       return proxyToBackend(req, subpath);
     }
     const requestedId = subpath.slice("models/".length).trim();
@@ -2807,12 +2852,16 @@ export async function handleV1(req: NextRequest, rawPath: string[]) {
       }
     }
 
-    // Check Free Playground limit (10 requests per user/IP for free users; Pay-As-You-Go users unlimited)
+    // Check Free Playground limit (10 requests per user/IP for unauthenticated/guest callers)
     const authHeader = req.headers.get("authorization") || req.headers.get("x-api-key") || "";
     const clientKey = authHeader.replace(/^Bearer\s+/i, "").trim();
     const isDefaultPlaygroundKey = !clientKey || clientKey === "pro_sk_live_playground_default";
     const caller = resolveBuiltinCaller(req, isDefaultPlaygroundKey ? null : clientKey);
     const reqStartedAt = Date.now();
+
+    if (process.env.NODE_ENV === "production" && !isDefaultPlaygroundKey && !caller.userId) {
+      return openAiGatewayError(401, "Invalid API key provided.", "invalid_api_key");
+    }
 
     // Phase 5: Check if requested model qualifies for Permanent Daily Free-Token Entitlement
     // Exactly the 2 designated models: DeepSeek V4.1 Flash & Qwen 27B (qwen3.8-27b)
@@ -2821,7 +2870,7 @@ export async function handleV1(req: NextRequest, rawPath: string[]) {
       reqModelLower.includes("qwen3.8") ||
       reqModelLower.includes("qwen3.2-27b");
 
-    if (isDefaultPlaygroundKey) {
+    if (!caller.userId) {
       const forwarded = req.headers.get("x-forwarded-for") || req.headers.get("x-real-ip") || "unknown";
       const clientIp = forwarded.split(",")[0].trim();
       const now = Date.now();
@@ -2934,7 +2983,7 @@ export async function handleV1(req: NextRequest, rawPath: string[]) {
       (Array.isArray(payload.functions) && payload.functions.length > 0);
 
     // 1. Primary Gateway Engine
-    if (isGatewayAvailable()) {
+    if (isGatewayAvailable() && isGatewayModelMatch(requestedRawModel)) {
       try {
         const upstreamUrl = `${GATEWAY_BASE.replace(/\/+$/, "")}/chat/completions`;
         const { res: upstreamRes } = await fetchGatewayWithRetry(
@@ -3230,6 +3279,31 @@ export async function handleV1(req: NextRequest, rawPath: string[]) {
     const requestedRawModel = typeof anthropicPayload.model === "string" && anthropicPayload.model.trim()
       ? anthropicPayload.model.trim()
       : "deepseek-v4.1-flash";
+
+    if (process.env.NODE_ENV === "production" && !isDefaultAnthropicPlaygroundKey && !caller.userId) {
+      return anthropicErrorResponse(401, "Invalid API key provided.");
+    }
+
+    const reqModelLower = requestedRawModel.toLowerCase();
+    const isDailyFreeModel =
+      reqModelLower.includes("deepseek-v4.1") ||
+      reqModelLower.includes("qwen3.8") ||
+      reqModelLower.includes("qwen3.2-27b");
+
+    if (!caller.userId && !isDailyFreeModel) {
+      const forwarded = req.headers.get("x-forwarded-for") || req.headers.get("x-real-ip") || "unknown";
+      const clientIp = forwarded.split(",")[0].trim();
+      const now = Date.now();
+      let usage = freePlaygroundIpUsage.get(clientIp);
+      if (!usage || (now - usage.lastReset) > ONE_DAY_MS) {
+        usage = { count: 0, lastReset: now };
+        freePlaygroundIpUsage.set(clientIp, usage);
+      }
+      if (usage.count >= FREE_PLAYGROUND_LIMIT) {
+        return anthropicErrorResponse(402, `Free playground limit reached (${FREE_PLAYGROUND_LIMIT}/${FREE_PLAYGROUND_LIMIT}). Please sign in at https://www.prorouter.in/dashboard/billing.`, "rate_limit_error");
+      }
+      usage.count += 1;
+    }
     const isStreaming = anthropicPayload.stream === true;
     const msgId = "msg_" + Math.random().toString(36).slice(2, 14);
     const createdTimestamp = Math.floor(Date.now() / 1000);
@@ -3644,7 +3718,7 @@ export async function handleV1(req: NextRequest, rawPath: string[]) {
       }, { headers: modelHonestyHeaders(requestedRawModel, servedModel) });
     };
 
-    if (isGatewayAvailable()) {
+    if (isGatewayAvailable() && isGatewayModelMatch(requestedRawModel)) {
       try {
         const upstreamUrl = `${GATEWAY_BASE.replace(/\/+$/, "")}/chat/completions`;
         const { res: upstreamRes } = await fetchGatewayWithRetry(
@@ -3793,13 +3867,13 @@ export async function handleV1(req: NextRequest, rawPath: string[]) {
   );
 }
 
-export async function GET(req: NextRequest, { params }: { params: Promise<{ path: string[] }> | { path: string[] } }) {
-  const { path } = await Promise.resolve(params);
+export async function GET(req: NextRequest, { params }: { params: Promise<{ path: string[] }> }) {
+  const { path } = await params;
   return handleV1(req, path || []);
 }
 
-export async function POST(req: NextRequest, { params }: { params: Promise<{ path: string[] }> | { path: string[] } }) {
-  const { path } = await Promise.resolve(params);
+export async function POST(req: NextRequest, { params }: { params: Promise<{ path: string[] }> }) {
+  const { path } = await params;
   return handleV1(req, path || []);
 }
 

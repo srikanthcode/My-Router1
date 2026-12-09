@@ -125,10 +125,17 @@ export default async function LandingPage() {
     fetchJson<PlatformStats>("/public/stats"),
   ]);
   const models = modelsRes?.items && modelsRes.items.length > 0 ? modelsRes.items : DEFAULT_MODELS.slice(0, 8);
-  const initialStats: PlatformStats =
+  const hasExternalBackend = Boolean(
+    process.env.API_BASE_URL &&
+      !process.env.API_BASE_URL.includes("127.0.0.1") &&
+      !process.env.API_BASE_URL.includes("localhost"),
+  );
+  const initialStats: PlatformStats | null =
     statsRes && statsRes.today && statsRes.allTime
       ? statsRes
-      : getPlatformStats(getRegisteredBuiltinUserCount());
+      : hasExternalBackend || process.env.NODE_ENV === "production"
+        ? null
+        : getPlatformStats(getRegisteredBuiltinUserCount());
 
   const faqJsonLd = {
     "@context": "https://schema.org",

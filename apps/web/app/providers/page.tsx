@@ -3,7 +3,7 @@ import type { Metadata } from "next";
 import { ArrowRight, ServerOff } from "lucide-react";
 import { PageHeader, PublicShell } from "@/components/PublicShell";
 import { Badge, EmptyState } from "@/components/ui";
-import { fetchJson, DEFAULT_PROVIDERS, type ProviderSummary } from "@/lib/server-api";
+import { fetchJson, unwrapProviders, DEFAULT_PROVIDERS, type ProvidersApiResponse } from "@/lib/server-api";
 
 export const metadata: Metadata = {
   title: "Supported AI Providers — OpenAI, Anthropic, DeepSeek, Moonshot & More | ProRouter",
@@ -38,8 +38,9 @@ const statusTone: Record<string, "good" | "warn" | "bad" | "neutral"> = {
 };
 
 export default async function ProvidersPage() {
-  const providersRes = await fetchJson<ProviderSummary[]>("/providers");
-  const providers = providersRes && providersRes.length > 0 ? providersRes : DEFAULT_PROVIDERS;
+  const providersRes = await fetchJson<ProvidersApiResponse>("/providers");
+  const liveProviders = unwrapProviders(providersRes);
+  const providers = liveProviders.length > 0 ? liveProviders : DEFAULT_PROVIDERS;
 
   return (
     <PublicShell>

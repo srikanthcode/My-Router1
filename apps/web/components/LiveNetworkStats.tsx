@@ -12,9 +12,14 @@ function formatCompactTokens(n: number): string {
   return n.toLocaleString("en-US");
 }
 
-export function LiveNetworkStats({ initialStats }: { initialStats: PlatformStats }) {
-  const [stats, setStats] = useState<PlatformStats>(initialStats);
+export function LiveNetworkStats({ initialStats }: { initialStats: PlatformStats | null }) {
+  const [stats, setStats] = useState<PlatformStats | null>(initialStats);
   const [isSyncing, setIsSyncing] = useState(false);
+  const [mounted, setMounted] = useState(false);
+
+  useEffect(() => {
+    setMounted(true);
+  }, []);
 
   const refreshStats = useCallback(async () => {
     try {
@@ -37,7 +42,7 @@ export function LiveNetworkStats({ initialStats }: { initialStats: PlatformStats
     const timer = setInterval(() => {
       if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
       void refreshStats();
-    }, 2500);
+    }, 20_000);
     const onFocus = () => void refreshStats();
     window.addEventListener("focus", onFocus);
     return () => {
@@ -49,33 +54,40 @@ export function LiveNetworkStats({ initialStats }: { initialStats: PlatformStats
   const cards = [
     {
       label: "Tokens Used Today",
-      primary: formatCompactTokens(stats.today.totalTokens),
-      detail: `${stats.today.totalTokens.toLocaleString("en-US")} tokens across all users today`,
+      primary: stats ? formatCompactTokens(stats.today.totalTokens) : "—",
+      detail: stats ? `${stats.today.totalTokens.toLocaleString("en-US")} tokens across all users today` : "Connecting to live telemetry…",
       icon: Layers,
       accent: true,
     },
     {
       label: "All-Time Tokens Processed",
-      primary: formatCompactTokens(stats.allTime.totalTokens),
-      detail: `${stats.allTime.totalTokens.toLocaleString("en-US")} total tokens routed`,
+      primary: stats ? formatCompactTokens(stats.allTime.totalTokens) : "—",
+      detail: stats ? `${stats.allTime.totalTokens.toLocaleString("en-US")} total tokens routed` : "Waiting for network stats…",
       icon: Cpu,
       accent: false,
     },
     {
       label: "Total API Requests",
-      primary: formatCompactTokens(stats.allTime.requests),
-      detail: `${stats.today.requests.toLocaleString("en-US")} requests today · ${stats.allTime.requests.toLocaleString("en-US")} total`,
+      primary: stats ? formatCompactTokens(stats.allTime.requests) : "—",
+      detail: stats ? `${stats.today.requests.toLocaleString("en-US")} requests today · ${stats.allTime.requests.toLocaleString("en-US")} total` : "Waiting for network stats…",
       icon: Activity,
       accent: false,
     },
     {
       label: "Active Builders",
-      primary: stats.today.activeUsers.toLocaleString("en-US"),
-      detail: `${stats.today.activeUsers.toLocaleString("en-US")} active today · ${stats.allTime.totalUsers.toLocaleString("en-US")} registered`,
+      primary: stats ? stats.today.activeUsers.toLocaleString("en-US") : "—",
+      detail: stats ? `${stats.today.activeUsers.toLocaleString("en-US")} active today · ${stats.allTime.totalUsers.toLocaleString("en-US")} registered` : "Waiting for network stats…",
       icon: Users,
       accent: false,
     },
   ];
+
+  const updatedLabel =
+    mounted && stats?.updatedAt
+      ? `Real-time · Updated ${new Date(stats.updatedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })}`
+      : stats?.updatedAt
+        ? "Real-time · Live"
+        : "Connecting…";
 
   return (
     <div className="mx-auto mt-10 max-w-4xl">
@@ -88,7 +100,7 @@ export function LiveNetworkStats({ initialStats }: { initialStats: PlatformStats
           <span>Live Network Usage Across All Users</span>
         </div>
         <span className="font-mono text-[10.5px] text-mut2">
-          {isSyncing ? "Syncing…" : `Real-time · Updated ${new Date(stats.updatedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })}`}
+          {isSyncing ? "Syncing…" : updatedLabel}
         </span>
       </div>
 

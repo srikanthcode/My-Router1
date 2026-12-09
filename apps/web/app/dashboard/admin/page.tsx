@@ -4,16 +4,11 @@ import { useEffect, useState, useMemo } from "react";
 import Link from "next/link";
 import {
   Activity,
-  ArrowDown,
-  ArrowUp,
+  AlertCircle,
   Boxes,
   CheckCircle2,
-  Clock,
-  Cpu,
   Download,
   IndianRupee,
-  KeyRound,
-  RefreshCw,
   Search,
   ShieldAlert,
   ShieldCheck,
@@ -21,30 +16,53 @@ import {
   TrendingUp,
   Users,
   Wallet,
-  Zap,
 } from "lucide-react";
 import { api, ApiError, cx, formatINR } from "@/lib/api";
+import { downloadCsv } from "@/lib/csv";
 import { Badge, Button, Card, Input, Skeleton, useToast } from "@/components/ui";
 import { useSession } from "@/components/DashboardShell";
 import { MODEL_PROFILES_500 } from "@/lib/model-profiles-data";
 import {
   DEFAULT_TARGET_GROSS_MARGIN,
   DEFAULT_USD_TO_INR_RATE,
-  calculateSellingPrice,
 } from "@/lib/pricing-engine";
 
 import { getDeterministicAccountNumber, getDeterministicUserId } from "@/components/DashboardShell";
 
 interface AdminUser {
   id: string;
-  accountNumber: string;
+  accountNumber?: string;
   email: string;
   name: string;
   role: string;
-  balancePaise: number;
-  plan: string;
+  balancePaise?: number;
+  plan?: string;
   status: string;
   createdAt: string;
+}
+
+interface AdminOverview {
+  users: number;
+  requests30d: number;
+  freeRequests30d?: number;
+  revenuePaise: number;
+  revenueFormatted?: string;
+  creditsConsumedPaise?: number;
+  walletBalancePaise?: number;
+  astraRedemptions?: number;
+  activeAstraUsers?: number;
+  totalTokens30d?: number;
+  paymentSuccessRate?: number | null;
+  topModels?: Array<{ model: string; provider?: string; requests: number; tokens?: number; costPaise?: number }>;
+}
+
+interface AdminRequestRow {
+  id: string;
+  model: string | null;
+  provider: string | null;
+  status: string;
+  costPaise: number;
+  tokens: number;
 }
 
 export default function AdminPage() {
@@ -80,7 +98,7 @@ export default function AdminPage() {
     walletMaxTopupPaise: 10_000_000,
     walletTaxPercent: 0,
     gatewayFeePercent: 0,
-    usdToInrRate: 85,
+    usdToInrRate: DEFAULT_USD_TO_INR_RATE,
     textComboPricePaise: 19900,
     textComboAllowancePaise: 10000,
     textComboEligibleModels: "gpt-oss-20b,ling-3.1-flash,deepseek-v4.1-flash,qwen3.8-27b",
@@ -139,85 +157,81 @@ export default function AdminPage() {
 
   // Admin Overview State
   const [loading, setLoading] = useState(true);
+  const [loadErrors, setLoadErrors] = useState<string[]>([]);
+  const [overview, setOverview] = useState<AdminOverview | null>(null);
+  const [recentRequests, setRecentRequests] = useState<AdminRequestRow[]>([]);
   const [targetMargin, setTargetMargin] = useState(DEFAULT_TARGET_GROSS_MARGIN * 100);
+  const [operationalReserve, setOperationalReserve] = useState(10);
   const [usdToInrRate, setUsdToInrRate] = useState(DEFAULT_USD_TO_INR_RATE);
+  const [savingPricing, setSavingPricing] = useState(false);
   const [modelSearch, setModelSearch] = useState("");
   const [userSearch, setUserSearch] = useState("");
 
-  // Promotional Campaign State
-  const [promoEnabled, setPromoEnabled] = useState(true);
-  const [promoDurationHours, setPromoDurationHours] = useState(48);
-
-  // Users Mock/Live
-  const [usersList, setUsersList] = useState<AdminUser[]>([
-    {
-      id: me?.user?.id || getDeterministicUserId(me?.user?.email || "admin@prorouter.in"),
-      accountNumber: me?.user?.accountNumber || getDeterministicAccountNumber(me?.user?.email || "admin@prorouter.in"),
-      email: me?.user?.email || "admin@prorouter.in",
-      name: me?.user?.name || "Administrator",
-      role: "admin",
-      balancePaise: me?.balancePaise || 0,
-      plan: "payg",
-      status: "active",
-      createdAt: new Date().toISOString(),
-    },
-    {
-      id: getDeterministicUserId("developer.demo@gmail.com"),
-      accountNumber: getDeterministicAccountNumber("developer.demo@gmail.com"),
-      email: "developer.demo@gmail.com",
-      name: "Demo Developer",
-      role: "user",
-      balancePaise: 0,
-      plan: "payg",
-      status: "active",
-      createdAt: new Date(Date.now() - 86400000 * 2).toISOString(),
-    },
-    {
-      id: getDeterministicUserId("startup.founder@gmail.com"),
-      accountNumber: getDeterministicAccountNumber("startup.founder@gmail.com"),
-      email: "startup.founder@gmail.com",
-      name: "AI Startup",
-      role: "user",
-      balancePaise: 0,
-      plan: "pro",
-      status: "active",
-      createdAt: new Date(Date.now() - 86400000 * 5).toISOString(),
-    },
-  ]);
-
+  const [usersList, setUsersList] = useState<AdminUser[]>([]);
   const [selectedUser, setSelectedUser] = useState<AdminUser | null>(null);
   const [creditAdjustmentPaise, setCreditAdjustmentPaise] = useState(10000);
-  const [creditReason, setCreditReason] = useState("Admin grant / promotional test");
+  const [creditReason, setCreditReason] = useState("Admin grant / billing adjustment");
+  const [adjustingCredit, setAdjustingCredit] = useState(false);
+  const [refundingPaymentId, setRefundingPaymentId] = useState<string | null>(null);
+
+  const isAdmin = me?.user?.role === "admin";
 
   useEffect(() => {
-    api<{ items?: typeof diagRows }>("/admin/diagnostics?limit=40")
-      .then((res) => { if (Array.isArray(res?.items)) setDiagRows(res.items); })
-      .catch(() => { });
-    api<{
-      dailyFreeTokensPerModel?: number;
-      dailyAllowanceTokens?: number;
-      dailyFreeEligibleModels?: string[];
-      dailyQuotaTimezone?: string;
-      walletMinTopupPaise?: number;
-      walletMaxTopupPaise?: number;
-      walletTaxPercent?: number;
-      gatewayFeePercent?: number;
-      usdToInrRate?: number;
-      textComboPricePaise?: number;
-      textComboAllowancePaise?: number;
-      textComboEligibleModels?: string[];
-      proUnlimitedPricePaise?: number;
-      proUnlimitedPriceUsdCents?: number;
-      proUnlimitedDurationDays?: number;
-      proUnlimitedEligibleModels?: string[];
-      proFairUseRpm?: number;
-      proFairUseConcurrency?: number;
-      proFairUseDailySoftTokens?: number;
-      plans?: typeof adminPlans;
-      catalogModels?: typeof catalogModels;
-    }>("/admin/billing/config")
-      .then((cfg) => {
-        if (!cfg) return;
+    let cancelled = false;
+    async function loadAdminData() {
+      const errors: string[] = [];
+      const [ovRes, reqRes, diagRes, cfgRes, billingOvRes, couponsRes, usersRes] = await Promise.allSettled([
+        api<AdminOverview>("/admin/overview"),
+        api<{ items?: AdminRequestRow[] }>("/admin/requests?limit=100"),
+        api<{ items?: typeof diagRows }>("/admin/diagnostics?limit=40"),
+        api<{
+          dailyFreeTokensPerModel?: number;
+          dailyAllowanceTokens?: number;
+          dailyFreeEligibleModels?: string[];
+          dailyQuotaTimezone?: string;
+          walletMinTopupPaise?: number;
+          walletMaxTopupPaise?: number;
+          walletTaxPercent?: number;
+          gatewayFeePercent?: number;
+          usdToInrRate?: number;
+          textComboPricePaise?: number;
+          textComboAllowancePaise?: number;
+          textComboEligibleModels?: string[];
+          proUnlimitedPricePaise?: number;
+          proUnlimitedPriceUsdCents?: number;
+          proUnlimitedDurationDays?: number;
+          proUnlimitedEligibleModels?: string[];
+          proFairUseRpm?: number;
+          proFairUseConcurrency?: number;
+          proFairUseDailySoftTokens?: number;
+          plans?: typeof adminPlans;
+          catalogModels?: typeof catalogModels;
+        }>("/admin/billing/config"),
+        api<typeof billingOverview>("/admin/billing/overview"),
+        api<{ items?: typeof adminCoupons }>("/admin/coupons"),
+        api<{ items?: AdminUser[]; users?: AdminUser[] }>("/admin/users?limit=100"),
+      ]);
+
+      if (cancelled) return;
+
+      if (ovRes.status === "fulfilled" && ovRes.value) {
+        setOverview(ovRes.value);
+      } else if (ovRes.status === "rejected") {
+        errors.push(`Overview: ${ovRes.reason instanceof Error ? ovRes.reason.message : "Failed to load"}`);
+      }
+
+      if (reqRes.status === "fulfilled" && Array.isArray(reqRes.value?.items)) {
+        setRecentRequests(reqRes.value.items);
+      }
+
+      if (diagRes.status === "fulfilled" && Array.isArray(diagRes.value?.items)) {
+        setDiagRows(diagRes.value.items);
+      } else if (diagRes.status === "rejected") {
+        errors.push(`Diagnostics: ${diagRes.reason instanceof Error ? diagRes.reason.message : "Failed to load"}`);
+      }
+
+      if (cfgRes.status === "fulfilled" && cfgRes.value) {
+        const cfg = cfgRes.value;
         const freeCsv = Array.isArray(cfg.dailyFreeEligibleModels)
           ? cfg.dailyFreeEligibleModels.join(",")
           : "deepseek-v4.1-flash,qwen3.8-27b";
@@ -227,6 +241,8 @@ export default function AdminPage() {
         const comboCsv = Array.isArray(cfg.textComboEligibleModels)
           ? cfg.textComboEligibleModels.join(",")
           : "gpt-oss-20b,ling-3.1-flash,deepseek-v4.1-flash,qwen3.8-27b";
+        const effectiveRate = cfg.usdToInrRate ?? DEFAULT_USD_TO_INR_RATE;
+        setUsdToInrRate(effectiveRate);
         setBillingCfg({
           dailyFreeTokensPerModel: cfg.dailyAllowanceTokens ?? cfg.dailyFreeTokensPerModel ?? 1_000_000,
           dailyFreeEligibleModels: freeCsv,
@@ -235,7 +251,7 @@ export default function AdminPage() {
           walletMaxTopupPaise: cfg.walletMaxTopupPaise ?? 10_000_000,
           walletTaxPercent: cfg.walletTaxPercent ?? 0,
           gatewayFeePercent: cfg.gatewayFeePercent ?? 0,
-          usdToInrRate: cfg.usdToInrRate ?? 85,
+          usdToInrRate: effectiveRate,
           textComboPricePaise: cfg.textComboPricePaise ?? 19900,
           textComboAllowancePaise: cfg.textComboAllowancePaise ?? 10000,
           textComboEligibleModels: comboCsv,
@@ -258,33 +274,49 @@ export default function AdminPage() {
             setEditRouteUpstreamId(first.providers[0]?.providerModelId || first.slug);
           }
         }
-      })
-      .catch(() => { });
-    api<typeof billingOverview>("/admin/billing/overview")
-      .then((ov) => {
-        if (ov && Array.isArray(ov.subscriptions)) setBillingOverview(ov);
-      })
-      .catch(() => { });
-    api<{ items?: typeof adminCoupons }>("/admin/coupons")
-      .then((res) => {
-        if (Array.isArray(res?.items)) setAdminCoupons(res.items);
-      })
-      .catch(() => { });
-    // Attempt to load live overview if available
-    api<{ users?: AdminUser[] }>("/admin/users")
-      .then((res) => {
-        if (res && Array.isArray(res.users)) {
-          setUsersList(
-            res.users.map((u) => ({
-              ...u,
-              id: u.id || getDeterministicUserId(u.email),
-              accountNumber: u.accountNumber || getDeterministicAccountNumber(u.email),
-            }))
-          );
-        }
-      })
-      .catch(() => { })
-      .finally(() => setLoading(false));
+      } else if (cfgRes.status === "rejected") {
+        errors.push(`Billing config: ${cfgRes.reason instanceof Error ? cfgRes.reason.message : "Failed to load"}`);
+      }
+
+      if (billingOvRes.status === "fulfilled" && billingOvRes.value && Array.isArray(billingOvRes.value.subscriptions)) {
+        setBillingOverview(billingOvRes.value);
+      } else if (billingOvRes.status === "rejected") {
+        errors.push(`Billing overview: ${billingOvRes.reason instanceof Error ? billingOvRes.reason.message : "Failed to load"}`);
+      }
+
+      if (couponsRes.status === "fulfilled" && Array.isArray(couponsRes.value?.items)) {
+        setAdminCoupons(couponsRes.value.items);
+      } else if (couponsRes.status === "rejected") {
+        errors.push(`Coupons: ${couponsRes.reason instanceof Error ? couponsRes.reason.message : "Failed to load"}`);
+      }
+
+      if (usersRes.status === "fulfilled") {
+        const rawUsers = Array.isArray(usersRes.value?.items)
+          ? usersRes.value.items
+          : Array.isArray(usersRes.value?.users)
+            ? usersRes.value.users
+            : [];
+        setUsersList(
+          rawUsers.map((u) => ({
+            ...u,
+            id: u.id || getDeterministicUserId(u.email),
+            accountNumber: u.accountNumber || getDeterministicAccountNumber(u.email),
+            balancePaise: Number(u.balancePaise ?? 0),
+            plan: u.plan || "free",
+          })),
+        );
+      } else {
+        errors.push(`Users: ${usersRes.reason instanceof Error ? usersRes.reason.message : "Failed to load"}`);
+      }
+
+      setLoadErrors(errors);
+      setLoading(false);
+    }
+
+    void loadAdminData();
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   // Filtered Models
@@ -322,7 +354,7 @@ export default function AdminPage() {
       const outInr = outUsd * usdToInrRate;
       return [
         m.slug,
-        `"${m.name.replace(/"/g, '""')}"`,
+        m.name,
         m.providerName || "ProRouter",
         m.categoryLabel || m.category || "General",
         m.contextWindow || 128000,
@@ -332,32 +364,82 @@ export default function AdminPage() {
         `₹${outInr.toFixed(2)}`,
         `${targetMargin}%`,
         m.status || "active",
-      ].join(",");
+      ];
     });
 
-    const csvContent = "data:text/csv;charset=utf-8," + [headers.join(","), ...rows].join("\n");
-    const encodedUri = encodeURI(csvContent);
-    const link = document.createElement("a");
-    link.setAttribute("href", encodedUri);
-    link.setAttribute("download", `prorouter_model_pricing_${new Date().toISOString().slice(0, 10)}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    downloadCsv(`prorouter_model_pricing_${new Date().toISOString().slice(0, 10)}.csv`, headers, rows);
     toast.push("Exported complete 500-model pricing catalog to CSV.", "success");
   };
 
-  const handleAdjustCredit = (user: AdminUser, isAdd: boolean) => {
-    const delta = isAdd ? creditAdjustmentPaise : -creditAdjustmentPaise;
-    const nextBalance = Math.max(0, user.balancePaise + delta);
-    setUsersList((prev) =>
-      prev.map((u) => (u.id === user.id ? { ...u, balancePaise: nextBalance } : u))
-    );
-    toast.push(
-      `${isAdd ? "Added" : "Deducted"} ${formatINR(creditAdjustmentPaise)} for ${user.email}. Reason: ${creditReason}`,
-      "success"
-    );
-    setSelectedUser(null);
+  const handleAdjustCredit = async (user: AdminUser, isAdd: boolean) => {
+    if (!isAdmin) {
+      toast.push("Only admins can adjust wallet balances.", "error");
+      return;
+    }
+    const absPaise = Math.round(Math.abs(creditAdjustmentPaise));
+    if (!Number.isFinite(absPaise) || absPaise <= 0) {
+      toast.push("Adjustment amount must be greater than zero.", "error");
+      return;
+    }
+    const reason = creditReason.trim();
+    if (reason.length < 3) {
+      toast.push("Audit reason must be at least 3 characters.", "error");
+      return;
+    }
+    const delta = isAdd ? absPaise : -absPaise;
+    setAdjustingCredit(true);
+    try {
+      const res = await api<{ balancePaise: number }>(`/admin/users/${encodeURIComponent(user.id)}/wallet`, {
+        method: "POST",
+        body: { amountPaise: delta, reason },
+      });
+      setUsersList((prev) =>
+        prev.map((u) => (u.id === user.id ? { ...u, balancePaise: res.balancePaise } : u)),
+      );
+      toast.push(
+        `${isAdd ? "Added" : "Deducted"} ${formatINR(absPaise)} for ${user.email}. New balance: ${formatINR(res.balancePaise)}`,
+        "success",
+      );
+      setSelectedUser(null);
+    } catch (e) {
+      toast.push(e instanceof ApiError ? e.message : "Failed to adjust wallet balance.", "error");
+    } finally {
+      setAdjustingCredit(false);
+    }
   };
+
+  const computedTopModels = useMemo(() => {
+    if (overview?.topModels && overview.topModels.length > 0) {
+      return overview.topModels;
+    }
+    const byModel = new Map<string, { model: string; provider: string; requests: number; tokens: number; costPaise: number }>();
+    for (const r of recentRequests) {
+      const key = r.model || "unknown";
+      const cur = byModel.get(key) ?? { model: key, provider: r.provider || "—", requests: 0, tokens: 0, costPaise: 0 };
+      cur.requests += 1;
+      cur.tokens += r.tokens || 0;
+      cur.costPaise += r.costPaise || 0;
+      if (r.provider && cur.provider === "—") cur.provider = r.provider;
+      byModel.set(key, cur);
+    }
+    return Array.from(byModel.values()).sort((a, b) => b.requests - a.requests).slice(0, 10);
+  }, [overview?.topModels, recentRequests]);
+
+  const paymentSuccessMetrics = useMemo(() => {
+    if (typeof overview?.paymentSuccessRate === "number") {
+      return { rate: `${overview.paymentSuccessRate.toFixed(1)}%`, detail: `${billingOverview.payments.length} recent payments` };
+    }
+    const relevant = billingOverview.payments.filter((p) => p.status === "captured" || p.status === "failed");
+    if (relevant.length === 0) return { rate: "—", detail: "No finalized payments yet" };
+    const captured = relevant.filter((p) => p.status === "captured").length;
+    return { rate: `${((captured / relevant.length) * 100).toFixed(1)}%`, detail: `${captured}/${relevant.length} captured` };
+  }, [overview?.paymentSuccessRate, billingOverview.payments]);
+
+  const requestSuccessRate = useMemo(() => {
+    if (recentRequests.length === 0) return "—";
+    const ok = recentRequests.filter((r) => r.status === "success").length;
+    return `${((ok / recentRequests.length) * 100).toFixed(1)}% recent`;
+  }, [recentRequests]);
 
   if (me?.user && me.user.role !== "admin" && me.user.role !== "support") {
     return (
@@ -377,7 +459,7 @@ export default function AdminPage() {
           <div className="flex items-center gap-2">
             <span className="inline-flex items-center gap-1 rounded-md bg-accent/10 border border-accent/30 px-2 py-0.5 text-xs font-semibold text-accent">
               <ShieldCheck className="size-3.5" />
-              Administrator Control Plane
+              {isAdmin ? "Administrator Control Plane" : "Support Console (Read-Only)"}
             </span>
           </div>
           <h1 className="mt-1 text-2xl font-bold tracking-tight text-fg">ProRouter Admin Console</h1>
@@ -445,6 +527,22 @@ export default function AdminPage() {
         </div>
       </div>
 
+      {loadErrors.length > 0 && (
+        <Card className="border-bad/40 bg-bad/10 p-4 text-xs text-bad" role="alert">
+          <div className="flex items-start gap-2">
+            <AlertCircle className="mt-0.5 size-4 shrink-0" />
+            <div className="space-y-1">
+              <div className="font-semibold">Some admin endpoints failed to load</div>
+              <ul className="list-disc pl-4 space-y-0.5">
+                {loadErrors.map((err, i) => (
+                  <li key={i}>{err}</li>
+                ))}
+              </ul>
+            </div>
+          </div>
+        </Card>
+      )}
+
       {/* ── TAB 1: OVERVIEW & TELEMETRY ── */}
       {activeTab === "overview" && (
         <div className="space-y-6">
@@ -455,9 +553,11 @@ export default function AdminPage() {
                 <span>Total Registered Users</span>
                 <Users className="size-4 text-accent" />
               </div>
-              <div className="mt-2 font-mono text-2xl font-bold text-fg">1,248</div>
-              <div className="mt-1 text-[11px] text-good flex items-center gap-1">
-                <ArrowUp className="size-3" /> +18% this week
+              <div className="mt-2 font-mono text-2xl font-bold text-fg tabular-nums">
+                {loading && !overview ? <Skeleton className="h-7 w-20" /> : (overview?.users ?? 0).toLocaleString("en-IN")}
+              </div>
+              <div className="mt-1 text-[11px] text-mut2">
+                {usersList.length} loaded in directory
               </div>
             </Card>
 
@@ -466,52 +566,72 @@ export default function AdminPage() {
                 <span>Total API Requests (30d)</span>
                 <Activity className="size-4 text-good" />
               </div>
-              <div className="mt-2 font-mono text-2xl font-bold text-fg">482,910</div>
-              <div className="mt-1 text-[11px] text-mut2">99.98% success rate</div>
+              <div className="mt-2 font-mono text-2xl font-bold text-fg tabular-nums">
+                {loading && !overview ? <Skeleton className="h-7 w-20" /> : (overview?.requests30d ?? 0).toLocaleString("en-IN")}
+              </div>
+              <div className="mt-1 text-[11px] text-mut2">
+                {overview ? `${(overview.freeRequests30d ?? 0).toLocaleString("en-IN")} free · ${requestSuccessRate}` : "—"}
+              </div>
             </Card>
 
             <Card className="p-4">
               <div className="flex items-center justify-between text-xs text-mut">
-                <span>Gross Platform Revenue</span>
+                <span>Captured Revenue</span>
                 <IndianRupee className="size-4 text-accent" />
               </div>
-              <div className="mt-2 font-mono text-2xl font-bold text-fg">₹1,42,850</div>
-              <div className="mt-1 text-[11px] text-accent font-mono">$1,680.59 USD</div>
+              <div className="mt-2 font-mono text-2xl font-bold text-fg tabular-nums">
+                {loading && !overview ? <Skeleton className="h-7 w-24" /> : formatINR(overview?.revenuePaise ?? 0)}
+              </div>
+              <div className="mt-1 text-[11px] text-accent font-mono">
+                ${(((overview?.revenuePaise ?? 0) / 100) / Math.max(1, usdToInrRate)).toFixed(2)} USD
+              </div>
             </Card>
 
             <Card className="p-4">
               <div className="flex items-center justify-between text-xs text-mut">
-                <span>Gross Profit / Margin</span>
+                <span>Credits Consumed</span>
                 <TrendingUp className="size-4 text-good" />
               </div>
-              <div className="mt-2 font-mono text-2xl font-bold text-good">₹64,280</div>
-              <div className="mt-1 text-[11px] text-good font-semibold">45.0% target margin</div>
+              <div className="mt-2 font-mono text-2xl font-bold text-good tabular-nums">
+                {loading && !overview ? <Skeleton className="h-7 w-24" /> : formatINR(overview?.creditsConsumedPaise ?? 0)}
+              </div>
+              <div className="mt-1 text-[11px] text-mut2">
+                Wallet liability: {formatINR(overview?.walletBalancePaise ?? 0)}
+              </div>
             </Card>
           </div>
 
           {/* Secondary Telemetry Strip */}
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
             <div className="rounded-xl border border-line bg-panel p-3.5">
-              <div className="text-[11.5px] text-mut">Upstream Provider Cost</div>
-              <div className="mt-1 font-mono text-base font-semibold text-fg">₹78,570 · $982.12</div>
+              <div className="text-[11.5px] text-mut">Total User Wallet Balances</div>
+              <div className="mt-1 font-mono text-base font-semibold text-fg tabular-nums">
+                {formatINR(overview?.walletBalancePaise ?? 0)}
+              </div>
             </div>
             <div className="rounded-xl border border-line bg-panel p-3.5">
-              <div className="text-[11.5px] text-mut">48h Promo Active Users</div>
-              <div className="mt-1 font-mono text-base font-semibold text-accent">342 active</div>
+              <div className="text-[11.5px] text-mut">Active Promo / Gift Users</div>
+              <div className="mt-1 font-mono text-base font-semibold text-accent tabular-nums">
+                {(overview?.activeAstraUsers ?? 0).toLocaleString("en-IN")} active ({(overview?.astraRedemptions ?? 0).toLocaleString("en-IN")} redemptions)
+              </div>
             </div>
             <div className="rounded-xl border border-line bg-panel p-3.5">
-              <div className="text-[11.5px] text-mut">Total Tokens Processed</div>
-              <div className="mt-1 font-mono text-base font-semibold text-fg">38.4M tokens</div>
+              <div className="text-[11.5px] text-mut">Free Requests (30d)</div>
+              <div className="mt-1 font-mono text-base font-semibold text-fg tabular-nums">
+                {(overview?.freeRequests30d ?? 0).toLocaleString("en-IN")}
+              </div>
             </div>
             <div className="rounded-xl border border-line bg-panel p-3.5">
-              <div className="text-[11.5px] text-mut">Payment Success Rate</div>
-              <div className="mt-1 font-mono text-base font-semibold text-good">98.6% (Razorpay/Stripe)</div>
+              <div className="text-[11.5px] text-mut">Payment Capture Rate</div>
+              <div className="mt-1 font-mono text-base font-semibold text-good tabular-nums">
+                {paymentSuccessMetrics.rate} <span className="text-xs font-normal text-mut2">({paymentSuccessMetrics.detail})</span>
+              </div>
             </div>
           </div>
 
           {/* Top Models by Volume */}
           <Card className="p-5">
-            <h2 className="text-sm font-semibold text-fg">Top Serving Models by Volume (30d)</h2>
+            <h2 className="text-sm font-semibold text-fg">Top Serving Models (Live Traffic)</h2>
             <div className="mt-4 overflow-x-auto">
               <table className="w-full text-left text-xs">
                 <thead className="border-b border-line text-[11px] uppercase tracking-wide text-mut2">
@@ -520,27 +640,23 @@ export default function AdminPage() {
                     <th className="py-2.5 px-3">Provider</th>
                     <th className="py-2.5 px-3 font-mono">Requests</th>
                     <th className="py-2.5 px-3 font-mono">Tokens</th>
-                    <th className="py-2.5 px-3 font-mono">Revenue</th>
-                    <th className="py-2.5 px-3 font-mono">Cost</th>
-                    <th className="py-2.5 px-3 font-mono">Gross Margin</th>
+                    <th className="py-2.5 px-3 font-mono">Billed Spend</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-line/60">
-                  {[
-                    { name: "DeepSeek V4.1 Flash", provider: "DeepSeek", reqs: 142000, tokens: "14.2M", rev: "₹28,400", cost: "₹15,620", margin: "45.0%" },
-                    { name: "Qwen3.8-27B", provider: "Alibaba Cloud", reqs: 98000, tokens: "9.8M", rev: "₹24,500", cost: "₹13,475", margin: "45.0%" },
-                    { name: "Claude 3.5 Sonnet", provider: "Anthropic", reqs: 74200, tokens: "7.1M", rev: "₹42,600", cost: "₹23,430", margin: "45.0%" },
-                    { name: "Kimi K2.7 Code", provider: "Moonshot AI", reqs: 58000, tokens: "4.8M", rev: "₹23,200", cost: "₹12,760", margin: "45.0%" },
-                    { name: "GPT-4o", provider: "OpenAI", reqs: 41200, tokens: "3.2M", rev: "₹24,150", cost: "₹13,282", margin: "45.0%" },
-                  ].map((row) => (
-                    <tr key={row.name} className="hover:bg-white/[0.02]">
-                      <td className="py-2.5 px-3 font-medium text-fg">{row.name}</td>
-                      <td className="py-2.5 px-3 text-mut">{row.provider}</td>
-                      <td className="py-2.5 px-3 font-mono text-fg">{row.reqs.toLocaleString()}</td>
-                      <td className="py-2.5 px-3 font-mono text-mut">{row.tokens}</td>
-                      <td className="py-2.5 px-3 font-mono text-accent">{row.rev}</td>
-                      <td className="py-2.5 px-3 font-mono text-mut">{row.cost}</td>
-                      <td className="py-2.5 px-3 font-mono font-semibold text-good">{row.margin}</td>
+                  {computedTopModels.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} className="py-6 text-center text-mut">
+                        No model traffic recorded yet.
+                      </td>
+                    </tr>
+                  ) : computedTopModels.map((row) => (
+                    <tr key={row.model} className="hover:bg-white/[0.02]">
+                      <td className="py-2.5 px-3 font-mono font-medium text-fg">{row.model}</td>
+                      <td className="py-2.5 px-3 text-mut">{row.provider || "—"}</td>
+                      <td className="py-2.5 px-3 font-mono text-fg tabular-nums">{row.requests.toLocaleString("en-IN")}</td>
+                      <td className="py-2.5 px-3 font-mono text-mut tabular-nums">{(row.tokens ?? 0).toLocaleString("en-IN")}</td>
+                      <td className="py-2.5 px-3 font-mono text-accent tabular-nums">{formatINR(row.costPaise ?? 0)}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -667,25 +783,31 @@ export default function AdminPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-line/60">
-                  {usersList
+                  {usersList.length === 0 ? (
+                    <tr>
+                      <td colSpan={7} className="py-8 text-center text-mut">
+                        {loading ? "Loading users..." : "No users returned from backend."}
+                      </td>
+                    </tr>
+                  ) : usersList
                     .filter((u) => {
                       const q = userSearch.toLowerCase().trim();
                       if (!q) return true;
                       return (
-                        u.name.toLowerCase().includes(q) ||
+                        (u.name || "").toLowerCase().includes(q) ||
                         u.email.toLowerCase().includes(q) ||
-                        u.accountNumber.toLowerCase().includes(q) ||
+                        (u.accountNumber || "").toLowerCase().includes(q) ||
                         u.id.toLowerCase().includes(q)
                       );
                     })
                     .map((user) => (
                       <tr key={user.id} className="hover:bg-white/[0.02]">
                         <td className="py-2.5 px-3">
-                          <div className="font-medium text-fg">{user.name}</div>
+                          <div className="font-medium text-fg">{user.name || "—"}</div>
                           <div className="font-mono text-[10px] text-mut">{user.email}</div>
                         </td>
                         <td className="py-2.5 px-3 font-mono">
-                          <div className="font-semibold text-accent">{user.accountNumber}</div>
+                          <div className="font-semibold text-accent">{user.accountNumber || getDeterministicAccountNumber(user.email)}</div>
                           <div className="text-[10px] text-mut2">{user.id}</div>
                         </td>
                         <td className="py-2.5 px-3">
@@ -694,9 +816,9 @@ export default function AdminPage() {
                           </Badge>
                         </td>
                         <td className="py-2.5 px-3 font-mono text-accent font-semibold">
-                          {formatINR(user.balancePaise)}
+                          {formatINR(user.balancePaise ?? 0)}
                         </td>
-                        <td className="py-2.5 px-3 text-mut uppercase">{user.plan}</td>
+                        <td className="py-2.5 px-3 text-mut uppercase">{user.plan || "free"}</td>
                         <td className="py-2.5 px-3">
                           <Badge tone={user.status === "active" ? "good" : "bad"}>
                             {user.status}
@@ -705,6 +827,8 @@ export default function AdminPage() {
                         <td className="py-2.5 px-3 text-right">
                           <Button
                             size="sm"
+                            disabled={!isAdmin}
+                            title={isAdmin ? "Adjust wallet credits" : "Admin role required"}
                             onClick={() => setSelectedUser(user)}
                             className="text-xs"
                           >
@@ -741,7 +865,7 @@ export default function AdminPage() {
                   </div>
                   <div className="flex items-center justify-between text-mut border-t border-line/60 pt-1">
                     <span>Current Balance:</span>
-                    <strong className="text-accent font-mono font-semibold">{formatINR(selectedUser.balancePaise)}</strong>
+                    <strong className="text-accent font-mono font-semibold">{formatINR(selectedUser.balancePaise ?? 0)}</strong>
                   </div>
                 </div>
 
@@ -750,12 +874,13 @@ export default function AdminPage() {
                     <label className="text-xs text-mut">Adjustment Amount (Paise)</label>
                     <input
                       type="number"
+                      min={1}
                       value={creditAdjustmentPaise}
                       onChange={(e) => setCreditAdjustmentPaise(Number(e.target.value))}
                       className="mt-1 w-full rounded-lg border border-line bg-panel2 px-3 py-2 text-xs font-mono text-fg focus:border-accent focus:outline-none"
                     />
                     <div className="mt-1 text-[11px] text-accent">
-                      Equivalent: {formatINR(creditAdjustmentPaise)} (~${(creditAdjustmentPaise / 100 / usdToInrRate).toFixed(2)} USD)
+                      Equivalent: {formatINR(creditAdjustmentPaise)} (~${(creditAdjustmentPaise / 100 / Math.max(1, usdToInrRate)).toFixed(2)} USD)
                     </div>
                   </div>
 
@@ -774,22 +899,25 @@ export default function AdminPage() {
                 <div className="flex items-center justify-end gap-2 pt-2">
                   <button
                     type="button"
+                    disabled={adjustingCredit}
                     onClick={() => setSelectedUser(null)}
-                    className="rounded-lg border border-line px-3.5 py-2 text-xs text-mut hover:text-fg"
+                    className="rounded-lg border border-line px-3.5 py-2 text-xs text-mut hover:text-fg disabled:opacity-50"
                   >
                     Cancel
                   </button>
                   <Button
-                    onClick={() => handleAdjustCredit(selectedUser, false)}
+                    disabled={adjustingCredit || !isAdmin}
+                    onClick={() => void handleAdjustCredit(selectedUser, false)}
                     className="bg-bad text-white text-xs"
                   >
-                    Deduct
+                    {adjustingCredit ? "Saving..." : "Deduct"}
                   </Button>
                   <Button
-                    onClick={() => handleAdjustCredit(selectedUser, true)}
+                    disabled={adjustingCredit || !isAdmin}
+                    onClick={() => void handleAdjustCredit(selectedUser, true)}
                     className="bg-good text-white text-xs"
                   >
-                    Add Credits
+                    {adjustingCredit ? "Saving..." : "Add Credits"}
                   </Button>
                 </div>
               </div>
@@ -832,14 +960,15 @@ export default function AdminPage() {
               <div className="rounded-xl border border-line bg-panel2/60 p-4 space-y-2">
                 <label className="text-xs font-semibold text-fg flex items-center justify-between">
                   <span>Operational Reserve (%)</span>
-                  <span className="font-mono text-accent">10%</span>
+                  <span className="font-mono text-accent">{operationalReserve}%</span>
                 </label>
                 <input
                   type="range"
                   min="0"
                   max="30"
                   step="5"
-                  defaultValue="10"
+                  value={operationalReserve}
+                  onChange={(e) => setOperationalReserve(Number(e.target.value))}
                   className="w-full accent-accent cursor-pointer"
                 />
                 <p className="text-[11px] text-mut">Default: 10% (1.10 multiplier). Buffers network retry and token variance.</p>
@@ -856,13 +985,40 @@ export default function AdminPage() {
                   onChange={(e) => setUsdToInrRate(Number(e.target.value))}
                   className="w-full rounded-lg border border-line bg-panel px-3 py-1.5 text-xs font-mono text-fg focus:border-accent focus:outline-none"
                 />
-                <p className="text-[11px] text-mut">₹85.00 display policy rate avoids international 3.5% FX card markups for Indian developers.</p>
+                <p className="text-[11px] text-mut">Live INR display &amp; settlement conversion rate synced with billing config.</p>
               </div>
             </div>
 
             <div className="flex items-center justify-between pt-2">
-              <Button onClick={() => toast.push("Updated global pricing engine parameters.", "success")}>
-                Save Pricing Engine Settings
+              <Button
+                disabled={savingPricing || !isAdmin}
+                onClick={async () => {
+                  setSavingPricing(true);
+                  try {
+                    await Promise.all([
+                      api("/admin/pricing/bulk-update", {
+                        method: "POST",
+                        body: {
+                          operationalReserve: operationalReserve / 100,
+                          targetGrossMargin: targetMargin / 100,
+                          reason: "Admin console global pricing engine update",
+                        },
+                      }),
+                      api("/admin/billing/config", {
+                        method: "PUT",
+                        body: { usdToInrRate },
+                      }),
+                    ]);
+                    setBillingCfg((p) => ({ ...p, usdToInrRate }));
+                    toast.push("Saved pricing engine parameters and USD/INR rate.", "success");
+                  } catch (e) {
+                    toast.push(e instanceof ApiError ? e.message : "Failed to save pricing engine settings.", "error");
+                  } finally {
+                    setSavingPricing(false);
+                  }
+                }}
+              >
+                {savingPricing ? "Saving..." : "Save Pricing Engine Settings"}
               </Button>
               <Button variant="outline" onClick={exportPricingCsv} className="gap-1.5 text-xs">
                 <Download className="size-3.5" /> Export Pricing CSV
@@ -1070,7 +1226,7 @@ export default function AdminPage() {
             </div>
             <div className="flex justify-end">
               <Button
-                disabled={savingBillingCfg}
+                disabled={savingBillingCfg || !isAdmin}
                 onClick={async () => {
                   setSavingBillingCfg(true);
                   try {
@@ -1140,6 +1296,7 @@ export default function AdminPage() {
                         <Button
                           size="sm"
                           variant="ghost"
+                          disabled={!isAdmin}
                           onClick={async () => {
                             const nextActive = !p.active;
                             try {
@@ -1190,6 +1347,7 @@ export default function AdminPage() {
               <Button
                 size="sm"
                 loading={creatingCoupon}
+                disabled={!isAdmin}
                 onClick={async () => {
                   if (!newCouponCode.trim()) return;
                   setCreatingCoupon(true);
@@ -1282,7 +1440,7 @@ export default function AdminPage() {
               <div className="flex justify-end">
                 <Button
                   size="sm"
-                  disabled={savingRoute || !editRouteModelId}
+                  disabled={savingRoute || !editRouteModelId || !isAdmin}
                   onClick={async () => {
                     setSavingRoute(true);
                     try {
@@ -1369,7 +1527,9 @@ export default function AdminPage() {
                           {p.status === "captured" && (
                             <button
                               type="button"
+                              disabled={!isAdmin || refundingPaymentId === p.id}
                               onClick={async () => {
+                                setRefundingPaymentId(p.id);
                                 try {
                                   await api(`/admin/payments/${p.id}/refund`, {
                                     method: "POST",
@@ -1382,11 +1542,13 @@ export default function AdminPage() {
                                   toast.push(`Refund recorded for ${p.invoice}.`, "success");
                                 } catch (e) {
                                   toast.push(e instanceof ApiError ? e.message : "Refund failed.", "error");
+                                } finally {
+                                  setRefundingPaymentId(null);
                                 }
                               }}
-                              className="cursor-pointer rounded border border-bad/40 px-1.5 py-0.5 text-[10px] text-bad hover:bg-bad/10"
+                              className="cursor-pointer rounded border border-bad/40 px-1.5 py-0.5 text-[10px] text-bad hover:bg-bad/10 disabled:cursor-not-allowed disabled:opacity-40"
                             >
-                              Refund
+                              {refundingPaymentId === p.id ? "Refunding..." : "Refund"}
                             </button>
                           )}
                         </td>

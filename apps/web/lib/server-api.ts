@@ -1,3 +1,5 @@
+import { DEFAULT_USD_TO_INR_RATE } from "./pricing-engine";
+
 const API_BASE = (process.env.API_BASE_URL || "http://127.0.0.1:4000")
   .replace(/\/v1\/?$/i, "")
   .replace(/\/+$/, "");
@@ -105,12 +107,40 @@ export interface ProviderSummary {
   region: string;
   status: string;
   modelCount: number;
+  verifiedCostCount?: number;
   uptimePercent: number | null;
   avgLatencyMs: number | null;
   priority: number;
   supportedCapabilities: string[];
   retentionPolicy: string;
   description: string;
+}
+
+export type ProvidersApiResponse = ProviderSummary[] | { providers?: ProviderSummary[]; items?: ProviderSummary[] };
+
+export function unwrapProviders(res: ProvidersApiResponse | null | undefined): ProviderSummary[] {
+  const raw = Array.isArray(res)
+    ? res
+    : Array.isArray(res?.providers)
+      ? res.providers
+      : Array.isArray(res?.items)
+        ? res.items
+        : [];
+  return raw.map((p, idx) => ({
+    id: p.id || `prov-${p.slug || idx}`,
+    slug: p.slug,
+    name: p.name || p.slug,
+    region: p.region || "global",
+    status: p.status || "active",
+    modelCount: Number(p.modelCount ?? 0),
+    verifiedCostCount: p.verifiedCostCount,
+    uptimePercent: p.uptimePercent ?? null,
+    avgLatencyMs: p.avgLatencyMs ?? null,
+    priority: Number(p.priority ?? (idx + 1) * 10),
+    supportedCapabilities: Array.isArray(p.supportedCapabilities) ? p.supportedCapabilities : [],
+    retentionPolicy: p.retentionPolicy || "zero_retention",
+    description: p.description || "",
+  }));
 }
 
 export interface StatusResponse {
@@ -135,7 +165,12 @@ export interface DualPricing {
   savingsNote: string;
 }
 
-export function formatDualPricing(inputPaise: number, outputPaise: number, isFree?: boolean): DualPricing {
+export function formatDualPricing(
+  inputPaise: number,
+  outputPaise: number,
+  isFree?: boolean,
+  usdToInrRate = DEFAULT_USD_TO_INR_RATE,
+): DualPricing {
   if (isFree || (inputPaise === 0 && outputPaise === 0)) {
     return {
       inrInput: "₹0",
@@ -149,12 +184,11 @@ export function formatDualPricing(inputPaise: number, outputPaise: number, isFre
     };
   }
 
+  const rate = Number.isFinite(usdToInrRate) && usdToInrRate > 0 ? usdToInrRate : DEFAULT_USD_TO_INR_RATE;
   const inrIn = inputPaise / 100;
   const inrOut = outputPaise / 100;
-  // Localized Indian Developer Rate: ₹85.00 INR = $1.00 USD
-  // Indian builders get transparent INR billing without 3.5% international FX card fees
-  const usdIn = inrIn / 85;
-  const usdOut = inrOut / 85;
+  const usdIn = inrIn / rate;
+  const usdOut = inrOut / rate;
 
   return {
     inrInput: `₹${inrIn.toFixed(2)}`,
@@ -163,8 +197,8 @@ export function formatDualPricing(inputPaise: number, outputPaise: number, isFre
     usdOutput: `$${usdOut.toFixed(4)}`,
     inrPerMillion: `₹${inrIn.toFixed(2)} / ₹${inrOut.toFixed(2)}`,
     usdPerMillion: `$${usdIn.toFixed(4)} / $${usdOut.toFixed(4)}`,
-    discountBadge: "🇮🇳 ₹80/$1 INR Discount",
-    savingsNote: "Save ~10% in INR vs $1.00 USD global rate",
+    discountBadge: `₹${rate.toFixed(2)} / $1 INR Billing`,
+    savingsNote: "Pay directly in INR via UPI & cards with zero FX card markup",
   };
 }
 
@@ -797,44 +831,13 @@ export function getFilteredDefaultModels(filters: {
 
 export function getDefaultModelDetail(slug: string) {
   const cleanSlug = decodeURIComponent(slug).toLowerCase().trim();
-  // 1. Exact match on slug or name
-  let model = DEFAULT_MODELS.find(
-    (m) => m.slug.toLowerCase() === cleanSlug || m.name.toLowerCase() === cleanSlug,
+  const model = DEFAULT_MODELS.find(
+    (m) =>
+      m.slug.toLowerCase() === cleanSlug ||
+      m.name.toLowerCase() === cleanSlug ||
+      (m.canonicalModelId && m.canonicalModelId.toLowerCase() === cleanSlug),
   );
-  // 2. Prefix or substring match (handles e.g. "claude-opus-5404" -> matches "claude-opus-5")
-  if (!model) {
-    model = DEFAULT_MODELS.find(
-      (m) => cleanSlug.startsWith(m.slug.toLowerCase()) || m.slug.toLowerCase().startsWith(cleanSlug),
-    );
-  }
-  // 3. Fallback: generate a dynamic model detail so NO slug ever returns 404
-  if (!model) {
-    const formattedName = cleanSlug
-      .replace(/[^\w-]/g, "")
-      .split("-")
-      .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
-      .join(" ");
-    model = {
-      id: `m-${cleanSlug}`,
-      slug: cleanSlug,
-      name: formattedName || "AI Model",
-      description: `${formattedName || "AI Model"} — high-performance model available through ProRouter.`,
-      providerName: "ProRouter Gateway",
-      providerSlug: "prorouter-gateway",
-      type: "chat",
-      status: "active",
-      isFree: true,
-      pricing: { inputPerMillion: 0, outputPerMillion: 0, currency: "INR" },
-      capabilities: { modalities: ["text"], streaming: true, toolCalls: true, structuredOutputs: true, reasoning: true, vision: true, imageGeneration: false, audio: false, jsonMode: true },
-      contextWindow: 200000,
-      maxOutputTokens: 64000,
-      rank: 25,
-      popularity: 9000,
-      rating: 95,
-      latencyMs: 1700,
-      available: true,
-    };
-  }
+  if (!model) return null;
 
   return {
     model,

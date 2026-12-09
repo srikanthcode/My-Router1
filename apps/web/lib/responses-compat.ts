@@ -211,17 +211,24 @@ export function wrapChatSseAsResponsesSse(
         }
       };
 
+      const reader = chatStream.getReader();
       try {
-        const reader = chatStream.getReader();
         while (true) {
           const { done, value } = await reader.read();
           if (done) break;
           buffer += decoder.decode(value, { stream: true });
           const lines = buffer.split("\n");
           buffer = lines.pop() ?? "";
-          for (const line of lines) handleLine(line);
+          for (const line of lines) {
+            handleLine(line);
+            if (failed) break;
+          }
+          if (failed) {
+            await reader.cancel().catch(() => {});
+            break;
+          }
         }
-        if (buffer.trim()) handleLine(buffer);
+        if (!failed && buffer.trim()) handleLine(buffer);
 
         if (!failed) {
           const output: Array<Record<string, unknown>> = [];
@@ -266,8 +273,32 @@ export function wrapChatSseAsResponsesSse(
             },
           });
         }
+      } catch (err) {
+        if (!failed) {
+          failed = true;
+          emit("response.failed", {
+            response: {
+              ...baseResp,
+              status: "failed",
+              error: {
+                message: err instanceof Error ? err.message : "Responses stream interrupted",
+                type: "api_error",
+              },
+            },
+          });
+        }
+        await reader.cancel().catch(() => {});
       } finally {
-        controller.close();
+        try {
+          reader.releaseLock();
+        } catch {
+          /* ignore */
+        }
+        try {
+          controller.close();
+        } catch {
+          /* ignore */
+        }
       }
     },
   });

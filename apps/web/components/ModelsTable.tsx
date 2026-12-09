@@ -25,6 +25,7 @@ import {
 } from "lucide-react";
 import type { ModelSummary, ProviderSummary } from "@/lib/server-api";
 import { compactNumber } from "@/lib/server-api";
+import { DEFAULT_USD_TO_INR_RATE } from "@/lib/pricing-engine";
 import { cx } from "@/lib/api";
 import { Badge, Button, Modal } from "@/components/ui";
 
@@ -34,6 +35,7 @@ interface ModelsTableProps {
   initialCurrency?: "INR" | "USD";
   initialCategory?: string;
   initialQuery?: string;
+  usdToInrRate?: number;
 }
 
 const CATEGORY_TABS = [
@@ -52,7 +54,13 @@ export function ModelsTable({
   initialCurrency = "INR",
   initialCategory = "",
   initialQuery = "",
+  usdToInrRate = DEFAULT_USD_TO_INR_RATE,
 }: ModelsTableProps) {
+  const paisePerUsd = Math.max(100, usdToInrRate * 100);
+  const dailyFreeCount = useMemo(
+    () => initialModels.filter((m) => m.isFree || m.slug === "deepseek-v4.1-flash" || m.slug === "qwen3.8-27b").length,
+    [initialModels],
+  );
   const [currency, setCurrency] = useState<"INR" | "USD">(initialCurrency);
   const [searchQuery, setSearchQuery] = useState(initialQuery);
   const [selectedCategory, setSelectedCategory] = useState(initialCategory);
@@ -133,13 +141,13 @@ export function ModelsTable({
         return scoreB - scoreA;
       }
       if (sortBy === "lowest_input") {
-        const inA = a.customerPricingUsd?.inputPerMillion ?? (a.pricing.inputPerMillion / 8500);
-        const inB = b.customerPricingUsd?.inputPerMillion ?? (b.pricing.inputPerMillion / 8500);
+        const inA = a.customerPricingUsd?.inputPerMillion ?? (a.pricing.inputPerMillion / paisePerUsd);
+        const inB = b.customerPricingUsd?.inputPerMillion ?? (b.pricing.inputPerMillion / paisePerUsd);
         return inA - inB;
       }
       if (sortBy === "lowest_output") {
-        const outA = a.customerPricingUsd?.outputPerMillion ?? (a.pricing.outputPerMillion / 8500);
-        const outB = b.customerPricingUsd?.outputPerMillion ?? (b.pricing.outputPerMillion / 8500);
+        const outA = a.customerPricingUsd?.outputPerMillion ?? (a.pricing.outputPerMillion / paisePerUsd);
+        const outB = b.customerPricingUsd?.outputPerMillion ?? (b.pricing.outputPerMillion / paisePerUsd);
         return outA - outB;
       }
       if (sortBy === "highest_context") {
@@ -150,7 +158,7 @@ export function ModelsTable({
       }
       return 0;
     });
-  }, [initialModels, searchQuery, selectedCategory, selectedProvider, selectedCapability, tierFilter, sortBy]);
+  }, [initialModels, searchQuery, selectedCategory, selectedProvider, selectedCapability, tierFilter, sortBy, paisePerUsd]);
 
   // Pagination calculation
   const totalItems = filteredModels.length;
@@ -294,7 +302,7 @@ export function ModelsTable({
                 )}
               >
                 <Sparkles className="size-3" />
-                1M Free/Day (2 Models)
+                1M Free/Day ({dailyFreeCount} {dailyFreeCount === 1 ? "Model" : "Models"})
               </button>
               <button
                 onClick={() => handleTierChange("paid")}
@@ -305,7 +313,7 @@ export function ModelsTable({
                     : "text-mut hover:text-fg"
                 )}
               >
-                Paid ({Math.max(initialModels.length - 2, 0)})
+                Paid ({Math.max(initialModels.length - dailyFreeCount, 0)})
               </button>
             </div>
 
@@ -434,8 +442,8 @@ export function ModelsTable({
                   const canonicalId = m.canonicalModelId || m.slug;
 
                   // Extract prices
-                  const inputUsd = m.customerPricingUsd?.inputPerMillion ?? (m.pricing.inputPerMillion / 8500);
-                  const outputUsd = m.customerPricingUsd?.outputPerMillion ?? (m.pricing.outputPerMillion / 8500);
+                  const inputUsd = m.customerPricingUsd?.inputPerMillion ?? (m.pricing.inputPerMillion / paisePerUsd);
+                  const outputUsd = m.customerPricingUsd?.outputPerMillion ?? (m.pricing.outputPerMillion / paisePerUsd);
                   const cachedUsd = m.customerPricingUsd?.cachedInputPerMillion ?? (inputUsd * 0.5);
                   const inputInr = (m.pricing.inputPerMillion / 100);
                   const outputInr = (m.pricing.outputPerMillion / 100);

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { ArrowDownToLine, ArrowUpFromLine, Download, History, Receipt, Search, ShieldCheck } from "lucide-react";
 import { ApiError, api, cx, formatINR, timeAgo } from "@/lib/api";
+import { downloadCsv } from "@/lib/csv";
 import { Badge, Button, Card, EmptyState, Input, Skeleton, useToast } from "@/components/ui";
 import { useSession } from "@/components/DashboardShell";
 import { useDashboardEvents } from "@/lib/useDashboardEvents";
@@ -111,14 +112,7 @@ export default function TransactionsPage() {
       (t.balanceAfterPaise / 100).toFixed(2),
       t.reference || "",
     ]);
-    const csvContent = "data:text/csv;charset=utf-8," + [headers.join(","), ...rows.map((r) => r.join(","))].join("\n");
-    const encoded = encodeURI(csvContent);
-    const link = document.createElement("a");
-    link.setAttribute("href", encoded);
-    link.setAttribute("download", `prorouter_transactions_${new Date().toISOString().slice(0, 10)}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    downloadCsv(`prorouter_transactions_${new Date().toISOString().slice(0, 10)}.csv`, headers, rows);
     toast.push("Exported transactions ledger CSV.", "success");
   };
 

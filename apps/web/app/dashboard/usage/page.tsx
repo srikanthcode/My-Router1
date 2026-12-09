@@ -13,6 +13,8 @@ import {
   TriangleAlert,
 } from "lucide-react";
 import { ApiError, api, cx, formatINR } from "@/lib/api";
+import { downloadCsv } from "@/lib/csv";
+import { DEFAULT_USD_TO_INR_RATE } from "@/lib/pricing-engine";
 import { Badge, Button, Card, Skeleton } from "@/components/ui";
 import { useSession } from "@/components/DashboardShell";
 import { BarChart, UsageBars, type SeriesPoint } from "@/components/Charts";
@@ -134,7 +136,7 @@ export default function UsagePage() {
     const interval = setInterval(() => {
       if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
       void load(true);
-    }, 2500);
+    }, 20_000);
     const onFocus = () => void load(true);
     window.addEventListener("focus", onFocus);
     return () => {
@@ -166,15 +168,9 @@ export default function UsagePage() {
       m.tokens,
       Math.round(m.tokens / Math.max(1, m.n)),
       `₹${(m.cost / 100).toFixed(2)}`,
-      `${(m.cost / 100 / 85).toFixed(4)}`,
+      `${(m.cost / 100 / DEFAULT_USD_TO_INR_RATE).toFixed(4)}`,
     ]);
-    const csvContent = "data:text/csv;charset=utf-8," + [headers.join(","), ...rows.map((r) => r.join(","))].join("\n");
-    const link = document.createElement("a");
-    link.setAttribute("href", encodeURI(csvContent));
-    link.setAttribute("download", `prorouter_usage_${new Date().toISOString().slice(0, 10)}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    downloadCsv(`prorouter_usage_${new Date().toISOString().slice(0, 10)}.csv`, headers, rows);
   };
 
   if (error) return <div className="rounded-xl border border-bad/30 bg-bad/10 p-4 text-sm text-bad" role="alert">{error}</div>;

@@ -156,10 +156,9 @@ export default function DocsPage() {
               <p>Keys can carry an expiry, a spending limit and an allow-list of models, configurable per key.</p>
             </Section>
 
-            <Section id="chat" title="Chat completions">
+            <Section id="chat" title="Chat completions & Responses">
               <p>
-                <code className={chip}>POST /v1/chat/completions</code> accepts the standard OpenAI body: a model, a
-                message array, and optional sampling parameters.
+                <code className={chip}>POST /v1/chat/completions</code> and <code className={chip}>POST /v1/responses</code> accept standard OpenAI request bodies with streaming, tool calls, and structured outputs.
               </p>
               <p className="flex flex-wrap items-center gap-x-4 gap-y-2 text-[13px]">
                 {["model", "messages", "temperature", "top_p", "max_tokens", "stop", "tools", "tool_choice", "response_format", "seed", "stream"].map((p) => (

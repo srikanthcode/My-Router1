@@ -3,6 +3,7 @@ import { handleFallback } from "@/lib/builtin-gateway";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
+export const maxDuration = 60;
 
 const BACKEND_BASE = (process.env.API_BASE_URL || process.env.NEXT_PUBLIC_API_URL || "")
   .replace(/\/v1\/?$/i, "")
@@ -89,13 +90,8 @@ async function proxyRequest(req: NextRequest, path: string[]) {
 
         const contentType = backendRes.headers.get("content-type") || "";
 
-        // Forward authoritative 2xx and 4xx responses from backend directly (never hide auth/validation errors behind an empty fallback)
-        if (
-          backendRes.status < 500 &&
-          (contentType.includes("application/json") ||
-            contentType.includes("text/event-stream") ||
-            backendRes.status === 204)
-        ) {
+        // Forward ALL authoritative < 500 responses from backend directly (including non-JSON 404/405/text)
+        if (backendRes.status < 500) {
           lastBackendFailureTime = 0;
           const resHeaders = new Headers();
           backendRes.headers.forEach((val: string, key: string) => {
@@ -128,6 +124,15 @@ async function proxyRequest(req: NextRequest, path: string[]) {
           }
           if (!isStateful) lastBackendFailureTime = Date.now();
           if (isStateful) {
+            if (backendRes.status !== 502 && backendRes.status !== 503 && backendRes.status !== 504 && contentType.includes("application/json")) {
+              const errText = await backendRes.text().catch(() => "");
+              if (errText) {
+                return new Response(errText, {
+                  status: backendRes.status,
+                  headers: { "content-type": contentType },
+                });
+              }
+            }
             return NextResponse.json(
               {
                 error: {
@@ -161,31 +166,44 @@ async function proxyRequest(req: NextRequest, path: string[]) {
     }
   }
 
+  // Stateful routes must NEVER fall back to stateless builtin-gateway in production or when external backend is configured
+  if (isStateful && (hasExternalBackend || process.env.NODE_ENV === "production")) {
+    return NextResponse.json(
+      {
+        error: {
+          code: "upstream_temporarily_unavailable",
+          message: "Backend service is temporarily unavailable. Please retry in a moment.",
+        },
+      },
+      { status: 503 },
+    );
+  }
+
   // Built-in resilient fallback gateway (local dev or public non-stateful routes only)
   return handleFallback(req, path);
 }
 
-export async function GET(req: NextRequest, { params }: { params: Promise<{ path: string[] }> | { path: string[] } }) {
-  const { path } = await Promise.resolve(params);
+export async function GET(req: NextRequest, { params }: { params: Promise<{ path: string[] }> }) {
+  const { path } = await params;
   return proxyRequest(req, path || []);
 }
 
-export async function POST(req: NextRequest, { params }: { params: Promise<{ path: string[] }> | { path: string[] } }) {
-  const { path } = await Promise.resolve(params);
+export async function POST(req: NextRequest, { params }: { params: Promise<{ path: string[] }> }) {
+  const { path } = await params;
   return proxyRequest(req, path || []);
 }
 
-export async function PUT(req: NextRequest, { params }: { params: Promise<{ path: string[] }> | { path: string[] } }) {
-  const { path } = await Promise.resolve(params);
+export async function PUT(req: NextRequest, { params }: { params: Promise<{ path: string[] }> }) {
+  const { path } = await params;
   return proxyRequest(req, path || []);
 }
 
-export async function PATCH(req: NextRequest, { params }: { params: Promise<{ path: string[] }> | { path: string[] } }) {
-  const { path } = await Promise.resolve(params);
+export async function PATCH(req: NextRequest, { params }: { params: Promise<{ path: string[] }> }) {
+  const { path } = await params;
   return proxyRequest(req, path || []);
 }
 
-export async function DELETE(req: NextRequest, { params }: { params: Promise<{ path: string[] }> | { path: string[] } }) {
-  const { path } = await Promise.resolve(params);
+export async function DELETE(req: NextRequest, { params }: { params: Promise<{ path: string[] }> }) {
+  const { path } = await params;
   return proxyRequest(req, path || []);
 }

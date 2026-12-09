@@ -18,12 +18,13 @@ import {
   Zap,
 } from "lucide-react";
 import { PublicNav } from "@/components/PublicNav";
-import { Badge, Button, useToast } from "@/components/ui";
+import { Badge, Button, Modal, useToast } from "@/components/ui";
 import { cx, formatINR } from "@/lib/api";
+import { DEFAULT_USD_TO_INR_RATE } from "@/lib/pricing-engine";
 import { MODEL_PROFILES_500 } from "@/lib/model-profiles-data";
 
 // ── Model Definition ──
-export interface ModelMeta {
+interface ModelMeta {
   slug: string;
   name: string;
   provider: string;
@@ -101,13 +102,13 @@ const mappedProfiles: ModelMeta[] = MODEL_PROFILES_500.map((m) => ({
   description: m.description || "",
   context: m.contextWindow ? String(Math.round(m.contextWindow / 1000)) + "k context" : "128k context",
   badge: m.isFree ? "Free" : (m.rank && m.rank <= 10 ? "Top Pick" : undefined),
-  inputPer1M: Number(((m.pricing?.inputPerMillion || 0) / 85).toFixed(4)),
-  outputPer1M: Number(((m.pricing?.outputPerMillion || 0) / 85).toFixed(4)),
+  inputPer1M: Number(((m.pricing?.inputPerMillion || 0) / DEFAULT_USD_TO_INR_RATE).toFixed(4)),
+  outputPer1M: Number(((m.pricing?.outputPerMillion || 0) / DEFAULT_USD_TO_INR_RATE).toFixed(4)),
 }));
 
 const seenSlugs = new Set<string>();
-export const CATALOG_MODELS: ModelMeta[] = [];
-for (const m of mappedProfiles) {
+const CATALOG_MODELS: ModelMeta[] = [];
+for (const m of [...PRO_ROUTER_TIERED_MODELS, ...mappedProfiles]) {
   if (!seenSlugs.has(m.slug)) {
     seenSlugs.add(m.slug);
     CATALOG_MODELS.push(m);
@@ -126,7 +127,7 @@ function cleanAsterisks(text: string): string {
   return res;
 }
 
-export function sanitizeModelPersona(text: string, modelName: string, providerName?: string): string {
+function sanitizeModelPersona(text: string, modelName: string, providerName?: string): string {
   if (!text) return text;
   let res = text;
   const owner = providerName || "AI";
@@ -518,10 +519,21 @@ export default function ChatPage() {
         if (!res.ok || !res.body) {
           const json = await res.json().catch(() => null);
           const message = json?.error?.message ?? `Request failed with status ${res.status}`;
+          if (res.status === 402 || json?.error?.code === "free_playground_limit_reached") {
+            setShowUpgradeModal(true);
+          }
           setError(message);
           setMessages((cur) => cur.slice(0, -1));
           toast.push(message, "error");
           return;
+        }
+
+        if (!isPayAsYouGo && !isPromoModel) {
+          const nextCount = freeUsed + 1;
+          setFreeUsed(nextCount);
+          try {
+            window.localStorage.setItem("prorouter_free_requests_used", String(nextCount));
+          } catch { /* ignore */ }
         }
 
         const reader = res.body.getReader();
@@ -596,7 +608,7 @@ export default function ChatPage() {
         setStreaming(false);
       }
     },
-    [apiKey, input, messages, selectedModelMeta, streaming, toast]
+    [apiKey, freeUsed, input, isPayAsYouGo, messages, selectedModelMeta, streaming, toast]
   );
 
   const curlSnippet = useMemo(() => {
@@ -1128,6 +1140,41 @@ export default function ChatPage() {
           </aside>
         </div>
       </div>
+
+      <Modal
+        open={showUpgradeModal}
+        onClose={() => setShowUpgradeModal(false)}
+        title="Free Playground Limit Reached"
+      >
+        <div className="space-y-4 text-xs leading-relaxed text-mut">
+          <p>
+            You&apos;ve used all <strong className="text-fg">{FREE_LIMIT}</strong> guest playground requests on paid models.
+            You can continue using <strong className="text-fg">DeepSeek V4.1 Flash</strong> and <strong className="text-fg">Qwen3.8-27B</strong> with 1M free tokens daily, or unlock the full catalog:
+          </p>
+          <ul className="list-disc pl-4 space-y-1 text-fg/90">
+            <li>Top up your Pay-As-You-Go wallet starting from ₹1 via UPI or cards</li>
+            <li>Subscribe to the ₹199/mo AI Text Combo for 4 verified tool-capable models</li>
+            <li>Connect your own ProRouter API key (<code className="font-mono text-accent">pro_sk_live_...</code>) in the sidebar</li>
+          </ul>
+          <div className="flex flex-wrap justify-end gap-2 pt-2">
+            <Button variant="secondary" size="sm" onClick={() => setShowUpgradeModal(false)}>
+              Close
+            </Button>
+            <Link
+              href="/pricing"
+              className="inline-flex h-8 items-center rounded-lg border border-line2 px-3 text-xs font-medium text-fg hover:border-accent/50"
+            >
+              View Plans
+            </Link>
+            <Link
+              href="/dashboard/wallet"
+              className="inline-flex h-8 items-center rounded-lg bg-accent px-3.5 text-xs font-medium text-accent-ink hover:bg-accent2"
+            >
+              Add Wallet Credits
+            </Link>
+          </div>
+        </div>
+      </Modal>
     </div>
   );
 }
