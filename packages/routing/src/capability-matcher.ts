@@ -109,8 +109,8 @@ export class CapabilityMatcher {
     const reasons: string[] = [];
     let score = 1000;
 
-    // 1. Strict Modality Check: Vision
-    if (req.hasImages || profile.capabilities.vision === "supported") {
+    // 1. Strict Modality Check: Vision (only when request carries images or profile is a dedicated vision model)
+    if (req.hasImages || profile.category === "vision") {
       if (backend.capabilities.vision !== "supported") {
         return {
           isCompatible: false,

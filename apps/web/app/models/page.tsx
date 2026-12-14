@@ -17,14 +17,16 @@ import {
   type ProvidersApiResponse,
 } from "@/lib/server-api";
 import { DEFAULT_USD_TO_INR_RATE } from "@/lib/pricing-engine";
+import { buildPageMetadata } from "@/lib/seo";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
-export const metadata: Metadata = {
-  title: "AI Model Directory — Frontier AI Models & LLMs | ProRouter",
+export const metadata: Metadata = buildPageMetadata({
+  title: "AI Model Directory — Frontier AI Models & LLMs",
   description:
     "Explore curated frontier AI models including DeepSeek V4.1 Flash, Qwen3.8-27B, Claude 3.7 Sonnet, Gemini Pro, and OpenAI. Compare real-time token pricing in INR and USD with India localized developer rates.",
+  path: "/models",
   keywords: [
     "AI models",
     "LLM directory",
@@ -37,18 +39,8 @@ export const metadata: Metadata = {
     "ProRouter models",
     "India AI API discount",
   ],
-  alternates: {
-    canonical: "https://www.prorouter.in/models",
-  },
-  openGraph: {
-    title: "AI Model Directory — Frontier AI Models & APIs | ProRouter",
-    description:
-      "Explore curated frontier AI models with unified API keys and transparent token pricing in INR & USD.",
-    url: "https://www.prorouter.in/models",
-    siteName: "ProRouter",
-    type: "website",
-  },
-};
+  openGraphTitle: "AI Model Directory — Frontier AI Models & APIs | ProRouter",
+});
 
 type SearchParams = Promise<Record<string, string | string[] | undefined>>;
 

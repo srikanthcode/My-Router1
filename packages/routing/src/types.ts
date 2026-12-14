@@ -113,8 +113,19 @@ export interface FrontendModelProfile {
 export interface BackendModel {
   id: string;
   name: string;
-  provider: "groq" | "nabh" | "requesty" | "openrouter" | "prorouter-gateway" | "openai" | "anthropic";
+  provider:
+  | "ovh-kepler"
+  | "blockrun"
+  | "aihorde"
+  | "groq"
+  | "nabh"
+  | "requesty"
+  | "openrouter"
+  | "prorouter-gateway"
+  | "openai"
+  | "anthropic";
   upstreamModelId: string;
+  tier?: "powerful" | "medium" | "fast";
   contextWindow: number;
   maxOutputTokens: number;
   capabilities: CapabilityProfile;

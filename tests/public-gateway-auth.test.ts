@@ -325,30 +325,24 @@ describe("GET /v1/models catalog source", () => {
   });
 });
 
-describe("Anthropic /v1/messages compatibility proxy", () => {
-  it("converts tools, system prompts, and responses", async () => {
+describe("Anthropic /v1/messages direct backend proxy", () => {
+  it("forwards native Anthropic requests, tools, and headers directly to /v1/messages", async () => {
     const fetchMock = vi.fn(async (_target: string, _init: RequestInit) =>
-      completionResponse({
-        model: "claude-sonnet",
-        choices: [
-          {
-            index: 0,
-            message: {
-              role: "assistant",
-              content: "Reading the file.",
-              tool_calls: [
-                {
-                  id: "toolu_upstream_1",
-                  type: "function",
-                  function: { name: "read_file", arguments: '{"path":"a.txt"}' },
-                },
-              ],
-            },
-            finish_reason: "tool_calls",
-          },
-        ],
-        usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 },
-      }),
+      new Response(
+        JSON.stringify({
+          id: "msg_1",
+          type: "message",
+          role: "assistant",
+          model: "claude-sonnet-4-5-20250929",
+          content: [
+            { type: "text", text: "Reading the file." },
+            { type: "tool_use", id: "toolu_upstream_1", name: "read_file", input: { path: "a.txt" } },
+          ],
+          stop_reason: "tool_use",
+          usage: { input_tokens: 10, output_tokens: 5 },
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      ),
     );
     vi.stubGlobal("fetch", fetchMock);
 
@@ -384,25 +378,18 @@ describe("Anthropic /v1/messages compatibility proxy", () => {
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const [target, init] = fetchMock.mock.calls[0];
-    expect(target).toBe("https://backend.test/v1/chat/completions");
+    expect(target).toBe("https://backend.test/v1/messages");
     const headers = init.headers as Headers;
-    expect(headers.get("authorization")).toBe("Bearer pro_sk_test_anthropic");
-    expect(headers.get("x-api-key")).toBeNull();
-    expect(headers.get("anthropic-version")).toBeNull();
-    const sent = JSON.parse(String(init.body));
-    expect(sent.model).toBe("claude-sonnet");
-    expect(sent.messages[0]).toEqual({
-      role: "system",
-      content: "You are helpful.\nBe terse.",
-    });
-    expect(sent.messages[1]).toEqual({ role: "user", content: "Read a.txt" });
-    expect(sent.tools[0].function.name).toBe("read_file");
-    expect(sent.tool_choice).toBe("required");
+    expect(headers.get("x-api-key")).toBe("pro_sk_test_anthropic");
+    expect(headers.get("anthropic-version")).toBe("2023-06-01");
+    const bodyText = typeof init.body === "string" ? init.body : new TextDecoder().decode(init.body as ArrayBuffer);
+    const sent = JSON.parse(bodyText);
+    expect(sent.model).toBe("claude-sonnet-4-5-20250929");
+    expect(sent.tools[0].name).toBe("read_file");
+    expect(sent.tool_choice).toEqual({ type: "any" });
     expect(sent.max_tokens).toBe(128);
 
     expect(res.status).toBe(200);
-    expect(res.headers.get("x-prorouter-requested-model")).toBe("claude-sonnet-4-5-20250929");
-    expect(res.headers.get("x-prorouter-served-model")).toBe("claude-sonnet");
     const body = await res.json();
     expect(body.type).toBe("message");
     expect(body.role).toBe("assistant");
@@ -417,16 +404,13 @@ describe("Anthropic /v1/messages compatibility proxy", () => {
     expect(toolUse.input).toEqual({ path: "a.txt" });
   });
 
-  it("streams Anthropic SSE from OpenAI chunks across split lines", async () => {
+  it("streams Anthropic SSE directly from backend /v1/messages", async () => {
     const encoder = new TextEncoder();
     const chunks = [
-      'data: {"choices":[{"delta":{"role":"assistant","content":""}}]}\n\n' +
-      'data: {"choices":[{"delta":{"content":"Hello"}}]}\n\n' +
-      'data: {"choices":[{"delta":{"content":" wo',
-      'rld"}}]}\n\n' +
-      'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n' +
-      'data: {"choices":[],"usage":{"prompt_tokens":7,"completion_tokens":2,"total_tokens":9}}\n\n' +
-      "data: [DONE]\n\n",
+      'event: message_start\ndata: {"type":"message_start"}\n\n',
+      'event: content_block_delta\ndata: {"type":"content_block_delta","delta":{"type":"text_delta","text":"Hello world"}}\n\n',
+      'event: message_delta\ndata: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":2}}\n\n',
+      'event: message_stop\ndata: {"type":"message_stop"}\n\n',
     ];
     const stream = new ReadableStream({
       start(controller) {
@@ -461,23 +445,22 @@ describe("Anthropic /v1/messages compatibility proxy", () => {
     expect(res.headers.get("content-type")).toContain("text/event-stream");
     const text = await res.text();
     expect(text).toContain("event: message_start");
-    expect(text).toContain('"text":"Hello"');
-    expect(text).toContain('"text":" world"');
+    expect(text).toContain('"text":"Hello world"');
     expect(text).toContain("event: message_delta");
     expect(text).toContain('"stop_reason":"end_turn"');
     expect(text).toContain('"output_tokens":2');
     expect(text).toContain("event: message_stop");
-    expect(text).not.toContain("[DONE]");
 
     const [target, init] = fetchMock.mock.calls[0];
-    expect(target).toBe("https://backend.test/v1/chat/completions");
-    expect(JSON.parse(String(init.body)).model).toBe("pr-echo");
+    expect(target).toBe("https://backend.test/v1/messages");
+    const bodyText = typeof init.body === "string" ? init.body : new TextDecoder().decode(init.body as ArrayBuffer);
+    expect(JSON.parse(bodyText).model).toBe("claude-3-5-haiku-20241022");
   });
 
-  it("maps an upstream Anthropic error to an Anthropic error envelope", async () => {
+  it("passes through upstream /v1/messages error responses", async () => {
     const fetchMock = vi.fn(
       async () =>
-        new Response(JSON.stringify({ error: { message: "Model overloaded" } }), {
+        new Response(JSON.stringify({ type: "error", error: { type: "rate_limit_error", message: "Model overloaded" } }), {
           status: 429,
           headers: { "content-type": "application/json" },
         }),

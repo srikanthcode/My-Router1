@@ -1,0 +1,635 @@
+{
+  "generatedAt": "2026-12-14T13:45:58.848Z",
+  "providers": {
+    "ovh": {
+      "baseUrl": "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1",
+      "totalListed": 33,
+      "chatTested": 21,
+      "verified": 17,
+      "models": [
+        {
+          "provider": "ovh",
+          "model": "clef-flash",
+          "status": 404,
+          "latencyMs": 746,
+          "stream": false,
+          "ttftMs": null,
+          "tools": false,
+          "jsonMode": false,
+          "usage": null,
+          "error": "{\"error\":{\"code\":\"model_not_found\",\"message\":\"The model `clef-flash` does not exist.\",\"param\":null,\"type\":\"invalid_request_error\"}}"
+        },
+        {
+          "provider": "ovh",
+          "model": "gpt-oss-20b",
+          "status": 200,
+          "latencyMs": 568,
+          "stream": true,
+          "ttftMs": 382,
+          "tools": false,
+          "jsonMode": false,
+          "usage": {
+            "prompt_tokens": 72,
+            "completion_tokens": 32,
+            "total_tokens": 104,
+            "prompt_tokens_details": {
+              "cached_tokens": 64
+            },
+            "completion_tokens_details": {
+              "reasoning_tokens": 0
+            }
+          },
+          "error": null
+        },
+        {
+          "provider": "ovh",
+          "model": "Qwen3.5-9B",
+          "status": 200,
+          "latencyMs": 600,
+          "stream": true,
+          "ttftMs": 345,
+          "tools": false,
+          "jsonMode": false,
+          "usage": {
+            "prompt_tokens": 15,
+            "completion_tokens": 32,
+            "total_tokens": 47,
+            "prompt_tokens_details": {
+              "cached_tokens": 0
+            },
+            "completion_tokens_details": {
+              "reasoning_tokens": 32
+            }
+          },
+          "error": null
+        },
+        {
+          "provider": "ovh",
+          "model": "Olala-v1.0-mini-7A1B",
+          "status": 200,
+          "latencyMs": 749,
+          "stream": true,
+          "ttftMs": 382,
+          "tools": false,
+          "jsonMode": false,
+          "usage": {
+            "prompt_tokens": 300,
+            "completion_tokens": 32,
+            "total_tokens": 332,
+            "prompt_tokens_details": {
+              "cached_tokens": 0
+            },
+            "completion_tokens_details": {
+              "reasoning_tokens": 32
+            }
+          },
+          "error": null
+        },
+        {
+          "provider": "ovh",
+          "model": "nemotron3-nano-30b",
+          "status": 200,
+          "latencyMs": 2656,
+          "stream": true,
+          "ttftMs": 2286,
+          "tools": false,
+          "jsonMode": false,
+          "usage": {
+            "prompt_tokens": 21,
+            "completion_tokens": 32,
+            "total_tokens": 53,
+            "prompt_tokens_details": {
+              "cached_tokens": 0
+            },
+            "completion_tokens_details": {
+              "reasoning_tokens": 32
+            }
+          },
+          "error": null
+        },
+        {
+          "provider": "ovh",
+          "model": "gemma-4-26b-a4b",
+          "status": 200,
+          "latencyMs": 1026,
+          "stream": false,
+          "ttftMs": null,
+          "tools": false,
+          "jsonMode": false,
+          "usage": {
+            "prompt_tokens": 21,
+            "completion_tokens": 32,
+            "total_tokens": 53,
+            "prompt_tokens_details": {
+              "cached_tokens": 0
+            }
+          },
+          "error": null
+        },
+        {
+          "provider": "ovh",
+          "model": "gpt-oss-120b",
+          "status": 200,
+          "latencyMs": 963,
+          "stream": false,
+          "ttftMs": null,
+          "tools": false,
+          "jsonMode": false,
+          "usage": {
+            "prompt_tokens": 72,
+            "completion_tokens": 25,
+            "total_tokens": 97,
+            "completion_tokens_details": {
+              "reasoning_tokens": 14
+            }
+          },
+          "error": null
+        },
+        {
+          "provider": "ovh",
+          "model": "Meta-Llama-3_3-70B-Instruct",
+          "status": 200,
+          "latencyMs": 320,
+          "stream": false,
+          "ttftMs": null,
+          "tools": false,
+          "jsonMode": false,
+          "usage": {
+            "prompt_tokens": 40,
+            "completion_tokens": 2,
+            "total_tokens": 42
+          },
+          "error": null
+        },
+        {
+          "provider": "ovh",
+          "model": "qwen3-vl-30b-a3b",
+          "status": 0,
+          "latencyMs": 10626,
+          "stream": false,
+          "ttftMs": null,
+          "tools": false,
+          "jsonMode": false,
+          "usage": null,
+          "error": "fetch failed"
+        },
+        {
+          "provider": "ovh",
+          "model": "laguna-xs-2.1",
+          "status": 200,
+          "latencyMs": 3698,
+          "stream": true,
+          "ttftMs": 738,
+          "tools": false,
+          "jsonMode": false,
+          "usage": {
+            "prompt_tokens": 48,
+            "completion_tokens": 32,
+            "total_tokens": 80,
+            "prompt_tokens_details": {
+              "cached_tokens": 32
+            },
+            "completion_tokens_details": {
+              "reasoning_tokens": 32
+            }
+          },
+          "error": null
+        },
+        {
+          "provider": "ovh",
+          "model": "nemotron3-omni-30b",
+          "status": 200,
+          "latencyMs": 570,
+          "stream": true,
+          "ttftMs": 413,
+          "tools": false,
+          "jsonMode": false,
+          "usage": {
+            "prompt_tokens": 21,
+            "completion_tokens": 32,
+            "total_tokens": 53,
+            "prompt_tokens_details": {
+              "cached_tokens": 0
+            },
+            "completion_tokens_details": {
+              "reasoning_tokens": 31
+            }
+          },
+          "error": null
+        },
+        {
+          "provider": "ovh",
+          "model": "Qwen2.5-VL-72B-Instruct",
+          "status": 200,
+          "latencyMs": 332,
+          "stream": true,
+          "ttftMs": 301,
+          "tools": false,
+          "jsonMode": false,
+          "usage": {
+            "prompt_tokens": 24,
+            "completion_tokens": 2,
+            "total_tokens": 26
+          },
+          "error": null
+        },
+        {
+          "provider": "ovh",
+          "model": "Olala-v1.0-summarise",
+          "status": 200,
+          "latencyMs": 731,
+          "stream": true,
+          "ttftMs": 492,
+          "tools": false,
+          "jsonMode": false,
+          "usage": {
+            "prompt_tokens": 300,
+            "completion_tokens": 32,
+            "total_tokens": 332,
+            "prompt_tokens_details": {
+              "cached_tokens": 0
+            },
+            "completion_tokens_details": {
+              "reasoning_tokens": 32
+            }
+          },
+          "error": null
+        },
+        {
+          "provider": "ovh",
+          "model": "DeepSeek-V4.1-Flash-1017",
+          "status": 200,
+          "latencyMs": 483,
+          "stream": false,
+          "ttftMs": null,
+          "tools": false,
+          "jsonMode": false,
+          "usage": {
+            "prompt_tokens": 35,
+            "completion_tokens": 20,
+            "total_tokens": 55,
+            "completion_tokens_details": {
+              "reasoning_tokens": 17
+            }
+          },
+          "error": null
+        },
+        {
+          "provider": "ovh",
+          "model": "Olala-v1.0-translate",
+          "status": 400,
+          "latencyMs": 241,
+          "stream": false,
+          "ttftMs": null,
+          "tools": false,
+          "jsonMode": false,
+          "usage": null,
+          "error": "{\"message\":\"The `source_language` field is required\",\"info\":{\"invalidParams\":[{\"name\":\"source_language\",\"reason\":\"is required\"}]}}"
+        },
+        {
+          "provider": "ovh",
+          "model": "Qwen3.6-27B",
+          "status": 200,
+          "latencyMs": 616,
+          "stream": false,
+          "ttftMs": null,
+          "tools": false,
+          "jsonMode": false,
+          "usage": {
+            "prompt_tokens": 15,
+            "completion_tokens": 32,
+            "total_tokens": 47,
+            "completion_tokens_details": {
+              "reasoning_tokens": 32
+            }
+          },
+          "error": null
+        },
+        {
+          "provider": "ovh",
+          "model": "Mistral-Small-3.2-24B-Instruct-2506",
+          "status": 200,
+          "latencyMs": 406,
+          "stream": false,
+          "ttftMs": null,
+          "tools": false,
+          "jsonMode": false,
+          "usage": {
+            "prompt_tokens": 8,
+            "completion_tokens": 2,
+            "total_tokens": 10
+          },
+          "error": null
+        },
+        {
+          "provider": "ovh",
+          "model": "Qwen3.5-397B-A17B",
+          "status": 200,
+          "latencyMs": 1293,
+          "stream": false,
+          "ttftMs": null,
+          "tools": false,
+          "jsonMode": false,
+          "usage": {
+            "prompt_tokens": 15,
+            "completion_tokens": 32,
+            "total_tokens": 47,
+            "completion_tokens_details": {
+              "reasoning_tokens": 32
+            }
+          },
+          "error": null
+        },
+        {
+          "provider": "ovh",
+          "model": "Qwen3.8-27B",
+          "status": 200,
+          "latencyMs": 655,
+          "stream": false,
+          "ttftMs": null,
+          "tools": false,
+          "jsonMode": false,
+          "usage": {
+            "prompt_tokens": 57,
+            "completion_tokens": 19,
+            "total_tokens": 76,
+            "completion_tokens_details": {
+              "reasoning_tokens": 14
+            }
+          },
+          "error": null
+        },
+        {
+          "provider": "ovh",
+          "model": "qwen3.6-35b-a3b",
+          "status": 200,
+          "latencyMs": 648,
+          "stream": false,
+          "ttftMs": null,
+          "tools": false,
+          "jsonMode": false,
+          "usage": {
+            "prompt_tokens": 15,
+            "completion_tokens": 32,
+            "total_tokens": 47,
+            "prompt_tokens_details": {
+              "cached_tokens": 0
+            },
+            "completion_tokens_details": {
+              "reasoning_tokens": 32
+            }
+          },
+          "error": null
+        },
+        {
+          "provider": "ovh",
+          "model": "solaria-3",
+          "status": 404,
+          "latencyMs": 228,
+          "stream": false,
+          "ttftMs": null,
+          "tools": false,
+          "jsonMode": false,
+          "usage": null,
+          "error": "{\"error\":{\"code\":\"model_not_found\",\"message\":\"The model `solaria-3` does not exist.\",\"param\":null,\"type\":\"invalid_request_error\"}}"
+        }
+      ]
+    },
+    "blockrun": {
+      "baseUrl": "https://blockrun.ai/api/v1",
+      "totalListed": 124,
+      "freeTested": 9,
+      "verified": 6,
+      "models": [
+        {
+          "provider": "blockrun",
+          "model": "nvidia/nemotron-3-super-120b",
+          "status": 200,
+          "latencyMs": 727,
+          "stream": false,
+          "ttftMs": null,
+          "tools": false,
+          "jsonMode": false,
+          "usage": {
+            "prompt_tokens": 32,
+            "completion_tokens": 15,
+            "total_tokens": 47,
+            "prompt_tokens_details": {
+              "cached_tokens": 0
+            },
+            "completion_tokens_details": {
+              "reasoning_tokens": 11
+            }
+          },
+          "error": null
+        },
+        {
+          "provider": "blockrun",
+          "model": "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
+          "status": 429,
+          "latencyMs": 509,
+          "stream": false,
+          "ttftMs": null,
+          "tools": false,
+          "jsonMode": false,
+          "usage": null,
+          "error": "{\"error\":{\"message\":\"Free model capacity exhausted — retry shortly, or use a paid model (from $0.002/request). Email hello@blockrun.ai for help. To get an answer now, use the paid "
+        },
+        {
+          "provider": "blockrun",
+          "model": "nvidia/nemotron-3.5-lightning",
+          "status": 200,
+          "latencyMs": 6940,
+          "stream": false,
+          "ttftMs": null,
+          "tools": false,
+          "jsonMode": true,
+          "usage": {
+            "prompt_tokens": 32,
+            "completion_tokens": 24,
+            "total_tokens": 56,
+            "prompt_tokens_details": {
+              "cached_tokens": 0
+            },
+            "completion_tokens_details": {
+              "reasoning_tokens": 11
+            }
+          },
+          "error": null
+        },
+        {
+          "provider": "blockrun",
+          "model": "nvidia/nemotron-3-ultra-550b",
+          "status": 200,
+          "latencyMs": 800,
+          "stream": true,
+          "ttftMs": 1345,
+          "tools": false,
+          "jsonMode": true,
+          "usage": {
+            "prompt_tokens": 32,
+            "completion_tokens": 15,
+            "total_tokens": 47,
+            "prompt_tokens_details": {
+              "cached_tokens": 0
+            },
+            "completion_tokens_details": {
+              "reasoning_tokens": 11
+            }
+          },
+          "error": null
+        },
+        {
+          "provider": "blockrun",
+          "model": "poolside/laguna-xs-2.1",
+          "status": 200,
+          "latencyMs": 1693,
+          "stream": true,
+          "ttftMs": 789,
+          "tools": false,
+          "jsonMode": true,
+          "usage": {
+            "prompt_tokens": 48,
+            "completion_tokens": 2,
+            "total_tokens": 50,
+            "prompt_tokens_details": {
+              "cached_tokens": 32
+            },
+            "completion_tokens_details": {
+              "reasoning_tokens": 0
+            }
+          },
+          "error": null
+        },
+        {
+          "provider": "blockrun",
+          "model": "nvidia/nemotron-3.5-bolt",
+          "status": 200,
+          "latencyMs": 1365,
+          "stream": true,
+          "ttftMs": 522,
+          "tools": false,
+          "jsonMode": false,
+          "usage": {
+            "prompt_tokens": 32,
+            "completion_tokens": 24,
+            "total_tokens": 56,
+            "prompt_tokens_details": {
+              "cached_tokens": 0
+            },
+            "completion_tokens_details": {
+              "reasoning_tokens": 11
+            }
+          },
+          "error": null
+        },
+        {
+          "provider": "blockrun",
+          "model": "nvidia/minimax-m3.1-flash",
+          "status": 429,
+          "latencyMs": 614,
+          "stream": false,
+          "ttftMs": null,
+          "tools": false,
+          "jsonMode": false,
+          "usage": null,
+          "error": "{\"error\":{\"message\":\"Free model capacity exhausted — retry shortly, or use a paid model (from $0.002/request). Email hello@blockrun.ai for help. To get an answer now, use the paid "
+        },
+        {
+          "provider": "blockrun",
+          "model": "stepfun/step-5-preview",
+          "status": 200,
+          "latencyMs": 6612,
+          "stream": false,
+          "ttftMs": null,
+          "tools": false,
+          "jsonMode": false,
+          "usage": {
+            "prompt_tokens": 16,
+            "completion_tokens": 24,
+            "total_tokens": 40,
+            "prompt_tokens_details": {
+              "cached_tokens": 0
+            },
+            "completion_tokens_details": {
+              "reasoning_tokens": 24
+            }
+          },
+          "error": null
+        },
+        {
+          "provider": "blockrun",
+          "model": "thinkingmachines/inkling-2-small",
+          "status": 429,
+          "latencyMs": 536,
+          "stream": false,
+          "ttftMs": null,
+          "tools": false,
+          "jsonMode": false,
+          "usage": null,
+          "error": "{\"error\":{\"message\":\"Free model capacity exhausted — retry shortly, or use a paid model (from $0.002/request). Email hello@blockrun.ai for help. To get an answer now, use the paid "
+        }
+      ]
+    },
+    "aihorde": {
+      "baseUrl": "https://oai.aihorde.net/v1",
+      "totalListed": 24,
+      "sampleTested": 4,
+      "verified": 1,
+      "models": [
+        {
+          "provider": "aihorde",
+          "model": "koboldcpp/Apertus-v1.5-8B",
+          "status": 0,
+          "latencyMs": 30012,
+          "stream": false,
+          "ttftMs": null,
+          "tools": false,
+          "jsonMode": false,
+          "usage": null,
+          "error": "This operation was aborted"
+        },
+        {
+          "provider": "aihorde",
+          "model": "koboldcpp/debug-Gemma-4-E2B-it-ARA-Abliterated.i1",
+          "status": 200,
+          "latencyMs": 4722,
+          "stream": true,
+          "ttftMs": 3478,
+          "tools": true,
+          "jsonMode": true,
+          "usage": {
+            "prompt_tokens": 21,
+            "completion_tokens": 24,
+            "total_tokens": 45
+          },
+          "error": null
+        },
+        {
+          "provider": "aihorde",
+          "model": "koboldcpp/debug-Vesper-26B-A4B-Nocturne.i1-Q4_K_M_hb16",
+          "status": 0,
+          "latencyMs": 30001,
+          "stream": false,
+          "ttftMs": null,
+          "tools": false,
+          "jsonMode": false,
+          "usage": null,
+          "error": "This operation was aborted"
+        },
+        {
+          "provider": "aihorde",
+          "model": "koboldcpp/G4-MeroMero-26B-A4B-it-uncensored-heretic",
+          "status": 0,
+          "latencyMs": 30035,
+          "stream": false,
+          "ttftMs": null,
+          "tools": false,
+          "jsonMode": false,
+          "usage": null,
+          "error": "This operation was aborted"
+        }
+      ]
+    }
+  }
+}

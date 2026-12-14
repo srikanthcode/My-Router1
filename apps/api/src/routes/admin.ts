@@ -4,7 +4,7 @@ import dns from "node:dns/promises";
 import net from "node:net";
 import { z } from "zod";
 import { and, desc, eq, gte, inArray, sql } from "drizzle-orm";
-import { astraCampaigns, astraEntitlements, auditLogs, coupons, couponRedemptions, creditPackages, dailyFreeTokenUsage, featureFlags, giftCodeRedemptions, giftCodes, getDb, modelCapabilities, modelLimits, modelPricing, modelProviders, models, notifications, paymentWebhooks, payments, plans, planVersions, pricingTiers, providerCredentials, providers, providerHealth, requests, subscriptionAllowances, subscriptions, systemSettings, users, wallets, walletTransactions, requestAttempts, pricingAuditLogs, pricingSyncLogs, providerCosts, pricingVersions, exchangeRates } from "@pro/database";
+import { astraCampaigns, astraEntitlements, auditLogs, coupons, couponRedemptions, creditPackages, dailyFreeTokenUsage, featureFlags, giftCodeRedemptions, giftCodes, getDb, modelAliases, modelBenchmarks, modelCapabilities, modelLimits, modelPricing, modelProviders, models, notifications, paymentWebhooks, payments, plans, planVersions, pricingTiers, providerCredentials, providers, providerHealth, requests, subscriptionAllowances, subscriptions, systemSettings, users, wallets, walletTransactions, requestAttempts, pricingAuditLogs, pricingSyncLogs, providerCosts, pricingVersions, exchangeRates } from "@pro/database";
 import { ApiError, DAILY_FREE_ELIGIBLE_MODELS, DAILY_QUOTA_TIMEZONE, PRO_UNLIMITED_DURATION_DAYS, PRO_UNLIMITED_PRICE_PAISE, PRO_UNLIMITED_PRICE_USD_CENTS, encryptSecret, env, formatMoney, randomCode, calculateModelPricing, calculateTokenPrice, DEFAULT_USD_TO_INR_DISPLAY_RATE, isStrictlyPromotionalEligible, generateDeterministicAccountNumber } from "@pro/shared";
 import { requireRole, requireUser, revokeAllUserSessions } from "../lib/auth.js";
 import { creditWallet, debitWithinTx } from "../lib/wallet.js";
@@ -14,7 +14,7 @@ import { getAdapter } from "../lib/pipeline.js";
 import { getUsdToInrRate } from "../lib/pricing.js";
 import { getNumber, loadSettings } from "../lib/settings.js";
 import { checkRateLimit } from "../lib/ratelimit.js";
-import { ProviderHealthMonitor, ModelProfileRegistry, IntelligentModelRouter, ModelCatalogService } from "@pro/routing";
+import { ProviderHealthMonitor, ModelProfileRegistry, IntelligentModelRouter, ModelCatalogService, BackendModelRegistry } from "@pro/routing";
 
 const uuidParamSchema = z.object({ id: z.string().uuid() });
 
@@ -1855,6 +1855,226 @@ export async function adminRoutes(app: FastifyInstance) {
   };
   app.post("/admin/payments/:id/reconcile", reconcileAdminPaymentHandler);
   app.post("/api/admin/payments/:id/reconcile", reconcileAdminPaymentHandler);
+
+  // ── Consolidated Backend Models & Benchmarks ──────────────────────────────
+  const getBenchmarksHandler = async (request: any) => {
+    await requireRole(request, ["admin", "support"]);
+    const db = await getDb();
+    const dbRows = await db.select().from(modelBenchmarks).orderBy(desc(modelBenchmarks.testedAt));
+    const byId = new Map(dbRows.map((r) => [r.backendModelId, r]));
+    const consolidated = BackendModelRegistry.getVerifiedConsolidated().map((b) => {
+      const bm = byId.get(b.id);
+      return {
+        id: b.id,
+        name: b.name,
+        provider: b.provider,
+        upstreamModelId: b.upstreamModelId,
+        tier: b.tier ?? "medium",
+        contextWindow: b.contextWindow,
+        maxOutputTokens: b.maxOutputTokens,
+        supportsStreaming: Boolean(b.supportsStreamingTools),
+        supportsTools: Boolean(b.supportsNativeTools),
+        supportsVision: Boolean(b.supportsVision),
+        supportsReasoning: Boolean(b.supportsReasoning),
+        healthStatus: b.healthStatus,
+        benchmark: bm ?? null,
+      };
+    });
+    return {
+      powerful: consolidated.filter((m) => m.tier === "powerful"),
+      medium: consolidated.filter((m) => m.tier !== "powerful"),
+      totalVerified: consolidated.length,
+    };
+  };
+  app.get("/admin/benchmarks", getBenchmarksHandler);
+  app.get("/api/admin/benchmarks", getBenchmarksHandler);
+
+  // ── Frontend Alias-to-Backend Mapping Management ──────────────────────────
+  const getAliasesHandler = async (request: any) => {
+    await requireRole(request, ["admin", "support"]);
+    const query = (request.query ?? {}) as { q?: string; limit?: string; offset?: string };
+    const limit = Math.min(500, Math.max(1, Number(query.limit) || 100));
+    const offset = Math.max(0, Number(query.offset) || 0);
+    const q = (query.q ?? "").trim().toLowerCase();
+
+    const db = await getDb();
+    const dbAliases = await db.select().from(modelAliases);
+    const overrideMap = new Map(dbAliases.map((a) => [a.alias.toLowerCase(), a]));
+
+    const allProfiles = ModelProfileRegistry.getAll().map((p) => {
+      const ov = overrideMap.get(p.id.toLowerCase());
+      const cfg = (ov?.profileConfig ?? {}) as Record<string, unknown>;
+      const backendModelId = String(cfg.backendModelId ?? p.routingPolicy.primaryBackend);
+      const backend = BackendModelRegistry.get(backendModelId);
+      return {
+        alias: p.id,
+        displayName: String(cfg.displayName ?? p.name),
+        category: String(cfg.category ?? p.category),
+        backendProvider: ov?.providerSlug ?? backend?.provider ?? backendModelId.split("/")[0],
+        backendModelId,
+        actualPoweringModel: backend?.upstreamModelId ?? backendModelId,
+        fallbackModel: String(cfg.fallbackModel ?? p.routingPolicy.secondaryBackend ?? p.routingPolicy.finalFallback),
+        temperature: typeof cfg.temperature === "number" ? cfg.temperature : undefined,
+        maxOutputTokens: typeof cfg.maxOutputTokens === "number" ? cfg.maxOutputTokens : p.maxOutputTokens,
+        systemPrompt: typeof cfg.systemPrompt === "string" ? cfg.systemPrompt : undefined,
+        active: ov ? ov.active : true,
+        isOverridden: Boolean(ov),
+      };
+    });
+
+    const filtered = q
+      ? allProfiles.filter(
+          (a) =>
+            a.alias.toLowerCase().includes(q) ||
+            a.displayName.toLowerCase().includes(q) ||
+            a.backendModelId.toLowerCase().includes(q) ||
+            a.category.toLowerCase().includes(q),
+        )
+      : allProfiles;
+
+    return {
+      total: filtered.length,
+      items: filtered.slice(offset, offset + limit),
+      backends: BackendModelRegistry.getVerifiedConsolidated().map((b) => ({
+        id: b.id,
+        name: b.name,
+        provider: b.provider,
+        upstreamModelId: b.upstreamModelId,
+        tier: b.tier ?? "medium",
+      })),
+    };
+  };
+  app.get("/admin/aliases", getAliasesHandler);
+  app.get("/api/admin/aliases", getAliasesHandler);
+
+  const upsertAliasSchema = z.object({
+    backendModelId: z.string().min(2).max(200),
+    providerSlug: z.string().min(1).max(80).optional(),
+    displayName: z.string().max(160).optional(),
+    category: z.string().max(60).optional(),
+    fallbackModel: z.string().max(200).optional(),
+    systemPrompt: z.string().max(4000).optional(),
+    temperature: z.number().min(0).max(2).optional(),
+    topP: z.number().min(0).max(1).optional(),
+    maxOutputTokens: z.number().int().min(16).max(262144).optional(),
+    active: z.boolean().optional(),
+  });
+
+  const updateAliasHandler = async (request: any) => {
+    const admin = await requireRole(request, ["admin"]);
+    const rawAlias = String((request.params as { alias?: string }).alias || "").trim();
+    if (!rawAlias || rawAlias.length > 160) {
+      throw new ApiError("invalid_request", "Invalid model alias.");
+    }
+    const body = upsertAliasSchema.parse(request.body);
+    const backend = BackendModelRegistry.get(body.backendModelId);
+    const resolvedProvider = body.providerSlug || backend?.provider || body.backendModelId.split("/")[0];
+    const db = await getDb();
+
+    const profileConfig: Record<string, unknown> = {
+      backendModelId: body.backendModelId,
+      ...(body.displayName ? { displayName: body.displayName } : {}),
+      ...(body.category ? { category: body.category } : {}),
+      ...(body.fallbackModel ? { fallbackModel: body.fallbackModel } : {}),
+      ...(body.systemPrompt !== undefined ? { systemPrompt: body.systemPrompt } : {}),
+      ...(body.temperature !== undefined ? { temperature: body.temperature } : {}),
+      ...(body.topP !== undefined ? { topP: body.topP } : {}),
+      ...(body.maxOutputTokens !== undefined ? { maxOutputTokens: body.maxOutputTokens } : {}),
+    };
+
+    const existing = await db.select().from(modelAliases).where(eq(modelAliases.alias, rawAlias));
+    if (existing[0]) {
+      await db
+        .update(modelAliases)
+        .set({
+          canonicalModelId: body.backendModelId,
+          providerSlug: resolvedProvider,
+          description: body.displayName || existing[0].description,
+          profileConfig,
+          active: body.active ?? existing[0].active,
+          updatedAt: new Date(),
+        })
+        .where(eq(modelAliases.id, existing[0].id));
+    } else {
+      await db.insert(modelAliases).values({
+        alias: rawAlias,
+        canonicalModelId: body.backendModelId,
+        providerSlug: resolvedProvider,
+        description: body.displayName || `Mapped to ${body.backendModelId}`,
+        profileConfig,
+        active: body.active ?? true,
+      });
+    }
+
+    await db.insert(auditLogs).values({
+      actorUserId: admin.id,
+      action: "model.alias.update",
+      targetType: "model_alias",
+      targetId: rawAlias,
+      metadata: { backendModelId: body.backendModelId, providerSlug: resolvedProvider } as Record<string, unknown>,
+    });
+
+    return { ok: true, alias: rawAlias, backendModelId: body.backendModelId, providerSlug: resolvedProvider };
+  };
+  app.put("/admin/aliases/:alias", updateAliasHandler);
+  app.put("/api/admin/aliases/:alias", updateAliasHandler);
+
+  // ── Admin Provider Live Test ──────────────────────────────────────────────
+  const testProviderHandler = async (request: any) => {
+    const admin = await requireRole(request, ["admin"]);
+    const { id } = uuidParamSchema.parse(request.params);
+    const db = await getDb();
+    const [prov] = await db.select().from(providers).where(eq(providers.id, id));
+    if (!prov) throw new ApiError("not_found", "Provider not found.");
+
+    await assertSafeProviderEndpointUrl(prov.endpointUrl);
+    const start = Date.now();
+    let ok = false;
+    let statusCode = 0;
+    let message = "";
+
+    try {
+      const res = await fetch(`${prov.endpointUrl.replace(/\/+$/, "")}/models`, {
+        method: "GET",
+        signal: AbortSignal.timeout(10_000),
+      });
+      statusCode = res.status;
+      ok = res.ok;
+      message = ok ? `HTTP ${res.status} OK` : `HTTP ${res.status}`;
+    } catch (err) {
+      message = err instanceof Error ? err.message.slice(0, 120) : "Request failed";
+    }
+
+    const latencyMs = Date.now() - start;
+    await db.insert(providerHealth).values({
+      providerId: prov.id,
+      available: ok,
+      latencyMs,
+      successRateBp: ok ? 10000 : 0,
+      errorRateBp: ok ? 0 : 10000,
+      message,
+    });
+    await db
+      .update(providers)
+      .set({
+        lastHealthAt: new Date(),
+        healthMessage: message,
+        updatedAt: new Date(),
+      })
+      .where(eq(providers.id, prov.id));
+
+    await db.insert(auditLogs).values({
+      actorUserId: admin.id,
+      action: "provider.test",
+      targetType: "provider",
+      targetId: prov.id,
+      metadata: { ok, statusCode, latencyMs, message } as Record<string, unknown>,
+    });
+
+    return { ok, providerId: prov.id, slug: prov.slug, statusCode, latencyMs, message };
+  };
+  app.post("/admin/providers/:id/test", testProviderHandler);
+  app.post("/api/admin/providers/:id/test", testProviderHandler);
 }
 
 // small helpers for typed column refs in select

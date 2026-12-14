@@ -5,10 +5,12 @@ import { PageHeader, PublicShell } from "@/components/PublicShell";
 import { Badge, Card } from "@/components/ui";
 import { fetchJson } from "@/lib/server-api";
 import { RedeemForm } from "./RedeemForm";
+import { NOINDEX_ROBOTS } from "@/lib/seo";
 
 export const metadata: Metadata = {
   title: "Redeem a code",
   description: "Redeem an Astra referral or gift code to activate your trial.",
+  robots: NOINDEX_ROBOTS,
 };
 
 interface AstraPromo {

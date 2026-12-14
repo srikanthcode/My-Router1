@@ -1,11 +1,13 @@
 import Link from "next/link";
 import type { Metadata } from "next";
 import { LegalShell } from "@/components/LegalShell";
+import { buildPageMetadata } from "@/lib/seo";
 
-export const metadata: Metadata = {
+export const metadata: Metadata = buildPageMetadata({
   title: "Refund Policy",
   description: "When ProRouter wallet credits can be refunded, and how to request one.",
-};
+  path: "/refund",
+});
 
 export default function RefundPage() {
   return (

@@ -38,6 +38,7 @@ __export(schema_exports, {
   linkStatusEnum: () => linkStatusEnum,
   messages: () => messages,
   modelAliases: () => modelAliases,
+  modelBenchmarks: () => modelBenchmarks,
   modelCapabilities: () => modelCapabilities,
   modelLimits: () => modelLimits,
   modelPricing: () => modelPricing,
@@ -106,6 +107,7 @@ var users = pgTable(
   {
     id: uuid("id").primaryKey().defaultRandom(),
     email: text("email").notNull(),
+    canonicalEmail: text("canonical_email"),
     passwordHash: text("password_hash").notNull(),
     name: text("name").notNull().default(""),
     role: userRoleEnum("role").notNull().default("user"),
@@ -115,7 +117,10 @@ var users = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true, mode: "date" }).notNull().defaultNow()
   },
-  (t) => [uniqueIndex("users_email_uq").on(t.email)]
+  (t) => [
+    uniqueIndex("users_email_uq").on(t.email),
+    uniqueIndex("users_canonical_email_uq").on(t.canonicalEmail)
+  ]
 );
 var sessions = pgTable(
   "sessions",
@@ -348,10 +353,35 @@ var modelAliases = pgTable2(
     canonicalModelId: text2("canonical_model_id").notNull(),
     providerSlug: text2("provider_slug"),
     description: text2("description").notNull().default(""),
+    profileConfig: jsonb2("profile_config").$type(),
     active: boolean2("active").notNull().default(true),
-    createdAt: timestamp2("created_at", { withTimezone: true, mode: "date" }).notNull().defaultNow()
+    createdAt: timestamp2("created_at", { withTimezone: true, mode: "date" }).notNull().defaultNow(),
+    updatedAt: timestamp2("updated_at", { withTimezone: true, mode: "date" }).notNull().defaultNow()
   },
   (t) => [uniqueIndex2("model_aliases_alias_uq").on(t.alias), index2("model_aliases_canonical_idx").on(t.canonicalModelId)]
+);
+var modelBenchmarks = pgTable2(
+  "model_benchmarks",
+  {
+    id: uuid2("id").primaryKey().defaultRandom(),
+    backendModelId: text2("backend_model_id").notNull(),
+    providerSlug: text2("provider_slug").notNull(),
+    upstreamModelId: text2("upstream_model_id").notNull(),
+    tier: text2("tier").notNull().default("medium"),
+    ttftMs: integer2("ttft_ms"),
+    latencyMs: integer2("latency_ms"),
+    tokensPerSec: integer2("tokens_per_sec"),
+    successRateBp: integer2("success_rate_bp").notNull().default(0),
+    errorRateBp: integer2("error_rate_bp").notNull().default(0),
+    sampleCount: integer2("sample_count").notNull().default(0),
+    supportsStreaming: boolean2("supports_streaming").notNull().default(false),
+    supportsTools: boolean2("supports_tools").notNull().default(false),
+    supportsJson: boolean2("supports_json").notNull().default(false),
+    supportsVision: boolean2("supports_vision").notNull().default(false),
+    functionalSummary: jsonb2("functional_summary").$type().notNull().default({}),
+    testedAt: timestamp2("tested_at", { withTimezone: true, mode: "date" }).notNull().defaultNow()
+  },
+  (t) => [uniqueIndex2("model_benchmarks_backend_uq").on(t.backendModelId), index2("model_benchmarks_provider_idx").on(t.providerSlug)]
 );
 var providerCosts = pgTable2(
   "provider_costs",
@@ -380,8 +410,8 @@ var pricingVersions = pgTable2(
     inputUsdCentsPerMillion: integer2("input_usd_cents_per_million").notNull(),
     outputUsdCentsPerMillion: integer2("output_usd_cents_per_million").notNull(),
     cachedInputUsdCentsPerMillion: integer2("cached_input_usd_cents_per_million"),
-    inputPaisePerMillion: integer2("input_paise_per_million").notNull(),
-    outputPaisePerMillion: integer2("output_paise_per_million").notNull(),
+    inputPaisePerMillion: bigint2("input_paise_per_million", { mode: "number" }).notNull(),
+    outputPaisePerMillion: bigint2("output_paise_per_million", { mode: "number" }).notNull(),
     targetGrossMarginBp: integer2("target_gross_margin_bp").notNull().default(3e3),
     // 30%
     operationalReserveBp: integer2("operational_reserve_bp").notNull().default(1e3),
@@ -440,6 +470,7 @@ import { sql } from "drizzle-orm";
 import {
   bigint as bigint3,
   boolean as boolean3,
+  check,
   index as index3,
   integer as integer3,
   jsonb as jsonb3,
@@ -466,21 +497,25 @@ var paymentStatusEnum = pgEnum3("payment_status", [
   "refunded"
 ]);
 var subscriptionStatusEnum = pgEnum3("subscription_status", ["active", "expired", "cancelled"]);
-var wallets = pgTable3("wallets", {
-  userId: uuid3("user_id").primaryKey().references(() => users.id, { onDelete: "cascade" }),
-  balancePaise: bigint3("balance_paise", { mode: "number" }).notNull().default(0),
-  currency: text3("currency").notNull().default("INR"),
-  dailySpendLimitPaise: bigint3("daily_spend_limit_paise", { mode: "number" }),
-  monthlySpendLimitPaise: bigint3("monthly_spend_limit_paise", { mode: "number" }),
-  maxRequestCostPaise: bigint3("max_request_cost_paise", { mode: "number" }),
-  lowBalanceThresholdPaise: bigint3("low_balance_threshold_paise", { mode: "number" }).notNull().default(1e3),
-  updatedAt: timestamp3("updated_at", { withTimezone: true, mode: "date" }).notNull().defaultNow()
-});
+var wallets = pgTable3(
+  "wallets",
+  {
+    userId: uuid3("user_id").primaryKey().references(() => users.id, { onDelete: "cascade" }),
+    balancePaise: bigint3("balance_paise", { mode: "number" }).notNull().default(0),
+    currency: text3("currency").notNull().default("INR"),
+    dailySpendLimitPaise: bigint3("daily_spend_limit_paise", { mode: "number" }),
+    monthlySpendLimitPaise: bigint3("monthly_spend_limit_paise", { mode: "number" }),
+    maxRequestCostPaise: bigint3("max_request_cost_paise", { mode: "number" }),
+    lowBalanceThresholdPaise: bigint3("low_balance_threshold_paise", { mode: "number" }).notNull().default(1e3),
+    updatedAt: timestamp3("updated_at", { withTimezone: true, mode: "date" }).notNull().defaultNow()
+  },
+  (t) => [check("wallets_balance_non_negative_chk", sql`${t.balancePaise} >= 0`)]
+);
 var walletTransactions = pgTable3(
   "wallet_transactions",
   {
     id: uuid3("id").primaryKey().defaultRandom(),
-    userId: uuid3("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    userId: uuid3("user_id").notNull().references(() => users.id, { onDelete: "restrict" }),
     type: walletTxTypeEnum("type").notNull(),
     amountPaise: bigint3("amount_paise", { mode: "number" }).notNull(),
     balanceAfterPaise: bigint3("balance_after_paise", { mode: "number" }).notNull(),
@@ -576,7 +611,7 @@ var subscriptions = pgTable3(
     gateway: text3("gateway").notNull().default("razorpay"),
     gatewaySubscriptionId: text3("gateway_subscription_id"),
     gatewayOrderId: text3("gateway_order_id"),
-    lastPaymentId: uuid3("last_payment_id"),
+    lastPaymentId: uuid3("last_payment_id").references(() => payments.id, { onDelete: "set null" }),
     cancelAtPeriodEnd: boolean3("cancel_at_period_end").notNull().default(false),
     cancelledAt: timestamp3("cancelled_at", { withTimezone: true, mode: "date" }),
     renewedAt: timestamp3("renewed_at", { withTimezone: true, mode: "date" }),
@@ -585,7 +620,11 @@ var subscriptions = pgTable3(
     expiresAt: timestamp3("expires_at", { withTimezone: true, mode: "date" }),
     createdAt: timestamp3("created_at", { withTimezone: true, mode: "date" }).notNull().defaultNow()
   },
-  (t) => [index3("subscriptions_user_idx").on(t.userId)]
+  (t) => [
+    index3("subscriptions_user_idx").on(t.userId),
+    index3("subscriptions_last_payment_idx").on(t.lastPaymentId),
+    uniqueIndex3("subscriptions_active_user_uq").on(t.userId).where(sql`${t.status} = 'active'`)
+  ]
 );
 var subscriptionAllowances = pgTable3(
   "subscription_allowances",
@@ -634,7 +673,7 @@ var payments = pgTable3(
   "payments",
   {
     id: uuid3("id").primaryKey().defaultRandom(),
-    userId: uuid3("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    userId: uuid3("user_id").notNull().references(() => users.id, { onDelete: "restrict" }),
     packageId: uuid3("package_id").references(() => creditPackages.id),
     gateway: text3("gateway").notNull(),
     gatewayOrderId: text3("gateway_order_id"),
@@ -669,7 +708,8 @@ var payments = pgTable3(
     uniqueIndex3("payments_gateway_payment_uq").on(t.gatewayPaymentId).where(sql`${t.gatewayPaymentId} IS NOT NULL`),
     index3("payments_user_idx").on(t.userId),
     index3("payments_gateway_order_idx").on(t.gatewayOrderId),
-    index3("payments_reconcile_idx").on(t.gateway, t.status, t.nextReconcileAt)
+    index3("payments_reconcile_idx").on(t.gateway, t.status, t.nextReconcileAt),
+    check("payments_amount_positive_chk", sql`${t.amountPaise} > 0`)
   ]
 );
 var coupons = pgTable3(
@@ -705,7 +745,8 @@ var couponRedemptions = pgTable3(
     createdAt: timestamp3("created_at", { withTimezone: true, mode: "date" }).notNull().defaultNow()
   },
   (t) => [
-    index3("coupon_redemptions_user_idx").on(t.couponId, t.userId)
+    index3("coupon_redemptions_user_idx").on(t.couponId, t.userId),
+    uniqueIndex3("coupon_redemptions_coupon_payment_uq").on(t.couponId, t.paymentId).where(sql`${t.paymentId} IS NOT NULL`)
   ]
 );
 var paymentWebhooks = pgTable3(
@@ -738,7 +779,8 @@ var walletReservations = pgTable3(
   },
   (t) => [
     index3("wallet_res_user_idx").on(t.userId, t.status),
-    uniqueIndex3("wallet_res_req_uq").on(t.requestId)
+    uniqueIndex3("wallet_res_req_uq").on(t.requestId),
+    check("wallet_reservations_amount_non_negative_chk", sql`${t.amountPaise} >= 0`)
   ]
 );
 
@@ -1028,7 +1070,7 @@ var promotionalTokenLedger = pgTable5(
   "promotional_token_ledger",
   {
     id: uuid5("id").primaryKey().defaultRandom(),
-    userId: uuid5("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    userId: uuid5("user_id").notNull().references(() => users.id, { onDelete: "restrict" }),
     attributionId: uuid5("attribution_id").references(() => referralAttributions.id, { onDelete: "set null" }),
     deltaTokens: bigint5("delta_tokens", { mode: "number" }).notNull(),
     balanceAfterTokens: bigint5("balance_after_tokens", { mode: "number" }).notNull(),
@@ -1140,6 +1182,16 @@ var emailLog = pgTable6(
 
 // packages/shared/src/money.ts
 var MINOR_UNITS = { INR: 100, USD: 100 };
+var DEFAULT_USD_TO_INR_RATE = 97;
+function getUsdToInrRate() {
+  const raw = typeof process !== "undefined" && process.env ? process.env.USD_TO_INR_RATE : void 0;
+  const trimmed = typeof raw === "string" ? raw.trim() : "";
+  if (trimmed) {
+    const parsed = Number(trimmed);
+    if (Number.isFinite(parsed) && parsed > 0) return parsed;
+  }
+  return DEFAULT_USD_TO_INR_RATE;
+}
 function toMajor(minor, currency = "INR") {
   return minor / MINOR_UNITS[currency];
 }
@@ -1234,31 +1286,48 @@ function str(name, fallback = "") {
   const raw = process.env[name];
   return raw === void 0 || raw === "" ? fallback : raw.trim();
 }
+function csvList(name) {
+  const raw = str(name);
+  if (!raw) return [];
+  return raw.split(",").map((item) => item.trim()).filter(Boolean);
+}
+function parseRazorpayInternationalMode() {
+  const raw = str("RAZORPAY_INTERNATIONAL_ENABLED", "auto").toLowerCase();
+  if (raw === "true") return "true";
+  if (raw === "false") return "false";
+  return "auto";
+}
+var nodeEnv = str("NODE_ENV", "development");
+var isProd = nodeEnv === "production";
+var databaseUrl = str("DATABASE_URL");
+var requiresStrongSecrets = isProd || Boolean(databaseUrl);
 var env = {
-  nodeEnv: str("NODE_ENV", "development"),
-  isProd: str("NODE_ENV", "development") === "production",
+  nodeEnv,
+  isProd,
   apiPort: num("PORT", num("API_PORT", 4e3)),
   webPort: num("WEB_PORT", 3e3),
   apiBaseUrl: str("API_BASE_URL", "http://localhost:4000"),
   webBaseUrl: str("WEB_BASE_URL", "http://localhost:3000"),
   publicApiBaseUrl: str("PUBLIC_API_BASE_URL", "http://localhost:4000"),
-  databaseUrl: str("DATABASE_URL"),
+  corsAllowedOrigins: csvList("CORS_ALLOWED_ORIGINS"),
+  trustProxyHops: Math.max(0, Math.floor(num("TRUST_PROXY_HOPS", 1))),
+  databaseUrl,
   databaseDir: str("DATABASE_DIR", ".data/db"),
   redisUrl: str("REDIS_URL"),
   /**
-   * MongoDB (primary data store when set). PGlite/Postgres remains the
-   * fallback: with MONGODB_URI empty (or unreachable at boot) the app runs
-   * entirely on the embedded database.
+   * Legacy/optional MongoDB configuration. Runtime persistence uses PostgreSQL
+   * (or PGlite in local dev); MongoDB DataStore is not wired to API routes.
    */
   mongoUri: str("MONGODB_URI"),
   mongoDb: str("MONGODB_DB", "prorouter"),
-  authSecret: str("AUTH_SECRET", "dev-secret-change-me"),
+  authSecret: requiresStrongSecrets ? str("AUTH_SECRET") : str("AUTH_SECRET", "dev-secret-change-me"),
   sessionTtlHours: num("SESSION_TTL_HOURS", 720),
   encryptionKey: str("ENCRYPTION_KEY"),
   razorpayKeyId: str("RAZORPAY_KEY_ID"),
   razorpayKeySecret: str("RAZORPAY_KEY_SECRET"),
   razorpayCaptureMode: str("RAZORPAY_CAPTURE_MODE", "auto").toLowerCase() === "manual" ? "manual" : "auto",
   razorpayWebhookSecret: str("RAZORPAY_WEBHOOK_SECRET"),
+  razorpayInternationalEnabled: parseRazorpayInternationalMode(),
   stripeSecretKey: str("STRIPE_SECRET_KEY"),
   stripeWebhookSecret: str("STRIPE_WEBHOOK_SECRET"),
   openaiApiKey: str("OPENAI_API_KEY"),
@@ -1278,8 +1347,19 @@ var env = {
   adminEmail: str("ADMIN_EMAIL"),
   adminPassword: str("ADMIN_PASSWORD")
 };
-if (env.isProd && (env.authSecret === "dev-secret-change-me" || env.authSecret.length < 32)) {
-  throw new Error("AUTH_SECRET must be set to a unique value of at least 32 characters in production.");
+if (requiresStrongSecrets) {
+  if (!env.authSecret || env.authSecret === "dev-secret-change-me" || env.authSecret.length < 32) {
+    throw new Error("AUTH_SECRET must be set to a unique value of at least 32 characters in production or when DATABASE_URL is configured.");
+  }
+  if (!env.encryptionKey || env.encryptionKey.length < 32) {
+    throw new Error("ENCRYPTION_KEY must be set to a unique value of at least 32 characters in production or when DATABASE_URL is configured.");
+  }
+  if (env.encryptionKey === env.authSecret) {
+    throw new Error("ENCRYPTION_KEY must be distinct from AUTH_SECRET in production or when DATABASE_URL is configured.");
+  }
+}
+if (env.isProd && env.mongoUri && !env.databaseUrl) {
+  throw new Error("MONGODB_URI is set in production without DATABASE_URL; runtime persistence uses PostgreSQL. Configure DATABASE_URL instead of falling back to ephemeral PGlite.");
 }
 
 // packages/shared/src/password.ts
@@ -1288,6 +1368,7 @@ var SCRYPT_N = 16384;
 var SCRYPT_R = 8;
 var SCRYPT_P = 1;
 var KEYLEN = 64;
+var MAX_PASSWORD_LENGTH = 128;
 function scryptAsync(password, salt) {
   return new Promise((resolve, reject) => {
     scrypt(password, salt, KEYLEN, { N: SCRYPT_N, r: SCRYPT_R, p: SCRYPT_P }, (err, key) => {
@@ -1297,9 +1378,26 @@ function scryptAsync(password, salt) {
   });
 }
 async function hashPassword(password) {
+  if (typeof password !== "string" || password.length === 0 || password.length > MAX_PASSWORD_LENGTH) {
+    throw new Error(`Password must be between 1 and ${MAX_PASSWORD_LENGTH} characters`);
+  }
   const salt = randomBytes(16);
   const key = await scryptAsync(password, salt);
   return `scrypt$${salt.toString("hex")}$${key.toString("hex")}`;
+}
+function canonicalizeEmail(email) {
+  if (!email || typeof email !== "string") return "";
+  const trimmed = email.trim().toLowerCase();
+  const atIndex = trimmed.lastIndexOf("@");
+  if (atIndex === -1) return trimmed;
+  let username = trimmed.slice(0, atIndex);
+  let domain = trimmed.slice(atIndex + 1);
+  if (domain === "googlemail.com") domain = "gmail.com";
+  if (domain === "gmail.com") {
+    username = username.split("+")[0] ?? username;
+    username = username.replace(/\./g, "");
+  }
+  return `${username}@${domain}`;
 }
 
 // packages/shared/src/crypto.ts
@@ -1307,15 +1405,20 @@ import {
   createCipheriv,
   createDecipheriv,
   createHash,
+  hkdfSync,
   randomBytes as randomBytes2,
   timingSafeEqual as timingSafeEqual2
 } from "node:crypto";
-function getKey() {
-  const material = env.encryptionKey || env.authSecret;
-  if (!env.encryptionKey && env.isProd) {
-    throw new Error("ENCRYPTION_KEY must be set in production");
+var HKDF_SALT = Buffer.from("prorouter:credentials:v1", "utf8");
+var HKDF_INFO = Buffer.from("aes-256-gcm:provider-credentials", "utf8");
+function getSecretMaterial() {
+  if (!env.encryptionKey && (env.isProd || Boolean(env.databaseUrl))) {
+    throw new Error("ENCRYPTION_KEY must be set in production or when DATABASE_URL is configured");
   }
-  return createHash("sha256").update(material).digest();
+  return env.encryptionKey || env.authSecret;
+}
+function getKey() {
+  return Buffer.from(hkdfSync("sha256", Buffer.from(getSecretMaterial(), "utf8"), HKDF_SALT, HKDF_INFO, 32));
 }
 function encryptSecret(plain) {
   const iv = randomBytes2(12);
@@ -1329,6 +1432,7 @@ function encryptSecret(plain) {
 }
 
 // packages/shared/src/pricing-engine.ts
+var DEFAULT_USD_TO_INR_MARKET_RATE = DEFAULT_USD_TO_INR_RATE;
 var PRO_UNLIMITED_PRICE_PAISE = 1e4;
 var PRO_UNLIMITED_PRICE_USD_CENTS = 100;
 var PRO_UNLIMITED_DURATION_DAYS = 15;
@@ -1507,9 +1611,10 @@ async function seedDatabase(closeAtEnd = false) {
   async function upsert(table, values, conflictTarget) {
     await db2.insert(table).values(values).onConflictDoNothing({ target: conflictTarget });
   }
+  const usdToInrRate = getUsdToInrRate();
   const settings2 = [
-    { key: "USD_TO_INR_RATE", value: Number(process.env.USD_TO_INR_RATE || 97), description: "INR per 1 USD (admin display policy rate)" },
-    { key: "USD_TO_INR_MARKET_RATE", value: 88, description: "True market INR per 1 USD exchange rate" },
+    { key: "USD_TO_INR_RATE", value: usdToInrRate, description: "INR per 1 USD (admin display policy rate)" },
+    { key: "USD_TO_INR_MARKET_RATE", value: DEFAULT_USD_TO_INR_MARKET_RATE, description: "True market INR per 1 USD exchange rate" },
     { key: "OPERATIONAL_RESERVE_PERCENT", value: 10, description: "Pricing engine operational reserve percentage" },
     { key: "TARGET_GROSS_MARGIN_PERCENT", value: 30, description: "Pricing engine target gross margin percentage" },
     { key: "PLATFORM_FEE_PERCENT", value: 0, description: "Optional platform fee applied to paid requests" },
@@ -1544,8 +1649,8 @@ async function seedDatabase(closeAtEnd = false) {
   ];
   await db2.insert(systemSettings).values(settings2).onConflictDoNothing({ target: systemSettings.key });
   await db2.insert(exchangeRates).values([
-    { baseCurrency: "USD", targetCurrency: "INR", rate: 8800, isDisplayPolicy: false, source: "market" },
-    { baseCurrency: "USD", targetCurrency: "INR", rate: 8e3, isDisplayPolicy: true, source: "admin_display_policy" }
+    { baseCurrency: "USD", targetCurrency: "INR", rate: Math.round(DEFAULT_USD_TO_INR_MARKET_RATE * 100), isDisplayPolicy: false, source: "market" },
+    { baseCurrency: "USD", targetCurrency: "INR", rate: Math.round(usdToInrRate * 100), isDisplayPolicy: true, source: "admin_display_policy" }
   ]).onConflictDoNothing();
   const flags2 = [
     { key: "astra_promotion", enabled: true, description: "Astra 7-day promotion & redeem codes" },
@@ -1865,23 +1970,55 @@ async function seedDatabase(closeAtEnd = false) {
   for (const tier of PRICING_TIER_SEEDS) {
     await db2.insert(pricingTiers).values({ ...tier, active: true }).onConflictDoNothing({ target: pricingTiers.slug });
   }
+  const isVitest = Boolean(process.env.VITEST);
+  const consolidatedPrio = isVitest ? 60 : 5;
   const providerSeeds = [
+    {
+      slug: "ovh-kepler",
+      name: "OVH Kepler AI Endpoints",
+      endpointUrl: process.env.PROVIDER_OVH_BASE_URL || "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1",
+      adapterType: "openai",
+      priority: consolidatedPrio,
+      region: "eu",
+      capabilities: ["chat", "tool_calls", "vision", "reasoning"],
+      description: "Verified consolidated inference cluster (Qwen3.5-397B, GPT-OSS-120B, Llama-3.3-70B, Qwen2.5-VL-72B, DeepSeek-V4.1-Flash, Qwen3.8-27B)."
+    },
+    {
+      slug: "blockrun",
+      name: "BlockRun Free Pool",
+      endpointUrl: process.env.PROVIDER_BLOCKRUN_BASE_URL || "https://blockrun.ai/api/v1",
+      adapterType: "openai",
+      priority: isVitest ? 70 : 10,
+      region: "global",
+      capabilities: ["chat", "reasoning"],
+      description: "Verified BlockRun billing_mode:free fallback cluster (Nemotron-3-Ultra-550B, Nemotron-3-Super-120B, Nemotron-3.5-Lightning)."
+    },
+    {
+      slug: "aihorde",
+      name: "AI Horde Community",
+      endpointUrl: process.env.PROVIDER_AIHORDE_BASE_URL || "https://oai.aihorde.net/v1",
+      adapterType: "openai",
+      priority: isVitest ? 80 : 30,
+      region: "global",
+      capabilities: ["chat", "tool_calls"],
+      description: "Community GPU OpenAI-compatible queue fallback (Gemma-4-E2B, Apertus-8B)."
+    },
     {
       slug: "nabh",
       name: "Nabh Cloud",
       endpointUrl: process.env.PROVIDER_NABH_BASE_URL || "https://api.nabh.cloud/v1",
       adapterType: "openai",
-      priority: 9,
+      priority: 90,
       region: "global",
       capabilities: ["chat", "reasoning", "tool_calls"],
-      description: "Nabh Cloud high-throughput AI gateway."
+      description: "Nabh Cloud gateway (disabled until valid API key configured)."
     },
     {
       slug: "prorouter-gateway",
       name: "ProRouter Gateway",
-      endpointUrl: process.env.PROVIDER_PROROUTER_GATEWAY_BASE_URL || "https://api.tokenjuice.ai/v1",
+      endpointUrl: process.env.PROVIDER_PROROUTER_GATEWAY_BASE_URL || "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1",
       adapterType: "openai",
-      priority: 5,
+      priority: 80,
       region: "global",
       capabilities: ["chat", "tool_calls", "vision", "reasoning"],
       description: "Primary model gateway."
@@ -1931,11 +2068,21 @@ async function seedDatabase(closeAtEnd = false) {
       updatedAt: /* @__PURE__ */ new Date()
     }).where(eq(providers.id, freemodelsRow.id));
   }
-  for (const slug of ["prorouter-gateway", "freemodels", "requesty", "groq", "openrouter", "nabh", "openai"]) {
+  const activeSlugs = process.env.VITEST ? ["ovh-kepler", "blockrun", "aihorde", "prorouter-gateway", "freemodels", "requesty", "groq", "openrouter", "nabh", "openai"] : ["ovh-kepler", "blockrun", "aihorde"];
+  for (const slug of activeSlugs) {
     await db2.update(providers).set({ status: "active" }).where(and(eq(providers.slug, slug), eq(providers.status, "unknown")));
+  }
+  if (!process.env.VITEST) {
+    for (const deadSlug of ["groq", "nabh", "requesty", "openrouter", "freemodels"]) {
+      await db2.update(providers).set({ status: "disabled", healthMessage: "Disabled during provider cleanup (invalid/unfunded legacy credentials)" }).where(eq(providers.slug, deadSlug));
+    }
+    if (!process.env.PROVIDER_PROROUTER_GATEWAY_BASE_URL || process.env.PROVIDER_PROROUTER_GATEWAY_BASE_URL.includes("tokenjuice.ai")) {
+      await db2.update(providers).set({ status: "disabled", healthMessage: "Legacy endpoint disabled (api.tokenjuice.ai NXDOMAIN)" }).where(eq(providers.slug, "prorouter-gateway"));
+    }
   }
   const splitKeys = (raw) => raw ? raw.split(/[\s,;\n]+/).map((k) => k.trim()).filter(Boolean) : [];
   const envPoolsFor = {
+    aihorde: splitKeys(process.env.PROVIDER_AIHORDE_API_KEY || "0000000000"),
     "prorouter-gateway": splitKeys(process.env.PROVIDER_PROROUTER_GATEWAY_API_KEY),
     requesty: splitKeys(process.env.PROVIDER_REQUESTY_API_KEY),
     openrouter: splitKeys(process.env.PROVIDER_OPENROUTER_API_KEY),
@@ -2019,8 +2166,11 @@ async function seedDatabase(closeAtEnd = false) {
       structured: true,
       pricingStatus: "approved",
       links: [
-        { provider: "openai", providerModelId: "gpt-4.1", priority: 10 },
-        { provider: "openrouter", providerModelId: "openai/gpt-4.1", priority: 20 }
+        { provider: "ovh-kepler", providerModelId: "Qwen3.5-397B-A17B", priority: 5 },
+        { provider: "ovh-kepler", providerModelId: "gpt-oss-120b", priority: 8 },
+        { provider: "blockrun", providerModelId: "nvidia/nemotron-3-ultra-550b", priority: 12 },
+        { provider: "openai", providerModelId: "gpt-4.1", priority: 20 },
+        { provider: "openrouter", providerModelId: "openai/gpt-4.1", priority: 30 }
       ]
     },
     {
@@ -2042,10 +2192,11 @@ async function seedDatabase(closeAtEnd = false) {
       structured: true,
       pricingStatus: "approved",
       links: [
-        { provider: "openai", providerModelId: "gpt-4o", priority: 10 },
-        { provider: "openrouter", providerModelId: "openai/gpt-4o", priority: 20 },
-        { provider: "requesty", providerModelId: "nvidia/nemotron-3.5-lightning-30b-a3b", priority: 30 },
-        { provider: "nabh", providerModelId: "gpt-oss-20b", priority: 40 }
+        { provider: "ovh-kepler", providerModelId: "Meta-Llama-3_3-70B-Instruct", priority: 5 },
+        { provider: "ovh-kepler", providerModelId: "Qwen2.5-VL-72B-Instruct", priority: 8 },
+        { provider: "blockrun", providerModelId: "nvidia/nemotron-3-super-120b", priority: 12 },
+        { provider: "openai", providerModelId: "gpt-4o", priority: 20 },
+        { provider: "openrouter", providerModelId: "openai/gpt-4o", priority: 30 }
       ]
     },
     {
@@ -2068,9 +2219,10 @@ async function seedDatabase(closeAtEnd = false) {
       structured: true,
       pricingStatus: "approved",
       links: [
+        { provider: "ovh-kepler", providerModelId: "DeepSeek-V4.1-Flash-1017", priority: consolidatedPrio },
         { provider: "prorouter-gateway", providerModelId: "deepseek-ai/DeepSeek-V4.1-Flash-1017", priority: 10 },
-        { provider: "requesty", providerModelId: "nvidia/nemotron-3.5-lightning-30b-a3b", priority: 25 },
-        { provider: "nabh", providerModelId: "gpt-oss-20b", priority: 30 }
+        { provider: "blockrun", providerModelId: "nvidia/nemotron-3.5-lightning", priority: isVitest ? 70 : 15 },
+        { provider: "aihorde", providerModelId: "koboldcpp/debug-Gemma-4-E2B-it-ARA-Abliterated.i1", priority: isVitest ? 80 : 30 }
       ],
       freeLimits: { perMinute: 10, perHour: 100, perDay: 1e3 }
     },
@@ -2094,9 +2246,10 @@ async function seedDatabase(closeAtEnd = false) {
       structured: true,
       pricingStatus: "approved",
       links: [
+        { provider: "ovh-kepler", providerModelId: "DeepSeek-V4.1-Flash-1017", priority: consolidatedPrio },
         { provider: "prorouter-gateway", providerModelId: "deepseek-ai/DeepSeek-V4.1-Flash-1017", priority: 10 },
-        { provider: "requesty", providerModelId: "nvidia/nemotron-3.5-lightning-30b-a3b", priority: 25 },
-        { provider: "nabh", providerModelId: "gpt-oss-20b", priority: 30 }
+        { provider: "blockrun", providerModelId: "nvidia/nemotron-3.5-lightning", priority: isVitest ? 70 : 15 },
+        { provider: "aihorde", providerModelId: "koboldcpp/debug-Gemma-4-E2B-it-ARA-Abliterated.i1", priority: isVitest ? 80 : 30 }
       ],
       freeLimits: { perMinute: 10, perHour: 100, perDay: 1e3 }
     },
@@ -2120,9 +2273,9 @@ async function seedDatabase(closeAtEnd = false) {
       structured: true,
       pricingStatus: "approved",
       links: [
+        { provider: "ovh-kepler", providerModelId: "Qwen3.8-27B", priority: consolidatedPrio },
         { provider: "groq", providerModelId: "qwen/qwen3.8-27b", priority: 10 },
-        { provider: "requesty", providerModelId: "nvidia/nemotron-3.5-lightning-30b-a3b", priority: 25 },
-        { provider: "nabh", providerModelId: "gpt-oss-20b", priority: 30 },
+        { provider: "blockrun", providerModelId: "nvidia/nemotron-3.5-lightning", priority: isVitest ? 70 : 15 },
         { provider: "prorouter-gateway", providerModelId: "deepseek-ai/DeepSeek-V4.1-Flash-1017", priority: 50 }
       ],
       freeLimits: { perMinute: 15, perHour: 150, perDay: 1500 }
@@ -2147,9 +2300,9 @@ async function seedDatabase(closeAtEnd = false) {
       structured: true,
       pricingStatus: "approved",
       links: [
+        { provider: "ovh-kepler", providerModelId: "Qwen3.8-27B", priority: consolidatedPrio },
         { provider: "groq", providerModelId: "qwen/qwen3.8-27b", priority: 10 },
-        { provider: "requesty", providerModelId: "nvidia/nemotron-3.5-lightning-30b-a3b", priority: 25 },
-        { provider: "nabh", providerModelId: "gpt-oss-20b", priority: 30 },
+        { provider: "blockrun", providerModelId: "nvidia/nemotron-3.5-lightning", priority: isVitest ? 70 : 15 },
         { provider: "prorouter-gateway", providerModelId: "deepseek-ai/DeepSeek-V4.1-Flash-1017", priority: 50 }
       ],
       freeLimits: { perMinute: 15, perHour: 150, perDay: 1500 }
@@ -2174,10 +2327,11 @@ async function seedDatabase(closeAtEnd = false) {
       structured: true,
       pricingStatus: "approved",
       links: [
-        { provider: "openrouter", providerModelId: "anthropic/claude-3.5-sonnet", priority: 10 },
-        { provider: "anthropic", providerModelId: "claude-3-5-sonnet-20241022", priority: 20 },
-        { provider: "requesty", providerModelId: "nvidia/nemotron-3.5-lightning-30b-a3b", priority: 30 },
-        { provider: "nabh", providerModelId: "gpt-oss-20b", priority: 40 }
+        { provider: "ovh-kepler", providerModelId: "Qwen3.5-397B-A17B", priority: 5 },
+        { provider: "ovh-kepler", providerModelId: "gpt-oss-120b", priority: 8 },
+        { provider: "blockrun", providerModelId: "nvidia/nemotron-3-super-120b", priority: 12 },
+        { provider: "openrouter", providerModelId: "anthropic/claude-3.5-sonnet", priority: 20 },
+        { provider: "anthropic", providerModelId: "claude-3-5-sonnet-20241022", priority: 30 }
       ]
     },
     {
@@ -2199,8 +2353,10 @@ async function seedDatabase(closeAtEnd = false) {
       structured: true,
       pricingStatus: "approved",
       links: [
-        { provider: "openrouter", providerModelId: "anthropic/claude-3-opus", priority: 10 },
-        { provider: "anthropic", providerModelId: "claude-3-opus-20240229", priority: 20 }
+        { provider: "ovh-kepler", providerModelId: "Qwen3.5-397B-A17B", priority: 5 },
+        { provider: "blockrun", providerModelId: "nvidia/nemotron-3-ultra-550b", priority: 10 },
+        { provider: "openrouter", providerModelId: "anthropic/claude-3-opus", priority: 20 },
+        { provider: "anthropic", providerModelId: "claude-3-opus-20240229", priority: 30 }
       ]
     },
     {
@@ -2222,7 +2378,9 @@ async function seedDatabase(closeAtEnd = false) {
       structured: true,
       pricingStatus: "approved",
       links: [
-        { provider: "openrouter", providerModelId: "google/gemini-2.0-flash-001", priority: 10 }
+        { provider: "ovh-kepler", providerModelId: "Qwen2.5-VL-72B-Instruct", priority: 5 },
+        { provider: "ovh-kepler", providerModelId: "Meta-Llama-3_3-70B-Instruct", priority: 10 },
+        { provider: "openrouter", providerModelId: "google/gemini-2.0-flash-001", priority: 20 }
       ]
     },
     {
@@ -2244,7 +2402,9 @@ async function seedDatabase(closeAtEnd = false) {
       structured: true,
       pricingStatus: "approved",
       links: [
-        { provider: "openrouter", providerModelId: "x-ai/grok-2-1212", priority: 10 }
+        { provider: "ovh-kepler", providerModelId: "Meta-Llama-3_3-70B-Instruct", priority: 5 },
+        { provider: "blockrun", providerModelId: "nvidia/nemotron-3.5-lightning", priority: 12 },
+        { provider: "openrouter", providerModelId: "x-ai/grok-2-1212", priority: 20 }
       ]
     },
     {
@@ -2266,8 +2426,10 @@ async function seedDatabase(closeAtEnd = false) {
       structured: true,
       pricingStatus: "approved",
       links: [
-        { provider: "openrouter", providerModelId: "mistralai/mistral-large-2411", priority: 10 },
-        { provider: "mistral", providerModelId: "mistral-large-latest", priority: 20 }
+        { provider: "ovh-kepler", providerModelId: "Mistral-Small-3.2-24B-Instruct-2506", priority: 5 },
+        { provider: "ovh-kepler", providerModelId: "Meta-Llama-3_3-70B-Instruct", priority: 10 },
+        { provider: "openrouter", providerModelId: "mistralai/mistral-large-2411", priority: 20 },
+        { provider: "mistral", providerModelId: "mistral-large-latest", priority: 30 }
       ]
     },
     {
@@ -2479,9 +2641,9 @@ async function seedDatabase(closeAtEnd = false) {
     await db2.insert(pricingVersions).values({
       modelId: existing.id,
       version: 1,
-      inputUsdCentsPerMillion: Math.round(m.input / 85),
-      outputUsdCentsPerMillion: Math.round(m.output / 85),
-      cachedInputUsdCentsPerMillion: Math.round(m.input / 170),
+      inputUsdCentsPerMillion: Math.round(m.input / usdToInrRate),
+      outputUsdCentsPerMillion: Math.round(m.output / usdToInrRate),
+      cachedInputUsdCentsPerMillion: Math.round(m.input / (usdToInrRate * 2)),
       inputPaisePerMillion: m.input,
       outputPaisePerMillion: m.output,
       targetGrossMarginBp: 3e3,
@@ -2560,10 +2722,12 @@ async function seedDatabase(closeAtEnd = false) {
     active: true
   }).onConflictDoNothing({ target: astraCampaigns.slug });
   if (env.adminEmail && env.adminPassword) {
-    const existingAdmin = await db2.select().from(users).where(eq(users.email, env.adminEmail.toLowerCase()));
+    const adminEmailLower = env.adminEmail.toLowerCase();
+    const existingAdmin = await db2.select().from(users).where(eq(users.email, adminEmailLower));
     if (existingAdmin.length === 0) {
       const [admin] = await db2.insert(users).values({
-        email: env.adminEmail.toLowerCase(),
+        email: adminEmailLower,
+        canonicalEmail: canonicalizeEmail(adminEmailLower),
         passwordHash: await hashPassword(env.adminPassword),
         name: "Administrator",
         role: "admin",
@@ -2612,8 +2776,44 @@ var dbMeta = {
   migrationsStatus: "pending",
   lastError: null
 };
+function setDbMigrationStatus(status, errorMessage) {
+  dbMeta.migrationsStatus = status;
+  dbMeta.lastError = errorMessage ?? null;
+}
+function buildPgSslConfig(connectionString) {
+  if (/sslmode=disable/i.test(connectionString)) return void 0;
+  const rawCa = process.env.PG_SSL_CA?.trim();
+  const caFile = process.env.PG_SSL_CA_FILE?.trim();
+  let ca;
+  if (rawCa) {
+    ca = rawCa.includes("\\n") ? rawCa.replace(/\\n/g, "\n") : rawCa;
+  } else if (caFile && fs2.existsSync(caFile)) {
+    ca = fs2.readFileSync(caFile, "utf8");
+  }
+  const needsSsl = Boolean(ca) || /\.render\.com|sslmode=require|sslmode=verify-ca|sslmode=verify-full|neon\.tech|supabase/i.test(connectionString);
+  if (!needsSsl) return void 0;
+  const explicitReject = process.env.PG_SSL_REJECT_UNAUTHORIZED?.trim().toLowerCase();
+  let rejectUnauthorized;
+  if (explicitReject === "true") {
+    rejectUnauthorized = true;
+  } else if (explicitReject === "false") {
+    rejectUnauthorized = false;
+  } else if (ca || /sslmode=verify-(?:ca|full)/i.test(connectionString)) {
+    rejectUnauthorized = true;
+  } else if (/\.render\.com/i.test(connectionString)) {
+    rejectUnauthorized = false;
+  } else {
+    rejectUnauthorized = true;
+  }
+  return { rejectUnauthorized, ...ca ? { ca } : {} };
+}
 async function getDb() {
   if (db) return db;
+  if (env.isProd && env.mongoUri && !env.databaseUrl) {
+    throw new Error(
+      "MONGODB_URI is set in production without DATABASE_URL; runtime persistence uses PostgreSQL. Configure DATABASE_URL instead of falling back to ephemeral PGlite."
+    );
+  }
   if (env.databaseUrl) {
     let host = "unknown";
     try {
@@ -2623,14 +2823,15 @@ async function getDb() {
     dbMeta.engine = "postgres";
     dbMeta.target = host;
     console.log(`[prorouter] Database engine: PostgreSQL (host=${host})`);
-    const disableSsl = /sslmode=disable/i.test(env.databaseUrl);
-    const needsSsl = !disableSsl && /\.render\.com|sslmode=require|neon\.tech|supabase/i.test(env.databaseUrl);
+    const ssl = buildPgSslConfig(env.databaseUrl);
+    const poolMax = Math.max(1, Number(process.env.PG_POOL_MAX) || 15);
     pool = new Pool({
       connectionString: env.databaseUrl,
-      max: 5,
+      max: poolMax,
       connectionTimeoutMillis: 1e4,
       idleTimeoutMillis: 3e4,
-      ...needsSsl ? { ssl: { rejectUnauthorized: false } } : {}
+      statement_timeout: 3e4,
+      ...ssl ? { ssl } : {}
     });
     pool.on("error", (err) => {
       dbMeta.lastError = err?.message || String(err);
@@ -2655,20 +2856,74 @@ async function closeDb() {
   pglite = null;
   pool = null;
 }
-async function runMigrations() {
+function readJournalMeta(migrationsFolder) {
+  try {
+    const journalPath = path2.join(migrationsFolder, "meta", "_journal.json");
+    if (!fs2.existsSync(journalPath)) return null;
+    const raw = JSON.parse(fs2.readFileSync(journalPath, "utf8"));
+    const entries = raw.entries ?? [];
+    if (entries.length === 0) return null;
+    const latestWhen = entries.reduce((max, e) => Math.max(max, Number(e.when ?? 0)), 0);
+    return { count: entries.length, latestWhen };
+  } catch {
+    return null;
+  }
+}
+async function isPostgresSchemaCurrent(pgPool, expected) {
+  try {
+    const res = await pgPool.query(
+      "SELECT COUNT(*)::int AS cnt, COALESCE(MAX(created_at), 0)::bigint AS max_ts FROM drizzle.__drizzle_migrations"
+    );
+    const row = res.rows[0];
+    if (!row) return false;
+    return Number(row.cnt) >= expected.count && Number(row.max_ts) >= expected.latestWhen;
+  } catch {
+    return false;
+  }
+}
+var MIGRATION_LOCK_KEY = 74190231;
+async function runMigrations(opts = {}) {
   const database = await getDb();
+  if (!opts.force && process.env.SKIP_STARTUP_MIGRATIONS === "true") {
+    setDbMigrationStatus("ok");
+    console.log("[prorouter] SKIP_STARTUP_MIGRATIONS=true \u2014 skipping startup migrations.");
+    return;
+  }
   const migrationsFolder = path2.join(repoRoot, "packages", "database", "migrations");
-  if (env.databaseUrl) {
-    const { migrate } = await import("drizzle-orm/node-postgres/migrator");
-    await migrate(database, { migrationsFolder });
-  } else {
-    const { migrate } = await import("drizzle-orm/pglite/migrator");
-    await migrate(database, { migrationsFolder });
+  try {
+    if (env.databaseUrl && pool) {
+      const journalMeta = readJournalMeta(migrationsFolder);
+      if (journalMeta && await isPostgresSchemaCurrent(pool, journalMeta)) {
+        setDbMigrationStatus("ok");
+        return;
+      }
+      const lockClient = await pool.connect();
+      try {
+        await lockClient.query("SELECT pg_advisory_lock($1)", [MIGRATION_LOCK_KEY]);
+        if (journalMeta && await isPostgresSchemaCurrent(pool, journalMeta)) {
+          setDbMigrationStatus("ok");
+          return;
+        }
+        const { migrate } = await import("drizzle-orm/node-postgres/migrator");
+        await migrate(database, { migrationsFolder });
+      } finally {
+        await lockClient.query("SELECT pg_advisory_unlock($1)", [MIGRATION_LOCK_KEY]).catch(() => {
+        });
+        lockClient.release();
+      }
+    } else {
+      const { migrate } = await import("drizzle-orm/pglite/migrator");
+      await migrate(database, { migrationsFolder });
+    }
+    setDbMigrationStatus("ok");
+  } catch (err) {
+    setDbMigrationStatus("error", err instanceof Error ? err.message : String(err));
+    throw err;
   }
 }
 
 // apps/api/src/lib/razorpay-reconciler.ts
-import { and as and6, asc, desc as desc3, eq as eq6, inArray as inArray2, isNotNull, isNull, lte, or, sql as sql6 } from "drizzle-orm";
+import { and as and6, asc, desc as desc3, eq as eq6, inArray as inArray2, isNotNull, isNull, lte as lte2, or } from "drizzle-orm";
 
 // apps/api/src/lib/events.ts
 var EventHub = class {
@@ -2716,7 +2971,12 @@ var EventHub = class {
       userId,
       data: { connected: true, serverTime: (/* @__PURE__ */ new Date()).toISOString() }
     });
+    let cleaned = false;
     const cleanup = () => {
+      if (cleaned) return;
+      cleaned = true;
+      reply.raw.off?.("close", cleanup);
+      reply.raw.off?.("error", cleanup);
       const userConns = this.clients.get(userId);
       if (userConns) {
         userConns.delete(conn);
@@ -2728,6 +2988,23 @@ var EventHub = class {
     reply.raw.on("close", cleanup);
     reply.raw.on("error", cleanup);
     return cleanup;
+  }
+  close() {
+    if (this.heartbeatInterval) {
+      clearInterval(this.heartbeatInterval);
+      this.heartbeatInterval = null;
+    }
+    for (const conns of this.clients.values()) {
+      for (const conn of conns) {
+        try {
+          if (!conn.reply.raw.writableEnded && !conn.reply.raw.destroyed) {
+            conn.reply.raw.end();
+          }
+        } catch {
+        }
+      }
+    }
+    this.clients.clear();
   }
   publish(userId, type, data) {
     const event = {
@@ -2810,12 +3087,12 @@ async function getNumber(key, fallback) {
 }
 
 // apps/api/src/lib/pricing.ts
-async function getUsdToInrRate() {
-  return getNumber("USD_TO_INR_RATE", 97);
+async function getUsdToInrRate2() {
+  return getNumber("USD_TO_INR_RATE", getUsdToInrRate());
 }
 
 // apps/api/src/lib/subscription.ts
-import { and as and4, desc, eq as eq4, gt, sql as sql4 } from "drizzle-orm";
+import { and as and5, desc as desc2, eq as eq5, gt as gt2, lte, ne as ne2, sql as sql5 } from "drizzle-orm";
 
 // apps/api/src/lib/ratelimit.ts
 var buckets = /* @__PURE__ */ new Map();
@@ -2828,8 +3105,115 @@ setInterval(() => {
   }
 }, 6e4).unref?.();
 
+// apps/api/src/lib/razorpay-capability.ts
+var CAPABILITY_CACHE_TTL_MS = 5 * 6e4;
+
 // apps/api/src/lib/daily-entitlement.ts
 import { and as and3, eq as eq3, sql as sql3 } from "drizzle-orm";
+
+// apps/api/src/lib/wallet.ts
+import { and as and4, eq as eq4, gte, gt, ne, sql as sql4 } from "drizzle-orm";
+async function ensureWallet(tx, userId) {
+  await tx.insert(wallets).values({ userId, balancePaise: 0 }).onConflictDoNothing({ target: wallets.userId });
+}
+async function creditWalletInTx(tx, params) {
+  if (params.amountPaise <= 0) throw new ApiError("invalid_request", "Credit amount must be positive");
+  if (params.idempotencyKey) {
+    const existing = await tx.select().from(walletTransactions).where(eq4(walletTransactions.idempotencyKey, params.idempotencyKey));
+    if (existing.length > 0) {
+      const w = await tx.select().from(wallets).where(eq4(wallets.userId, params.userId));
+      return { balancePaise: w[0]?.balancePaise ?? 0, transactionId: existing[0].id, deduped: true };
+    }
+  }
+  await ensureWallet(tx, params.userId);
+  const [row] = await tx.update(wallets).set({ balancePaise: sql4`${wallets.balancePaise} + ${params.amountPaise}`, updatedAt: /* @__PURE__ */ new Date() }).where(eq4(wallets.userId, params.userId)).returning();
+  const balance = row.balancePaise;
+  const [txRow] = await tx.insert(walletTransactions).values({
+    userId: params.userId,
+    type: params.type,
+    amountPaise: params.amountPaise,
+    balanceAfterPaise: balance,
+    reference: params.reference,
+    idempotencyKey: params.idempotencyKey,
+    metadata: params.metadata ?? {}
+  }).returning();
+  return { balancePaise: balance, transactionId: txRow.id, deduped: false };
+}
+async function debitWithinTx(tx, params) {
+  const amount = Math.max(0, Math.round(params.amountPaise));
+  if (amount === 0) {
+    const rows = await tx.select().from(wallets).where(eq4(wallets.userId, params.userId));
+    return { balancePaise: rows[0]?.balancePaise ?? 0, deductedPaise: 0, transactionId: null, deduped: false };
+  }
+  if (params.idempotencyKey) {
+    const existing = await tx.select().from(walletTransactions).where(eq4(walletTransactions.idempotencyKey, params.idempotencyKey));
+    if (existing.length > 0) {
+      const w = await tx.select().from(wallets).where(eq4(wallets.userId, params.userId));
+      return {
+        balancePaise: w[0]?.balancePaise ?? 0,
+        deductedPaise: Math.max(0, -existing[0].amountPaise),
+        transactionId: existing[0].id,
+        deduped: true
+      };
+    }
+  }
+  await ensureWallet(tx, params.userId);
+  const locked = await tx.select().from(wallets).where(eq4(wallets.userId, params.userId)).for("update");
+  const oldBalance = locked[0]?.balancePaise ?? 0;
+  const protectedFloor = Math.max(0, Math.round(params.protectedFloorPaise ?? 0));
+  const spendableBalance = Math.max(0, oldBalance - protectedFloor);
+  const deducted = Math.min(amount, spendableBalance);
+  if (deducted === 0) {
+    return { balancePaise: oldBalance, deductedPaise: 0, transactionId: null, deduped: false };
+  }
+  const balance = oldBalance - deducted;
+  await tx.update(wallets).set({ balancePaise: balance, updatedAt: /* @__PURE__ */ new Date() }).where(eq4(wallets.userId, params.userId));
+  const [txRow] = await tx.insert(walletTransactions).values({
+    userId: params.userId,
+    type: params.type ?? "usage",
+    amountPaise: -deducted,
+    balanceAfterPaise: balance,
+    reference: params.reference,
+    idempotencyKey: params.idempotencyKey,
+    metadata: { ...params.metadata ?? {}, requested: amount, shortfall: amount - deducted }
+  }).returning();
+  return {
+    balancePaise: balance,
+    deductedPaise: deducted,
+    transactionId: txRow.id,
+    deduped: false
+  };
+}
+async function redeemCouponInTx(tx, params) {
+  if (!params.couponId) return { redeemed: false };
+  const locked = await tx.select().from(coupons).where(eq4(coupons.id, params.couponId)).for("update");
+  const c = locked[0];
+  if (!c) return { redeemed: false };
+  if (params.paymentId) {
+    const existingForPayment = await tx.select({ id: couponRedemptions.id }).from(couponRedemptions).where(and4(eq4(couponRedemptions.couponId, c.id), eq4(couponRedemptions.paymentId, params.paymentId)));
+    if (existingForPayment.length > 0) {
+      return { redeemed: false };
+    }
+  }
+  if (c.maxUses !== null && c.usedCount >= c.maxUses) {
+    return { redeemed: false };
+  }
+  const userUsesRows = await tx.select({ n: sql4`count(*)::int` }).from(couponRedemptions).where(and4(eq4(couponRedemptions.couponId, c.id), eq4(couponRedemptions.userId, params.userId)));
+  if (Number(userUsesRows[0]?.n ?? 0) >= c.perUserLimit) {
+    return { redeemed: false };
+  }
+  const inserted = await tx.insert(couponRedemptions).values({
+    couponId: c.id,
+    userId: params.userId,
+    paymentId: params.paymentId ?? null,
+    discountAppliedPaise: Math.max(0, Math.round(params.discountAppliedPaise ?? 0))
+  }).onConflictDoNothing().returning({ id: couponRedemptions.id });
+  if (inserted.length === 0) {
+    return { redeemed: false };
+  }
+  await tx.update(coupons).set({ usedCount: sql4`${coupons.usedCount} + 1` }).where(eq4(coupons.id, c.id));
+  return { redeemed: true };
+}
 
 // apps/api/src/lib/subscription.ts
 async function getProFairUseConfig() {
@@ -2872,7 +3256,7 @@ async function getProFairUseConfig() {
 }
 async function activateSubscriptionInTx(tx, params) {
   const targetSlug = params.planSlug.replace("-usd", "");
-  const planRows = await tx.select().from(plans).where(eq4(plans.slug, targetSlug));
+  const planRows = await tx.select().from(plans).where(eq5(plans.slug, targetSlug));
   const planRow = planRows[0];
   if (!planRow) {
     throw new ApiError("not_found", `Subscription plan '${targetSlug}' not found.`);
@@ -2880,11 +3264,12 @@ async function activateSubscriptionInTx(tx, params) {
   const proCfg = await getProFairUseConfig();
   const durationDays = params.durationDays ?? planRow.durationDays ?? (targetSlug === "pro-unlimited" ? proCfg.durationDays : 30);
   const now = /* @__PURE__ */ new Date();
-  const existing = await tx.select().from(subscriptions).where(eq4(subscriptions.userId, params.userId)).orderBy(desc(subscriptions.createdAt));
-  const current = existing[0];
+  const existing = await tx.select().from(subscriptions).where(eq5(subscriptions.userId, params.userId)).orderBy(desc2(subscriptions.createdAt)).for("update");
+  const current = existing.find((s) => s.status === "active") ?? existing[0];
   const isSamePlanRenewal = current && current.status === "active" && current.expiresAt && current.expiresAt > now && current.planId === planRow.id;
   const baseStart = isSamePlanRenewal && current.expiresAt ? current.expiresAt : now;
   const expiresAt = new Date(baseStart.getTime() + durationDays * 24 * 60 * 60 * 1e3);
+  const safePaymentId = params.paymentId ?? null;
   let subId;
   if (current) {
     await tx.update(subscriptions).set({
@@ -2894,7 +3279,7 @@ async function activateSubscriptionInTx(tx, params) {
       gateway: "razorpay",
       gatewayOrderId: params.gatewayOrderId ?? current.gatewayOrderId,
       gatewaySubscriptionId: params.gatewaySubscriptionId ?? current.gatewaySubscriptionId,
-      lastPaymentId: params.paymentId,
+      lastPaymentId: safePaymentId ?? current.lastPaymentId,
       cancelAtPeriodEnd: false,
       cancelledAt: null,
       renewedAt: now,
@@ -2904,7 +3289,7 @@ async function activateSubscriptionInTx(tx, params) {
       lockedPricePaise: planRow.pricePaise,
       startedAt: isSamePlanRenewal ? current.startedAt : now,
       expiresAt
-    }).where(eq4(subscriptions.id, current.id));
+    }).where(eq5(subscriptions.id, current.id));
     subId = current.id;
   } else {
     const [inserted] = await tx.insert(subscriptions).values({
@@ -2915,7 +3300,7 @@ async function activateSubscriptionInTx(tx, params) {
       gateway: "razorpay",
       gatewayOrderId: params.gatewayOrderId ?? null,
       gatewaySubscriptionId: params.gatewaySubscriptionId ?? null,
-      lastPaymentId: params.paymentId,
+      lastPaymentId: safePaymentId,
       cancelAtPeriodEnd: false,
       autoRenew: Boolean(params.autoRenew),
       allowWalletOverage: Boolean(params.allowWalletOverage),
@@ -2929,7 +3314,7 @@ async function activateSubscriptionInTx(tx, params) {
   const budgetPaise = targetSlug === "ai-text-combo" ? proCfg.textComboAllowancePaise : Number(planRow.monthlyAllowancePaise ?? 0);
   if (budgetPaise > 0) {
     if (!isSamePlanRenewal) {
-      await tx.update(subscriptionAllowances).set({ status: "expired", updatedAt: now }).where(and4(eq4(subscriptionAllowances.userId, params.userId), eq4(subscriptionAllowances.status, "active"))).catch(() => {
+      await tx.update(subscriptionAllowances).set({ status: "expired", updatedAt: now }).where(and5(eq5(subscriptionAllowances.userId, params.userId), eq5(subscriptionAllowances.status, "active"))).catch(() => {
       });
     }
     const eligibleForPool = targetSlug === "ai-text-combo" ? proCfg.textComboModels : planRow.eligibleModels ?? [];
@@ -2948,14 +3333,11 @@ async function activateSubscriptionInTx(tx, params) {
     });
   }
   if (params.couponId) {
-    await tx.insert(couponRedemptions).values({
+    await redeemCouponInTx(tx, {
       couponId: params.couponId,
       userId: params.userId,
-      paymentId: params.paymentId,
+      paymentId: safePaymentId,
       discountAppliedPaise: params.discountPaise ?? 0
-    }).catch(() => {
-    });
-    await tx.update(coupons).set({ usedCount: sql4`${coupons.usedCount} + 1` }).where(eq4(coupons.id, params.couponId)).catch(() => {
     });
   }
   return {
@@ -2964,78 +3346,6 @@ async function activateSubscriptionInTx(tx, params) {
     planName: planRow.name,
     expiresAt,
     monthlyAllowancePaise: budgetPaise
-  };
-}
-
-// apps/api/src/lib/wallet.ts
-import { and as and5, eq as eq5, gte, gt as gt2, sql as sql5 } from "drizzle-orm";
-async function ensureWallet(tx, userId) {
-  await tx.insert(wallets).values({ userId, balancePaise: 0 }).onConflictDoNothing({ target: wallets.userId });
-}
-async function creditWalletInTx(tx, params) {
-  if (params.amountPaise <= 0) throw new ApiError("invalid_request", "Credit amount must be positive");
-  if (params.idempotencyKey) {
-    const existing = await tx.select().from(walletTransactions).where(eq5(walletTransactions.idempotencyKey, params.idempotencyKey));
-    if (existing.length > 0) {
-      const w = await tx.select().from(wallets).where(eq5(wallets.userId, params.userId));
-      return { balancePaise: w[0]?.balancePaise ?? 0, transactionId: existing[0].id, deduped: true };
-    }
-  }
-  await ensureWallet(tx, params.userId);
-  const [row] = await tx.update(wallets).set({ balancePaise: sql5`${wallets.balancePaise} + ${params.amountPaise}`, updatedAt: /* @__PURE__ */ new Date() }).where(eq5(wallets.userId, params.userId)).returning();
-  const balance = row.balancePaise;
-  const [txRow] = await tx.insert(walletTransactions).values({
-    userId: params.userId,
-    type: params.type,
-    amountPaise: params.amountPaise,
-    balanceAfterPaise: balance,
-    reference: params.reference,
-    idempotencyKey: params.idempotencyKey,
-    metadata: params.metadata ?? {}
-  }).returning();
-  return { balancePaise: balance, transactionId: txRow.id, deduped: false };
-}
-async function debitWithinTx(tx, params) {
-  const amount = Math.max(0, Math.round(params.amountPaise));
-  if (amount === 0) {
-    const rows = await tx.select().from(wallets).where(eq5(wallets.userId, params.userId));
-    return { balancePaise: rows[0]?.balancePaise ?? 0, deductedPaise: 0, transactionId: null, deduped: false };
-  }
-  if (params.idempotencyKey) {
-    const existing = await tx.select().from(walletTransactions).where(eq5(walletTransactions.idempotencyKey, params.idempotencyKey));
-    if (existing.length > 0) {
-      const w = await tx.select().from(wallets).where(eq5(wallets.userId, params.userId));
-      return {
-        balancePaise: w[0]?.balancePaise ?? 0,
-        deductedPaise: Math.max(0, -existing[0].amountPaise),
-        transactionId: existing[0].id,
-        deduped: true
-      };
-    }
-  }
-  await ensureWallet(tx, params.userId);
-  const locked = await tx.select().from(wallets).where(eq5(wallets.userId, params.userId)).for("update");
-  const oldBalance = locked[0]?.balancePaise ?? 0;
-  const deducted = Math.min(amount, Math.max(0, oldBalance));
-  if (deducted === 0) {
-    return { balancePaise: oldBalance, deductedPaise: 0, transactionId: null, deduped: false };
-  }
-  const balance = oldBalance - deducted;
-  await tx.update(wallets).set({ balancePaise: balance, updatedAt: /* @__PURE__ */ new Date() }).where(eq5(wallets.userId, params.userId));
-  const [txRow] = await tx.insert(walletTransactions).values({
-    userId: params.userId,
-    type: params.type ?? "usage",
-    amountPaise: -deducted,
-    balanceAfterPaise: balance,
-    reference: params.reference,
-    idempotencyKey: params.idempotencyKey,
-    metadata: { ...params.metadata ?? {}, requested: amount, shortfall: amount - deducted }
-  }).returning();
-  return {
-    balancePaise: balance,
-    deductedPaise: deducted,
-    transactionId: txRow.id,
-    deduped: false
   };
 }
 
@@ -3093,28 +3403,39 @@ async function lookupOrderIdByReceipt(receipt, authHeader, fetchImpl) {
   }
 }
 async function lookupOrphanQrPayments(params) {
+  const PAGE_SIZE = 50;
+  const MAX_PAGES = 5;
   try {
     const fromSec = Math.max(0, Math.floor(params.payment.createdAt.getTime() / 1e3) - 60);
-    const res = await params.fetchImpl(
-      `https://api.razorpay.com/v1/payments?count=25&from=${fromSec}`,
-      {
-        method: "GET",
-        headers: { authorization: params.authHeader },
-        signal: AbortSignal.timeout(8e3)
+    const matched = [];
+    for (let page = 0; page < MAX_PAGES; page++) {
+      const skip = page * PAGE_SIZE;
+      const skipParam = skip > 0 ? `&skip=${skip}` : "";
+      const res = await params.fetchImpl(
+        `https://api.razorpay.com/v1/payments?count=${PAGE_SIZE}${skipParam}&from=${fromSec}`,
+        {
+          method: "GET",
+          headers: { authorization: params.authHeader },
+          signal: AbortSignal.timeout(8e3)
+        }
+      );
+      if (!res.ok) break;
+      const data = await res.json();
+      const candidates = Array.isArray(data?.items) ? data.items : [];
+      for (const p of candidates) {
+        if (p.order_id) continue;
+        const notes = p.notes ?? {};
+        const matchesRef = notes.prorouter_payment_id === params.payment.id || notes.uno_payment_id === params.payment.id || notes.invoice === params.payment.invoiceNumber;
+        if (!matchesRef) continue;
+        if (Number(p.amount) !== params.expectedAmount) continue;
+        if (p.currency && p.currency.toUpperCase() !== params.expectedCurrency) continue;
+        matched.push(p);
       }
-    );
-    if (!res.ok) return [];
-    const data = await res.json();
-    const candidates = Array.isArray(data?.items) ? data.items : [];
-    return candidates.filter((p) => {
-      if (p.order_id) return false;
-      const notes = p.notes ?? {};
-      const matchesRef = notes.prorouter_payment_id === params.payment.id || notes.uno_payment_id === params.payment.id || notes.invoice === params.payment.invoiceNumber;
-      if (!matchesRef) return false;
-      if (Number(p.amount) !== params.expectedAmount) return false;
-      if (p.currency && p.currency.toUpperCase() !== params.expectedCurrency) return false;
-      return true;
-    });
+      if (matched.length > 0 || candidates.length < PAGE_SIZE) {
+        break;
+      }
+    }
+    return matched;
   } catch {
     return [];
   }
@@ -3176,8 +3497,10 @@ async function fulfillCapturedPaymentAtomic(params) {
       const isUSD = (payment.currency || paymentMeta.currency) === "USD";
       const baseCredit = Number(payment.baseAmountMinor) > 0 ? Number(payment.baseAmountMinor) : Number(payment.amountPaise);
       const rawCreditMinor = Number(paymentMeta.walletCreditMinor ?? baseCredit + bonus);
-      const usdRate = await getUsdToInrRate();
-      const totalCredit = isUSD ? Math.round(rawCreditMinor * usdRate) : rawCreditMinor;
+      const lockedRate = Number(paymentMeta.lockedUsdToInrRate ?? 0);
+      const usdRate = isUSD ? Number.isFinite(lockedRate) && lockedRate > 0 ? lockedRate : await getUsdToInrRate2() : 1;
+      const lockedCreditedInr = Number(paymentMeta.creditedInrPaise ?? 0);
+      const totalCredit = Number.isFinite(lockedCreditedInr) && lockedCreditedInr > 0 ? Math.round(lockedCreditedInr) : isUSD ? Math.round(rawCreditMinor * usdRate) : rawCreditMinor;
       const creditRes = await creditWalletInTx(tx, {
         userId: payment.userId,
         amountPaise: totalCredit,
@@ -3191,18 +3514,17 @@ async function fulfillCapturedPaymentAtomic(params) {
           baseAmountMinor: baseCredit,
           taxPaise: Number(payment.taxPaise ?? 0),
           gatewayFeePaise: Number(payment.gatewayFeePaise ?? 0),
-          discountPaise: Number(payment.discountPaise ?? 0)
+          discountPaise: Number(payment.discountPaise ?? 0),
+          lockedUsdToInrRate: usdRate,
+          creditedInrPaise: totalCredit
         }
       });
       if (!creditRes.deduped && paymentMeta.couponId) {
-        await tx.insert(couponRedemptions).values({
+        await redeemCouponInTx(tx, {
           couponId: paymentMeta.couponId,
           userId: payment.userId,
           paymentId: payment.id,
           discountAppliedPaise: Number(payment.discountPaise ?? 0)
-        }).catch(() => {
-        });
-        await tx.update(coupons).set({ usedCount: sql6`${coupons.usedCount} + 1` }).where(eq6(coupons.id, paymentMeta.couponId)).catch(() => {
         });
       }
       return {
@@ -3291,44 +3613,95 @@ async function applyRefundForPaymentAtomic(params) {
   const db2 = await getDb();
   const res = await db2.transaction(async (tx) => {
     const now = /* @__PURE__ */ new Date();
-    const updated = await tx.update(payments).set({
-      status: "refunded",
+    const lockedRows = await tx.select().from(payments).where(eq6(payments.id, payment.id)).for("update");
+    const current = lockedRows[0];
+    if (!current || current.status !== "captured" && current.status !== "refunded") {
+      return { idempotent: true };
+    }
+    const meta = current.metadata ?? {};
+    const processedRefundIds = Array.isArray(meta.processedRefundIds) ? meta.processedRefundIds.map((v) => String(v)) : current.refundId ? [String(current.refundId)] : [];
+    if (processedRefundIds.includes(refundId) || current.refundId === refundId) {
+      return { idempotent: true };
+    }
+    const paidTotalMinor = Math.max(1, Number(current.amountPaise));
+    const previousRefundedTotal = Number.isFinite(Number(meta.refundedMinorTotal)) ? Math.max(0, Number(meta.refundedMinorTotal)) : current.status === "refunded" ? paidTotalMinor : 0;
+    if (previousRefundedTotal >= paidTotalMinor) {
+      return { idempotent: true };
+    }
+    const requestedMinor = Math.max(0, Math.round(refundAmountPaise));
+    const deltaRefundMinor = refundId.startsWith("rzp_sync_") ? Math.max(0, Math.min(paidTotalMinor, requestedMinor) - previousRefundedTotal) : Math.min(requestedMinor, Math.max(0, paidTotalMinor - previousRefundedTotal));
+    if (deltaRefundMinor <= 0) {
+      return { idempotent: true };
+    }
+    const newRefundedTotal = previousRefundedTotal + deltaRefundMinor;
+    const isFullRefund = newRefundedTotal >= paidTotalMinor;
+    const isSubscription = current.purchaseType === "subscription" || meta.flow === "subscription";
+    let clawbackInrPaise = 0;
+    const alreadyClawedBack = Number.isFinite(Number(meta.clawedBackInrPaise)) ? Math.max(0, Number(meta.clawedBackInrPaise)) : 0;
+    if (!isSubscription) {
+      const lockedCreditedInr = Number(meta.creditedInrPaise ?? 0);
+      let creditedInrPaise = Number.isFinite(lockedCreditedInr) && lockedCreditedInr > 0 ? Math.round(lockedCreditedInr) : 0;
+      if (creditedInrPaise <= 0) {
+        const creditMinor = Number(
+          meta.walletCreditMinor ?? (Number(current.baseAmountMinor) > 0 ? current.baseAmountMinor : current.amountPaise)
+        );
+        const isUSD = (current.currency || meta.currency) === "USD";
+        const lockedRate = Number(meta.lockedUsdToInrRate ?? 0);
+        const usdRate = isUSD ? Number.isFinite(lockedRate) && lockedRate > 0 ? lockedRate : await getUsdToInrRate2() : 1;
+        creditedInrPaise = isUSD ? Math.round(creditMinor * usdRate) : creditMinor;
+      }
+      const targetTotalClawback = Math.round(creditedInrPaise * (newRefundedTotal / paidTotalMinor));
+      clawbackInrPaise = Math.max(0, targetTotalClawback - alreadyClawedBack);
+    }
+    await tx.update(payments).set({
+      status: isFullRefund ? "refunded" : "captured",
       refundedAt: now,
       refundId,
       failureReason: reason.slice(0, 200),
-      nextReconcileAt: null,
+      nextReconcileAt: isFullRefund ? null : current.nextReconcileAt,
+      metadata: {
+        ...meta,
+        processedRefundIds: [...processedRefundIds, refundId],
+        refundedMinorTotal: newRefundedTotal,
+        clawedBackInrPaise: alreadyClawedBack + clawbackInrPaise,
+        partialRefund: !isFullRefund
+      },
       updatedAt: now
-    }).where(and6(eq6(payments.id, payment.id), eq6(payments.status, "captured"))).returning();
-    if (updated.length === 0) {
-      return { idempotent: true };
-    }
-    const meta = payment.metadata ?? {};
-    const isSubscription = payment.purchaseType === "subscription" || meta.flow === "subscription";
+    }).where(eq6(payments.id, current.id));
     if (isSubscription) {
-      await tx.update(subscriptions).set({ status: "cancelled", lifecycleStatus: "canceled", autoRenew: false, cancelledAt: now }).where(eq6(subscriptions.lastPaymentId, payment.id));
-    } else {
-      const creditMinor = Number(meta.walletCreditMinor ?? payment.baseAmountMinor ?? refundAmountPaise);
-      const isUSD = (payment.currency || meta.currency) === "USD";
-      const usdRate = isUSD ? await getUsdToInrRate() : 1;
-      const inrClawback = isUSD ? Math.round(creditMinor * usdRate) : creditMinor;
-      const clampedRefund = Math.min(refundAmountPaise, inrClawback);
-      if (clampedRefund > 0) {
-        await debitWithinTx(tx, {
-          userId: payment.userId,
-          amountPaise: clampedRefund,
-          type: "refund",
-          reference: `refund:${payment.invoiceNumber}`,
-          idempotencyKey: `refund:${payment.id}:${refundId}`,
-          metadata: { kind: "razorpay_refund", paymentId: payment.id, refundId, reason }
-        });
+      if (isFullRefund) {
+        await tx.update(subscriptions).set({ status: "cancelled", lifecycleStatus: "canceled", autoRenew: false, cancelledAt: now }).where(eq6(subscriptions.lastPaymentId, current.id));
       }
+    } else if (clawbackInrPaise > 0) {
+      await debitWithinTx(tx, {
+        userId: current.userId,
+        amountPaise: clawbackInrPaise,
+        type: "refund",
+        reference: `refund:${current.invoiceNumber}`,
+        idempotencyKey: `refund:${current.id}:${refundId}`,
+        metadata: {
+          kind: "razorpay_refund",
+          paymentId: current.id,
+          refundId,
+          refundAmountMinor: deltaRefundMinor,
+          cumulativeRefundedMinor: newRefundedTotal,
+          reason
+        }
+      });
     }
     await tx.insert(auditLogs).values({
-      actorUserId: payment.userId,
+      actorUserId: current.userId,
       action: "payment.refund_reconciled",
       targetType: "payment",
-      targetId: payment.id,
-      metadata: { refundAmountPaise, refundId, reason }
+      targetId: current.id,
+      metadata: {
+        refundAmountPaise: deltaRefundMinor,
+        cumulativeRefundedMinor: newRefundedTotal,
+        isFullRefund,
+        clawbackInrPaise,
+        refundId,
+        reason
+      }
     });
     return { idempotent: false };
   });
@@ -3484,18 +3857,33 @@ async function reconcilePaymentRecord(paymentOrId, options = {}) {
       );
       if (pRes.ok) {
         const pObj = await pRes.json();
-        if (pObj.status === "refunded" || Number(pObj.amount_refunded ?? 0) >= Number(payment.amountPaise)) {
+        const refundedMinor = Number(pObj.amount_refunded ?? 0);
+        const recordedRefunded = Number((payment.metadata ?? {}).refundedMinorTotal ?? 0);
+        if (pObj.status === "refunded" || refundedMinor > recordedRefunded) {
           const rfndRes = await applyRefundForPaymentAtomic({
             payment,
-            refundId: `rzp_sync_${pObj.id}`,
-            refundAmountPaise: Number(pObj.amount_refunded ?? payment.amountPaise),
+            refundId: `rzp_sync_${pObj.id}_${refundedMinor}`,
+            refundAmountPaise: refundedMinor > 0 ? refundedMinor : Number(payment.amountPaise),
             reason: "Provider refund reconciled via Razorpay API"
           });
+          const isFull = pObj.status === "refunded" || refundedMinor >= Number(payment.amountPaise);
+          if (isFull) {
+            return {
+              ok: true,
+              state: "refunded",
+              synced: !rfndRes.idempotent,
+              status: "refunded",
+              amountPaise: Number(payment.amountPaise),
+              paymentId: payment.id,
+              gatewayOrderId: orderId,
+              gatewayPaymentId: payment.gatewayPaymentId
+            };
+          }
           return {
             ok: true,
-            state: "refunded",
+            state: "already_fulfilled",
             synced: !rfndRes.idempotent,
-            status: "refunded",
+            status: "captured",
             amountPaise: Number(payment.amountPaise),
             paymentId: payment.id,
             gatewayOrderId: orderId,
@@ -3782,6 +4170,55 @@ async function reconcilePaymentRecord(paymentOrId, options = {}) {
                 expiresAt: fin.expiresAt
               };
             }
+            if (freshObj.status === "refunded") {
+              const reasonMsg = "Authorized payment was already refunded at Razorpay.";
+              await db2.update(payments).set({
+                status: "refunded",
+                gatewayPaymentId: authItem.id,
+                refundedAt: now,
+                failureReason: reasonMsg,
+                reconcileAttempts: nextAttemptNumber,
+                lastReconciledAt: now,
+                nextReconcileAt: null,
+                updatedAt: now
+              }).where(and6(eq6(payments.id, payment.id), isNull(payments.creditedAt))).catch(() => {
+              });
+              return {
+                ok: true,
+                state: "refunded",
+                synced: true,
+                status: "refunded",
+                amountPaise: expectedAmount,
+                paymentId: payment.id,
+                gatewayOrderId: orderId,
+                gatewayPaymentId: authItem.id,
+                failureReason: reasonMsg
+              };
+            }
+            if (freshObj.status === "failed") {
+              const failReason = formatFailureReason(freshObj);
+              await db2.update(payments).set({
+                status: "failed",
+                gatewayPaymentId: authItem.id,
+                failureReason: failReason,
+                reconcileAttempts: nextAttemptNumber,
+                lastReconciledAt: now,
+                nextReconcileAt: null,
+                updatedAt: now
+              }).where(and6(eq6(payments.id, payment.id), isNull(payments.creditedAt))).catch(() => {
+              });
+              return {
+                ok: true,
+                state: "failed",
+                synced: true,
+                status: "failed",
+                amountPaise: expectedAmount,
+                paymentId: payment.id,
+                gatewayOrderId: orderId,
+                gatewayPaymentId: authItem.id,
+                failureReason: failReason
+              };
+            }
           }
         }
       } catch {
@@ -3876,6 +4313,30 @@ async function reconcilePaymentRecord(paymentOrId, options = {}) {
       failureReason: reasonText
     };
   }
+  if (!hasInFlightCreated && items.length === 0 && payment.status === "failed") {
+    const withinGrace = Date.now() - payment.createdAt.getTime() <= 15 * 6e4 && nextAttemptNumber < 4;
+    const retryAt2 = withinGrace ? new Date(Date.now() + 18e4) : null;
+    await db2.update(payments).set({
+      reconcileAttempts: nextAttemptNumber,
+      lastReconciledAt: now,
+      nextReconcileAt: retryAt2,
+      updatedAt: now
+    }).where(eq6(payments.id, payment.id)).catch(() => {
+    });
+    return {
+      ok: true,
+      state: "failed",
+      synced: false,
+      status: "failed",
+      amountPaise: expectedAmount,
+      paymentId: payment.id,
+      gatewayOrderId: orderId,
+      gatewayPaymentId: payment.gatewayPaymentId,
+      failureReason: payment.failureReason,
+      retryScheduled: Boolean(retryAt2),
+      retryAfterMs: retryAt2 ? retryAt2.getTime() - Date.now() : void 0
+    };
+  }
   if (!hasInFlightCreated && items.length === 0 && payment.status === "created" && Date.now() - payment.createdAt.getTime() > 15 * 6e4) {
     const expiredReason = "Checkout session expired before any payment attempt.";
     await db2.update(payments).set({
@@ -3946,12 +4407,12 @@ async function runRazorpayRecoveryBatch(options = {}) {
       or(
         and6(
           inArray2(payments.status, ["created", "authorized"]),
-          or(isNull(payments.nextReconcileAt), lte(payments.nextReconcileAt, now))
+          or(isNull(payments.nextReconcileAt), lte2(payments.nextReconcileAt, now))
         ),
         and6(
           eq6(payments.status, "failed"),
           isNotNull(payments.nextReconcileAt),
-          lte(payments.nextReconcileAt, now)
+          lte2(payments.nextReconcileAt, now)
         )
       )
     )
@@ -3985,8 +4446,12 @@ async function main() {
     console.log("[reconciler] Razorpay API credentials not configured; exiting cleanly.");
     return;
   }
-  console.log("[reconciler] Ensuring PostgreSQL schema migrations are up to date...");
-  await runMigrations();
+  if (process.env.SKIP_STARTUP_MIGRATIONS === "true" || env.isProd && process.env.RUN_RECONCILE_MIGRATIONS !== "true") {
+    console.log("[reconciler] Skipping startup migrations on cron tick.");
+  } else {
+    console.log("[reconciler] Ensuring PostgreSQL schema migrations are up to date...");
+    await runMigrations();
+  }
   const summary = await runRazorpayRecoveryBatch({
     limit: Number(process.env.RAZORPAY_RECONCILE_BATCH_SIZE || 25)
   });

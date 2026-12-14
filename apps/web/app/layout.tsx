@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import { Inter, JetBrains_Mono } from "next/font/google";
 import "./globals.css";
 import { ToastProvider } from "@/components/ui";
+import { DEFAULT_INDEXABLE_ROBOTS, SITE_URL } from "@/lib/seo";
 
 const inter = Inter({
   subsets: ["latin"],
@@ -49,9 +50,6 @@ export const metadata: Metadata = {
     "free AI API",
     "India AI API",
   ],
-  alternates: {
-    canonical: "https://www.prorouter.in",
-  },
   openGraph: {
     title: "ProRouter — #1 Unified AI API Gateway & Model Router",
     description:
@@ -76,17 +74,7 @@ export const metadata: Metadata = {
       "One API, one wallet, one dashboard. Route across frontier AI models including DeepSeek, Claude, Kimi, and OpenAI.",
     images: ["/icon.svg"],
   },
-  robots: {
-    index: true,
-    follow: true,
-    googleBot: {
-      index: true,
-      follow: true,
-      "max-video-preview": -1,
-      "max-image-preview": "large",
-      "max-snippet": -1,
-    },
-  },
+  robots: DEFAULT_INDEXABLE_ROBOTS,
   category: "technology",
   applicationName: "ProRouter",
   authors: [{ name: "ProRouter Team", url: "https://www.prorouter.in" }],

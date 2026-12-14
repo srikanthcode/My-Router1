@@ -1,11 +1,13 @@
 import Link from "next/link";
 import type { Metadata } from "next";
 import { LegalShell } from "@/components/LegalShell";
+import { buildPageMetadata } from "@/lib/seo";
 
-export const metadata: Metadata = {
+export const metadata: Metadata = buildPageMetadata({
   title: "Privacy Policy",
   description: "What ProRouter collects, why, how long it is kept, and the choices you have.",
-};
+  path: "/privacy",
+});
 
 export default function PrivacyPage() {
   return (

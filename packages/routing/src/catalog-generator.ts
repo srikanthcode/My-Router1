@@ -35,6 +35,60 @@ function caps(overrides: Partial<CapabilityProfile> = {}): CapabilityProfile {
   };
 }
 
+function resolveConsolidatedPolicy(m: (typeof CURATED_MODELS)[number]): RoutingPolicy {
+  const isCoding = m.category === "coding";
+  const isVision = m.category === "vision" || Boolean(m.supportsVision);
+  const isReasoning = m.category === "reasoning";
+  const isFast = m.category === "fast";
+
+  if (isCoding || m.recommendedForAgents) {
+    return {
+      primaryBackend:
+        m.slug.includes("flash") || m.slug.includes("20b")
+          ? "ovh-kepler/DeepSeek-V4.1-Flash-1017"
+          : "ovh-kepler/Qwen3.5-397B-A17B",
+      secondaryBackend: "ovh-kepler/gpt-oss-120b",
+      finalFallback: "aihorde/koboldcpp/debug-Gemma-4-E2B-it-ARA-Abliterated.i1",
+      requiredCapabilities: m.supportsNativeTools ? ["tool_calling"] : [],
+    };
+  }
+  if (isVision) {
+    return {
+      primaryBackend: "ovh-kepler/Qwen2.5-VL-72B-Instruct",
+      secondaryBackend: "ovh-kepler/DeepSeek-V4.1-Flash-1017",
+      finalFallback: "blockrun/nvidia/nemotron-3.5-lightning",
+      requiredCapabilities: ["vision"],
+    };
+  }
+  if (isReasoning) {
+    return {
+      primaryBackend: "ovh-kepler/Qwen3.5-397B-A17B",
+      secondaryBackend: "blockrun/nvidia/nemotron-3-ultra-550b",
+      finalFallback: "ovh-kepler/gpt-oss-120b",
+      requiredCapabilities: ["reasoning"],
+    };
+  }
+  if (isFast) {
+    return {
+      primaryBackend: "ovh-kepler/DeepSeek-V4.1-Flash-1017",
+      secondaryBackend: "ovh-kepler/gpt-oss-20b",
+      finalFallback: "blockrun/nvidia/nemotron-3.5-bolt",
+      requiredCapabilities: [],
+    };
+  }
+  const primary = m.slug.includes("qwen3.8")
+    ? "ovh-kepler/Qwen3.8-27B"
+    : m.slug.includes("mistral")
+      ? "ovh-kepler/Mistral-Small-3.2-24B-Instruct-2506"
+      : "ovh-kepler/Meta-Llama-3_3-70B-Instruct";
+  return {
+    primaryBackend: primary,
+    secondaryBackend: "ovh-kepler/Qwen3.8-27B",
+    finalFallback: "blockrun/nvidia/nemotron-3.5-lightning",
+    requiredCapabilities: [],
+  };
+}
+
 export function generateProfiles(usdToInrRate = getUsdToInrRate()): FrontendModelProfile[] {
   return CURATED_MODELS.map((m) => {
     const isCoding = m.category === "coding";
@@ -51,12 +105,7 @@ export function generateProfiles(usdToInrRate = getUsdToInrRate()): FrontendMode
       uncertainty_handling: "transparent",
     };
 
-    const routingPolicy: RoutingPolicy = {
-      primaryBackend: m.backendTarget,
-      secondaryBackend: m.fallbackChain[1] !== m.backendTarget ? m.fallbackChain[1] : undefined,
-      finalFallback: "prorouter/deepseek-v4.1-flash",
-      requiredCapabilities: isCoding ? ["tool_calling"] : isVision ? ["vision"] : [],
-    };
+    const routingPolicy: RoutingPolicy = resolveConsolidatedPolicy(m);
 
     const capabilities = caps({
       coding: isCoding ? "supported" : "unknown",

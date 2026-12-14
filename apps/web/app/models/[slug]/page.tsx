@@ -1,24 +1,186 @@
 import Link from "next/link";
 import type { Metadata } from "next";
-import { notFound } from "next/navigation";
+import { notFound, permanentRedirect } from "next/navigation";
 import { ArrowLeft, Check, Minus, Route } from "lucide-react";
 import { PublicShell } from "@/components/PublicShell";
 import { Badge, CopyButton, EmptyState } from "@/components/ui";
-import { compactNumber, fetchJson, formatPerMillion, getDefaultModelDetail, type ModelSummary, type PlansApiResponse } from "@/lib/server-api";
+import { compactNumber, DEFAULT_MODELS, fetchJson, formatPerMillion, getDefaultModelDetail, type ModelSummary, type PlansApiResponse } from "@/lib/server-api";
 import { DEFAULT_USD_TO_INR_RATE } from "@/lib/pricing-engine";
+import { buildPageMetadata, NOINDEX_ROBOTS, SITE_URL } from "@/lib/seo";
+
+interface RawProfileShape {
+  id?: string;
+  canonicalModelId?: string;
+  name?: string;
+  provider?: string;
+  description?: string;
+  status?: string;
+  contextWindow?: number;
+  maxOutputTokens?: number;
+  isFree?: boolean;
+  customerPricingUsd?: { inputPerMillion?: number; outputPerMillion?: number; cachedInputPerMillion?: number };
+  capabilities?: Record<string, unknown>;
+  routingPolicy?: { primaryBackend?: string; secondaryBackend?: string; finalFallback?: string };
+  rank?: number;
+  popularity?: number;
+  rating?: number;
+}
+
+function normalizeModelDetailResponse(raw: unknown, usdToInrRate: number): ModelDetail | null {
+  if (!raw || typeof raw !== "object") return null;
+  const obj = raw as Record<string, unknown>;
+
+  if (obj.model && typeof obj.model === "object") {
+    const m = obj.model as Partial<ModelSummary>;
+    const caps = (m.capabilities ?? {}) as Partial<ModelSummary["capabilities"]>;
+    const pricing = (m.pricing ?? {}) as Partial<ModelSummary["pricing"]>;
+    const safeModel: ModelSummary = {
+      id: String(m.id ?? m.slug ?? ""),
+      slug: String(m.slug ?? m.id ?? ""),
+      name: String(m.name ?? m.slug ?? "AI Model"),
+      description: String(m.description ?? ""),
+      providerName: String(m.providerName ?? "ProRouter"),
+      providerSlug: String(m.providerSlug ?? "prorouter"),
+      type: String(m.type ?? "chat"),
+      status: String(m.status ?? "active"),
+      isFree: Boolean(m.isFree),
+      pricing: {
+        inputPerMillion: Number(pricing.inputPerMillion ?? 0),
+        outputPerMillion: Number(pricing.outputPerMillion ?? 0),
+        cachedInputPerMillion: pricing.cachedInputPerMillion !== undefined ? Number(pricing.cachedInputPerMillion) : undefined,
+        currency: "INR",
+      },
+      customerPricingUsd: m.customerPricingUsd,
+      capabilities: {
+        modalities: Array.isArray(caps.modalities) && caps.modalities.length > 0 ? caps.modalities : ["text"],
+        streaming: Boolean(caps.streaming ?? true),
+        toolCalls: Boolean(caps.toolCalls ?? false),
+        structuredOutputs: Boolean(caps.structuredOutputs ?? false),
+        reasoning: Boolean(caps.reasoning ?? false),
+        vision: Boolean(caps.vision ?? false),
+        imageGeneration: Boolean(caps.imageGeneration ?? false),
+        audio: Boolean(caps.audio ?? false),
+        jsonMode: Boolean(caps.jsonMode ?? true),
+      },
+      contextWindow: Number(m.contextWindow ?? 128000),
+      maxOutputTokens: Number(m.maxOutputTokens ?? 8192),
+      rank: m.rank ?? null,
+      popularity: Number(m.popularity ?? 0),
+      rating: m.rating ?? null,
+      latencyMs: m.latencyMs ?? null,
+      available: Boolean(m.available ?? true),
+    };
+    const rawRoutes = Array.isArray(obj.routes) ? obj.routes : [];
+    const routes = rawRoutes.map((r: any, idx: number) => ({
+      providerSlug: String(r?.providerSlug ?? "prorouter"),
+      providerName: String(r?.providerName ?? r?.providerSlug ?? "Provider"),
+      providerModelId: String(r?.providerModelId ?? safeModel.slug),
+      priority: Number(r?.priority ?? idx + 1),
+      status: String(r?.status ?? "active"),
+      healthy: Boolean(r?.healthy ?? true),
+    }));
+    const rawLimits = obj.limits as ModelDetail["limits"] | null | undefined;
+    return { model: safeModel, limits: rawLimits ?? null, routes };
+  }
+
+  // Fallback: handle flat ModelProfile returned by /models/:slug when ModelCatalogService matches directly
+  const p = raw as RawProfileShape;
+  if (!p.id && !p.canonicalModelId) return null;
+  const slug = String(p.canonicalModelId || p.id);
+  const paisePerUsd = Math.max(100, usdToInrRate * 100);
+  const caps = p.capabilities ?? {};
+  const isSup = (k: string) => caps[k] === "supported" || caps[k] === true;
+  const inputUsd = Number(p.customerPricingUsd?.inputPerMillion ?? 0);
+  const outputUsd = Number(p.customerPricingUsd?.outputPerMillion ?? 0);
+  const cachedUsd = p.customerPricingUsd?.cachedInputPerMillion;
+  const providerSlug = String(p.provider ?? "prorouter-gateway");
+  const providerName = providerSlug.charAt(0).toUpperCase() + providerSlug.slice(1);
+
+  const safeModel: ModelSummary = {
+    id: String(p.id ?? slug),
+    slug,
+    name: String(p.name ?? slug),
+    description: String(p.description ?? `${p.name ?? slug} unified API on ProRouter.`),
+    providerName,
+    providerSlug,
+    type: "chat",
+    status: p.status === "production" ? "active" : String(p.status ?? "active"),
+    isFree: Boolean(p.isFree),
+    pricing: {
+      inputPerMillion: Math.round(inputUsd * paisePerUsd),
+      outputPerMillion: Math.round(outputUsd * paisePerUsd),
+      cachedInputPerMillion: cachedUsd !== undefined ? Math.round(Number(cachedUsd) * paisePerUsd) : undefined,
+      currency: "INR",
+    },
+    customerPricingUsd: p.customerPricingUsd ? {
+      inputPerMillion: inputUsd,
+      outputPerMillion: outputUsd,
+      cachedInputPerMillion: cachedUsd !== undefined ? Number(cachedUsd) : undefined,
+    } : undefined,
+    capabilities: {
+      modalities: isSup("vision") ? ["text", "image"] : ["text"],
+      streaming: caps.streaming !== "unsupported",
+      toolCalls: isSup("tool_calling") || isSup("function_calling"),
+      structuredOutputs: isSup("json_structured"),
+      reasoning: isSup("reasoning"),
+      vision: isSup("vision"),
+      imageGeneration: false,
+      audio: false,
+      jsonMode: caps.json_structured !== "unsupported",
+    },
+    contextWindow: Number(p.contextWindow ?? 128000),
+    maxOutputTokens: Number(p.maxOutputTokens ?? 16384),
+    rank: p.rank ?? null,
+    popularity: Number(p.popularity ?? 0),
+    rating: p.rating ?? null,
+    latencyMs: null,
+    available: true,
+  };
+
+  const routes: ModelDetail["routes"] = [];
+  if (p.routingPolicy?.primaryBackend) {
+    const prov = p.routingPolicy.primaryBackend.split("/")[0] || providerSlug;
+    routes.push({ providerSlug: prov, providerName: prov, providerModelId: p.routingPolicy.primaryBackend, priority: 1, status: "active", healthy: true });
+  }
+  if (p.routingPolicy?.secondaryBackend) {
+    const prov = p.routingPolicy.secondaryBackend.split("/")[0] || "openrouter";
+    routes.push({ providerSlug: prov, providerName: prov, providerModelId: p.routingPolicy.secondaryBackend, priority: 2, status: "active", healthy: true });
+  }
+  if (p.routingPolicy?.finalFallback) {
+    const prov = p.routingPolicy.finalFallback.split("/")[0] || "prorouter-gateway";
+    routes.push({ providerSlug: prov, providerName: prov, providerModelId: p.routingPolicy.finalFallback, priority: 3, status: "active", healthy: true });
+  }
+
+  return { model: safeModel, limits: null, routes };
+}
+
+const MODEL_SLUG_REDIRECTS: Record<string, string> = {
+  "claude-sonnet": "claude-3.5-sonnet",
+  "claude-opus": "claude-opus-5",
+  "grok": "grok-2",
+};
 
 export async function generateMetadata({ params }: { params: Promise<{ slug: string }> }): Promise<Metadata> {
   const { slug } = await params;
-  const detail = (await fetchJson<ModelDetail>(`/models/${encodeURIComponent(slug)}`)) || getDefaultModelDetail(slug);
-  if (!detail) return { title: "Model Not Found | ProRouter" };
+  const canonicalTarget = MODEL_SLUG_REDIRECTS[slug.toLowerCase()];
+  const resolvedSlug = canonicalTarget ?? slug;
+  const raw = await fetchJson<unknown>(`/models/${encodeURIComponent(resolvedSlug)}`);
+  const detail = normalizeModelDetailResponse(raw, DEFAULT_USD_TO_INR_RATE) || getDefaultModelDetail(resolvedSlug);
+  if (!detail) {
+    return {
+      title: "Model Not Found",
+      robots: NOINDEX_ROBOTS,
+    };
+  }
 
   const m = detail.model;
-  const title = `${m.name} API — Low Latency Inference & Pricing | ProRouter`;
+  const title = `${m.name} API — Low Latency Inference & Pricing`;
   const description = `Access ${m.name} by ${m.providerName} with one unified OpenAI-compatible API key on ProRouter. Context window: ${m.contextWindow.toLocaleString()} tokens. Real-time streaming, zero downtime, and instant failover.`;
 
-  return {
+  return buildPageMetadata({
     title,
     description,
+    path: `/models/${encodeURIComponent(m.slug)}`,
     keywords: [
       m.name,
       `${m.name} API`,
@@ -31,35 +193,24 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
       "LLM inference",
       "OpenAI compatible",
     ],
-    alternates: {
-      canonical: `https://www.prorouter.in/models/${slug}`,
-    },
-    openGraph: {
-      title,
-      description,
-      url: `https://www.prorouter.in/models/${slug}`,
-      siteName: "ProRouter",
-      type: "website",
-    },
-    twitter: {
-      card: "summary_large_image",
-      title,
-      description,
-    },
-  };
+  });
 }
 
 export default async function ModelDetailPage({ params }: { params: Promise<{ slug: string }> }) {
   const { slug } = await params;
-  const [fetchedDetail, plansRes] = await Promise.all([
-    fetchJson<ModelDetail>(`/models/${encodeURIComponent(slug)}`),
+  const canonicalTarget = MODEL_SLUG_REDIRECTS[slug.toLowerCase()];
+  if (canonicalTarget && canonicalTarget !== slug) {
+    permanentRedirect(`/models/${encodeURIComponent(canonicalTarget)}`);
+  }
+  const [rawDetail, plansRes] = await Promise.all([
+    fetchJson<unknown>(`/models/${encodeURIComponent(slug)}`),
     fetchJson<PlansApiResponse>("/plans"),
   ]);
-  const detail = fetchedDetail || getDefaultModelDetail(slug);
+  const usdToInrRate = plansRes?.config?.usdToInrRate ?? DEFAULT_USD_TO_INR_RATE;
+  const detail = normalizeModelDetailResponse(rawDetail, usdToInrRate) || getDefaultModelDetail(slug);
   if (!detail) notFound();
 
   const { model: m, limits, routes } = detail;
-  const usdToInrRate = plansRes?.config?.usdToInrRate ?? DEFAULT_USD_TO_INR_RATE;
   const paisePerUsd = Math.max(100, usdToInrRate * 100);
   const apiBase = (process.env.PUBLIC_API_BASE_URL || "https://www.prorouter.in")
     .replace(/\/v1\/?$/i, "")
@@ -125,11 +276,26 @@ const response = await client.chat.completions.create({
     },
   };
 
+  const breadcrumbJsonLd = {
+    "@context": "https://schema.org",
+    "@type": "BreadcrumbList",
+    itemListElement: [
+      { "@type": "ListItem", position: 1, name: "Home", item: SITE_URL },
+      { "@type": "ListItem", position: 2, name: "Models", item: `${SITE_URL}/models` },
+      { "@type": "ListItem", position: 3, name: m.name, item: `${SITE_URL}/models/${encodeURIComponent(m.slug)}` },
+    ],
+  };
+  const relatedModels = DEFAULT_MODELS.filter((item) => item.slug !== m.slug).slice(0, 4);
+
   return (
     <PublicShell>
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: JSON.stringify(modelJsonLd) }}
+      />
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(breadcrumbJsonLd) }}
       />
       <div className="mx-auto max-w-7xl px-4 py-10 sm:px-6">
         <Link
@@ -301,6 +467,31 @@ const response = await client.chat.completions.create({
               <CopyButton value={sdkSnippet} label="Copy TypeScript" />
             </div>
             <pre className="overflow-x-auto px-5 py-4 font-mono text-[12.5px] leading-relaxed text-fg/90">{sdkSnippet}</pre>
+          </div>
+        </div>
+
+        {/* Related Models & Docs (Internal Linking) */}
+        <div className="mt-8 rounded-xl border border-line bg-panel p-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-sm font-semibold">Explore related models &amp; documentation</h2>
+            <div className="flex flex-wrap gap-3 text-[12.5px] text-accent">
+              <Link href="/models" className="hover:underline">All Models</Link>
+              <Link href="/providers" className="hover:underline">Providers</Link>
+              <Link href="/pricing" className="hover:underline">Pricing</Link>
+              <Link href="/docs" className="hover:underline">API Docs</Link>
+            </div>
+          </div>
+          <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            {relatedModels.map((rm) => (
+              <Link
+                key={rm.slug}
+                href={`/models/${encodeURIComponent(rm.slug)}`}
+                className="rounded-lg border border-line bg-ink2/50 p-3 transition-colors hover:border-accent/40"
+              >
+                <div className="text-[13px] font-medium text-fg">{rm.name}</div>
+                <div className="mt-0.5 font-mono text-[11px] text-mut2">{rm.slug}</div>
+              </Link>
+            ))}
           </div>
         </div>
       </div>

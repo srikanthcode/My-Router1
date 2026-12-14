@@ -1,11 +1,13 @@
 import Link from "next/link";
 import type { Metadata } from "next";
 import { LegalShell } from "@/components/LegalShell";
+import { buildPageMetadata } from "@/lib/seo";
 
-export const metadata: Metadata = {
+export const metadata: Metadata = buildPageMetadata({
   title: "Terms of Service",
   description: "The terms that govern your use of the ProRouter API, dashboard and wallet.",
-};
+  path: "/terms",
+});
 
 export default function TermsPage() {
   return (

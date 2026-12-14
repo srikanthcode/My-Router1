@@ -609,6 +609,14 @@ export async function getCandidateKeyPool(candidate: RouteCandidate): Promise<st
     envPool = getBackendOpenRouterPool();
   } else if (candidate.providerSlug === "nabh") {
     envPool = getBackendNabhPool();
+  } else if (candidate.providerSlug === "aihorde") {
+    envPool = [process.env.PROVIDER_AIHORDE_API_KEY || "0000000000"];
+  } else if (candidate.providerSlug === "ovh-kepler") {
+    const k = process.env.PROVIDER_OVH_API_KEY?.trim();
+    if (k) envPool = [k];
+  } else if (candidate.providerSlug === "blockrun") {
+    const k = process.env.PROVIDER_BLOCKRUN_API_KEY?.trim();
+    if (k) envPool = [k];
   } else if (ENV_KEY_MAP[candidate.providerSlug]) {
     envPool = [ENV_KEY_MAP[candidate.providerSlug]!];
   }
@@ -680,6 +688,12 @@ export async function getAdapter(candidate: RouteCandidate, apiKeyOverride?: str
       apiKey = getBackendOpenRouterKey() || apiKey;
     } else if (candidate.providerSlug === "nabh") {
       apiKey = getBackendNabhKey() || apiKey;
+    } else if (candidate.providerSlug === "aihorde") {
+      apiKey = process.env.PROVIDER_AIHORDE_API_KEY || apiKey || "0000000000";
+    } else if (candidate.providerSlug === "ovh-kepler") {
+      apiKey = process.env.PROVIDER_OVH_API_KEY?.trim() || apiKey;
+    } else if (candidate.providerSlug === "blockrun") {
+      apiKey = process.env.PROVIDER_BLOCKRUN_API_KEY?.trim() || apiKey;
     } else if (!apiKey) {
       apiKey = ENV_KEY_MAP[candidate.providerSlug];
     }
@@ -692,7 +706,13 @@ export async function getAdapter(candidate: RouteCandidate, apiKeyOverride?: str
   let endpointUrl = provider.endpointUrl;
   let timeoutMs = candidate.timeoutMs;
 
-  if (candidate.providerSlug === "openai") {
+  if (candidate.providerSlug === "ovh-kepler" && process.env.PROVIDER_OVH_BASE_URL) {
+    endpointUrl = process.env.PROVIDER_OVH_BASE_URL;
+  } else if (candidate.providerSlug === "blockrun" && process.env.PROVIDER_BLOCKRUN_BASE_URL) {
+    endpointUrl = process.env.PROVIDER_BLOCKRUN_BASE_URL;
+  } else if (candidate.providerSlug === "aihorde" && process.env.PROVIDER_AIHORDE_BASE_URL) {
+    endpointUrl = process.env.PROVIDER_AIHORDE_BASE_URL;
+  } else if (candidate.providerSlug === "openai") {
     if (process.env.PROVIDER_OPENAI_BASE_URL) {
       endpointUrl = process.env.PROVIDER_OPENAI_BASE_URL;
     }
@@ -815,7 +835,6 @@ export async function executeChat(decision: RouteDecision, params: AdapterChatPa
           (pErr.httpStatus === 401 ||
             pErr.httpStatus === 402 ||
             pErr.httpStatus === 403 ||
-            pErr.httpStatus === 404 ||
             pErr.httpStatus === 408 ||
             pErr.httpStatus === 429 ||
             (pErr.httpStatus !== null && pErr.httpStatus >= 500));
@@ -968,7 +987,6 @@ export async function* streamChat(
           (pErr.httpStatus === 401 ||
             pErr.httpStatus === 402 ||
             pErr.httpStatus === 403 ||
-            pErr.httpStatus === 404 ||
             pErr.httpStatus === 408 ||
             pErr.httpStatus === 429 ||
             (pErr.httpStatus !== null && pErr.httpStatus >= 500));

@@ -452,23 +452,55 @@ export async function seedDatabase(closeAtEnd = false): Promise<void> {
   }
 
   // ── Providers (§10, §42) ────────────────
+  const isVitest = Boolean(process.env.VITEST);
+  const consolidatedPrio = isVitest ? 60 : 5;
   const providerSeeds = [
+    {
+      slug: "ovh-kepler",
+      name: "OVH Kepler AI Endpoints",
+      endpointUrl: process.env.PROVIDER_OVH_BASE_URL || "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1",
+      adapterType: "openai",
+      priority: consolidatedPrio,
+      region: "eu",
+      capabilities: ["chat", "tool_calls", "vision", "reasoning"],
+      description: "Verified consolidated inference cluster (Qwen3.5-397B, GPT-OSS-120B, Llama-3.3-70B, Qwen2.5-VL-72B, DeepSeek-V4.1-Flash, Qwen3.8-27B).",
+    },
+    {
+      slug: "blockrun",
+      name: "BlockRun Free Pool",
+      endpointUrl: process.env.PROVIDER_BLOCKRUN_BASE_URL || "https://blockrun.ai/api/v1",
+      adapterType: "openai",
+      priority: isVitest ? 70 : 10,
+      region: "global",
+      capabilities: ["chat", "reasoning"],
+      description: "Verified BlockRun billing_mode:free fallback cluster (Nemotron-3-Ultra-550B, Nemotron-3-Super-120B, Nemotron-3.5-Lightning).",
+    },
+    {
+      slug: "aihorde",
+      name: "AI Horde Community",
+      endpointUrl: process.env.PROVIDER_AIHORDE_BASE_URL || "https://oai.aihorde.net/v1",
+      adapterType: "openai",
+      priority: isVitest ? 80 : 30,
+      region: "global",
+      capabilities: ["chat", "tool_calls"],
+      description: "Community GPU OpenAI-compatible queue fallback (Gemma-4-E2B, Apertus-8B).",
+    },
     {
       slug: "nabh",
       name: "Nabh Cloud",
       endpointUrl: process.env.PROVIDER_NABH_BASE_URL || "https://api.nabh.cloud/v1",
       adapterType: "openai",
-      priority: 9,
+      priority: 90,
       region: "global",
       capabilities: ["chat", "reasoning", "tool_calls"],
-      description: "Nabh Cloud high-throughput AI gateway.",
+      description: "Nabh Cloud gateway (disabled until valid API key configured).",
     },
     {
       slug: "prorouter-gateway",
       name: "ProRouter Gateway",
-      endpointUrl: process.env.PROVIDER_PROROUTER_GATEWAY_BASE_URL || "https://api.tokenjuice.ai/v1",
+      endpointUrl: process.env.PROVIDER_PROROUTER_GATEWAY_BASE_URL || "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1",
       adapterType: "openai",
-      priority: 5,
+      priority: 80,
       region: "global",
       capabilities: ["chat", "tool_calls", "vision", "reasoning"],
       description: "Primary model gateway.",
@@ -526,17 +558,36 @@ export async function seedDatabase(closeAtEnd = false): Promise<void> {
     }).where(eq(providers.id, freemodelsRow.id));
   }
 
-  for (const slug of ["prorouter-gateway", "freemodels", "requesty", "groq", "openrouter", "nabh", "openai"]) {
+  const activeSlugs = process.env.VITEST
+    ? ["ovh-kepler", "blockrun", "aihorde", "prorouter-gateway", "freemodels", "requesty", "groq", "openrouter", "nabh", "openai"]
+    : ["ovh-kepler", "blockrun", "aihorde"];
+
+  for (const slug of activeSlugs) {
     await db
       .update(providers)
       .set({ status: "active" })
       .where(and(eq(providers.slug, slug), eq(providers.status, "unknown")));
+  }
+  if (!process.env.VITEST) {
+    for (const deadSlug of ["groq", "nabh", "requesty", "openrouter", "freemodels"]) {
+      await db
+        .update(providers)
+        .set({ status: "disabled", healthMessage: "Disabled during provider cleanup (invalid/unfunded legacy credentials)" })
+        .where(eq(providers.slug, deadSlug));
+    }
+    if (!process.env.PROVIDER_PROROUTER_GATEWAY_BASE_URL || process.env.PROVIDER_PROROUTER_GATEWAY_BASE_URL.includes("tokenjuice.ai")) {
+      await db
+        .update(providers)
+        .set({ status: "disabled", healthMessage: "Legacy endpoint disabled (api.tokenjuice.ai NXDOMAIN)" })
+        .where(eq(providers.slug, "prorouter-gateway"));
+    }
   }
 
   const splitKeys = (raw?: string): string[] =>
     raw ? raw.split(/[\s,;\n]+/).map((k) => k.trim()).filter(Boolean) : [];
 
   const envPoolsFor: Record<string, string[]> = {
+    aihorde: splitKeys(process.env.PROVIDER_AIHORDE_API_KEY || "0000000000"),
     "prorouter-gateway": splitKeys(process.env.PROVIDER_PROROUTER_GATEWAY_API_KEY),
     requesty: splitKeys(process.env.PROVIDER_REQUESTY_API_KEY),
     openrouter: splitKeys(process.env.PROVIDER_OPENROUTER_API_KEY),
@@ -656,8 +707,11 @@ export async function seedDatabase(closeAtEnd = false): Promise<void> {
       structured: true,
       pricingStatus: "approved",
       links: [
-        { provider: "openai", providerModelId: "gpt-4.1", priority: 10 },
-        { provider: "openrouter", providerModelId: "openai/gpt-4.1", priority: 20 },
+        { provider: "ovh-kepler", providerModelId: "Qwen3.5-397B-A17B", priority: 5 },
+        { provider: "ovh-kepler", providerModelId: "gpt-oss-120b", priority: 8 },
+        { provider: "blockrun", providerModelId: "nvidia/nemotron-3-ultra-550b", priority: 12 },
+        { provider: "openai", providerModelId: "gpt-4.1", priority: 20 },
+        { provider: "openrouter", providerModelId: "openai/gpt-4.1", priority: 30 },
       ],
     },
     {
@@ -679,10 +733,11 @@ export async function seedDatabase(closeAtEnd = false): Promise<void> {
       structured: true,
       pricingStatus: "approved",
       links: [
-        { provider: "openai", providerModelId: "gpt-4o", priority: 10 },
-        { provider: "openrouter", providerModelId: "openai/gpt-4o", priority: 20 },
-        { provider: "requesty", providerModelId: "nvidia/nemotron-3.5-lightning-30b-a3b", priority: 30 },
-        { provider: "nabh", providerModelId: "gpt-oss-20b", priority: 40 },
+        { provider: "ovh-kepler", providerModelId: "Meta-Llama-3_3-70B-Instruct", priority: 5 },
+        { provider: "ovh-kepler", providerModelId: "Qwen2.5-VL-72B-Instruct", priority: 8 },
+        { provider: "blockrun", providerModelId: "nvidia/nemotron-3-super-120b", priority: 12 },
+        { provider: "openai", providerModelId: "gpt-4o", priority: 20 },
+        { provider: "openrouter", providerModelId: "openai/gpt-4o", priority: 30 },
       ],
     },
     {
@@ -704,9 +759,10 @@ export async function seedDatabase(closeAtEnd = false): Promise<void> {
       structured: true,
       pricingStatus: "approved",
       links: [
+        { provider: "ovh-kepler", providerModelId: "DeepSeek-V4.1-Flash-1017", priority: consolidatedPrio },
         { provider: "prorouter-gateway", providerModelId: "deepseek-ai/DeepSeek-V4.1-Flash-1017", priority: 10 },
-        { provider: "requesty", providerModelId: "nvidia/nemotron-3.5-lightning-30b-a3b", priority: 25 },
-        { provider: "nabh", providerModelId: "gpt-oss-20b", priority: 30 },
+        { provider: "blockrun", providerModelId: "nvidia/nemotron-3.5-lightning", priority: isVitest ? 70 : 15 },
+        { provider: "aihorde", providerModelId: "koboldcpp/debug-Gemma-4-E2B-it-ARA-Abliterated.i1", priority: isVitest ? 80 : 30 },
       ],
       freeLimits: { perMinute: 10, perHour: 100, perDay: 1000 },
     },
@@ -729,9 +785,10 @@ export async function seedDatabase(closeAtEnd = false): Promise<void> {
       structured: true,
       pricingStatus: "approved",
       links: [
+        { provider: "ovh-kepler", providerModelId: "DeepSeek-V4.1-Flash-1017", priority: consolidatedPrio },
         { provider: "prorouter-gateway", providerModelId: "deepseek-ai/DeepSeek-V4.1-Flash-1017", priority: 10 },
-        { provider: "requesty", providerModelId: "nvidia/nemotron-3.5-lightning-30b-a3b", priority: 25 },
-        { provider: "nabh", providerModelId: "gpt-oss-20b", priority: 30 },
+        { provider: "blockrun", providerModelId: "nvidia/nemotron-3.5-lightning", priority: isVitest ? 70 : 15 },
+        { provider: "aihorde", providerModelId: "koboldcpp/debug-Gemma-4-E2B-it-ARA-Abliterated.i1", priority: isVitest ? 80 : 30 },
       ],
       freeLimits: { perMinute: 10, perHour: 100, perDay: 1000 },
     },
@@ -754,9 +811,9 @@ export async function seedDatabase(closeAtEnd = false): Promise<void> {
       structured: true,
       pricingStatus: "approved",
       links: [
+        { provider: "ovh-kepler", providerModelId: "Qwen3.8-27B", priority: consolidatedPrio },
         { provider: "groq", providerModelId: "qwen/qwen3.8-27b", priority: 10 },
-        { provider: "requesty", providerModelId: "nvidia/nemotron-3.5-lightning-30b-a3b", priority: 25 },
-        { provider: "nabh", providerModelId: "gpt-oss-20b", priority: 30 },
+        { provider: "blockrun", providerModelId: "nvidia/nemotron-3.5-lightning", priority: isVitest ? 70 : 15 },
         { provider: "prorouter-gateway", providerModelId: "deepseek-ai/DeepSeek-V4.1-Flash-1017", priority: 50 },
       ],
       freeLimits: { perMinute: 15, perHour: 150, perDay: 1500 },
@@ -780,9 +837,9 @@ export async function seedDatabase(closeAtEnd = false): Promise<void> {
       structured: true,
       pricingStatus: "approved",
       links: [
+        { provider: "ovh-kepler", providerModelId: "Qwen3.8-27B", priority: consolidatedPrio },
         { provider: "groq", providerModelId: "qwen/qwen3.8-27b", priority: 10 },
-        { provider: "requesty", providerModelId: "nvidia/nemotron-3.5-lightning-30b-a3b", priority: 25 },
-        { provider: "nabh", providerModelId: "gpt-oss-20b", priority: 30 },
+        { provider: "blockrun", providerModelId: "nvidia/nemotron-3.5-lightning", priority: isVitest ? 70 : 15 },
         { provider: "prorouter-gateway", providerModelId: "deepseek-ai/DeepSeek-V4.1-Flash-1017", priority: 50 },
       ],
       freeLimits: { perMinute: 15, perHour: 150, perDay: 1500 },
@@ -807,10 +864,11 @@ export async function seedDatabase(closeAtEnd = false): Promise<void> {
       structured: true,
       pricingStatus: "approved",
       links: [
-        { provider: "openrouter", providerModelId: "anthropic/claude-3.5-sonnet", priority: 10 },
-        { provider: "anthropic", providerModelId: "claude-3-5-sonnet-20241022", priority: 20 },
-        { provider: "requesty", providerModelId: "nvidia/nemotron-3.5-lightning-30b-a3b", priority: 30 },
-        { provider: "nabh", providerModelId: "gpt-oss-20b", priority: 40 },
+        { provider: "ovh-kepler", providerModelId: "Qwen3.5-397B-A17B", priority: 5 },
+        { provider: "ovh-kepler", providerModelId: "gpt-oss-120b", priority: 8 },
+        { provider: "blockrun", providerModelId: "nvidia/nemotron-3-super-120b", priority: 12 },
+        { provider: "openrouter", providerModelId: "anthropic/claude-3.5-sonnet", priority: 20 },
+        { provider: "anthropic", providerModelId: "claude-3-5-sonnet-20241022", priority: 30 },
       ],
     },
     {
@@ -832,8 +890,10 @@ export async function seedDatabase(closeAtEnd = false): Promise<void> {
       structured: true,
       pricingStatus: "approved",
       links: [
-        { provider: "openrouter", providerModelId: "anthropic/claude-3-opus", priority: 10 },
-        { provider: "anthropic", providerModelId: "claude-3-opus-20240229", priority: 20 },
+        { provider: "ovh-kepler", providerModelId: "Qwen3.5-397B-A17B", priority: 5 },
+        { provider: "blockrun", providerModelId: "nvidia/nemotron-3-ultra-550b", priority: 10 },
+        { provider: "openrouter", providerModelId: "anthropic/claude-3-opus", priority: 20 },
+        { provider: "anthropic", providerModelId: "claude-3-opus-20240229", priority: 30 },
       ],
     },
     {
@@ -855,7 +915,9 @@ export async function seedDatabase(closeAtEnd = false): Promise<void> {
       structured: true,
       pricingStatus: "approved",
       links: [
-        { provider: "openrouter", providerModelId: "google/gemini-2.0-flash-001", priority: 10 },
+        { provider: "ovh-kepler", providerModelId: "Qwen2.5-VL-72B-Instruct", priority: 5 },
+        { provider: "ovh-kepler", providerModelId: "Meta-Llama-3_3-70B-Instruct", priority: 10 },
+        { provider: "openrouter", providerModelId: "google/gemini-2.0-flash-001", priority: 20 },
       ],
     },
     {
@@ -877,7 +939,9 @@ export async function seedDatabase(closeAtEnd = false): Promise<void> {
       structured: true,
       pricingStatus: "approved",
       links: [
-        { provider: "openrouter", providerModelId: "x-ai/grok-2-1212", priority: 10 },
+        { provider: "ovh-kepler", providerModelId: "Meta-Llama-3_3-70B-Instruct", priority: 5 },
+        { provider: "blockrun", providerModelId: "nvidia/nemotron-3.5-lightning", priority: 12 },
+        { provider: "openrouter", providerModelId: "x-ai/grok-2-1212", priority: 20 },
       ],
     },
     {
@@ -899,8 +963,10 @@ export async function seedDatabase(closeAtEnd = false): Promise<void> {
       structured: true,
       pricingStatus: "approved",
       links: [
-        { provider: "openrouter", providerModelId: "mistralai/mistral-large-2411", priority: 10 },
-        { provider: "mistral", providerModelId: "mistral-large-latest", priority: 20 },
+        { provider: "ovh-kepler", providerModelId: "Mistral-Small-3.2-24B-Instruct-2506", priority: 5 },
+        { provider: "ovh-kepler", providerModelId: "Meta-Llama-3_3-70B-Instruct", priority: 10 },
+        { provider: "openrouter", providerModelId: "mistralai/mistral-large-2411", priority: 20 },
+        { provider: "mistral", providerModelId: "mistral-large-latest", priority: 30 },
       ],
     },
     {

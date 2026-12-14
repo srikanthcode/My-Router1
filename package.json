@@ -20,7 +20,8 @@
     "db:seed": "tsx packages/database/src/seed.ts",
     "typecheck": "tsc -p packages/shared && tsc -p packages/database && tsc -p packages/providers && tsc -p packages/routing && tsc -p apps/api",
     "test": "vitest run",
-    "test:razorpay": "tsx scripts/test-razorpay.ts"
+    "test:razorpay": "tsx scripts/test-razorpay.ts",
+    "seo:audit": "node scripts/seo-audit.mjs"
   },
   "dependencies": {
     "@electric-sql/pglite": "^0.5.8",

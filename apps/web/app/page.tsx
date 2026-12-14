@@ -127,8 +127,8 @@ export default async function LandingPage() {
   const models = modelsRes?.items && modelsRes.items.length > 0 ? modelsRes.items : DEFAULT_MODELS.slice(0, 8);
   const hasExternalBackend = Boolean(
     process.env.API_BASE_URL &&
-      !process.env.API_BASE_URL.includes("127.0.0.1") &&
-      !process.env.API_BASE_URL.includes("localhost"),
+    !process.env.API_BASE_URL.includes("127.0.0.1") &&
+    !process.env.API_BASE_URL.includes("localhost"),
   );
   const initialStats: PlatformStats | null =
     statsRes && statsRes.today && statsRes.allTime
@@ -325,7 +325,7 @@ export default async function LandingPage() {
               The Modern AI API Provider for High-Growth Teams
             </h2>
             <p className="mt-3 text-[14.5px] text-mut leading-relaxed">
-              Why thousands of developers and engineering teams choose ProRouter over individual provider accounts or legacy routers.
+              Why developers and engineering teams choose ProRouter over individual provider accounts or legacy routers.
             </p>
           </div>
 

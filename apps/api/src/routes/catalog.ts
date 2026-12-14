@@ -312,12 +312,11 @@ export async function catalogRoutes(app: FastifyInstance) {
   const getModelDetailHandler = async (request: any, reply: any) => {
     const { slug, modelId } = request.params as { slug?: string; modelId?: string };
     const id = (slug || modelId || "").trim();
-    const profile = ModelCatalogService.get(id);
-    if (profile) return reply.send(profile);
-
     const detail = await getModelDetail(id);
     if (!detail) throw new ApiError("model_not_found", `Model '${id}' not found.`);
-    return reply.send(detail);
+
+    const profile = ModelCatalogService.get(id);
+    return reply.send(profile ? { ...detail, profile } : detail);
   };
 
   app.get("/models/:slug", getModelDetailHandler);

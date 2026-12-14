@@ -1,11 +1,13 @@
 import Link from "next/link";
 import type { Metadata } from "next";
 import { LegalShell } from "@/components/LegalShell";
+import { buildPageMetadata } from "@/lib/seo";
 
-export const metadata: Metadata = {
+export const metadata: Metadata = buildPageMetadata({
   title: "Security",
   description: "How ProRouter protects accounts, API keys, provider credentials, payments and data.",
-};
+  path: "/security",
+});
 
 const practices = [
   { t: "Key hashing", b: "API keys are stored only as hashes with a short public prefix. The secret is displayed once at creation and can never be recovered — only rotated." },

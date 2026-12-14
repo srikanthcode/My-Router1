@@ -1,20 +1,25 @@
 import type { MetadataRoute } from "next";
+import { isPreviewDeployment, SITE_URL } from "@/lib/seo";
 
 export default function robots(): MetadataRoute.Robots {
+  if (isPreviewDeployment()) {
+    return {
+      rules: [
+        {
+          userAgent: "*",
+          disallow: "/",
+        },
+      ],
+    };
+  }
+
   return {
     rules: [
       {
         userAgent: "*",
         allow: "/",
-        disallow: [
-          "/api/",
-          "/v1/",
-          "/dashboard/inspector",
-          "/dashboard/settings",
-          "/dashboard/activity",
-        ],
+        disallow: ["/api/", "/v1/"],
       },
-      // Search engine primary crawlers
       {
         userAgent: [
           "Googlebot",
@@ -23,12 +28,10 @@ export default function robots(): MetadataRoute.Robots {
           "DuckDuckBot",
           "Baiduspider",
           "YandexBot",
-          "Sogou",
-          "Slurp",
         ],
         allow: "/",
+        disallow: ["/api/", "/v1/"],
       },
-      // Generative AI search crawlers (Perplexity, ChatGPT, Claude search, etc.)
       {
         userAgent: [
           "GPTBot",
@@ -37,13 +40,12 @@ export default function robots(): MetadataRoute.Robots {
           "ClaudeBot",
           "anthropic-ai",
           "Google-Extended",
-          "CCBot",
-          "cohere-ai",
         ],
         allow: "/",
+        disallow: ["/api/", "/v1/"],
       },
     ],
-    sitemap: "https://www.prorouter.in/sitemap.xml",
-    host: "https://www.prorouter.in",
+    sitemap: `${SITE_URL}/sitemap.xml`,
+    host: SITE_URL,
   };
 }

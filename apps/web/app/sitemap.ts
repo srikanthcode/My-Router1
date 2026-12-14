@@ -1,109 +1,66 @@
 import type { MetadataRoute } from "next";
-import { DEFAULT_MODELS } from "@/lib/server-api";
+import { DEFAULT_MODELS, fetchJson, type ModelSummary } from "@/lib/server-api";
+import { MODEL_PROFILES_500 } from "@/lib/model-profiles-data";
+import { isPreviewDeployment, SITE_URL } from "@/lib/seo";
 
-export default function sitemap(): MetadataRoute.Sitemap {
-  const baseUrl = "https://www.prorouter.in";
-  const currentDate = new Date().toISOString();
+export const revalidate = 3600;
 
-  // Core high-priority landing and product routes
+const STATIC_RELEASE_DATE = "2026-12-14T00:00:00.000Z";
+
+function safeLastModified(raw?: string | null): string {
+  if (!raw) return STATIC_RELEASE_DATE;
+  const d = new Date(raw);
+  return Number.isNaN(d.getTime()) ? STATIC_RELEASE_DATE : d.toISOString();
+}
+
+export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
+  if (isPreviewDeployment()) {
+    return [];
+  }
+
   const coreRoutes: MetadataRoute.Sitemap = [
-    {
-      url: `${baseUrl}`,
-      lastModified: currentDate,
-      changeFrequency: "daily",
-      priority: 1.0,
-    },
-    {
-      url: `${baseUrl}/models`,
-      lastModified: currentDate,
-      changeFrequency: "daily",
-      priority: 0.95,
-    },
-    {
-      url: `${baseUrl}/chat`,
-      lastModified: currentDate,
-      changeFrequency: "daily",
-      priority: 0.95,
-    },
-    {
-      url: `${baseUrl}/providers`,
-      lastModified: currentDate,
-      changeFrequency: "weekly",
-      priority: 0.85,
-    },
-    {
-      url: `${baseUrl}/rankings`,
-      lastModified: currentDate,
-      changeFrequency: "daily",
-      priority: 0.85,
-    },
-    {
-      url: `${baseUrl}/pricing`,
-      lastModified: currentDate,
-      changeFrequency: "weekly",
-      priority: 0.85,
-    },
-    {
-      url: `${baseUrl}/docs`,
-      lastModified: currentDate,
-      changeFrequency: "weekly",
-      priority: 0.8,
-    },
-    {
-      url: `${baseUrl}/status`,
-      lastModified: currentDate,
-      changeFrequency: "hourly",
-      priority: 0.7,
-    },
-    {
-      url: `${baseUrl}/changelog`,
-      lastModified: currentDate,
-      changeFrequency: "weekly",
-      priority: 0.6,
-    },
-    {
-      url: `${baseUrl}/signup`,
-      lastModified: currentDate,
-      changeFrequency: "monthly",
-      priority: 0.6,
-    },
-    {
-      url: `${baseUrl}/login`,
-      lastModified: currentDate,
-      changeFrequency: "monthly",
-      priority: 0.5,
-    },
-    {
-      url: `${baseUrl}/terms`,
-      lastModified: currentDate,
-      changeFrequency: "monthly",
-      priority: 0.3,
-    },
-    {
-      url: `${baseUrl}/privacy`,
-      lastModified: currentDate,
-      changeFrequency: "monthly",
-      priority: 0.3,
-    },
-    {
-      url: `${baseUrl}/security`,
-      lastModified: currentDate,
-      changeFrequency: "monthly",
-      priority: 0.3,
-    },
-    {
-      url: `${baseUrl}/refund`,
-      lastModified: currentDate,
-      changeFrequency: "monthly",
-      priority: 0.3,
-    },
+    { url: SITE_URL, lastModified: STATIC_RELEASE_DATE, changeFrequency: "daily", priority: 1.0 },
+    { url: `${SITE_URL}/models`, lastModified: STATIC_RELEASE_DATE, changeFrequency: "daily", priority: 0.95 },
+    { url: `${SITE_URL}/chat`, lastModified: STATIC_RELEASE_DATE, changeFrequency: "daily", priority: 0.9 },
+    { url: `${SITE_URL}/providers`, lastModified: STATIC_RELEASE_DATE, changeFrequency: "weekly", priority: 0.85 },
+    { url: `${SITE_URL}/rankings`, lastModified: STATIC_RELEASE_DATE, changeFrequency: "daily", priority: 0.85 },
+    { url: `${SITE_URL}/pricing`, lastModified: STATIC_RELEASE_DATE, changeFrequency: "weekly", priority: 0.85 },
+    { url: `${SITE_URL}/docs`, lastModified: STATIC_RELEASE_DATE, changeFrequency: "weekly", priority: 0.8 },
+    { url: `${SITE_URL}/status`, lastModified: STATIC_RELEASE_DATE, changeFrequency: "hourly", priority: 0.7 },
+    { url: `${SITE_URL}/changelog`, lastModified: STATIC_RELEASE_DATE, changeFrequency: "weekly", priority: 0.6 },
+    { url: `${SITE_URL}/terms`, lastModified: STATIC_RELEASE_DATE, changeFrequency: "monthly", priority: 0.3 },
+    { url: `${SITE_URL}/privacy`, lastModified: STATIC_RELEASE_DATE, changeFrequency: "monthly", priority: 0.3 },
+    { url: `${SITE_URL}/security`, lastModified: STATIC_RELEASE_DATE, changeFrequency: "monthly", priority: 0.3 },
+    { url: `${SITE_URL}/refund`, lastModified: STATIC_RELEASE_DATE, changeFrequency: "monthly", priority: 0.3 },
   ];
 
-  // Dedicated SEO routes for every curated model in the catalogue
-  // Ensures Google crawls and ranks individual model queries (e.g. "kimi k2.7 code api", "deepseek v4.1 flash api")
-  const modelRoutes: MetadataRoute.Sitemap = DEFAULT_MODELS.map((m) => ({
-    url: `${baseUrl}/models/${m.slug}`,
-    lastModified: currentDate,
+  const liveRes = await fetchJson<{ items?: Array<ModelSummary & { updatedAt?: string }> }>("/models?limit=500");
+  const liveModels = Array.isArray(liveRes?.items) ? liveRes.items : [];
+
+  const slugMap = new Map<string, string>();
+  const addSlug = (slug: string | undefined, updatedAt?: string | null) => {
+    if (!slug) return;
+    const clean = slug.trim();
+    if (!clean || clean.includes("/") || clean.includes("?") || clean.includes("#")) return;
+    if (!slugMap.has(clean)) {
+      slugMap.set(clean, safeLastModified(updatedAt));
+    }
+  };
+
+  for (const m of liveModels) {
+    if (m.status && m.status !== "active" && m.status !== "production") continue;
+    addSlug(m.slug, m.updatedAt);
+  }
+  for (const m of DEFAULT_MODELS) {
+    addSlug(m.slug);
+  }
+  for (const m of MODEL_PROFILES_500) {
+    addSlug(m.canonicalModelId || m.slug);
+  }
+
+  const modelRoutes: MetadataRoute.Sitemap = Array.from(slugMap.entries()).map(([slug, lastModified]) => ({
+    url: `${SITE_URL}/models/${encodeURIComponent(slug)}`,
+    lastModified,
     changeFrequency: "weekly",
     priority: 0.8,
   }));

@@ -222,10 +222,37 @@ export const modelAliases = pgTable(
     canonicalModelId: text("canonical_model_id").notNull(),
     providerSlug: text("provider_slug"),
     description: text("description").notNull().default(""),
+    profileConfig: jsonb("profile_config").$type<Record<string, unknown>>(),
     active: boolean("active").notNull().default(true),
     createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true, mode: "date" }).notNull().defaultNow(),
   },
   (t) => [uniqueIndex("model_aliases_alias_uq").on(t.alias), index("model_aliases_canonical_idx").on(t.canonicalModelId)],
+);
+
+/** Verified Backend Model Benchmarks (§11). */
+export const modelBenchmarks = pgTable(
+  "model_benchmarks",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    backendModelId: text("backend_model_id").notNull(),
+    providerSlug: text("provider_slug").notNull(),
+    upstreamModelId: text("upstream_model_id").notNull(),
+    tier: text("tier").notNull().default("medium"),
+    ttftMs: integer("ttft_ms"),
+    latencyMs: integer("latency_ms"),
+    tokensPerSec: integer("tokens_per_sec"),
+    successRateBp: integer("success_rate_bp").notNull().default(0),
+    errorRateBp: integer("error_rate_bp").notNull().default(0),
+    sampleCount: integer("sample_count").notNull().default(0),
+    supportsStreaming: boolean("supports_streaming").notNull().default(false),
+    supportsTools: boolean("supports_tools").notNull().default(false),
+    supportsJson: boolean("supports_json").notNull().default(false),
+    supportsVision: boolean("supports_vision").notNull().default(false),
+    functionalSummary: jsonb("functional_summary").$type<Record<string, unknown>>().notNull().default({}),
+    testedAt: timestamp("tested_at", { withTimezone: true, mode: "date" }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("model_benchmarks_backend_uq").on(t.backendModelId), index("model_benchmarks_provider_idx").on(t.providerSlug)],
 );
 
 /** Upstream Provider Costs (§4). Verified cost per 1M tokens in USD cents. */

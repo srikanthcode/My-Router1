@@ -5,11 +5,13 @@ import { PageHeader, PublicShell } from "@/components/PublicShell";
 import { EmptyState } from "@/components/ui";
 import { cx } from "@/lib/api";
 import { compactNumber, fetchJson, formatPerMillion, getFilteredDefaultModels, type ModelSummary } from "@/lib/server-api";
+import { buildPageMetadata } from "@/lib/seo";
 
-export const metadata: Metadata = {
-  title: "AI Model Leaderboard & Rankings — Top LLMs by Speed, Rating & Cost | ProRouter",
+export const metadata: Metadata = buildPageMetadata({
+  title: "AI Model Leaderboard & Rankings — Top LLMs by Speed, Rating & Cost",
   description:
     "Live LLM rankings across DeepSeek, Claude, GPT, and Kimi. Compare models by rating, throughput, pricing per million tokens, and popularity.",
+  path: "/rankings",
   keywords: [
     "AI leaderboard",
     "LLM rankings",
@@ -19,17 +21,8 @@ export const metadata: Metadata = {
     "Claude vs GPT",
     "ProRouter rankings",
   ],
-  alternates: {
-    canonical: "https://www.prorouter.in/rankings",
-  },
-  openGraph: {
-    title: "AI Model Leaderboard & Rankings | ProRouter",
-    description: "Live LLM rankings by rating, popularity, context window, and price across curated frontier AI models.",
-    url: "https://www.prorouter.in/rankings",
-    siteName: "ProRouter",
-    type: "website",
-  },
-};
+  openGraphTitle: "AI Model Leaderboard & Rankings | ProRouter",
+});
 
 type SearchParams = Promise<Record<string, string | string[] | undefined>>;
 

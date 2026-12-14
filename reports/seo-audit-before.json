@@ -1,0 +1,1224 @@
+{
+  "generatedAt": "2026-12-14T12:24:38.153Z",
+  "baseUrl": "https://www.prorouter.in",
+  "robots": {
+    "status": 200,
+    "contentType": "text/plain; charset=utf-8",
+    "hasSitemapDirective": true
+  },
+  "sitemap": {
+    "status": 200,
+    "contentType": "application/xml",
+    "urlCount": 55
+  },
+  "counts": {
+    "audited": 45,
+    "http200": 16,
+    "http404": 0,
+    "http5xx": 29,
+    "duplicateTitles": 5,
+    "canonicalMismatches": 5,
+    "unintendedNoindex": 0,
+    "privateIndexable": 1,
+    "brokenLinks": 34
+  },
+  "results": [
+    {
+      "requestedUrl": "https://www.prorouter.in/",
+      "path": "/",
+      "finalUrl": "https://www.prorouter.in/",
+      "status": 200,
+      "redirectChain": [],
+      "responseTimeMs": 735,
+      "title": "ProRouter — #1 Unified AI API Gateway & Model Router",
+      "metaDescription": "ProRouter gives developers one unified, OpenAI-compatible API key and wallet across frontier AI models (DeepSeek V4.1, Claude 3.5 Sonnet, Kimi K2.7 Code, OpenAI GPT-4o) with smart routing and automatic zero-downtime fallback.",
+      "canonical": "https://www.prorouter.in",
+      "metaRobots": "index, follow",
+      "googlebot": "index, follow, max-video-preview:-1, max-image-preview:large, max-snippet:-1",
+      "xRobotsTag": "",
+      "h1": "ProRouter — One API for the AI ecosystem .",
+      "inSitemap": true,
+      "internalLinkCount": 26,
+      "renderingError": null,
+      "classification": "Indexable (200)",
+      "issues": [],
+      "recommendedAction": "None"
+    },
+    {
+      "requestedUrl": "https://www.prorouter.in/models",
+      "path": "/models",
+      "finalUrl": "https://www.prorouter.in/models",
+      "status": 200,
+      "redirectChain": [],
+      "responseTimeMs": 1675,
+      "title": "AI Model Directory — Frontier AI Models & LLMs | ProRouter | ProRouter",
+      "metaDescription": "Explore curated frontier AI models including DeepSeek V4.1 Flash, Qwen3.8-27B, Claude 3.7 Sonnet, Gemini Pro, and OpenAI. Compare real-time token pricing in INR and USD with India localized developer rates.",
+      "canonical": "https://www.prorouter.in/models",
+      "metaRobots": "index, follow",
+      "googlebot": "index, follow, max-video-preview:-1, max-image-preview:large, max-snippet:-1",
+      "xRobotsTag": "",
+      "h1": "Curated Frontier AI Models. One Unified Gateway.",
+      "inSitemap": true,
+      "internalLinkCount": 57,
+      "renderingError": null,
+      "classification": "Indexable (200)",
+      "issues": [
+        "Duplicate '| ProRouter' brand suffix in title"
+      ],
+      "recommendedAction": "Duplicate '| ProRouter' brand suffix in title"
+    },
+    {
+      "requestedUrl": "https://www.prorouter.in/models/gpt-4.1",
+      "path": "/models/gpt-4.1",
+      "finalUrl": "https://www.prorouter.in/models/gpt-4.1",
+      "status": 500,
+      "redirectChain": [],
+      "responseTimeMs": 1485,
+      "title": "",
+      "metaDescription": "",
+      "canonical": "",
+      "metaRobots": "noindex",
+      "googlebot": "",
+      "xRobotsTag": "",
+      "h1": "",
+      "inSitemap": true,
+      "internalLinkCount": 0,
+      "renderingError": null,
+      "classification": "Server error (5xx)",
+      "issues": [
+        "HTTP 500"
+      ],
+      "recommendedAction": "HTTP 500"
+    },
+    {
+      "requestedUrl": "https://www.prorouter.in/models/gpt-4o",
+      "path": "/models/gpt-4o",
+      "finalUrl": "https://www.prorouter.in/models/gpt-4o",
+      "status": 500,
+      "redirectChain": [],
+      "responseTimeMs": 1536,
+      "title": "",
+      "metaDescription": "",
+      "canonical": "",
+      "metaRobots": "noindex",
+      "googlebot": "",
+      "xRobotsTag": "",
+      "h1": "",
+      "inSitemap": true,
+      "internalLinkCount": 0,
+      "renderingError": null,
+      "classification": "Server error (5xx)",
+      "issues": [
+        "HTTP 500"
+      ],
+      "recommendedAction": "HTTP 500"
+    },
+    {
+      "requestedUrl": "https://www.prorouter.in/models/claude-sonnet",
+      "path": "/models/claude-sonnet",
+      "finalUrl": "https://www.prorouter.in/models/claude-sonnet",
+      "status": 200,
+      "redirectChain": [],
+      "responseTimeMs": 518,
+      "title": "Claude Sonnet API — Low Latency Inference & Pricing | ProRouter | ProRouter",
+      "metaDescription": "Access Claude Sonnet by OpenRouter with one unified OpenAI-compatible API key on ProRouter. Context window: 200,000 tokens. Real-time streaming, zero downtime, and instant failover.",
+      "canonical": "https://www.prorouter.in/models/claude-sonnet",
+      "metaRobots": "index, follow",
+      "googlebot": "index, follow, max-video-preview:-1, max-image-preview:large, max-snippet:-1",
+      "xRobotsTag": "",
+      "h1": "Claude Sonnet",
+      "inSitemap": false,
+      "internalLinkCount": 17,
+      "renderingError": null,
+      "classification": "Indexable (200)",
+      "issues": [
+        "Duplicate '| ProRouter' brand suffix in title"
+      ],
+      "recommendedAction": "Duplicate '| ProRouter' brand suffix in title"
+    },
+    {
+      "requestedUrl": "https://www.prorouter.in/models/claude-3.5-sonnet",
+      "path": "/models/claude-3.5-sonnet",
+      "finalUrl": "https://www.prorouter.in/models/claude-3.5-sonnet",
+      "status": 500,
+      "redirectChain": [],
+      "responseTimeMs": 540,
+      "title": "",
+      "metaDescription": "",
+      "canonical": "",
+      "metaRobots": "noindex",
+      "googlebot": "",
+      "xRobotsTag": "",
+      "h1": "",
+      "inSitemap": true,
+      "internalLinkCount": 0,
+      "renderingError": null,
+      "classification": "Server error (5xx)",
+      "issues": [
+        "HTTP 500"
+      ],
+      "recommendedAction": "HTTP 500"
+    },
+    {
+      "requestedUrl": "https://www.prorouter.in/models/claude-opus-5",
+      "path": "/models/claude-opus-5",
+      "finalUrl": "https://www.prorouter.in/models/claude-opus-5",
+      "status": 500,
+      "redirectChain": [],
+      "responseTimeMs": 587,
+      "title": "",
+      "metaDescription": "",
+      "canonical": "",
+      "metaRobots": "noindex",
+      "googlebot": "",
+      "xRobotsTag": "",
+      "h1": "",
+      "inSitemap": true,
+      "internalLinkCount": 0,
+      "renderingError": null,
+      "classification": "Server error (5xx)",
+      "issues": [
+        "HTTP 500"
+      ],
+      "recommendedAction": "HTTP 500"
+    },
+    {
+      "requestedUrl": "https://www.prorouter.in/models/gemini-pro",
+      "path": "/models/gemini-pro",
+      "finalUrl": "https://www.prorouter.in/models/gemini-pro",
+      "status": 500,
+      "redirectChain": [],
+      "responseTimeMs": 637,
+      "title": "",
+      "metaDescription": "",
+      "canonical": "",
+      "metaRobots": "noindex",
+      "googlebot": "",
+      "xRobotsTag": "",
+      "h1": "",
+      "inSitemap": true,
+      "internalLinkCount": 0,
+      "renderingError": null,
+      "classification": "Server error (5xx)",
+      "issues": [
+        "HTTP 500"
+      ],
+      "recommendedAction": "HTTP 500"
+    },
+    {
+      "requestedUrl": "https://www.prorouter.in/models/grok-2",
+      "path": "/models/grok-2",
+      "finalUrl": "https://www.prorouter.in/models/grok-2",
+      "status": 500,
+      "redirectChain": [],
+      "responseTimeMs": 620,
+      "title": "",
+      "metaDescription": "",
+      "canonical": "",
+      "metaRobots": "noindex",
+      "googlebot": "",
+      "xRobotsTag": "",
+      "h1": "",
+      "inSitemap": true,
+      "internalLinkCount": 0,
+      "renderingError": null,
+      "classification": "Server error (5xx)",
+      "issues": [
+        "HTTP 500"
+      ],
+      "recommendedAction": "HTTP 500"
+    },
+    {
+      "requestedUrl": "https://www.prorouter.in/models/deepseek-v4.1-flash",
+      "path": "/models/deepseek-v4.1-flash",
+      "finalUrl": "https://www.prorouter.in/models/deepseek-v4.1-flash",
+      "status": 500,
+      "redirectChain": [],
+      "responseTimeMs": 556,
+      "title": "",
+      "metaDescription": "",
+      "canonical": "",
+      "metaRobots": "noindex",
+      "googlebot": "",
+      "xRobotsTag": "",
+      "h1": "",
+      "inSitemap": true,
+      "internalLinkCount": 0,
+      "renderingError": null,
+      "classification": "Server error (5xx)",
+      "issues": [
+        "HTTP 500"
+      ],
+      "recommendedAction": "HTTP 500"
+    },
+    {
+      "requestedUrl": "https://www.prorouter.in/models/qwen3.8-27b",
+      "path": "/models/qwen3.8-27b",
+      "finalUrl": "https://www.prorouter.in/models/qwen3.8-27b",
+      "status": 500,
+      "redirectChain": [],
+      "responseTimeMs": 694,
+      "title": "",
+      "metaDescription": "",
+      "canonical": "",
+      "metaRobots": "noindex",
+      "googlebot": "",
+      "xRobotsTag": "",
+      "h1": "",
+      "inSitemap": true,
+      "internalLinkCount": 0,
+      "renderingError": null,
+      "classification": "Server error (5xx)",
+      "issues": [
+        "HTTP 500"
+      ],
+      "recommendedAction": "HTTP 500"
+    },
+    {
+      "requestedUrl": "https://www.prorouter.in/models/nonexistent-seo-test-404",
+      "path": "/models/nonexistent-seo-test-404",
+      "finalUrl": "https://www.prorouter.in/models/nonexistent-seo-test-404",
+      "status": 200,
+      "redirectChain": [],
+      "responseTimeMs": 1081,
+      "title": "Nonexistent Seo Test 404 API — Low Latency Inference & Pricing | ProRouter | ProRouter",
+      "metaDescription": "Access Nonexistent Seo Test 404 by ProRouter Gateway with one unified OpenAI-compatible API key on ProRouter. Context window: 200,000 tokens. Real-time streaming, zero downtime, and instant failover.",
+      "canonical": "https://www.prorouter.in/models/nonexistent-seo-test-404",
+      "metaRobots": "index, follow",
+      "googlebot": "index, follow, max-video-preview:-1, max-image-preview:large, max-snippet:-1",
+      "xRobotsTag": "",
+      "h1": "Nonexistent Seo Test 404",
+      "inSitemap": false,
+      "internalLinkCount": 17,
+      "renderingError": null,
+      "classification": "Indexable (200)",
+      "issues": [
+        "Duplicate '| ProRouter' brand suffix in title"
+      ],
+      "recommendedAction": "Duplicate '| ProRouter' brand suffix in title"
+    },
+    {
+      "requestedUrl": "https://www.prorouter.in/providers",
+      "path": "/providers",
+      "finalUrl": "https://www.prorouter.in/providers",
+      "status": 200,
+      "redirectChain": [],
+      "responseTimeMs": 961,
+      "title": "Supported AI Providers — OpenAI, Anthropic, DeepSeek, Moonshot & More | ProRouter | ProRouter",
+      "metaDescription": "ProRouter routes across top AI providers including DeepSeek, Anthropic, OpenAI, Moonshot, Mistral, and Google with real-time health checks, multi-region routing, and automatic fallback.",
+      "canonical": "https://www.prorouter.in/providers",
+      "metaRobots": "index, follow",
+      "googlebot": "index, follow, max-video-preview:-1, max-image-preview:large, max-snippet:-1",
+      "xRobotsTag": "",
+      "h1": "One integration, every upstream.",
+      "inSitemap": true,
+      "internalLinkCount": 37,
+      "renderingError": null,
+      "classification": "Indexable (200)",
+      "issues": [
+        "Duplicate '| ProRouter' brand suffix in title"
+      ],
+      "recommendedAction": "Duplicate '| ProRouter' brand suffix in title"
+    },
+    {
+      "requestedUrl": "https://www.prorouter.in/rankings",
+      "path": "/rankings",
+      "finalUrl": "https://www.prorouter.in/rankings",
+      "status": 200,
+      "redirectChain": [],
+      "responseTimeMs": 1102,
+      "title": "AI Model Leaderboard & Rankings — Top LLMs by Speed, Rating & Cost | ProRouter | ProRouter",
+      "metaDescription": "Live LLM rankings across DeepSeek, Claude, GPT, and Kimi. Compare models by rating, throughput, pricing per million tokens, and popularity.",
+      "canonical": "https://www.prorouter.in/rankings",
+      "metaRobots": "index, follow",
+      "googlebot": "index, follow, max-video-preview:-1, max-image-preview:large, max-snippet:-1",
+      "xRobotsTag": "",
+      "h1": "Model rankings.",
+      "inSitemap": true,
+      "internalLinkCount": 40,
+      "renderingError": null,
+      "classification": "Indexable (200)",
+      "issues": [
+        "Duplicate '| ProRouter' brand suffix in title"
+      ],
+      "recommendedAction": "Duplicate '| ProRouter' brand suffix in title"
+    },
+    {
+      "requestedUrl": "https://www.prorouter.in/pricing",
+      "path": "/pricing",
+      "finalUrl": "https://www.prorouter.in/pricing",
+      "status": 200,
+      "redirectChain": [],
+      "responseTimeMs": 981,
+      "title": "ProRouter Pricing — Free 1M Daily Tokens, ₹1+ Pay-As-You-Go & ₹199 AI Text Combo | ProRouter",
+      "metaDescription": "Start with 1 million free tokens daily, recharge your prepaid AI wallet starting from ₹1, or subscribe to the ₹199/mo ProRouter AI Text Combo across 4 flagship models.",
+      "canonical": "https://www.prorouter.in/pricing",
+      "metaRobots": "index, follow",
+      "googlebot": "index, follow, max-video-preview:-1, max-image-preview:large, max-snippet:-1",
+      "xRobotsTag": "",
+      "h1": "Powerful AI Models. Flexible Pricing.",
+      "inSitemap": true,
+      "internalLinkCount": 25,
+      "renderingError": null,
+      "classification": "Indexable (200)",
+      "issues": [],
+      "recommendedAction": "None"
+    },
+    {
+      "requestedUrl": "https://www.prorouter.in/docs",
+      "path": "/docs",
+      "finalUrl": "https://www.prorouter.in/docs",
+      "status": 200,
+      "redirectChain": [],
+      "responseTimeMs": 93,
+      "title": "ProRouter API Documentation — OpenAI-Compatible API Quickstart & Reference | ProRouter",
+      "metaDescription": "Developer documentation for ProRouter API. One drop-in OpenAI and Anthropic compatible endpoint for frontier AI models. Chat completions, streaming SSE, tool calling, JSON mode, and unified API keys.",
+      "canonical": "https://www.prorouter.in/docs",
+      "metaRobots": "index, follow",
+      "googlebot": "index, follow, max-video-preview:-1, max-image-preview:large, max-snippet:-1",
+      "xRobotsTag": "",
+      "h1": "API reference.",
+      "inSitemap": true,
+      "internalLinkCount": 16,
+      "renderingError": null,
+      "classification": "Indexable (200)",
+      "issues": [],
+      "recommendedAction": "None"
+    },
+    {
+      "requestedUrl": "https://www.prorouter.in/status",
+      "path": "/status",
+      "finalUrl": "https://www.prorouter.in/status",
+      "status": 200,
+      "redirectChain": [],
+      "responseTimeMs": 499,
+      "title": "ProRouter System Status & Uptime — Real-Time API Health | ProRouter",
+      "metaDescription": "Live health, latency, and uptime status of the ProRouter unified API, dashboard, billing, and upstream AI model providers.",
+      "canonical": "https://www.prorouter.in/status",
+      "metaRobots": "index, follow",
+      "googlebot": "index, follow, max-video-preview:-1, max-image-preview:large, max-snippet:-1",
+      "xRobotsTag": "",
+      "h1": "Service health.",
+      "inSitemap": true,
+      "internalLinkCount": 16,
+      "renderingError": null,
+      "classification": "Indexable (200)",
+      "issues": [],
+      "recommendedAction": "None"
+    },
+    {
+      "requestedUrl": "https://www.prorouter.in/changelog",
+      "path": "/changelog",
+      "finalUrl": "https://www.prorouter.in/changelog",
+      "status": 200,
+      "redirectChain": [],
+      "responseTimeMs": 76,
+      "title": "Changelog | ProRouter",
+      "metaDescription": "What&#x27;s new in ProRouter — routing, billing, promotions and platform changes.",
+      "canonical": "https://www.prorouter.in",
+      "metaRobots": "index, follow",
+      "googlebot": "index, follow, max-video-preview:-1, max-image-preview:large, max-snippet:-1",
+      "xRobotsTag": "",
+      "h1": "Changelog",
+      "inSitemap": true,
+      "internalLinkCount": 16,
+      "renderingError": null,
+      "classification": "Alternative page with proper canonical tag",
+      "issues": [
+        "Canonical mismatch (https://www.prorouter.in)"
+      ],
+      "recommendedAction": "Canonical mismatch (https://www.prorouter.in)"
+    },
+    {
+      "requestedUrl": "https://www.prorouter.in/chat",
+      "path": "/chat",
+      "finalUrl": "https://www.prorouter.in/chat",
+      "status": 200,
+      "redirectChain": [],
+      "responseTimeMs": 378,
+      "title": "Interactive AI Playground — Test Frontier AI Models in Real-Time | ProRouter",
+      "metaDescription": "Test and chat with Moonshot Kimi K2.7 Code, DeepSeek V4.1 Flash, Claude Sonnet, Alibaba Qwen 3.8, and OpenAI models live. Real-time token streaming, zero latency, and parameter inspection.",
+      "canonical": "https://www.prorouter.in/chat",
+      "metaRobots": "index, follow",
+      "googlebot": "index, follow, max-video-preview:-1, max-image-preview:large, max-snippet:-1",
+      "xRobotsTag": "",
+      "h1": "",
+      "inSitemap": true,
+      "internalLinkCount": 12,
+      "renderingError": null,
+      "classification": "Indexable (200)",
+      "issues": [],
+      "recommendedAction": "None"
+    },
+    {
+      "requestedUrl": "https://www.prorouter.in/terms",
+      "path": "/terms",
+      "finalUrl": "https://www.prorouter.in/terms",
+      "status": 200,
+      "redirectChain": [],
+      "responseTimeMs": 345,
+      "title": "Terms of Service | ProRouter",
+      "metaDescription": "The terms that govern your use of the ProRouter API, dashboard and wallet.",
+      "canonical": "https://www.prorouter.in",
+      "metaRobots": "index, follow",
+      "googlebot": "index, follow, max-video-preview:-1, max-image-preview:large, max-snippet:-1",
+      "xRobotsTag": "",
+      "h1": "Terms of Service",
+      "inSitemap": true,
+      "internalLinkCount": 16,
+      "renderingError": null,
+      "classification": "Alternative page with proper canonical tag",
+      "issues": [
+        "Canonical mismatch (https://www.prorouter.in)"
+      ],
+      "recommendedAction": "Canonical mismatch (https://www.prorouter.in)"
+    },
+    {
+      "requestedUrl": "https://www.prorouter.in/privacy",
+      "path": "/privacy",
+      "finalUrl": "https://www.prorouter.in/privacy",
+      "status": 200,
+      "redirectChain": [],
+      "responseTimeMs": 297,
+      "title": "Privacy Policy | ProRouter",
+      "metaDescription": "What ProRouter collects, why, how long it is kept, and the choices you have.",
+      "canonical": "https://www.prorouter.in",
+      "metaRobots": "index, follow",
+      "googlebot": "index, follow, max-video-preview:-1, max-image-preview:large, max-snippet:-1",
+      "xRobotsTag": "",
+      "h1": "Privacy Policy",
+      "inSitemap": true,
+      "internalLinkCount": 17,
+      "renderingError": null,
+      "classification": "Alternative page with proper canonical tag",
+      "issues": [
+        "Canonical mismatch (https://www.prorouter.in)"
+      ],
+      "recommendedAction": "Canonical mismatch (https://www.prorouter.in)"
+    },
+    {
+      "requestedUrl": "https://www.prorouter.in/security",
+      "path": "/security",
+      "finalUrl": "https://www.prorouter.in/security",
+      "status": 200,
+      "redirectChain": [],
+      "responseTimeMs": 525,
+      "title": "Security | ProRouter",
+      "metaDescription": "How ProRouter protects accounts, API keys, provider credentials, payments and data.",
+      "canonical": "https://www.prorouter.in",
+      "metaRobots": "index, follow",
+      "googlebot": "index, follow, max-video-preview:-1, max-image-preview:large, max-snippet:-1",
+      "xRobotsTag": "",
+      "h1": "Security",
+      "inSitemap": true,
+      "internalLinkCount": 16,
+      "renderingError": null,
+      "classification": "Alternative page with proper canonical tag",
+      "issues": [
+        "Canonical mismatch (https://www.prorouter.in)"
+      ],
+      "recommendedAction": "Canonical mismatch (https://www.prorouter.in)"
+    },
+    {
+      "requestedUrl": "https://www.prorouter.in/refund",
+      "path": "/refund",
+      "finalUrl": "https://www.prorouter.in/refund",
+      "status": 200,
+      "redirectChain": [],
+      "responseTimeMs": 366,
+      "title": "Refund Policy | ProRouter",
+      "metaDescription": "When ProRouter wallet credits can be refunded, and how to request one.",
+      "canonical": "https://www.prorouter.in",
+      "metaRobots": "index, follow",
+      "googlebot": "index, follow, max-video-preview:-1, max-image-preview:large, max-snippet:-1",
+      "xRobotsTag": "",
+      "h1": "Refund Policy",
+      "inSitemap": true,
+      "internalLinkCount": 18,
+      "renderingError": null,
+      "classification": "Alternative page with proper canonical tag",
+      "issues": [
+        "Canonical mismatch (https://www.prorouter.in)"
+      ],
+      "recommendedAction": "Canonical mismatch (https://www.prorouter.in)"
+    },
+    {
+      "requestedUrl": "https://www.prorouter.in/login",
+      "path": "/login",
+      "finalUrl": "https://www.prorouter.in/login",
+      "status": 200,
+      "redirectChain": [],
+      "responseTimeMs": 95,
+      "title": "Sign in | ProRouter",
+      "metaDescription": "ProRouter is the leading unified AI API provider and model router. Access frontier AI models including DeepSeek V4.1, Claude 3.5 Sonnet, Moonshot Kimi K2.7 Code, and OpenAI with one unified API key, one wallet, automatic zero-downtime fallback, and ultra low-latency token streaming.",
+      "canonical": "https://www.prorouter.in",
+      "metaRobots": "index, follow",
+      "googlebot": "index, follow, max-video-preview:-1, max-image-preview:large, max-snippet:-1",
+      "xRobotsTag": "",
+      "h1": "Welcome back",
+      "inSitemap": true,
+      "internalLinkCount": 4,
+      "renderingError": null,
+      "classification": "WARNING: Private Page Indexable",
+      "issues": [
+        "Private/auth route missing noindex"
+      ],
+      "recommendedAction": "Private/auth route missing noindex"
+    },
+    {
+      "requestedUrl": "https://www.prorouter.in/signup",
+      "path": "/signup",
+      "finalUrl": "https://www.prorouter.in/signup",
+      "status": 0,
+      "redirectChain": [],
+      "responseTimeMs": 15015,
+      "title": "",
+      "metaDescription": "",
+      "canonical": "",
+      "metaRobots": "",
+      "googlebot": "",
+      "xRobotsTag": "",
+      "h1": "",
+      "inSitemap": true,
+      "internalLinkCount": 0,
+      "renderingError": null,
+      "classification": "Server error (5xx)",
+      "issues": [
+        "HTTP 0"
+      ],
+      "recommendedAction": "HTTP 0"
+    },
+    {
+      "requestedUrl": "https://www.prorouter.in/redeem",
+      "path": "/redeem",
+      "finalUrl": "https://www.prorouter.in/redeem",
+      "status": 0,
+      "redirectChain": [],
+      "responseTimeMs": 15016,
+      "title": "",
+      "metaDescription": "",
+      "canonical": "",
+      "metaRobots": "",
+      "googlebot": "",
+      "xRobotsTag": "",
+      "h1": "",
+      "inSitemap": false,
+      "internalLinkCount": 0,
+      "renderingError": null,
+      "classification": "Server error (5xx)",
+      "issues": [
+        "HTTP 0"
+      ],
+      "recommendedAction": "HTTP 0"
+    },
+    {
+      "requestedUrl": "https://www.prorouter.in/dashboard",
+      "path": "/dashboard",
+      "finalUrl": "https://www.prorouter.in/dashboard",
+      "status": 0,
+      "redirectChain": [],
+      "responseTimeMs": 15017,
+      "title": "",
+      "metaDescription": "",
+      "canonical": "",
+      "metaRobots": "",
+      "googlebot": "",
+      "xRobotsTag": "",
+      "h1": "",
+      "inSitemap": false,
+      "internalLinkCount": 0,
+      "renderingError": null,
+      "classification": "Server error (5xx)",
+      "issues": [
+        "HTTP 0"
+      ],
+      "recommendedAction": "HTTP 0"
+    },
+    {
+      "requestedUrl": "https://www.prorouter.in/models/deepseek-v4-pro",
+      "path": "/models/deepseek-v4-pro",
+      "finalUrl": "https://www.prorouter.in/models/deepseek-v4-pro",
+      "status": 0,
+      "redirectChain": [],
+      "responseTimeMs": 15017,
+      "title": "",
+      "metaDescription": "",
+      "canonical": "",
+      "metaRobots": "",
+      "googlebot": "",
+      "xRobotsTag": "",
+      "h1": "",
+      "inSitemap": true,
+      "internalLinkCount": 0,
+      "renderingError": null,
+      "classification": "Server error (5xx)",
+      "issues": [
+        "HTTP 0"
+      ],
+      "recommendedAction": "HTTP 0"
+    },
+    {
+      "requestedUrl": "https://www.prorouter.in/models/gpt-5-codex",
+      "path": "/models/gpt-5-codex",
+      "finalUrl": "https://www.prorouter.in/models/gpt-5-codex",
+      "status": 500,
+      "redirectChain": [],
+      "responseTimeMs": 988,
+      "title": "",
+      "metaDescription": "",
+      "canonical": "",
+      "metaRobots": "noindex",
+      "googlebot": "",
+      "xRobotsTag": "",
+      "h1": "",
+      "inSitemap": true,
+      "internalLinkCount": 0,
+      "renderingError": null,
+      "classification": "Server error (5xx)",
+      "issues": [
+        "HTTP 500"
+      ],
+      "recommendedAction": "HTTP 500"
+    },
+    {
+      "requestedUrl": "https://www.prorouter.in/models/qwen3-coder-next",
+      "path": "/models/qwen3-coder-next",
+      "finalUrl": "https://www.prorouter.in/models/qwen3-coder-next",
+      "status": 500,
+      "redirectChain": [],
+      "responseTimeMs": 882,
+      "title": "",
+      "metaDescription": "",
+      "canonical": "",
+      "metaRobots": "noindex",
+      "googlebot": "",
+      "xRobotsTag": "",
+      "h1": "",
+      "inSitemap": true,
+      "internalLinkCount": 0,
+      "renderingError": null,
+      "classification": "Server error (5xx)",
+      "issues": [
+        "HTTP 500"
+      ],
+      "recommendedAction": "HTTP 500"
+    },
+    {
+      "requestedUrl": "https://www.prorouter.in/models/qwen-2.5-coder-32b",
+      "path": "/models/qwen-2.5-coder-32b",
+      "finalUrl": "https://www.prorouter.in/models/qwen-2.5-coder-32b",
+      "status": 500,
+      "redirectChain": [],
+      "responseTimeMs": 806,
+      "title": "",
+      "metaDescription": "",
+      "canonical": "",
+      "metaRobots": "noindex",
+      "googlebot": "",
+      "xRobotsTag": "",
+      "h1": "",
+      "inSitemap": true,
+      "internalLinkCount": 0,
+      "renderingError": null,
+      "classification": "Server error (5xx)",
+      "issues": [
+        "HTTP 500"
+      ],
+      "recommendedAction": "HTTP 500"
+    },
+    {
+      "requestedUrl": "https://www.prorouter.in/models/kimi-k2.7-code",
+      "path": "/models/kimi-k2.7-code",
+      "finalUrl": "https://www.prorouter.in/models/kimi-k2.7-code",
+      "status": 500,
+      "redirectChain": [],
+      "responseTimeMs": 937,
+      "title": "",
+      "metaDescription": "",
+      "canonical": "",
+      "metaRobots": "noindex",
+      "googlebot": "",
+      "xRobotsTag": "",
+      "h1": "",
+      "inSitemap": true,
+      "internalLinkCount": 0,
+      "renderingError": null,
+      "classification": "Server error (5xx)",
+      "issues": [
+        "HTTP 500"
+      ],
+      "recommendedAction": "HTTP 500"
+    },
+    {
+      "requestedUrl": "https://www.prorouter.in/models/devstral-24b",
+      "path": "/models/devstral-24b",
+      "finalUrl": "https://www.prorouter.in/models/devstral-24b",
+      "status": 500,
+      "redirectChain": [],
+      "responseTimeMs": 764,
+      "title": "",
+      "metaDescription": "",
+      "canonical": "",
+      "metaRobots": "noindex",
+      "googlebot": "",
+      "xRobotsTag": "",
+      "h1": "",
+      "inSitemap": true,
+      "internalLinkCount": 0,
+      "renderingError": null,
+      "classification": "Server error (5xx)",
+      "issues": [
+        "HTTP 500"
+      ],
+      "recommendedAction": "HTTP 500"
+    },
+    {
+      "requestedUrl": "https://www.prorouter.in/models/gpt-6-luna",
+      "path": "/models/gpt-6-luna",
+      "finalUrl": "https://www.prorouter.in/models/gpt-6-luna",
+      "status": 500,
+      "redirectChain": [],
+      "responseTimeMs": 718,
+      "title": "",
+      "metaDescription": "",
+      "canonical": "",
+      "metaRobots": "noindex",
+      "googlebot": "",
+      "xRobotsTag": "",
+      "h1": "",
+      "inSitemap": true,
+      "internalLinkCount": 0,
+      "renderingError": null,
+      "classification": "Server error (5xx)",
+      "issues": [
+        "HTTP 500"
+      ],
+      "recommendedAction": "HTTP 500"
+    },
+    {
+      "requestedUrl": "https://www.prorouter.in/models/mistral-large",
+      "path": "/models/mistral-large",
+      "finalUrl": "https://www.prorouter.in/models/mistral-large",
+      "status": 500,
+      "redirectChain": [],
+      "responseTimeMs": 845,
+      "title": "",
+      "metaDescription": "",
+      "canonical": "",
+      "metaRobots": "noindex",
+      "googlebot": "",
+      "xRobotsTag": "",
+      "h1": "",
+      "inSitemap": true,
+      "internalLinkCount": 0,
+      "renderingError": null,
+      "classification": "Server error (5xx)",
+      "issues": [
+        "HTTP 500"
+      ],
+      "recommendedAction": "HTTP 500"
+    },
+    {
+      "requestedUrl": "https://www.prorouter.in/models/beam-v1",
+      "path": "/models/beam-v1",
+      "finalUrl": "https://www.prorouter.in/models/beam-v1",
+      "status": 500,
+      "redirectChain": [],
+      "responseTimeMs": 657,
+      "title": "",
+      "metaDescription": "",
+      "canonical": "",
+      "metaRobots": "noindex",
+      "googlebot": "",
+      "xRobotsTag": "",
+      "h1": "",
+      "inSitemap": true,
+      "internalLinkCount": 0,
+      "renderingError": null,
+      "classification": "Server error (5xx)",
+      "issues": [
+        "HTTP 500"
+      ],
+      "recommendedAction": "HTTP 500"
+    },
+    {
+      "requestedUrl": "https://www.prorouter.in/models/jev-1.13",
+      "path": "/models/jev-1.13",
+      "finalUrl": "https://www.prorouter.in/models/jev-1.13",
+      "status": 500,
+      "redirectChain": [],
+      "responseTimeMs": 621,
+      "title": "",
+      "metaDescription": "",
+      "canonical": "",
+      "metaRobots": "noindex",
+      "googlebot": "",
+      "xRobotsTag": "",
+      "h1": "",
+      "inSitemap": true,
+      "internalLinkCount": 0,
+      "renderingError": null,
+      "classification": "Server error (5xx)",
+      "issues": [
+        "HTTP 500"
+      ],
+      "recommendedAction": "HTTP 500"
+    },
+    {
+      "requestedUrl": "https://www.prorouter.in/models/claude-3-opus",
+      "path": "/models/claude-3-opus",
+      "finalUrl": "https://www.prorouter.in/models/claude-3-opus",
+      "status": 500,
+      "redirectChain": [],
+      "responseTimeMs": 695,
+      "title": "",
+      "metaDescription": "",
+      "canonical": "",
+      "metaRobots": "noindex",
+      "googlebot": "",
+      "xRobotsTag": "",
+      "h1": "",
+      "inSitemap": true,
+      "internalLinkCount": 0,
+      "renderingError": null,
+      "classification": "Server error (5xx)",
+      "issues": [
+        "HTTP 500"
+      ],
+      "recommendedAction": "HTTP 500"
+    },
+    {
+      "requestedUrl": "https://www.prorouter.in/models/gpt-6.1-sol",
+      "path": "/models/gpt-6.1-sol",
+      "finalUrl": "https://www.prorouter.in/models/gpt-6.1-sol",
+      "status": 500,
+      "redirectChain": [],
+      "responseTimeMs": 838,
+      "title": "",
+      "metaDescription": "",
+      "canonical": "",
+      "metaRobots": "noindex",
+      "googlebot": "",
+      "xRobotsTag": "",
+      "h1": "",
+      "inSitemap": true,
+      "internalLinkCount": 0,
+      "renderingError": null,
+      "classification": "Server error (5xx)",
+      "issues": [
+        "HTTP 500"
+      ],
+      "recommendedAction": "HTTP 500"
+    },
+    {
+      "requestedUrl": "https://www.prorouter.in/models/gpt-6.1-terra",
+      "path": "/models/gpt-6.1-terra",
+      "finalUrl": "https://www.prorouter.in/models/gpt-6.1-terra",
+      "status": 500,
+      "redirectChain": [],
+      "responseTimeMs": 762,
+      "title": "",
+      "metaDescription": "",
+      "canonical": "",
+      "metaRobots": "noindex",
+      "googlebot": "",
+      "xRobotsTag": "",
+      "h1": "",
+      "inSitemap": true,
+      "internalLinkCount": 0,
+      "renderingError": null,
+      "classification": "Server error (5xx)",
+      "issues": [
+        "HTTP 500"
+      ],
+      "recommendedAction": "HTTP 500"
+    },
+    {
+      "requestedUrl": "https://www.prorouter.in/models/nemotron-3-ultra-550b",
+      "path": "/models/nemotron-3-ultra-550b",
+      "finalUrl": "https://www.prorouter.in/models/nemotron-3-ultra-550b",
+      "status": 500,
+      "redirectChain": [],
+      "responseTimeMs": 800,
+      "title": "",
+      "metaDescription": "",
+      "canonical": "",
+      "metaRobots": "noindex",
+      "googlebot": "",
+      "xRobotsTag": "",
+      "h1": "",
+      "inSitemap": true,
+      "internalLinkCount": 0,
+      "renderingError": null,
+      "classification": "Server error (5xx)",
+      "issues": [
+        "HTTP 500"
+      ],
+      "recommendedAction": "HTTP 500"
+    },
+    {
+      "requestedUrl": "https://www.prorouter.in/models/glm-5.3",
+      "path": "/models/glm-5.3",
+      "finalUrl": "https://www.prorouter.in/models/glm-5.3",
+      "status": 500,
+      "redirectChain": [],
+      "responseTimeMs": 642,
+      "title": "",
+      "metaDescription": "",
+      "canonical": "",
+      "metaRobots": "noindex",
+      "googlebot": "",
+      "xRobotsTag": "",
+      "h1": "",
+      "inSitemap": true,
+      "internalLinkCount": 0,
+      "renderingError": null,
+      "classification": "Server error (5xx)",
+      "issues": [
+        "HTTP 500"
+      ],
+      "recommendedAction": "HTTP 500"
+    },
+    {
+      "requestedUrl": "https://www.prorouter.in/models/mimo-v2.6-pro",
+      "path": "/models/mimo-v2.6-pro",
+      "finalUrl": "https://www.prorouter.in/models/mimo-v2.6-pro",
+      "status": 500,
+      "redirectChain": [],
+      "responseTimeMs": 585,
+      "title": "",
+      "metaDescription": "",
+      "canonical": "",
+      "metaRobots": "noindex",
+      "googlebot": "",
+      "xRobotsTag": "",
+      "h1": "",
+      "inSitemap": true,
+      "internalLinkCount": 0,
+      "renderingError": null,
+      "classification": "Server error (5xx)",
+      "issues": [
+        "HTTP 500"
+      ],
+      "recommendedAction": "HTTP 500"
+    },
+    {
+      "requestedUrl": "https://www.prorouter.in/models/leanstral-1-5",
+      "path": "/models/leanstral-1-5",
+      "finalUrl": "https://www.prorouter.in/models/leanstral-1-5",
+      "status": 500,
+      "redirectChain": [],
+      "responseTimeMs": 685,
+      "title": "",
+      "metaDescription": "",
+      "canonical": "",
+      "metaRobots": "noindex",
+      "googlebot": "",
+      "xRobotsTag": "",
+      "h1": "",
+      "inSitemap": true,
+      "internalLinkCount": 0,
+      "renderingError": null,
+      "classification": "Server error (5xx)",
+      "issues": [
+        "HTTP 500"
+      ],
+      "recommendedAction": "HTTP 500"
+    },
+    {
+      "requestedUrl": "https://www.prorouter.in/models/gpt-oss-120b",
+      "path": "/models/gpt-oss-120b",
+      "finalUrl": "https://www.prorouter.in/models/gpt-oss-120b",
+      "status": 500,
+      "redirectChain": [],
+      "responseTimeMs": 587,
+      "title": "",
+      "metaDescription": "",
+      "canonical": "",
+      "metaRobots": "noindex",
+      "googlebot": "",
+      "xRobotsTag": "",
+      "h1": "",
+      "inSitemap": true,
+      "internalLinkCount": 0,
+      "renderingError": null,
+      "classification": "Server error (5xx)",
+      "issues": [
+        "HTTP 500"
+      ],
+      "recommendedAction": "HTTP 500"
+    }
+  ],
+  "brokenLinks": [
+    {
+      "url": "https://www.prorouter.in/models/qwen/qwen3.8-27b",
+      "status": 404,
+      "issue": "None"
+    },
+    {
+      "url": "https://www.prorouter.in/models/kimi-k3",
+      "status": 500,
+      "issue": "HTTP 500"
+    },
+    {
+      "url": "https://www.prorouter.in/models/ling-3.1-flash",
+      "status": 500,
+      "issue": "HTTP 500"
+    },
+    {
+      "url": "https://www.prorouter.in/models/gemma-4-31b-it",
+      "status": 500,
+      "issue": "HTTP 500"
+    },
+    {
+      "url": "https://www.prorouter.in/models/gpt-oss-20b",
+      "status": 500,
+      "issue": "HTTP 500"
+    },
+    {
+      "url": "https://www.prorouter.in/models/gpt-4.1",
+      "status": 500,
+      "issue": "HTTP 500"
+    },
+    {
+      "url": "https://www.prorouter.in/models/gpt-4o",
+      "status": 500,
+      "issue": "HTTP 500"
+    },
+    {
+      "url": "https://www.prorouter.in/models/claude-3.5-sonnet",
+      "status": 500,
+      "issue": "HTTP 500"
+    },
+    {
+      "url": "https://www.prorouter.in/models/claude-opus-5",
+      "status": 500,
+      "issue": "HTTP 500"
+    },
+    {
+      "url": "https://www.prorouter.in/models/gemini-pro",
+      "status": 500,
+      "issue": "HTTP 500"
+    },
+    {
+      "url": "https://www.prorouter.in/models/grok-2",
+      "status": 500,
+      "issue": "HTTP 500"
+    },
+    {
+      "url": "https://www.prorouter.in/models/deepseek-v4.1-flash",
+      "status": 500,
+      "issue": "HTTP 500"
+    },
+    {
+      "url": "https://www.prorouter.in/models/qwen3.8-27b",
+      "status": 500,
+      "issue": "HTTP 500"
+    },
+    {
+      "url": "https://www.prorouter.in/signup",
+      "status": 0,
+      "issue": "HTTP 0"
+    },
+    {
+      "url": "https://www.prorouter.in/redeem",
+      "status": 0,
+      "issue": "HTTP 0"
+    },
+    {
+      "url": "https://www.prorouter.in/dashboard",
+      "status": 0,
+      "issue": "HTTP 0"
+    },
+    {
+      "url": "https://www.prorouter.in/models/deepseek-v4-pro",
+      "status": 0,
+      "issue": "HTTP 0"
+    },
+    {
+      "url": "https://www.prorouter.in/models/gpt-5-codex",
+      "status": 500,
+      "issue": "HTTP 500"
+    },
+    {
+      "url": "https://www.prorouter.in/models/qwen3-coder-next",
+      "status": 500,
+      "issue": "HTTP 500"
+    },
+    {
+      "url": "https://www.prorouter.in/models/qwen-2.5-coder-32b",
+      "status": 500,
+      "issue": "HTTP 500"
+    },
+    {
+      "url": "https://www.prorouter.in/models/kimi-k2.7-code",
+      "status": 500,
+      "issue": "HTTP 500"
+    },
+    {
+      "url": "https://www.prorouter.in/models/devstral-24b",
+      "status": 500,
+      "issue": "HTTP 500"
+    },
+    {
+      "url": "https://www.prorouter.in/models/gpt-6-luna",
+      "status": 500,
+      "issue": "HTTP 500"
+    },
+    {
+      "url": "https://www.prorouter.in/models/mistral-large",
+      "status": 500,
+      "issue": "HTTP 500"
+    },
+    {
+      "url": "https://www.prorouter.in/models/beam-v1",
+      "status": 500,
+      "issue": "HTTP 500"
+    },
+    {
+      "url": "https://www.prorouter.in/models/jev-1.13",
+      "status": 500,
+      "issue": "HTTP 500"
+    },
+    {
+      "url": "https://www.prorouter.in/models/claude-3-opus",
+      "status": 500,
+      "issue": "HTTP 500"
+    },
+    {
+      "url": "https://www.prorouter.in/models/gpt-6.1-sol",
+      "status": 500,
+      "issue": "HTTP 500"
+    },
+    {
+      "url": "https://www.prorouter.in/models/gpt-6.1-terra",
+      "status": 500,
+      "issue": "HTTP 500"
+    },
+    {
+      "url": "https://www.prorouter.in/models/nemotron-3-ultra-550b",
+      "status": 500,
+      "issue": "HTTP 500"
+    },
+    {
+      "url": "https://www.prorouter.in/models/glm-5.3",
+      "status": 500,
+      "issue": "HTTP 500"
+    },
+    {
+      "url": "https://www.prorouter.in/models/mimo-v2.6-pro",
+      "status": 500,
+      "issue": "HTTP 500"
+    },
+    {
+      "url": "https://www.prorouter.in/models/leanstral-1-5",
+      "status": 500,
+      "issue": "HTTP 500"
+    },
+    {
+      "url": "https://www.prorouter.in/models/gpt-oss-120b",
+      "status": 500,
+      "issue": "HTTP 500"
+    }
+  ]
+}

@@ -466,8 +466,8 @@ describe("Master Coding Agent & Tool Calling Regression Suite (Tests A through K
     expect(profile?.name).toBe("GPT-4.1");
     expect(profile?.capabilities.tool_calling).toBe("supported");
     expect(profile?.capabilities.coding).toBe("supported");
-    expect(profile?.routingPolicy.primaryBackend).toBe("openai/gpt-4.1");
-    expect(profile?.routingPolicy.secondaryBackend).toBe("openrouter/openai/gpt-4.1");
+    expect(profile?.routingPolicy.primaryBackend).toBe("ovh-kepler/Qwen3.5-397B-A17B");
+    expect(profile?.routingPolicy.secondaryBackend).toBe("ovh-kepler/gpt-oss-120b");
   });
 
   // Test K: GPT-4.1 intelligent route decision & backend verification
@@ -484,9 +484,9 @@ describe("Master Coding Agent & Tool Calling Regression Suite (Tests A through K
     expect(backendRouter?.upstreamModelId).toBe("openai/gpt-4.1");
 
     const decision = IntelligentModelRouter.route("gpt-4.1", { requiresTools: true });
-    expect(decision.primary.provider).toBe("openai");
-    expect(decision.primary.upstreamModelId).toBe("gpt-4.1");
-    expect(decision.primary.id).toBe("openai/gpt-4.1");
+    expect(decision.primary.provider).toBe("ovh-kepler");
+    expect(decision.primary.upstreamModelId).toBe("Qwen3.5-397B-A17B");
+    expect(decision.primary.id).toBe("ovh-kepler/Qwen3.5-397B-A17B");
   });
 
   // Test L: GPT-4o alias mapping

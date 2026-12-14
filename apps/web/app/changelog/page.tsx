@@ -2,11 +2,13 @@ import Link from "next/link";
 import type { Metadata } from "next";
 import { LegalShell } from "@/components/LegalShell";
 import { Badge } from "@/components/ui";
+import { buildPageMetadata } from "@/lib/seo";
 
-export const metadata: Metadata = {
+export const metadata: Metadata = buildPageMetadata({
   title: "Changelog",
   description: "What's new in ProRouter — routing, billing, promotions and platform changes.",
-};
+  path: "/changelog",
+});
 
 const releases = [
   {
