@@ -539,8 +539,10 @@ export default function ChatPage() {
         const reader = res.body.getReader();
         const decoder = new TextDecoder();
         let acc = "";
+        let reasoningAcc = "";
         let buffer = "";
         let firstTokenTime: number | null = null;
+        let streamErrorMsg: string | null = null;
 
         while (true) {
           const { done, value } = await reader.read();
@@ -562,12 +564,22 @@ export default function ChatPage() {
 
             try {
               const chunk = JSON.parse(payload) as {
-                choices?: Array<{ delta?: { content?: string } }>;
+                choices?: Array<{ delta?: { content?: string; reasoning_content?: string } }>;
                 usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number };
                 uno?: UsageInfo;
+                error?: { message?: string; code?: string };
               };
 
+              if (chunk.error?.message) {
+                streamErrorMsg = chunk.error.message;
+                break;
+              }
+
               const delta = chunk.choices?.[0]?.delta?.content;
+              const reasoningDelta = chunk.choices?.[0]?.delta?.reasoning_content;
+              if (reasoningDelta) {
+                reasoningAcc += reasoningDelta;
+              }
               if (delta) {
                 acc += delta;
                 setMessages((cur) => {
@@ -595,6 +607,32 @@ export default function ChatPage() {
                 }));
               }
             } catch { }
+          }
+          if (streamErrorMsg) break;
+        }
+
+        if (streamErrorMsg) {
+          setError(streamErrorMsg);
+          setMessages((cur) => cur.slice(0, -1));
+          toast.push(streamErrorMsg, "error");
+          return;
+        }
+
+        if (!acc.trim()) {
+          if (reasoningAcc.trim()) {
+            setMessages((cur) => {
+              const copy = [...cur];
+              const lastIdx = copy.length - 1;
+              if (lastIdx >= 0) {
+                copy[lastIdx] = { ...copy[lastIdx], content: reasoningAcc.trim() };
+              }
+              return copy;
+            });
+          } else {
+            const emptyMsg = "No response received from the upstream model. Please retry or switch models.";
+            setError(emptyMsg);
+            setMessages((cur) => cur.slice(0, -1));
+            toast.push(emptyMsg, "error");
           }
         }
       } catch (err) {

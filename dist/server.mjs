@@ -8185,10 +8185,13 @@ var CURATED_MODELS = [
     description: "Coding-focused DeepSeek V4.1 Flash snapshot with native tool calling, reasoning, and a 262K context window.",
     contextWindow: 262144,
     maxOutputTokens: 128e3,
-    backendTarget: "prorouter/deepseek-v4.1-flash",
+    backendTarget: "ovh-kepler/DeepSeek-V4.1-Flash-1017",
     fallbackChain: [
-      "prorouter/deepseek-v4.1-flash",
-      "ovh-kepler/DeepSeek-V4.1-Flash-1017"
+      "ovh-kepler/DeepSeek-V4.1-Flash-1017",
+      "blockrun/nvidia/nemotron-3.5-lightning",
+      "ovh-kepler/Qwen3.8-27B",
+      "ovh-kepler/Qwen3.5-397B-A17B",
+      "blockrun/nvidia/nemotron-3-ultra-550b"
     ],
     isFree: true,
     freeDailyTokens: 1e6,
