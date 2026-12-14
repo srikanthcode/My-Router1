@@ -1,99 +1,102 @@
 import type {
-  FrontendModelProfile,
+  BackendModel,
   CapabilityProfile,
+  FrontendModelProfile,
+  ModelCategory,
   ProfileBehavior,
   RoutingPolicy,
-  ModelCategory,
 } from "./types.js";
-import { getUsdToInrRate, usdToPaise } from "@pro/shared";
+import { getUsdToInrRate } from "@pro/shared";
 import { CURATED_MODELS } from "./model-alias-registry.js";
+import type { CuratedModelEntry } from "./model-alias-registry.js";
+import { VERIFIED_BACKEND_MODELS } from "./backend-registry.js";
 
-function caps(overrides: Partial<CapabilityProfile> = {}): CapabilityProfile {
+function getRequiredBackend(m: CuratedModelEntry): BackendModel {
+  const backend = VERIFIED_BACKEND_MODELS[m.backendTarget];
+  if (!backend) {
+    throw new Error(
+      `Curated model "${m.slug}" references unknown backend "${m.backendTarget}".`
+    );
+  }
+  return backend;
+}
+
+function resolveRoutingPolicy(m: CuratedModelEntry): RoutingPolicy {
+  const primary = getRequiredBackend(m);
+  const chain = m.fallbackChain.map((backendId) => {
+    const backend = VERIFIED_BACKEND_MODELS[backendId];
+    if (!backend) {
+      throw new Error(
+        `Curated model "${m.slug}" references unknown fallback backend "${backendId}".`
+      );
+    }
+    return backend;
+  });
+
+  const secondary = chain.find((backend) => backend.id !== primary.id);
+  const final = chain[chain.length - 1] ?? primary;
+  const requiredCapabilities: (keyof CapabilityProfile)[] = [];
+
+  if (m.category === "coding") {
+    requiredCapabilities.push("coding");
+  }
+  if (m.supportsNativeTools) {
+    requiredCapabilities.push("tool_calling");
+  }
+  if (m.supportsVision) {
+    requiredCapabilities.push("vision");
+  }
+  if (m.supportsReasoning) {
+    requiredCapabilities.push("reasoning");
+  }
+
   return {
-    general_intelligence: "supported",
-    reasoning: "supported",
-    deep_reasoning: "unknown",
-    mathematics: "unknown",
-    coding: "unknown",
-    agentic_coding: "unknown",
-    tool_calling: "supported",
-    function_calling: "supported",
-    vision: "unsupported",
-    image_understanding: "unsupported",
-    document_understanding: "unknown",
-    multilingual: "supported",
-    tamil_language: "unknown",
-    long_context: "unknown",
-    json_structured: "supported",
-    streaming: "supported",
-    low_latency: "supported",
-    complex_analysis: "unknown",
-    research: "unknown",
-    planning: "unknown",
-    instruction_following: "supported",
-    ...overrides,
+    primaryBackend: primary.id,
+    secondaryBackend: secondary?.id,
+    finalFallback: final.id,
+    requiredCapabilities,
   };
 }
 
-function resolveConsolidatedPolicy(m: (typeof CURATED_MODELS)[number]): RoutingPolicy {
-  const isCoding = m.category === "coding";
-  const isVision = m.category === "vision" || Boolean(m.supportsVision);
-  const isReasoning = m.category === "reasoning";
-  const isFast = m.category === "fast";
+function deriveCapabilities(
+  m: CuratedModelEntry,
+  backend: BackendModel
+): CapabilityProfile {
+  const base = backend.capabilities;
 
-  if (isCoding || m.recommendedForAgents) {
-    return {
-      primaryBackend:
-        m.slug.includes("flash") || m.slug.includes("20b")
-          ? "ovh-kepler/DeepSeek-V4.1-Flash-1017"
-          : "ovh-kepler/Qwen3.5-397B-A17B",
-      secondaryBackend: "ovh-kepler/gpt-oss-120b",
-      finalFallback: "aihorde/koboldcpp/debug-Gemma-4-E2B-it-ARA-Abliterated.i1",
-      requiredCapabilities: m.supportsNativeTools ? ["tool_calling"] : [],
-    };
-  }
-  if (isVision) {
-    return {
-      primaryBackend: "ovh-kepler/Qwen2.5-VL-72B-Instruct",
-      secondaryBackend: "ovh-kepler/DeepSeek-V4.1-Flash-1017",
-      finalFallback: "blockrun/nvidia/nemotron-3.5-lightning",
-      requiredCapabilities: ["vision"],
-    };
-  }
-  if (isReasoning) {
-    return {
-      primaryBackend: "ovh-kepler/Qwen3.5-397B-A17B",
-      secondaryBackend: "blockrun/nvidia/nemotron-3-ultra-550b",
-      finalFallback: "ovh-kepler/gpt-oss-120b",
-      requiredCapabilities: ["reasoning"],
-    };
-  }
-  if (isFast) {
-    return {
-      primaryBackend: "ovh-kepler/DeepSeek-V4.1-Flash-1017",
-      secondaryBackend: "ovh-kepler/gpt-oss-20b",
-      finalFallback: "blockrun/nvidia/nemotron-3.5-bolt",
-      requiredCapabilities: [],
-    };
-  }
-  const primary = m.slug.includes("qwen3.8")
-    ? "ovh-kepler/Qwen3.8-27B"
-    : m.slug.includes("mistral")
-      ? "ovh-kepler/Mistral-Small-3.2-24B-Instruct-2506"
-      : "ovh-kepler/Meta-Llama-3_3-70B-Instruct";
   return {
-    primaryBackend: primary,
-    secondaryBackend: "ovh-kepler/Qwen3.8-27B",
-    finalFallback: "blockrun/nvidia/nemotron-3.5-lightning",
-    requiredCapabilities: [],
+    general_intelligence: base.general_intelligence,
+    reasoning: m.supportsReasoning ? "supported" : "unsupported",
+    deep_reasoning: base.deep_reasoning,
+    mathematics: base.mathematics,
+    coding: base.coding,
+    agentic_coding: base.agentic_coding,
+    tool_calling: m.supportsNativeTools ? "supported" : "unsupported",
+    function_calling: m.supportsNativeTools ? "supported" : "unsupported",
+    vision: m.supportsVision ? "supported" : "unsupported",
+    image_understanding: m.supportsVision ? "supported" : "unsupported",
+    document_understanding: base.document_understanding,
+    multilingual: base.multilingual,
+    tamil_language: base.tamil_language,
+    long_context:
+      m.contextWindow >= 200_000
+        ? "supported"
+        : base.long_context,
+    json_structured: base.json_structured,
+    streaming: base.streaming,
+    low_latency: base.low_latency,
+    complex_analysis: base.complex_analysis,
+    research: base.research,
+    planning: base.planning,
+    instruction_following: base.instruction_following,
   };
 }
 
-export function generateProfiles(usdToInrRate = getUsdToInrRate()): FrontendModelProfile[] {
-  return CURATED_MODELS.map((m) => {
+export function generateProfiles(_usdToInrRate = getUsdToInrRate()): FrontendModelProfile[] {
+  return CURATED_MODELS.map((m, index) => {
+    const primary = getRequiredBackend(m);
     const isCoding = m.category === "coding";
     const isReasoning = m.category === "reasoning";
-    const isVision = m.category === "vision";
 
     const behavior: ProfileBehavior = {
       reasoning_style: isReasoning ? "step_by_step" : "structured",
@@ -105,39 +108,23 @@ export function generateProfiles(usdToInrRate = getUsdToInrRate()): FrontendMode
       uncertainty_handling: "transparent",
     };
 
-    const routingPolicy: RoutingPolicy = resolveConsolidatedPolicy(m);
-
-    const capabilities = caps({
-      coding: isCoding ? "supported" : "unknown",
-      agentic_coding: isCoding && m.supportsNativeTools ? "supported" : "unknown",
-      tool_calling: m.supportsNativeTools ? "supported" : "unsupported",
-      function_calling: m.supportsNativeTools ? "supported" : "unsupported",
-      vision: m.supportsVision ? "supported" : "unsupported",
-      image_understanding: m.supportsVision ? "supported" : "unsupported",
-      reasoning: m.supportsReasoning ? "supported" : "unknown",
-      deep_reasoning: isReasoning ? "supported" : "unknown",
-      long_context: m.contextWindow >= 200000 ? "supported" : "unknown",
-      streaming: m.supportsStreamingTools ? "supported" : "supported",
-      low_latency: m.category === "fast" ? "supported" : "unknown",
-    });
+    const routingPolicy = resolveRoutingPolicy(m);
+    const capabilities = deriveCapabilities(m, primary);
 
     const tags = [
       m.category,
       m.family.toLowerCase(),
-      ...(m.recommendedForAgents ? ["agent-ready", "tools", "coding"] : []),
+      ...(m.supportsNativeTools ? ["tools"] : []),
+      ...(m.supportsVision ? ["vision"] : []),
+      ...(m.supportsReasoning ? ["reasoning"] : []),
+      ...(m.recommendedForAgents ? ["agent-ready", "coding"] : []),
       ...(m.isFree ? ["free-tier", "1m-free-daily"] : []),
     ];
 
-    const hasUsdPricing = m.pricing.usd.prompt > 0 || m.pricing.usd.completion > 0;
-    const hasInrPricing = m.pricing.inr.prompt > 0 || m.pricing.inr.completion > 0;
-    const pricingStatus = m.isFree || hasUsdPricing || hasInrPricing ? "approved" : "pricing_pending";
-
-    const inputInr = m.pricing.usd.prompt > 0 ? usdToPaise(m.pricing.usd.prompt, usdToInrRate) : m.pricing.inr.prompt;
-    const outputInr = m.pricing.usd.completion > 0 ? usdToPaise(m.pricing.usd.completion, usdToInrRate) : m.pricing.inr.completion;
-    const cachedInr =
-      m.pricing.usd.cachedPrompt !== undefined && m.pricing.usd.cachedPrompt > 0
-        ? usdToPaise(m.pricing.usd.cachedPrompt, usdToInrRate)
-        : m.pricing.inr.cachedPrompt;
+    const hasUsdPricing = m.pricing.usd.prompt > 0 && m.pricing.usd.completion > 0;
+    const hasInrPricing = m.pricing.inr.prompt > 0 && m.pricing.inr.completion > 0;
+    const pricingStatus =
+      hasUsdPricing && hasInrPricing ? "approved" : "pricing_pending";
 
     return {
       id: m.slug,
@@ -150,7 +137,13 @@ export function generateProfiles(usdToInrRate = getUsdToInrRate()): FrontendMode
       status: "production",
       contextWindow: m.contextWindow,
       maxOutputTokens: m.maxOutputTokens,
-      pricingTier: isCoding ? "code" : isReasoning ? "reason" : m.category === "fast" ? "flash" : "standard",
+      pricingTier: isCoding
+        ? "code"
+        : isReasoning
+          ? "reason"
+          : m.category === "fast"
+            ? "flash"
+            : "standard",
       isFree: m.isFree,
       pricingStatus,
       customerPricingUsd: {
@@ -159,21 +152,16 @@ export function generateProfiles(usdToInrRate = getUsdToInrRate()): FrontendMode
         cachedInputPerMillion: m.pricing.usd.cachedPrompt,
       },
       customerPricingInr: {
-        inputPerMillion: inputInr,
-        outputPerMillion: outputInr,
-        cachedInputPerMillion: cachedInr,
-      },
-      upstreamCostUsd: {
-        inputPerMillion: Number((m.pricing.usd.prompt * 0.7).toFixed(4)),
-        outputPerMillion: Number((m.pricing.usd.completion * 0.7).toFixed(4)),
-        cachedInputPerMillion: m.pricing.usd.cachedPrompt ? Number((m.pricing.usd.cachedPrompt * 0.7).toFixed(4)) : undefined,
+        inputPerMillion: m.pricing.inr.prompt,
+        outputPerMillion: m.pricing.inr.completion,
+        cachedInputPerMillion: m.pricing.inr.cachedPrompt,
       },
       capabilities,
       behavior,
       routingPolicy,
-      rank: m.recommendedForAgents ? 1 : 10,
-      popularity: m.isFree ? 10000 : 9000,
-      rating: 98,
+      rank: index + 1,
+      popularity: 0,
+      rating: 0,
       tags,
     };
   });

@@ -1,0 +1,9 @@
+# ProRouter Audit Report (Summary)
+
+## Confirmed & Fixed Defects
+1. **CRITICAL — Streaming Tool Argument Corruption (`apps/api/src/routes/chat.ts`, `messages.ts`)**: `cleanSpecialTokens` was called on streaming `tool_call_delta` arguments, stripping `<|endoftext|>` / `<|im_start|>` inside tool JSON payloads. Fixed by switching to `cleanToolArgumentArtifacts` (`packages/providers/src/openai.ts`).
+2. **CRITICAL — Conflicting Late Tool Call IDs (`packages/providers/src/openai.ts`)**: Subsequent tool-call delta chunks could re-emit a late upstream `tc.id` differing from chunk 1's assigned ID. Fixed by emitting `id` only once per `tcIndex` on initial encounter.
+3. **CRITICAL — Interrupted Tool Streams Coerced to Success (`packages/providers/src/openai.ts`)**: Streams closing without `[DONE]` or `finish_reason` during tool calling defaulted to `"stop"` -> `"tool_calls"`. Fixed by tracking `sawDone` / `sawFinishReason` and throwing `stream_interrupted` (`502`) on abrupt termination.
+4. **HIGH — Agent Content Sanitization (`apps/api/src/routes/chat.ts`)**: `ModelBehaviorEngine.sanitizeOutput` ran even when `isAgentRequest` was true. Fixed to bypass `sanitizeOutput` for coding-agent requests.
+5. **HIGH — Broken/Unfunded Upstream Providers & Route Drift**: Disabled dead `api.tokenjuice.ai`, `groq` (36/36 `400`), `nabh` (20/20 `401`), `requesty` (`403`/`402`), and unfunded `openrouter` (`402`/`403`) in non-test seeding, consolidating onto verified `ovh-kepler`, `blockrun`, and `aihorde`.
+6. **CRITICAL — Technical SEO & `/models/[slug]` HTTP 500**: Normalized `/models/:slug` response shape, removed root `alternates.canonical` inheritance, stripped duplicate `| ProRouter` suffixes, added `NOINDEX_ROBOTS` + `X-Robots-Tag` on private/auth routes, and updated `sitemap.xml` + `robots.txt`.

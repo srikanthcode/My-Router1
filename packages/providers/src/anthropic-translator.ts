@@ -5,6 +5,8 @@
  * against any OpenAI-compatible model (including deepseek-v4.1-flash, Groq, OpenRouter).
  */
 
+import { generateId } from "./ids.js";
+
 function safeJsonParse(str?: string): Record<string, unknown> {
   if (!str) return {};
   try {
@@ -132,7 +134,7 @@ export function translateAnthropicToOpenAiRequest(
             textParts.push(block.text || "");
           } else if (block.type === "tool_use") {
             toolCalls.push({
-              id: block.id || `call_${Math.random().toString(36).slice(2, 10)}`,
+              id: block.id || generateId("call"),
               type: "function",
               function: {
                 name: block.name,
@@ -243,7 +245,7 @@ export function translateOpenAiToAnthropicResponse(
   for (const tc of toolCalls) {
     contentBlocks.push({
       type: "tool_use",
-      id: tc.id || `toolu_${Math.random().toString(36).slice(2, 12)}`,
+      id: tc.id || generateId("toolu"),
       name: tc.function?.name || "tool",
       input: safeJsonParse(tc.function?.arguments),
     });
@@ -251,10 +253,14 @@ export function translateOpenAiToAnthropicResponse(
 
   // 4. Stop reason mapping
   let stopReason = "end_turn";
-  if (toolCalls.length > 0 || choice.finish_reason === "tool_calls") {
-    stopReason = "tool_use";
+  if (choice.finish_reason === "content_filter") {
+    stopReason = "refusal";
   } else if (choice.finish_reason === "length") {
     stopReason = "max_tokens";
+  } else if (choice.finish_reason === "pause_turn") {
+    stopReason = "pause_turn";
+  } else if (toolCalls.length > 0 || choice.finish_reason === "tool_calls") {
+    stopReason = "tool_use";
   } else if (choice.finish_reason === "stop") {
     stopReason = "end_turn";
   }
@@ -264,7 +270,7 @@ export function translateOpenAiToAnthropicResponse(
   const completionTokens = typeof usage.completion_tokens === "number" ? usage.completion_tokens : 0;
 
   return {
-    id: `msg_${Math.random().toString(36).slice(2, 14)}`,
+    id: generateId("msg"),
     type: "message",
     role: "assistant",
     model: requestedModel,
@@ -299,7 +305,7 @@ export class AnthropicStreamTranslator {
 
   constructor(model: string) {
     this.model = model;
-    this.msgId = `msg_${Math.random().toString(36).slice(2, 14)}`;
+    this.msgId = generateId("msg");
   }
 
   public *processChunk(chunkObj: Record<string, unknown>): Generator<string> {
@@ -414,7 +420,7 @@ export class AnthropicStreamTranslator {
         this.activeBlockType = "tool_use";
         this.activeBlockIndex = blockIdx;
 
-        const toolId = tc.id || `toolu_${Math.random().toString(36).slice(2, 12)}`;
+        const toolId = tc.id || generateId("toolu");
         const toolName = tc.function?.name || "tool";
 
         yield `event: content_block_start\ndata: ${JSON.stringify({
@@ -457,11 +463,15 @@ export class AnthropicStreamTranslator {
   public *finish(): Generator<string> {
     yield* this.closeActiveBlock();
 
-    const stopReason = this.sawToolCall || this.finishReason === "tool_calls"
-      ? "tool_use"
+    const stopReason = this.finishReason === "content_filter"
+      ? "refusal"
       : this.finishReason === "length"
         ? "max_tokens"
-        : "end_turn";
+        : this.finishReason === "pause_turn"
+          ? "pause_turn"
+          : this.sawToolCall || this.finishReason === "tool_calls"
+            ? "tool_use"
+            : "end_turn";
 
     yield `event: message_delta\ndata: ${JSON.stringify({
       type: "message_delta",

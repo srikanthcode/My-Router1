@@ -168,6 +168,7 @@ export class ChatSseToResponsesTranslator {
     }
   >();
   private finalUsage: Record<string, unknown> | null = null;
+  private finishReason: string | null = null;
   private streamError: Record<string, unknown> | null = null;
   private finished = false;
 
@@ -226,6 +227,9 @@ export class ChatSseToResponsesTranslator {
     }
 
     const choice = chunk.choices?.[0];
+    if (choice && typeof choice.finish_reason === "string") {
+      this.finishReason = choice.finish_reason;
+    }
     const delta = choice?.delta;
     if (!delta) return;
 
@@ -360,6 +364,10 @@ export class ChatSseToResponsesTranslator {
       return;
     }
 
+    const incomplete = this.finishReason === "length" || this.finishReason === "content_filter";
+    const incompleteReason =
+      this.finishReason === "length" ? "max_output_tokens" : this.finishReason === "content_filter" ? "content_filter" : null;
+    const itemStatus = incomplete ? "incomplete" : "completed";
     const orderedOutput: Array<{ index: number; item: Record<string, unknown> }> = [];
 
     if (this.reasoningAdded) {
@@ -378,7 +386,7 @@ export class ChatSseToResponsesTranslator {
       const completedReasoning = {
         id: this.reasoningItemId,
         type: "reasoning",
-        status: "completed",
+        status: itemStatus,
         summary: [{ type: "summary_text", text: this.fullReasoning }],
       };
       this.emit("response.output_item.done", {
@@ -404,7 +412,7 @@ export class ChatSseToResponsesTranslator {
       const completedMsg = {
         id: this.msgItemId,
         type: "message",
-        status: "completed",
+        status: itemStatus,
         role: "assistant",
         content: [{ type: "output_text", text: this.fullText, annotations: [] }],
       };
@@ -416,7 +424,7 @@ export class ChatSseToResponsesTranslator {
     }
 
     for (const state of this.toolItems.values()) {
-      const argsFinal = state.arguments || "{}";
+      const argsFinal = incomplete ? state.arguments : state.arguments || "{}";
       this.emit("response.function_call_arguments.done", {
         item_id: state.itemId,
         output_index: state.outputIndex,
@@ -428,7 +436,7 @@ export class ChatSseToResponsesTranslator {
         type: "function_call",
         name: state.name,
         arguments: argsFinal,
-        status: "completed",
+        status: itemStatus,
       };
       this.emit("response.output_item.done", {
         output_index: state.outputIndex,
@@ -443,23 +451,35 @@ export class ChatSseToResponsesTranslator {
     const promptTokens = Number(this.finalUsage?.prompt_tokens ?? 0);
     const completionTokens = Number(this.finalUsage?.completion_tokens ?? 0);
     const totalTokens = Number(this.finalUsage?.total_tokens ?? promptTokens + completionTokens);
+    const usage: Record<string, unknown> = {
+      input_tokens: promptTokens,
+      output_tokens: completionTokens,
+      total_tokens: totalTokens,
+    };
+    const promptDetails = this.finalUsage?.prompt_tokens_details;
+    if (promptDetails && typeof promptDetails === "object") {
+      usage.input_tokens_details = {
+        cached_tokens: Number((promptDetails as Record<string, unknown>).cached_tokens ?? 0),
+      };
+    }
+    const completionDetails = this.finalUsage?.completion_tokens_details;
+    if (completionDetails && typeof completionDetails === "object") {
+      usage.output_tokens_details = {
+        reasoning_tokens: Number((completionDetails as Record<string, unknown>).reasoning_tokens ?? 0),
+      };
+    }
 
-    this.emit("response.completed", {
+    this.emit(incomplete ? "response.incomplete" : "response.completed", {
       response: {
         id: this.responseId,
         object: "response",
         created_at: this.createdAt,
         model: this.requestedModel,
-        status: "completed",
+        status: incomplete ? "incomplete" : "completed",
         output: finalOutput,
         output_text: this.fullText,
-        usage: {
-          input_tokens: promptTokens,
-          output_tokens: completionTokens,
-          total_tokens: totalTokens,
-          prompt_tokens: promptTokens,
-          completion_tokens: completionTokens,
-        },
+        ...(incompleteReason ? { incomplete_details: { reason: incompleteReason } } : {}),
+        usage,
       },
     });
   }
@@ -486,7 +506,8 @@ export function buildNonStreamingResponseObject(
   chatJson: Record<string, any>,
   fallbackId: string,
 ): Record<string, unknown> {
-  const msg = chatJson?.choices?.[0]?.message || {};
+  const choice = chatJson?.choices?.[0] || {};
+  const msg = choice?.message || {};
   const outputText = typeof msg.content === "string" ? msg.content : "";
   const reasoningText =
     typeof msg.reasoning_content === "string"
@@ -494,52 +515,78 @@ export function buildNonStreamingResponseObject(
       : typeof msg.reasoning === "string"
         ? msg.reasoning
         : "";
+  const finishReason = typeof choice?.finish_reason === "string" ? choice.finish_reason : "stop";
+  const incomplete = finishReason === "length" || finishReason === "content_filter";
+  const incompleteReason =
+    finishReason === "length" ? "max_output_tokens" : finishReason === "content_filter" ? "content_filter" : null;
+  const itemStatus = incomplete ? "incomplete" : "completed";
+  const baseId = String(chatJson?.id || fallbackId)
+    .replace(/^req_/, "")
+    .replace(/^resp_/, "");
   const outputItems: any[] = [];
   if (reasoningText) {
     outputItems.push({
-      id: "rs_" + String(chatJson.id || fallbackId).replace(/^req_/, ""),
+      id: `rs_${baseId}`,
       type: "reasoning",
-      status: "completed",
+      status: itemStatus,
       summary: [{ type: "summary_text", text: reasoningText }],
     });
   }
   if (outputText) {
     outputItems.push({
-      id: "msg_" + String(chatJson.id || fallbackId).replace(/^req_/, ""),
+      id: `msg_${baseId}`,
       type: "message",
-      status: "completed",
+      status: itemStatus,
       role: msg.role || "assistant",
       content: [{ type: "output_text", text: outputText, annotations: [] }],
     });
   }
   if (Array.isArray(msg.tool_calls)) {
     for (const tc of msg.tool_calls) {
+      const callId = tc?.id || `call_${randomBytes(8).toString("hex")}`;
+      const rawArgs = tc?.function?.arguments;
+      const args = typeof rawArgs === "string" ? rawArgs : rawArgs ? JSON.stringify(rawArgs) : "{}";
       outputItems.push({
-        id: tc.id || `call_${randomBytes(4).toString("hex")}`,
-        call_id: tc.id || `call_${randomBytes(4).toString("hex")}`,
+        id: `fc_${randomBytes(8).toString("hex")}`,
+        call_id: callId,
         type: "function_call",
-        name: tc.function?.name || "tool",
-        arguments: tc.function?.arguments || "{}",
-        status: "completed",
+        name: tc?.function?.name || "tool",
+        arguments: args,
+        status: itemStatus,
       });
     }
   }
-  const usage = chatJson.usage || {};
-  const promptTokens = usage.prompt_tokens || 0;
-  const completionTokens = usage.completion_tokens || 0;
-  return {
-    ...chatJson,
-    id: "resp_" + String(chatJson.id || fallbackId).replace(/^req_/, ""),
+  const usageRaw = chatJson?.usage || {};
+  const promptTokens = Number(usageRaw.prompt_tokens ?? 0);
+  const completionTokens = Number(usageRaw.completion_tokens ?? 0);
+  const totalTokens = Number(usageRaw.total_tokens ?? promptTokens + completionTokens);
+  const usage: Record<string, unknown> = {
+    total_tokens: totalTokens,
+    input_tokens: promptTokens,
+    output_tokens: completionTokens,
+  };
+  if (usageRaw.prompt_tokens_details && typeof usageRaw.prompt_tokens_details === "object") {
+    usage.input_tokens_details = {
+      cached_tokens: Number(usageRaw.prompt_tokens_details.cached_tokens ?? 0),
+    };
+  }
+  if (usageRaw.completion_tokens_details && typeof usageRaw.completion_tokens_details === "object") {
+    usage.output_tokens_details = {
+      reasoning_tokens: Number(usageRaw.completion_tokens_details.reasoning_tokens ?? 0),
+    };
+  }
+  const response: Record<string, unknown> = {
+    id: `resp_${baseId}`,
     object: "response",
-    status: "completed",
+    created_at: Number(chatJson?.created) || Math.floor(Date.now() / 1000),
+    model: typeof chatJson?.model === "string" ? chatJson.model : "",
+    status: incomplete ? "incomplete" : "completed",
     output: outputItems,
     output_text: outputText,
-    usage: {
-      total_tokens: usage.total_tokens || promptTokens + completionTokens,
-      input_tokens: promptTokens,
-      output_tokens: completionTokens,
-      prompt_tokens: promptTokens,
-      completion_tokens: completionTokens,
-    },
+    usage,
   };
+  if (incompleteReason) {
+    response.incomplete_details = { reason: incompleteReason };
+  }
+  return response;
 }

@@ -1,4 +1,5 @@
 import type { ChatMessage, ToolCall, Usage, UsageSource } from "@pro/shared";
+import { generateId } from "./ids.js";
 import {
   ProviderError,
   StreamIdleTimeoutError,
@@ -25,6 +26,53 @@ export function cleanSpecialTokens(text: string): string {
     .replace(/<\/?｜[^｜\r\n<>]{1,64}｜>/g, "")
     .replace(/<\/?｜[^>\r\n]*>/g, "")
     .replace(KNOWN_SPECIAL_TOKENS_RE, "");
+}
+
+/**
+ * Removes only leaked transport wrappers from tool arguments. Unlike
+ * cleanSpecialTokens(), this deliberately preserves other special-token-like
+ * text because it may be legitimate code or JSON string content.
+ */
+export function cleanToolArgumentArtifacts(text: string): string {
+  if (!text) return text;
+  return text
+    .replace(/(?:assistant)?<[｜|]channel[｜|]>[a-zA-Z0-9_-]*/gi, "")
+    .replace(/<\/?[｜|]DSML[｜|][^>\r\n]*>/gi, "");
+}
+
+function normalizeToolArguments(
+  providerSlug: string,
+  toolName: string,
+  rawArgs: unknown,
+  allowTruncated = false,
+): string {
+  if (rawArgs === undefined || rawArgs === null) return "{}";
+  if (typeof rawArgs !== "string") return JSON.stringify(rawArgs);
+  const cleaned = cleanToolArgumentArtifacts(rawArgs);
+  if (cleaned.trim() === "") return "{}";
+  // A max-token or content-filtered response can legitimately end mid-JSON.
+  // Preserve the fragment instead of fabricating valid arguments or hiding truncation.
+  if (allowTruncated) return cleaned;
+  try {
+    JSON.parse(cleaned);
+  } catch {
+    throw new ProviderError(
+      providerSlug,
+      "invalid_tool_arguments",
+      `Tool "${toolName}" returned malformed JSON arguments`,
+      502,
+      true,
+    );
+  }
+  return cleaned;
+}
+
+/** Returns an honest finish reason; never masks truncation or content filtering because tools are present. */
+export function resolveFinishReason(reason: string | null | undefined, hasToolCalls: boolean): string {
+  if (reason === "length" || reason === "content_filter") return reason;
+  if (hasToolCalls) return "tool_calls";
+  if (reason === "tool_calls") return "stop";
+  return reason || "stop";
 }
 
 export interface ChannelTokenCheckOptions {
@@ -199,9 +247,19 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
           };
           finish_reason?: string;
         }>;
+        error?: { message?: string; type?: string; code?: string };
         usage?: Usage;
         id?: string;
       };
+      if (json.error && !json.choices?.length) {
+        throw new ProviderError(
+          this.providerSlug,
+          "upstream_error",
+          sanitizeUpstreamErrorMessage(json.error.message ?? "Upstream returned an error payload", 502),
+          502,
+          true,
+        );
+      }
       const choice = json.choices?.[0];
       const content = cleanSpecialTokens(choice?.message?.content ?? "");
       const rawReasoning =
@@ -209,24 +267,25 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
       const reasoningContent =
         typeof rawReasoning === "string" && rawReasoning ? cleanSpecialTokens(rawReasoning) : undefined;
       const rawToolCalls = choice?.message?.tool_calls ?? [];
+      const allowTruncatedArguments =
+        choice?.finish_reason === "length" || choice?.finish_reason === "content_filter";
       const toolCalls = rawToolCalls
         .filter((tc) => !isChannelTokenToolCall(tc.function?.name, { declaredToolNames }))
-        .map((tc, idx) => {
-          const rawArgs = tc.function?.arguments as unknown;
-          const normalizedArgs =
-            typeof rawArgs === "string"
-              ? cleanSpecialTokens(rawArgs)
-              : rawArgs !== undefined && rawArgs !== null
-                ? JSON.stringify(rawArgs)
-                : "{}";
+        .map((tc) => {
+          const name = tc.function?.name ? cleanSpecialTokens(tc.function.name) : tc.function?.name;
           return {
             ...tc,
-            id: tc.id || `call_${idx}_${Date.now().toString(36)}`,
+            id: tc.id || generateId("call"),
             type: "function" as const,
             function: {
               ...tc.function,
-              name: tc.function?.name ? cleanSpecialTokens(tc.function.name) : tc.function?.name,
-              arguments: normalizedArgs,
+              name,
+              arguments: normalizeToolArguments(
+                this.providerSlug,
+                name ?? "unknown",
+                tc.function?.arguments,
+                allowTruncatedArguments,
+              ),
             },
           };
         });
@@ -238,7 +297,7 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
         content,
         ...(reasoningContent ? { reasoningContent } : {}),
         toolCalls,
-        finishReason: toolCalls.length > 0 ? "tool_calls" : (choice?.finish_reason ?? "stop"),
+        finishReason: resolveFinishReason(choice?.finish_reason, toolCalls.length > 0),
         usage,
         usageSource,
         upstreamRequestId: json.id,
@@ -286,15 +345,22 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
       let finishReason = "stop";
       let sawToolCalls = false;
       const seenToolIndices = new Map<number, string>();
+      const suppressedToolIndices = new Set<number>();
+      const assembledToolArgs = new Map<number, string>();
       const fallbackIdToIndex = new Map<string, number>();
       let nextFallbackToolIndex = 0;
       let activeFallbackToolIndex: number | null = null;
+      let sawDone = false;
+      let sawFinishReason = false;
       for await (const data of parseSse(res.body, {
         idleTimeoutMs: this.streamIdleTimeoutMs,
         signal: controller.signal,
         onIdleTimeout: () => controller.abort(),
       })) {
-        if (data === "[DONE]") break;
+        if (data === "[DONE]") {
+          sawDone = true;
+          break;
+        }
         let chunk: {
           choices?: Array<{
             delta?: {
@@ -306,6 +372,7 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
             };
             finish_reason?: string | null;
           }>;
+          error?: { message?: string; type?: string; code?: string };
           usage?: Usage;
         };
         try {
@@ -313,10 +380,22 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
         } catch {
           continue;
         }
+        if (chunk.error) {
+          throw new ProviderError(
+            this.providerSlug,
+            "upstream_error",
+            sanitizeUpstreamErrorMessage(chunk.error.message ?? "Upstream returned an error payload", 502),
+            502,
+            true,
+          );
+        }
         if (chunk.usage) usage = chunk.usage;
         const choice = chunk.choices?.[0];
         if (!choice) continue;
-        if (choice.finish_reason) finishReason = choice.finish_reason;
+        if (choice.finish_reason) {
+          finishReason = choice.finish_reason;
+          sawFinishReason = true;
+        }
         const delta = choice.delta;
         const reasoning = delta?.reasoning ?? delta?.reasoning_content ?? delta?.thinking;
         if (reasoning) yield { type: "reasoning_delta", text: reasoning };
@@ -325,8 +404,12 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
           if (cleanedContent) yield { type: "delta", text: cleanedContent };
         }
         for (const tc of delta?.tool_calls ?? []) {
+          if (typeof tc.index === "number" && suppressedToolIndices.has(tc.index)) {
+            continue;
+          }
           const rawName = tc.function?.name;
           if (rawName && isChannelTokenToolCall(rawName, { declaredToolNames })) {
+            if (typeof tc.index === "number") suppressedToolIndices.add(tc.index);
             continue;
           }
           sawToolCalls = true;
@@ -351,9 +434,9 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
             }
             tcIndex = activeFallbackToolIndex;
           }
-          let emitId = tc.id;
+          let emitId: string | undefined;
           if (!seenToolIndices.has(tcIndex)) {
-            const assigned = tc.id || `call_${tcIndex}_${Date.now().toString(36)}`;
+            const assigned = tc.id || generateId("call");
             seenToolIndices.set(tcIndex, assigned);
             emitId = assigned;
           }
@@ -361,16 +444,44 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
           const rawArgs = tc.function?.arguments;
           const argsStr =
             typeof rawArgs === "string"
-              ? cleanSpecialTokens(rawArgs)
+              ? cleanToolArgumentArtifacts(rawArgs)
               : rawArgs !== undefined && rawArgs !== null
                 ? JSON.stringify(rawArgs)
                 : undefined;
-          // Forward function arguments preserving incremental deltas cleanly without corrupting JSON
+          if (typeof argsStr === "string") {
+            assembledToolArgs.set(tcIndex, (assembledToolArgs.get(tcIndex) ?? "") + argsStr);
+          }
+          // Forward cleaned fragments unchanged so clients can stream-assemble arguments.
           yield { type: "tool_call_delta", index: tcIndex, id: emitId, name: cleanedName, arguments: argsStr };
         }
       }
+      if (!sawDone && !sawFinishReason && (sawToolCalls || assembledToolArgs.size > 0)) {
+        throw new ProviderError(
+          this.providerSlug,
+          "stream_interrupted",
+          "Upstream stream terminated before emitting finish_reason or [DONE]",
+          502,
+          true,
+        );
+      }
+      if (finishReason !== "length" && finishReason !== "content_filter") {
+        for (const [index, args] of assembledToolArgs) {
+          if (!args.trim()) continue;
+          try {
+            JSON.parse(args);
+          } catch {
+            throw new ProviderError(
+              this.providerSlug,
+              "invalid_tool_arguments",
+              `Tool call ${index} returned malformed JSON arguments`,
+              502,
+              true,
+            );
+          }
+        }
+      }
       if (usage) yield { type: "usage", usage, usageSource: "upstream" };
-      yield { type: "done", finishReason: sawToolCalls ? "tool_calls" : finishReason };
+      yield { type: "done", finishReason: resolveFinishReason(finishReason, sawToolCalls) };
     } catch (err) {
       if (err instanceof ProviderError) throw err;
       if (signal?.aborted) {
@@ -416,7 +527,7 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
       const latencyMs = Date.now() - start;
       if (res.ok) return { available: true, latencyMs };
       if (res.status === 401 || res.status === 403) return { available: false, latencyMs, message: "Invalid or missing API key" };
-      if (res.status === 404) return { available: true, latencyMs, message: "Endpoint reachable (no /models)" };
+      if (res.status === 404) return { available: false, latencyMs, message: "Endpoint or models path not found" };
       return { available: false, latencyMs, message: `HTTP ${res.status}` };
     } catch (err) {
       return { available: false, latencyMs: Date.now() - start, message: (err as Error).message };

@@ -3,7 +3,7 @@ import { z } from "zod";
 import { and, desc, eq, gt, sql } from "drizzle-orm";
 import { apiKeys, getDb, modelProviders, models, plans, promotionalActivations, providers, requestAttempts, requests, subscriptions } from "@pro/database";
 import { ApiError, env, type ChatMessage, type Usage, type UsageSource, sanitizeModelOutput } from "@pro/shared";
-import { estimateTokens, isChannelTokenToolCall, cleanSpecialTokens } from "@pro/providers";
+import { estimateTokens, isChannelTokenToolCall, cleanSpecialTokens, cleanToolArgumentArtifacts } from "@pro/providers";
 import { routeRequest, ModelProfileRegistry, ModelBehaviorEngine, CodingIntentDetector, isAgentOrStructuredRequest } from "@pro/routing";
 import { getActiveAstra } from "../lib/auth.js";
 import { authenticateRequest, enforceRateLimits } from "../lib/request-auth.js";
@@ -580,7 +580,7 @@ export async function chatRoutes(app: FastifyInstance) {
               ? result.content
               : sanitizeModelOutput(result.content, ctx.model.name);
             if (!base && extractedText) base = extractedText;
-            if (profile) base = ModelBehaviorEngine.sanitizeOutput(base, profile);
+            if (!isAgentRequest && profile) base = ModelBehaviorEngine.sanitizeOutput(base, profile);
             return base;
           })();
           app.log.info({
@@ -745,18 +745,18 @@ export async function chatRoutes(app: FastifyInstance) {
                 ensureRoleAnnouncement();
                 const profile = ModelProfileRegistry.get(slug);
                 let sanitizedText = isAgentRequest ? ev.text : sanitizeModelOutput(ev.text, ctx.model.name);
-                if (profile) sanitizedText = ModelBehaviorEngine.sanitizeOutput(sanitizedText, profile);
+                if (!isAgentRequest && profile) sanitizedText = ModelBehaviorEngine.sanitizeOutput(sanitizedText, profile);
                 contentSoFar += sanitizedText;
                 write(oaiChunk({ content: sanitizedText }));
               } else if (ev.type === "reasoning_delta") {
                 ensureRoleAnnouncement();
                 const profile = ModelProfileRegistry.get(slug);
                 let sanitizedReasoning = isAgentRequest ? ev.text : sanitizeModelOutput(ev.text, ctx.model.name);
-                if (profile) sanitizedReasoning = ModelBehaviorEngine.sanitizeOutput(sanitizedReasoning, profile);
+                if (!isAgentRequest && profile) sanitizedReasoning = ModelBehaviorEngine.sanitizeOutput(sanitizedReasoning, profile);
                 write(oaiChunk({ reasoning_content: sanitizedReasoning }));
               } else if (ev.type === "tool_call_delta") {
                 const tcIdx = typeof ev.index === "number" ? ev.index : 0;
-                const cleanedArgs = ev.arguments !== undefined ? cleanSpecialTokens(ev.arguments) : undefined;
+                const cleanedArgs = ev.arguments !== undefined ? cleanToolArgumentArtifacts(ev.arguments) : undefined;
 
                 if (ev.name !== undefined) {
                   const cleanedName = cleanSpecialTokens(ev.name);

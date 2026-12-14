@@ -129,3 +129,105 @@ export interface Usage {
 export interface ApiErrorBody {
   error: { code: string; message: string; request_id: string; details?: unknown };
 }
+
+// ── Phase 3 Canonical Gateway Protocol Representations ──
+export interface CanonicalContentBlock {
+  type: "text" | "image" | "tool_use" | "tool_result" | "thinking";
+  text?: string;
+  imageUrl?: string;
+  id?: string;
+  name?: string;
+  input?: Record<string, unknown>;
+  toolUseId?: string;
+  isError?: boolean;
+}
+
+export interface CanonicalToolDefinition {
+  name: string;
+  description?: string;
+  parameters: Record<string, unknown>;
+}
+
+export interface CanonicalToolCall {
+  id: string;
+  name: string;
+  arguments: string;
+}
+
+export interface CanonicalToolResult {
+  toolCallId: string;
+  content: string;
+  isError?: boolean;
+}
+
+export interface CanonicalMessage {
+  role: "system" | "developer" | "user" | "assistant" | "tool";
+  content: string | CanonicalContentBlock[];
+  toolCalls?: CanonicalToolCall[];
+  toolCallId?: string;
+}
+
+export interface ProviderCapabilities {
+  streaming: boolean;
+  nativeTools: boolean;
+  streamingTools: boolean;
+  parallelTools: boolean;
+  vision: boolean;
+  reasoning: boolean;
+  jsonMode: boolean;
+  anthropicNative: boolean;
+}
+
+export interface CanonicalRequest {
+  protocol: "openai_chat" | "openai_responses" | "anthropic_messages";
+  model: string;
+  messages: CanonicalMessage[];
+  tools?: CanonicalToolDefinition[];
+  toolChoice?: unknown;
+  parallelToolCalls?: boolean;
+  stream: boolean;
+  temperature?: number;
+  topP?: number;
+  maxTokens?: number;
+  stop?: string | string[];
+  responseFormat?: unknown;
+}
+
+export type CanonicalUsage = Usage;
+
+export type CanonicalStreamEvent =
+  | { type: "delta"; text: string }
+  | { type: "reasoning_delta"; text: string }
+  | { type: "tool_call_delta"; index: number; id?: string; name?: string; arguments?: string }
+  | { type: "usage"; usage: CanonicalUsage; usageSource: UsageSource }
+  | { type: "done"; finishReason: string };
+
+export interface ResolvedModel {
+  requestedModel: string;
+  resolvedSlug: string;
+  backendId: string;
+  providerSlug: string;
+  upstreamModelId: string;
+}
+
+export interface RoutingDecision {
+  resolvedModel: ResolvedModel;
+  fallbackChain: ResolvedModel[];
+  capabilities: ProviderCapabilities;
+}
+
+export interface ProviderHealth {
+  providerSlug: string;
+  available: boolean;
+  failureCount: number;
+  cooldownUntil: number;
+  lastLatencyMs?: number;
+}
+
+export interface InferenceError {
+  providerSlug: string;
+  code: string;
+  message: string;
+  httpStatus: number;
+  retryable: boolean;
+}

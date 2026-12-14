@@ -7,7 +7,7 @@ import {
   type UsageSource,
   sanitizeModelOutput,
 } from "@pro/shared";
-import { cleanSpecialTokens, estimateTokens, isChannelTokenToolCall } from "@pro/providers";
+import { cleanSpecialTokens, cleanToolArgumentArtifacts, estimateTokens, isChannelTokenToolCall } from "@pro/providers";
 import { authenticateRequest, enforceRateLimits } from "../lib/request-auth.js";
 import {
   loadModelContext,
@@ -782,7 +782,7 @@ export const messagesRoutes: FastifyPluginAsync = async (app) => {
             }
           } else if (ev.type === "tool_call_delta") {
             const tcIndex = typeof ev.index === "number" ? ev.index : 0;
-            const cleanedArgs = ev.arguments !== undefined ? cleanSpecialTokens(ev.arguments) : undefined;
+            const cleanedArgs = ev.arguments !== undefined ? cleanToolArgumentArtifacts(ev.arguments) : undefined;
 
             if (ev.name !== undefined) {
               const cleanedName = cleanSpecialTokens(ev.name);

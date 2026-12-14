@@ -325,7 +325,7 @@ export async function hydrateCandidates(
         requiresTools: requirements?.tools,
         requiresReasoning: requirements?.reasoning,
       });
-      const chain = [decision.primary, ...decision.fallbackChain];
+      const chain = decision?.fallbackChain ?? [];
       const allProviders = await db.select().from(providers);
       const providerBySlug = new Map(allProviders.map((p) => [p.slug, p]));
       const dynamicCandidates: RouteCandidate[] = [];

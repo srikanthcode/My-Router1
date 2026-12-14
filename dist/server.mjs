@@ -8175,32 +8175,29 @@ var BackendModelRegistry = class {
 
 // packages/routing/src/model-alias-registry.ts
 var CURATED_MODELS = [
-  // ── 1. Coding & Agentic (Strictly backed by native tool-calling models) ──
   {
     slug: "deepseek-v4.1-flash",
     name: "DeepSeek V4.1 Flash",
-    displayName: "DeepSeek V4.1 Flash (1M Free/Day)",
+    displayName: "DeepSeek V4.1 Flash",
     family: "DeepSeek",
     category: "coding",
     categoryLabel: "Coding & Agentic",
-    description: "Ultra-fast frontier coding engine with native tool calling, deep reasoning, and 1,000,000 daily free tokens.",
+    description: "Coding-focused DeepSeek V4.1 Flash snapshot with native tool calling, reasoning, and a 262K context window.",
     contextWindow: 262144,
     maxOutputTokens: 128e3,
     backendTarget: "prorouter/deepseek-v4.1-flash",
     fallbackChain: [
       "prorouter/deepseek-v4.1-flash",
-      "groq/qwen3.8-27b",
-      "prorouter/deepseek-v4.1-flash"
+      "ovh-kepler/DeepSeek-V4.1-Flash-1017"
     ],
     isFree: true,
     freeDailyTokens: 1e6,
     aliases: [
-      "deepseek-chat",
-      "deepseek-coder",
-      "deepseek-flash",
-      "deepseek-v4-flash",
       "deepseek-v4.1-flash-1017",
-      "deepseek-ai/DeepSeek-V4.1-Flash-1017"
+      "deepseek-ai/deepseek-v4.1-flash-1017",
+      "deepseek-ai/deepseek-v4.1-flash",
+      "prorouter/deepseek-v4.1-flash",
+      "ovh-kepler/DeepSeek-V4.1-Flash-1017"
     ],
     recommendedForAgents: true,
     supportsNativeTools: true,
@@ -8214,59 +8211,22 @@ var CURATED_MODELS = [
     }
   },
   {
-    slug: "deepseek-v4-pro",
-    name: "DeepSeek V4 Pro",
-    displayName: "DeepSeek V4 Pro 0813",
-    family: "DeepSeek",
-    category: "coding",
-    categoryLabel: "Coding & Agentic",
-    description: "Dedicated coding architecture snapshot for high-precision autonomous codebases, refactoring, and AST manipulation.",
-    contextWindow: 262144,
-    maxOutputTokens: 64e3,
-    backendTarget: "prorouter/deepseek-v4.1-flash",
-    fallbackChain: [
-      "prorouter/deepseek-v4.1-flash",
-      "groq/qwen3.8-27b",
-      "prorouter/deepseek-v4.1-flash"
-    ],
-    isFree: false,
-    freeDailyTokens: 0,
-    aliases: ["deepseek-v4-pro-0813", "deepseek-coder-pro"],
-    recommendedForAgents: true,
-    supportsNativeTools: true,
-    supportsStreamingTools: true,
-    supportsVision: false,
-    supportsReasoning: true,
-    pricing: {
-      inr: { prompt: 2500, completion: 7500, cachedPrompt: 1250 },
-      usd: { prompt: 0.29, completion: 0.88, cachedPrompt: 0.15 },
-      freeDailyTokens: 0
-    }
-  },
-  {
     slug: "claude-3.5-sonnet",
     name: "Claude 3.5 Sonnet",
     displayName: "Claude 3.5 Sonnet",
     family: "Anthropic",
     category: "coding",
     categoryLabel: "Coding & Agentic",
-    description: "Industry gold standard for agentic software engineering, file editing, and autonomous terminal execution.",
+    description: "Anthropic Claude 3.5 Sonnet with native tool calling, vision, and a 200K context window.",
     contextWindow: 2e5,
     maxOutputTokens: 64e3,
     backendTarget: "openrouter/anthropic/claude-3.5-sonnet",
-    fallbackChain: [
-      "openrouter/anthropic/claude-3.5-sonnet",
-      "openai/gpt-4.1",
-      "prorouter/deepseek-v4.1-flash"
-    ],
+    fallbackChain: ["openrouter/anthropic/claude-3.5-sonnet"],
     isFree: false,
     freeDailyTokens: 0,
     aliases: [
-      "claude-sonnet",
-      "claude-3-5-sonnet",
-      "claude-3-5-sonnet-20241022",
-      "claude-sonnet-4",
-      "anthropic/claude-3.5-sonnet"
+      "anthropic/claude-3.5-sonnet",
+      "openrouter/anthropic/claude-3.5-sonnet"
     ],
     recommendedForAgents: true,
     supportsNativeTools: true,
@@ -8280,59 +8240,20 @@ var CURATED_MODELS = [
     }
   },
   {
-    slug: "claude-opus-5",
-    name: "Claude Opus 5",
-    displayName: "Claude Opus 5",
-    family: "Anthropic",
-    category: "coding",
-    categoryLabel: "Coding & Agentic",
-    description: "Ultra-high capability frontier model for complex architectural refactoring and multi-step agentic planning.",
-    contextWindow: 25e4,
-    maxOutputTokens: 64e3,
-    backendTarget: "openrouter/anthropic/claude-3-opus",
-    fallbackChain: [
-      "openrouter/anthropic/claude-3-opus",
-      "openrouter/anthropic/claude-3.5-sonnet",
-      "prorouter/deepseek-v4.1-flash"
-    ],
-    isFree: false,
-    freeDailyTokens: 0,
-    aliases: ["claude-opus-5-pro", "anthropic/claude-opus-5"],
-    recommendedForAgents: true,
-    supportsNativeTools: true,
-    supportsStreamingTools: true,
-    supportsVision: true,
-    supportsReasoning: true,
-    pricing: {
-      inr: { prompt: 85e3, completion: 425e3, cachedPrompt: 42500 },
-      usd: { prompt: 10, completion: 50, cachedPrompt: 5 },
-      freeDailyTokens: 0
-    }
-  },
-  {
     slug: "gpt-4.1",
     name: "GPT-4.1",
-    displayName: "GPT-4.1 (Direct Coding)",
+    displayName: "GPT-4.1",
     family: "OpenAI",
     category: "coding",
     categoryLabel: "Coding & Agentic",
-    description: "OpenAI flagship high-precision coding model with native tool calls and 128k context window.",
+    description: "OpenAI GPT-4.1 with native tool calling, vision, and a 128K context window.",
     contextWindow: 128e3,
     maxOutputTokens: 16384,
     backendTarget: "openai/gpt-4.1",
-    fallbackChain: [
-      "openai/gpt-4.1",
-      "openrouter/openai/gpt-4.1",
-      "prorouter/deepseek-v4.1-flash"
-    ],
+    fallbackChain: ["openai/gpt-4.1", "openrouter/openai/gpt-4.1"],
     isFree: false,
     freeDailyTokens: 0,
-    aliases: [
-      "openai/gpt-4.1",
-      "gpt-4.1-turbo",
-      "gpt-4.1-preview",
-      "gpt-4.1-direct"
-    ],
+    aliases: ["openai/gpt-4.1", "openrouter/openai/gpt-4.1"],
     recommendedForAgents: true,
     supportsNativeTools: true,
     supportsStreamingTools: true,
@@ -8344,174 +8265,22 @@ var CURATED_MODELS = [
       freeDailyTokens: 0
     }
   },
-  {
-    slug: "gpt-5-codex",
-    name: "GPT-5 Codex",
-    displayName: "GPT-5 Codex",
-    family: "OpenAI",
-    category: "coding",
-    categoryLabel: "Coding & Agentic",
-    description: "Next-generation autonomous coding engine with optimized function calling and low token footprint.",
-    contextWindow: 128e3,
-    maxOutputTokens: 16384,
-    backendTarget: "openai/gpt-4.1",
-    fallbackChain: [
-      "openai/gpt-4.1",
-      "openrouter/openai/gpt-4.1",
-      "prorouter/deepseek-v4.1-flash"
-    ],
-    isFree: false,
-    freeDailyTokens: 0,
-    aliases: ["gpt-5", "gpt-5-mini", "gpt-5-code"],
-    recommendedForAgents: true,
-    supportsNativeTools: true,
-    supportsStreamingTools: true,
-    supportsVision: true,
-    supportsReasoning: true,
-    pricing: {
-      inr: { prompt: 21250, completion: 85e3, cachedPrompt: 10625 },
-      usd: { prompt: 2.5, completion: 10, cachedPrompt: 1.25 },
-      freeDailyTokens: 0
-    }
-  },
-  {
-    slug: "qwen3-coder-next",
-    name: "Qwen3 Coder Next",
-    displayName: "Qwen3 Coder Next",
-    family: "Qwen",
-    category: "coding",
-    categoryLabel: "Coding & Agentic",
-    description: "Alibaba next-gen autonomous coding agent with exceptional MultiPL-E and HumanEval benchmark performance.",
-    contextWindow: 131072,
-    maxOutputTokens: 64e3,
-    backendTarget: "groq/qwen3.8-27b",
-    fallbackChain: [
-      "groq/qwen3.8-27b",
-      "prorouter/deepseek-v4.1-flash"
-    ],
-    isFree: false,
-    freeDailyTokens: 0,
-    aliases: ["qwen3-coder", "qwen-coder-next"],
-    recommendedForAgents: true,
-    supportsNativeTools: true,
-    supportsStreamingTools: true,
-    supportsVision: false,
-    supportsReasoning: true,
-    pricing: {
-      inr: { prompt: 2975, completion: 11900, cachedPrompt: 1487 },
-      usd: { prompt: 0.35, completion: 1.4, cachedPrompt: 0.17 },
-      freeDailyTokens: 0
-    }
-  },
-  {
-    slug: "qwen-2.5-coder-32b",
-    name: "Qwen 2.5 Coder 32B",
-    displayName: "Qwen 2.5 Coder 32B",
-    family: "Qwen",
-    category: "coding",
-    categoryLabel: "Coding & Agentic",
-    description: "Dedicated 32B code model matching frontier 70B models in repository comprehension and syntax generation.",
-    contextWindow: 131072,
-    maxOutputTokens: 64e3,
-    backendTarget: "groq/qwen3.8-27b",
-    fallbackChain: [
-      "groq/qwen3.8-27b",
-      "prorouter/deepseek-v4.1-flash"
-    ],
-    isFree: false,
-    freeDailyTokens: 0,
-    aliases: ["qwen2.5-coder-32b", "qwen/qwen-2.5-coder-32b"],
-    recommendedForAgents: true,
-    supportsNativeTools: true,
-    supportsStreamingTools: true,
-    supportsVision: false,
-    supportsReasoning: true,
-    pricing: {
-      inr: { prompt: 2515, completion: 10057, cachedPrompt: 1257 },
-      usd: { prompt: 0.3, completion: 1.18, cachedPrompt: 0.15 },
-      freeDailyTokens: 0
-    }
-  },
-  {
-    slug: "kimi-k2.7-code",
-    name: "Kimi K2.7 Code",
-    displayName: "Kimi K2.7 Code",
-    family: "Moonshot",
-    category: "coding",
-    categoryLabel: "Coding & Agentic",
-    description: "Moonshot AI 200k context code specialist for whole-repo analysis and automated test writing.",
-    contextWindow: 2e5,
-    maxOutputTokens: 64e3,
-    backendTarget: "prorouter/deepseek-v4.1-flash",
-    fallbackChain: [
-      "prorouter/deepseek-v4.1-flash",
-      "groq/qwen3.8-27b",
-      "prorouter/deepseek-v4.1-flash"
-    ],
-    isFree: false,
-    freeDailyTokens: 0,
-    aliases: ["kimi-code", "moonshot/kimi-k2.7-code"],
-    recommendedForAgents: true,
-    supportsNativeTools: true,
-    supportsStreamingTools: true,
-    supportsVision: false,
-    supportsReasoning: true,
-    pricing: {
-      inr: { prompt: 5100, completion: 20400, cachedPrompt: 2550 },
-      usd: { prompt: 0.6, completion: 2.4, cachedPrompt: 0.3 },
-      freeDailyTokens: 0
-    }
-  },
-  {
-    slug: "devstral-24b",
-    name: "Devstral 24B",
-    displayName: "Devstral 24B",
-    family: "Mistral",
-    category: "coding",
-    categoryLabel: "Coding & Agentic",
-    description: "Mistral AI developer coding model specialized in CI/CD pipeline automation and code conversion.",
-    contextWindow: 128e3,
-    maxOutputTokens: 32768,
-    backendTarget: "openrouter/mistralai/mistral-large-2411",
-    fallbackChain: [
-      "openrouter/mistralai/mistral-large-2411",
-      "prorouter/deepseek-v4.1-flash"
-    ],
-    isFree: false,
-    freeDailyTokens: 0,
-    aliases: ["mistral/devstral-24b", "devstral"],
-    recommendedForAgents: true,
-    supportsNativeTools: true,
-    supportsStreamingTools: true,
-    supportsVision: false,
-    supportsReasoning: true,
-    pricing: {
-      inr: { prompt: 3400, completion: 10200, cachedPrompt: 1700 },
-      usd: { prompt: 0.4, completion: 1.2, cachedPrompt: 0.2 },
-      freeDailyTokens: 0
-    }
-  },
-  // ── 2. Text & General Chat ──
   {
     slug: "gpt-4o",
     name: "GPT-4o",
-    displayName: "GPT-4o (Omni Flagship)",
+    displayName: "GPT-4o",
     family: "OpenAI",
     category: "text",
-    categoryLabel: "Text & General Chat",
-    description: "OpenAI multimodal flagship for general reasoning, conversational chat, writing, and structured outputs.",
+    categoryLabel: "General Text",
+    description: "OpenAI GPT-4o with native tool calling, vision, and a 128K context window.",
     contextWindow: 128e3,
     maxOutputTokens: 16384,
     backendTarget: "openai/gpt-4o",
-    fallbackChain: [
-      "openai/gpt-4o",
-      "openrouter/openai/gpt-4o",
-      "prorouter/deepseek-v4.1-flash"
-    ],
+    fallbackChain: ["openai/gpt-4o", "openrouter/openai/gpt-4o"],
     isFree: false,
     freeDailyTokens: 0,
-    aliases: ["openai/gpt-4o", "chatgpt-4o", "gpt-4o-2024-11-20"],
-    recommendedForAgents: false,
+    aliases: ["openai/gpt-4o", "openrouter/openai/gpt-4o"],
+    recommendedForAgents: true,
     supportsNativeTools: true,
     supportsStreamingTools: true,
     supportsVision: true,
@@ -8523,49 +8292,23 @@ var CURATED_MODELS = [
     }
   },
   {
-    slug: "gpt-6-luna",
-    name: "GPT-6 Luna",
-    displayName: "GPT-6 Luna",
-    family: "OpenAI",
-    category: "text",
-    categoryLabel: "Text & General Chat",
-    description: "High-density conversational intelligence with 256k context window for long documents and summarization.",
-    contextWindow: 256e3,
-    maxOutputTokens: 32768,
-    backendTarget: "openai/gpt-4o",
-    fallbackChain: ["openai/gpt-4o", "prorouter/deepseek-v4.1-flash"],
-    isFree: false,
-    freeDailyTokens: 0,
-    aliases: ["gpt-6", "gpt-luna"],
-    recommendedForAgents: false,
-    supportsNativeTools: true,
-    supportsStreamingTools: true,
-    supportsVision: true,
-    supportsReasoning: true,
-    pricing: {
-      inr: { prompt: 17e3, completion: 68e3, cachedPrompt: 8500 },
-      usd: { prompt: 2, completion: 8, cachedPrompt: 1 },
-      freeDailyTokens: 0
-    }
-  },
-  {
-    slug: "gemini-pro",
-    name: "Gemini 2.0 Flash / Pro",
-    displayName: "Gemini Pro",
+    slug: "gemini-2.0-flash-001",
+    name: "Gemini 2.0 Flash",
+    displayName: "Gemini 2.0 Flash 001",
     family: "Google",
     category: "text",
-    categoryLabel: "Text & General Chat",
-    description: "Google multimodal engine with 1M context window for broad reasoning, document ingestion, and chat.",
-    contextWindow: 1048576,
+    categoryLabel: "General Text",
+    description: "Google Gemini 2.0 Flash 001 with native tool calling, vision, and a 1M context window.",
+    contextWindow: 1e6,
     maxOutputTokens: 64e3,
     backendTarget: "openrouter/google/gemini-2.0-flash-001",
-    fallbackChain: [
-      "openrouter/google/gemini-2.0-flash-001",
-      "prorouter/deepseek-v4.1-flash"
-    ],
+    fallbackChain: ["openrouter/google/gemini-2.0-flash-001"],
     isFree: false,
     freeDailyTokens: 0,
-    aliases: ["gemini-1.5-pro", "gemini-2.0-flash", "google/gemini-pro"],
+    aliases: [
+      "google/gemini-2.0-flash-001",
+      "openrouter/google/gemini-2.0-flash-001"
+    ],
     recommendedForAgents: false,
     supportsNativeTools: true,
     supportsStreamingTools: true,
@@ -8578,23 +8321,20 @@ var CURATED_MODELS = [
     }
   },
   {
-    slug: "grok-2",
+    slug: "grok-2-1212",
     name: "Grok 2",
-    displayName: "xAI Grok 2",
+    displayName: "Grok 2 (1212)",
     family: "xAI",
     category: "text",
-    categoryLabel: "Text & General Chat",
-    description: "xAI conversational engine offering real-time world knowledge and frank, candid dialog.",
+    categoryLabel: "General Text",
+    description: "xAI Grok 2 1212 snapshot with native tool calling, vision, and a 131K context window.",
     contextWindow: 131072,
     maxOutputTokens: 64e3,
     backendTarget: "openrouter/x-ai/grok-2-1212",
-    fallbackChain: [
-      "openrouter/x-ai/grok-2-1212",
-      "prorouter/deepseek-v4.1-flash"
-    ],
+    fallbackChain: ["openrouter/x-ai/grok-2-1212"],
     isFree: false,
     freeDailyTokens: 0,
-    aliases: ["grok", "x-ai/grok-2", "grok-2-1212"],
+    aliases: ["x-ai/grok-2-1212", "openrouter/x-ai/grok-2-1212"],
     recommendedForAgents: false,
     supportsNativeTools: true,
     supportsStreamingTools: true,
@@ -8607,23 +8347,23 @@ var CURATED_MODELS = [
     }
   },
   {
-    slug: "mistral-large",
-    name: "Mistral Large",
+    slug: "mistral-large-2411",
+    name: "Mistral Large 2411",
     displayName: "Mistral Large 2411",
     family: "Mistral",
     category: "text",
-    categoryLabel: "Text & General Chat",
-    description: "Mistral AI flagship reasoning model with multilingual fluency and precise instruction following.",
+    categoryLabel: "General Text",
+    description: "Mistral Large 2411 with native tool calling, vision, and a 128K context window.",
     contextWindow: 128e3,
     maxOutputTokens: 64e3,
     backendTarget: "openrouter/mistralai/mistral-large-2411",
-    fallbackChain: [
-      "openrouter/mistralai/mistral-large-2411",
-      "prorouter/deepseek-v4.1-flash"
-    ],
+    fallbackChain: ["openrouter/mistralai/mistral-large-2411"],
     isFree: false,
     freeDailyTokens: 0,
-    aliases: ["mistralai/mistral-large-2411", "mistral-large-latest"],
+    aliases: [
+      "mistralai/mistral-large-2411",
+      "openrouter/mistralai/mistral-large-2411"
+    ],
     recommendedForAgents: false,
     supportsNativeTools: true,
     supportsStreamingTools: true,
@@ -8636,78 +8376,24 @@ var CURATED_MODELS = [
     }
   },
   {
-    slug: "beam-v1",
-    name: "Beam v1",
-    displayName: "Beam v1",
-    family: "ProRouter",
-    category: "text",
-    categoryLabel: "Text & General Chat",
-    description: "General-purpose high-speed conversational model for summaries, outlines, and email drafts.",
-    contextWindow: 2e5,
-    maxOutputTokens: 32768,
-    backendTarget: "openai/gpt-4o",
-    fallbackChain: ["openai/gpt-4o", "prorouter/deepseek-v4.1-flash"],
-    isFree: false,
-    freeDailyTokens: 0,
-    aliases: ["beam"],
-    recommendedForAgents: false,
-    supportsNativeTools: true,
-    supportsStreamingTools: true,
-    supportsVision: false,
-    supportsReasoning: true,
-    pricing: {
-      inr: { prompt: 4250, completion: 12750, cachedPrompt: 2125 },
-      usd: { prompt: 0.5, completion: 1.5, cachedPrompt: 0.25 },
-      freeDailyTokens: 0
-    }
-  },
-  {
-    slug: "jev-1.13",
-    name: "Jev 1.13",
-    displayName: "Jev 1.13",
-    family: "ProRouter",
-    category: "text",
-    categoryLabel: "Text & General Chat",
-    description: "Compact conversational model tuned for short answers, fact retrieval, and structured formatting.",
-    contextWindow: 131072,
-    maxOutputTokens: 16384,
-    backendTarget: "openai/gpt-4o",
-    fallbackChain: ["openai/gpt-4o", "prorouter/deepseek-v4.1-flash"],
-    isFree: false,
-    freeDailyTokens: 0,
-    aliases: ["jev"],
-    recommendedForAgents: false,
-    supportsNativeTools: true,
-    supportsStreamingTools: true,
-    supportsVision: false,
-    supportsReasoning: true,
-    pricing: {
-      inr: { prompt: 2550, completion: 7650, cachedPrompt: 1275 },
-      usd: { prompt: 0.3, completion: 0.9, cachedPrompt: 0.15 },
-      freeDailyTokens: 0
-    }
-  },
-  // ── 3. Deep Reasoning & Math ──
-  {
     slug: "claude-3-opus",
     name: "Claude 3 Opus",
     displayName: "Claude 3 Opus",
     family: "Anthropic",
     category: "reasoning",
-    categoryLabel: "Deep Reasoning & Math",
-    description: "Deep qualitative synthesis, formal logic, legal analysis, and complex hypothesis testing.",
+    categoryLabel: "Deep Reasoning",
+    description: "Anthropic Claude 3 Opus with native tool calling, vision, and a 200K context window.",
     contextWindow: 2e5,
     maxOutputTokens: 64e3,
     backendTarget: "openrouter/anthropic/claude-3-opus",
-    fallbackChain: [
-      "openrouter/anthropic/claude-3-opus",
-      "openrouter/anthropic/claude-3.5-sonnet",
-      "prorouter/deepseek-v4.1-flash"
-    ],
+    fallbackChain: ["openrouter/anthropic/claude-3-opus"],
     isFree: false,
     freeDailyTokens: 0,
-    aliases: ["claude-opus", "anthropic/claude-3-opus"],
-    recommendedForAgents: false,
+    aliases: [
+      "anthropic/claude-3-opus",
+      "openrouter/anthropic/claude-3-opus"
+    ],
+    recommendedForAgents: true,
     supportsNativeTools: true,
     supportsStreamingTools: true,
     supportsVision: true,
@@ -8719,81 +8405,28 @@ var CURATED_MODELS = [
     }
   },
   {
-    slug: "gpt-6.1-sol",
-    name: "GPT-6.1 Sol",
-    displayName: "GPT-6.1 Sol",
-    family: "OpenAI",
-    category: "reasoning",
-    categoryLabel: "Deep Reasoning & Math",
-    description: "Frontier mathematical proofs, quantitative modeling, and algorithmic problem decomposition.",
-    contextWindow: 256e3,
-    maxOutputTokens: 64e3,
-    backendTarget: "openai/gpt-4.1",
-    fallbackChain: ["openai/gpt-4.1", "prorouter/deepseek-v4.1-flash"],
-    isFree: false,
-    freeDailyTokens: 0,
-    aliases: ["gpt-sol", "gpt-6.1"],
-    recommendedForAgents: false,
-    supportsNativeTools: true,
-    supportsStreamingTools: true,
-    supportsVision: true,
-    supportsReasoning: true,
-    pricing: {
-      inr: { prompt: 25500, completion: 102e3, cachedPrompt: 12750 },
-      usd: { prompt: 3, completion: 12, cachedPrompt: 1.5 },
-      freeDailyTokens: 0
-    }
-  },
-  {
-    slug: "gpt-6.1-terra",
-    name: "GPT-6.1 Terra",
-    displayName: "GPT-6.1 Terra",
-    family: "OpenAI",
-    category: "reasoning",
-    categoryLabel: "Deep Reasoning & Math",
-    description: "Research & analysis engine for cross-disciplinary literature reviews and strategic roadmaps.",
-    contextWindow: 256e3,
-    maxOutputTokens: 64e3,
-    backendTarget: "openai/gpt-4.1",
-    fallbackChain: ["openai/gpt-4.1", "prorouter/deepseek-v4.1-flash"],
-    isFree: false,
-    freeDailyTokens: 0,
-    aliases: ["gpt-terra"],
-    recommendedForAgents: false,
-    supportsNativeTools: true,
-    supportsStreamingTools: true,
-    supportsVision: true,
-    supportsReasoning: true,
-    pricing: {
-      inr: { prompt: 21250, completion: 85e3, cachedPrompt: 10625 },
-      usd: { prompt: 2.5, completion: 10, cachedPrompt: 1.25 },
-      freeDailyTokens: 0
-    }
-  },
-  {
-    slug: "nemotron-3-ultra-550b",
-    name: "Nemotron 3 Ultra 550B",
+    slug: "nemotron-3-ultra-550b-a55b",
+    name: "Nemotron 3 Ultra 550B A55B",
     displayName: "Nemotron 3 Ultra 550B A55B",
     family: "NVIDIA",
     category: "reasoning",
-    categoryLabel: "Deep Reasoning & Math",
-    description: "NVIDIA 550B MoE frontier reasoning model with 1M context window for massive datasets and physics simulations.",
+    categoryLabel: "Deep Reasoning",
+    description: "NVIDIA Nemotron 3 Ultra 550B A55B with native tool calling, reasoning, and a 1M context window.",
     contextWindow: 1048576,
     maxOutputTokens: 65536,
     backendTarget: "requesty/nemotron-3-ultra-550b-a55b",
     fallbackChain: [
       "requesty/nemotron-3-ultra-550b-a55b",
-      "openrouter/nemotron-3-ultra-550b-a55b",
-      "prorouter/deepseek-v4.1-flash"
+      "openrouter/nemotron-3-ultra-550b-a55b"
     ],
     isFree: false,
     freeDailyTokens: 0,
     aliases: [
-      "nemotron-3-ultra-550b-a55b",
-      "nemotron-550b",
-      "nvidia/nemotron-3-ultra-550b-a55b"
+      "nvidia/nemotron-3-ultra-550b-a55b",
+      "requesty/nemotron-3-ultra-550b-a55b",
+      "openrouter/nemotron-3-ultra-550b-a55b"
     ],
-    recommendedForAgents: false,
+    recommendedForAgents: true,
     supportsNativeTools: true,
     supportsStreamingTools: true,
     supportsVision: false,
@@ -8805,77 +8438,22 @@ var CURATED_MODELS = [
     }
   },
   {
-    slug: "glm-5.3",
-    name: "GLM-5.3",
-    displayName: "Zhipu GLM-5.3",
-    family: "Zhipu",
-    category: "reasoning",
-    categoryLabel: "Deep Reasoning & Math",
-    description: "Bilingual frontier reasoning model with deep expertise in Chinese/English logic and quantitative reasoning.",
-    contextWindow: 2e5,
-    maxOutputTokens: 64e3,
-    backendTarget: "prorouter/deepseek-v4.1-flash",
-    fallbackChain: ["prorouter/deepseek-v4.1-flash", "groq/qwen3.8-27b"],
-    isFree: false,
-    freeDailyTokens: 0,
-    aliases: ["zhipu/glm-5.3", "chatglm-5.3"],
-    recommendedForAgents: false,
-    supportsNativeTools: true,
-    supportsStreamingTools: true,
-    supportsVision: false,
-    supportsReasoning: true,
-    pricing: {
-      inr: { prompt: 3400, completion: 10200, cachedPrompt: 1700 },
-      usd: { prompt: 0.4, completion: 1.2, cachedPrompt: 0.2 },
-      freeDailyTokens: 0
-    }
-  },
-  {
-    slug: "mimo-v2.6-pro",
-    name: "MiMo-V2.6 Pro",
-    displayName: "Xiaomi MiMo-V2.6 Pro",
-    family: "Xiaomi",
-    category: "reasoning",
-    categoryLabel: "Deep Reasoning & Math",
-    description: "Xiaomi 1M context deep reasoning model designed for end-to-end mathematical analysis and long-form synthesis.",
-    contextWindow: 1048576,
-    maxOutputTokens: 64e3,
-    backendTarget: "prorouter/deepseek-v4.1-flash",
-    fallbackChain: ["prorouter/deepseek-v4.1-flash", "groq/qwen3.8-27b"],
-    isFree: false,
-    freeDailyTokens: 0,
-    aliases: ["xiaomi/mimo-v2.6-pro", "mimo-pro"],
-    recommendedForAgents: false,
-    supportsNativeTools: true,
-    supportsStreamingTools: true,
-    supportsVision: false,
-    supportsReasoning: true,
-    pricing: {
-      inr: { prompt: 4250, completion: 12750, cachedPrompt: 2125 },
-      usd: { prompt: 0.5, completion: 1.5, cachedPrompt: 0.25 },
-      freeDailyTokens: 0
-    }
-  },
-  {
     slug: "leanstral-1-5",
     name: "Leanstral 1.5",
     displayName: "Leanstral 1.5",
     family: "Mistral",
     category: "reasoning",
-    categoryLabel: "Deep Reasoning & Math",
-    description: "Mistral AI specialized engine for formal mathematical verification, Lean 4 proofs, and theorem proving.",
+    categoryLabel: "Deep Reasoning",
+    description: "Mistral Leanstral 1.5 with reasoning, native tool calling, and a 262K context window.",
     contextWindow: 262144,
     maxOutputTokens: 32768,
     backendTarget: "requesty/leanstral-1-5",
-    fallbackChain: [
-      "requesty/leanstral-1-5",
-      "prorouter/deepseek-v4.1-flash"
-    ],
+    fallbackChain: ["requesty/leanstral-1-5"],
     isFree: false,
     freeDailyTokens: 0,
-    aliases: ["mistral/leanstral-1-5"],
+    aliases: ["mistral/leanstral-1-5", "requesty/leanstral-1-5"],
     recommendedForAgents: false,
-    supportsNativeTools: false,
+    supportsNativeTools: true,
     supportsStreamingTools: true,
     supportsVision: false,
     supportsReasoning: true,
@@ -8887,19 +8465,19 @@ var CURATED_MODELS = [
   },
   {
     slug: "gpt-oss-120b",
-    name: "GPT OSS 120B",
-    displayName: "GPT OSS 120B (Groq LPU)",
+    name: "GPT-OSS 120B",
+    displayName: "GPT-OSS 120B",
     family: "OpenAI",
     category: "reasoning",
-    categoryLabel: "Deep Reasoning & Math",
-    description: "Open-weight 120B reasoning model accelerated on Groq LPUs for instant token streaming.",
+    categoryLabel: "Deep Reasoning",
+    description: "OpenAI GPT-OSS 120B on Groq LPU with native tool calling, reasoning, and a 131K context window.",
     contextWindow: 131072,
     maxOutputTokens: 32768,
     backendTarget: "groq/gpt-oss-120b",
-    fallbackChain: ["groq/gpt-oss-120b", "prorouter/deepseek-v4.1-flash"],
+    fallbackChain: ["groq/gpt-oss-120b", "ovh-kepler/gpt-oss-120b"],
     isFree: false,
     freeDailyTokens: 0,
-    aliases: ["openai/gpt-oss-120b"],
+    aliases: ["openai/gpt-oss-120b", "groq/gpt-oss-120b", "ovh-kepler/gpt-oss-120b"],
     recommendedForAgents: false,
     supportsNativeTools: true,
     supportsStreamingTools: true,
@@ -8911,30 +8489,21 @@ var CURATED_MODELS = [
       freeDailyTokens: 0
     }
   },
-  // ── 4. Fast & Low-Latency ──
   {
     slug: "qwen3.8-27b",
     name: "Qwen 3.8 27B",
-    displayName: "Qwen 3.8 27B (Groq LPU \u2014 1M Free/Day)",
-    family: "Qwen",
+    displayName: "Qwen 3.8 27B",
+    family: "Alibaba",
     category: "fast",
-    categoryLabel: "Fast & Low-Latency",
-    description: "Groq LPU hardware accelerated model with <150ms TTFT, Indic multilingual fluency, and 1,000,000 free tokens/day.",
+    categoryLabel: "Fast & Efficient",
+    description: "Qwen 3.8 27B on Groq LPU with native tool calling, reasoning, and a 131K context window.",
     contextWindow: 131072,
     maxOutputTokens: 64e3,
     backendTarget: "groq/qwen3.8-27b",
-    fallbackChain: [
-      "groq/qwen3.8-27b",
-      "prorouter/deepseek-v4.1-flash"
-    ],
+    fallbackChain: ["groq/qwen3.8-27b", "ovh-kepler/Qwen3.8-27B"],
     isFree: true,
     freeDailyTokens: 1e6,
-    aliases: [
-      "qwen/qwen3.8-27b",
-      "qwen-3.8-27b",
-      "qwen3.2-27b",
-      "groq/qwen3.8-27b"
-    ],
+    aliases: ["qwen/qwen3.8-27b", "groq/qwen3.8-27b", "ovh-kepler/Qwen3.8-27B"],
     recommendedForAgents: true,
     supportsNativeTools: true,
     supportsStreamingTools: true,
@@ -8948,23 +8517,19 @@ var CURATED_MODELS = [
   },
   {
     slug: "gpt-oss-20b",
-    name: "GPT OSS 20B",
-    displayName: "GPT OSS 20B",
+    name: "GPT-OSS 20B",
+    displayName: "GPT-OSS 20B",
     family: "OpenAI",
     category: "fast",
-    categoryLabel: "Fast & Low-Latency",
-    description: "Compact 20B open reasoning model optimized for sub-100ms response times and high-volume background pipelines.",
+    categoryLabel: "Fast & Efficient",
+    description: "OpenAI GPT-OSS 20B on Groq LPU with native tool calling, reasoning, and a 131K context window.",
     contextWindow: 131072,
     maxOutputTokens: 16384,
     backendTarget: "groq/gpt-oss-20b",
-    fallbackChain: [
-      "groq/gpt-oss-20b",
-      "nabh/gpt-oss-20b",
-      "prorouter/deepseek-v4.1-flash"
-    ],
+    fallbackChain: ["groq/gpt-oss-20b", "nabh/gpt-oss-20b"],
     isFree: false,
     freeDailyTokens: 0,
-    aliases: ["openai/gpt-oss-20b", "nabh/gpt-oss-20b"],
+    aliases: ["openai/gpt-oss-20b", "groq/gpt-oss-20b", "nabh/gpt-oss-20b"],
     recommendedForAgents: false,
     supportsNativeTools: true,
     supportsStreamingTools: true,
@@ -8977,83 +8542,28 @@ var CURATED_MODELS = [
     }
   },
   {
-    slug: "glm-5.3-flash",
-    name: "GLM-5.3 Flash",
-    displayName: "GLM-5.3 Flash",
-    family: "Zhipu",
-    category: "fast",
-    categoryLabel: "Fast & Low-Latency",
-    description: "Fast bilingual inference engine designed for conversational customer bots and real-time chat translation.",
-    contextWindow: 2e5,
-    maxOutputTokens: 32768,
-    backendTarget: "prorouter/deepseek-v4.1-flash",
-    fallbackChain: ["prorouter/deepseek-v4.1-flash", "groq/qwen3.8-27b"],
-    isFree: false,
-    freeDailyTokens: 0,
-    aliases: ["zhipu/glm-5.3-flash"],
-    recommendedForAgents: false,
-    supportsNativeTools: true,
-    supportsStreamingTools: true,
-    supportsVision: false,
-    supportsReasoning: false,
-    pricing: {
-      inr: { prompt: 1700, completion: 5100, cachedPrompt: 850 },
-      usd: { prompt: 0.2, completion: 0.6, cachedPrompt: 0.1 },
-      freeDailyTokens: 0
-    }
-  },
-  {
-    slug: "mimo-v2.6-flash",
-    name: "MiMo-V2.6 Flash",
-    displayName: "MiMo-V2.6 Flash",
-    family: "Xiaomi",
-    category: "fast",
-    categoryLabel: "Fast & Low-Latency",
-    description: "Lightweight conversational engine with 1M context window tuned for ultra-fast summarization.",
-    contextWindow: 1048576,
-    maxOutputTokens: 32768,
-    backendTarget: "prorouter/deepseek-v4.1-flash",
-    fallbackChain: ["prorouter/deepseek-v4.1-flash", "groq/qwen3.8-27b"],
-    isFree: false,
-    freeDailyTokens: 0,
-    aliases: ["xiaomi/mimo-v2.6-flash"],
-    recommendedForAgents: false,
-    supportsNativeTools: true,
-    supportsStreamingTools: true,
-    supportsVision: false,
-    supportsReasoning: false,
-    pricing: {
-      inr: { prompt: 1700, completion: 5100, cachedPrompt: 850 },
-      usd: { prompt: 0.2, completion: 0.6, cachedPrompt: 0.1 },
-      freeDailyTokens: 0
-    }
-  },
-  {
     slug: "ling-3.1-flash",
     name: "Ling 3.1 Flash",
     displayName: "Ling 3.1 Flash",
-    family: "Novita",
+    family: "Ling",
     category: "fast",
-    categoryLabel: "Fast & Low-Latency",
-    description: "Novita high-throughput streaming model for instant completions, classification, and text transforms.",
+    categoryLabel: "Fast & Efficient",
+    description: "Ling 3.1 Flash with a 262K context window and low-latency serving through Requesty.",
     contextWindow: 262144,
     maxOutputTokens: 32768,
     backendTarget: "requesty/ling-3.1-flash",
-    fallbackChain: [
-      "requesty/ling-3.1-flash",
-      "prorouter/deepseek-v4.1-flash"
-    ],
+    fallbackChain: ["requesty/ling-3.1-flash"],
     isFree: false,
     freeDailyTokens: 0,
-    aliases: ["novita/ling-3.1-flash"],
+    aliases: ["novita/ling-3.1-flash", "requesty/ling-3.1-flash"],
     recommendedForAgents: false,
     supportsNativeTools: false,
     supportsStreamingTools: true,
     supportsVision: false,
     supportsReasoning: false,
     pricing: {
-      inr: { prompt: 680, completion: 2040, cachedPrompt: 340 },
-      usd: { prompt: 0.08, completion: 0.24, cachedPrompt: 0.04 },
+      inr: { prompt: 680, completion: 2040 },
+      usd: { prompt: 0.08, completion: 0.24 },
       freeDailyTokens: 0
     }
   },
@@ -9063,21 +8573,21 @@ var CURATED_MODELS = [
     displayName: "Nemotron 3.5 Lightning",
     family: "NVIDIA",
     category: "fast",
-    categoryLabel: "Fast & Low-Latency",
-    description: "NVIDIA high-throughput agentic model with 1M context window for rapid multi-step workflows.",
+    categoryLabel: "Fast & Efficient",
+    description: "NVIDIA Nemotron 3.5 Lightning with native tool calling, reasoning, and a 1M context window.",
     contextWindow: 1048576,
     maxOutputTokens: 65536,
     backendTarget: "openrouter/nemotron-3.5-lightning",
     fallbackChain: [
       "openrouter/nemotron-3.5-lightning",
-      "requesty/nemotron-3.5-lightning-30b-a3b",
-      "prorouter/deepseek-v4.1-flash"
+      "requesty/nemotron-3.5-lightning-30b-a3b"
     ],
     isFree: false,
     freeDailyTokens: 0,
     aliases: [
       "nvidia/nemotron-3.5-lightning",
-      "nemotron-3.5-lightning-30b-a3b"
+      "openrouter/nemotron-3.5-lightning",
+      "requesty/nemotron-3.5-lightning-30b-a3b"
     ],
     recommendedForAgents: false,
     supportsNativeTools: true,
@@ -9085,12 +8595,11 @@ var CURATED_MODELS = [
     supportsVision: false,
     supportsReasoning: true,
     pricing: {
-      inr: { prompt: 850, completion: 2550, cachedPrompt: 425 },
-      usd: { prompt: 0.1, completion: 0.3, cachedPrompt: 0.05 },
+      inr: { prompt: 850, completion: 2550 },
+      usd: { prompt: 0.1, completion: 0.3 },
       freeDailyTokens: 0
     }
   },
-  // ── 5. Vision & Multimodal (Strictly backed by supportsVision: true models) ──
   {
     slug: "nemotron-3.5-super-vl",
     name: "Nemotron 3.5 Super VL",
@@ -9098,340 +8607,304 @@ var CURATED_MODELS = [
     family: "NVIDIA",
     category: "vision",
     categoryLabel: "Vision & Multimodal",
-    description: "NVIDIA state-of-the-art vision-language model for UI screenshots, diagrams, chart data extraction, and OCR.",
+    description: "NVIDIA Nemotron 3.5 Super VL with vision and reasoning, without native tool calling.",
     contextWindow: 128e3,
     maxOutputTokens: 64e3,
     backendTarget: "openrouter/nemotron-3.5-super-vl",
-    fallbackChain: [
-      "openrouter/nemotron-3.5-super-vl",
-      "openai/gpt-4o",
-      "prorouter/deepseek-v4.1-flash"
-    ],
+    fallbackChain: ["openrouter/nemotron-3.5-super-vl"],
     isFree: false,
     freeDailyTokens: 0,
-    aliases: ["nvidia/nemotron-3.5-super-vl"],
+    aliases: [
+      "nvidia/nemotron-3.5-super-vl",
+      "openrouter/nemotron-3.5-super-vl"
+    ],
     recommendedForAgents: false,
     supportsNativeTools: false,
     supportsStreamingTools: true,
     supportsVision: true,
     supportsReasoning: true,
     pricing: {
-      inr: { prompt: 1700, completion: 5100, cachedPrompt: 850 },
-      usd: { prompt: 0.2, completion: 0.6, cachedPrompt: 0.1 },
+      inr: { prompt: 1700, completion: 5100 },
+      usd: { prompt: 0.2, completion: 0.6 },
       freeDailyTokens: 0
     }
   },
   {
     slug: "nemotron-3-nano-omni-30b",
     name: "Nemotron 3 Nano Omni 30B",
-    displayName: "Nemotron 3 Nano Omni 30B Reasoning",
+    displayName: "Nemotron 3 Nano Omni 30B",
     family: "NVIDIA",
     category: "vision",
     categoryLabel: "Vision & Multimodal",
-    description: "Integrated visual reasoning and document understanding model for structured invoice and receipt processing.",
+    description: "NVIDIA Nemotron 3 Nano Omni 30B reasoning snapshot with vision and native tool calling.",
     contextWindow: 131072,
     maxOutputTokens: 20480,
     backendTarget: "requesty/nemotron-3-nano-omni-30b-a3b-reasoning",
     fallbackChain: [
       "requesty/nemotron-3-nano-omni-30b-a3b-reasoning",
-      "openrouter/nemotron-3-nano-omni-30b-a3b-reasoning",
-      "openai/gpt-4o",
-      "prorouter/deepseek-v4.1-flash"
+      "openrouter/nemotron-3-nano-omni-30b-a3b-reasoning"
     ],
     isFree: false,
     freeDailyTokens: 0,
     aliases: [
-      "nemotron-3-nano-omni-30b-a3b-reasoning",
-      "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning"
+      "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
+      "requesty/nemotron-3-nano-omni-30b-a3b-reasoning",
+      "openrouter/nemotron-3-nano-omni-30b-a3b-reasoning"
     ],
     recommendedForAgents: false,
-    supportsNativeTools: false,
+    supportsNativeTools: true,
     supportsStreamingTools: true,
     supportsVision: true,
     supportsReasoning: true,
     pricing: {
       inr: { prompt: 1275, completion: 3825, cachedPrompt: 637 },
-      usd: { prompt: 0.15, completion: 0.45, cachedPrompt: 0.08 },
-      freeDailyTokens: 0
-    }
-  },
-  {
-    slug: "gpt-4o-vision",
-    name: "GPT-4o Vision",
-    displayName: "GPT-4o Vision",
-    family: "OpenAI",
-    category: "vision",
-    categoryLabel: "Vision & Multimodal",
-    description: "OpenAI multimodal visual reasoning for complex software UI mockups, architectural schematics, and design review.",
-    contextWindow: 128e3,
-    maxOutputTokens: 16384,
-    backendTarget: "openai/gpt-4o",
-    fallbackChain: [
-      "openai/gpt-4o",
-      "openrouter/openai/gpt-4o",
-      "prorouter/deepseek-v4.1-flash"
-    ],
-    isFree: false,
-    freeDailyTokens: 0,
-    aliases: ["gpt-4o-image", "openai/gpt-4o-vision"],
-    recommendedForAgents: false,
-    supportsNativeTools: true,
-    supportsStreamingTools: true,
-    supportsVision: true,
-    supportsReasoning: true,
-    pricing: {
-      inr: { prompt: 21250, completion: 85e3, cachedPrompt: 10625 },
-      usd: { prompt: 2.5, completion: 10, cachedPrompt: 1.25 },
-      freeDailyTokens: 0
-    }
-  },
-  {
-    slug: "gemini-pro-vision",
-    name: "Gemini Pro Vision",
-    displayName: "Gemini Pro Vision",
-    family: "Google",
-    category: "vision",
-    categoryLabel: "Vision & Multimodal",
-    description: "Google multimodal engine for ultra-high-resolution imagery, video frame sequence understanding, and visual OCR.",
-    contextWindow: 1048576,
-    maxOutputTokens: 64e3,
-    backendTarget: "openrouter/google/gemini-2.0-flash-001",
-    fallbackChain: [
-      "openrouter/google/gemini-2.0-flash-001",
-      "openai/gpt-4o",
-      "prorouter/deepseek-v4.1-flash"
-    ],
-    isFree: false,
-    freeDailyTokens: 0,
-    aliases: ["google/gemini-pro-vision"],
-    recommendedForAgents: false,
-    supportsNativeTools: true,
-    supportsStreamingTools: true,
-    supportsVision: true,
-    supportsReasoning: true,
-    pricing: {
-      inr: { prompt: 1020, completion: 4080, cachedPrompt: 510 },
-      usd: { prompt: 0.12, completion: 0.48, cachedPrompt: 0.06 },
-      freeDailyTokens: 0
-    }
-  },
-  // ── 6. Long-Context & Multilingual ──
-  {
-    slug: "gemini-pro-1m",
-    name: "Gemini Pro 1M",
-    displayName: "Gemini Pro (1 Million Context)",
-    family: "Google",
-    category: "long_context",
-    categoryLabel: "Long-Context & Multilingual",
-    description: "Full repository and multi-hour document ingestion engine with a full 1,048,576 token context window.",
-    contextWindow: 1048576,
-    maxOutputTokens: 64e3,
-    backendTarget: "openrouter/google/gemini-2.0-flash-001",
-    fallbackChain: [
-      "openrouter/google/gemini-2.0-flash-001",
-      "prorouter/deepseek-v4.1-flash"
-    ],
-    isFree: false,
-    freeDailyTokens: 0,
-    aliases: ["gemini-1m", "google/gemini-1m"],
-    recommendedForAgents: false,
-    supportsNativeTools: true,
-    supportsStreamingTools: true,
-    supportsVision: true,
-    supportsReasoning: true,
-    pricing: {
-      inr: { prompt: 1020, completion: 4080, cachedPrompt: 510 },
-      usd: { prompt: 0.12, completion: 0.48, cachedPrompt: 0.06 },
-      freeDailyTokens: 0
-    }
-  },
-  {
-    slug: "minimax-m3.1-flash",
-    name: "MiniMax M3.1 Flash",
-    displayName: "MiniMax M3.1 Flash (1M Context)",
-    family: "MiniMax",
-    category: "long_context",
-    categoryLabel: "Long-Context & Multilingual",
-    description: "1M token context engine specialized in multi-party conversation histories, audio scripts, and long novels.",
-    contextWindow: 1e6,
-    maxOutputTokens: 32768,
-    backendTarget: "prorouter/deepseek-v4.1-flash",
-    fallbackChain: ["prorouter/deepseek-v4.1-flash", "groq/qwen3.8-27b"],
-    isFree: false,
-    freeDailyTokens: 0,
-    aliases: ["minimax-1m", "minimax/minimax-m3.1-flash"],
-    recommendedForAgents: false,
-    supportsNativeTools: true,
-    supportsStreamingTools: true,
-    supportsVision: false,
-    supportsReasoning: false,
-    pricing: {
-      inr: { prompt: 1700, completion: 5100, cachedPrompt: 850 },
-      usd: { prompt: 0.2, completion: 0.6, cachedPrompt: 0.1 },
-      freeDailyTokens: 0
-    }
-  },
-  {
-    slug: "kimi-k3",
-    name: "Kimi K3",
-    displayName: "Moonshot Kimi K3",
-    family: "Moonshot",
-    category: "long_context",
-    categoryLabel: "Long-Context & Multilingual",
-    description: "Moonshot AI 200k context model renowned for high needle-in-a-haystack retrieval accuracy across long documents.",
-    contextWindow: 2e5,
-    maxOutputTokens: 64e3,
-    backendTarget: "prorouter/deepseek-v4.1-flash",
-    fallbackChain: ["prorouter/deepseek-v4.1-flash", "groq/qwen3.8-27b"],
-    isFree: false,
-    freeDailyTokens: 0,
-    aliases: ["moonshot/kimi-k3", "kimi"],
-    recommendedForAgents: false,
-    supportsNativeTools: true,
-    supportsStreamingTools: true,
-    supportsVision: false,
-    supportsReasoning: true,
-    pricing: {
-      inr: { prompt: 5100, completion: 20400, cachedPrompt: 2550 },
-      usd: { prompt: 0.6, completion: 2.4, cachedPrompt: 0.3 },
+      usd: { prompt: 0.15, completion: 0.45, cachedPrompt: 0.075 },
       freeDailyTokens: 0
     }
   },
   {
     slug: "gemma-4-31b-it",
     name: "Gemma 4 31B IT",
-    displayName: "Google Gemma 4 31B IT (Tamil / Indic)",
+    displayName: "Gemma 4 31B IT",
     family: "Google",
     category: "long_context",
-    categoryLabel: "Long-Context & Multilingual",
-    description: "Google 31B instruction model with dedicated high-accuracy fine-tuning for Tamil, Hindi, and South Asian languages.",
+    categoryLabel: "Long Context",
+    description: "Google Gemma 4 31B IT with native tool calling, reasoning, and a 262K context window.",
     contextWindow: 262144,
     maxOutputTokens: 8192,
     backendTarget: "requesty/gemma-4-31b-it",
-    fallbackChain: [
-      "requesty/gemma-4-31b-it",
-      "groq/qwen3.8-27b",
-      "prorouter/deepseek-v4.1-flash"
-    ],
+    fallbackChain: ["requesty/gemma-4-31b-it"],
     isFree: false,
     freeDailyTokens: 0,
-    aliases: ["google/gemma-4-31b-it", "gemma-indic"],
+    aliases: ["google/gemma-4-31b-it", "requesty/gemma-4-31b-it"],
     recommendedForAgents: false,
-    supportsNativeTools: false,
+    supportsNativeTools: true,
     supportsStreamingTools: true,
     supportsVision: false,
     supportsReasoning: true,
     pricing: {
-      inr: { prompt: 1190, completion: 3570, cachedPrompt: 595 },
-      usd: { prompt: 0.14, completion: 0.42, cachedPrompt: 0.07 },
+      inr: { prompt: 1190, completion: 3570 },
+      usd: { prompt: 0.14, completion: 0.42 },
       freeDailyTokens: 0
     }
   },
   {
     slug: "allam-2-7b",
-    name: "Allam 2 7B",
-    displayName: "Allam 2 7B (Arabic / English)",
-    family: "Allam",
+    name: "ALLaM 2 7B",
+    displayName: "ALLaM 2 7B",
+    family: "ALLaM",
     category: "long_context",
-    categoryLabel: "Long-Context & Multilingual",
-    description: "Specialized bilingual Arabic and English foundation model served via Groq LPU for low-latency regional services.",
+    categoryLabel: "Long Context",
+    description: "ALLaM 2 7B on Groq LPU with multilingual output and a 4K context window.",
     contextWindow: 4096,
     maxOutputTokens: 2048,
     backendTarget: "groq/allam-2-7b",
-    fallbackChain: ["groq/allam-2-7b", "prorouter/deepseek-v4.1-flash"],
+    fallbackChain: ["groq/allam-2-7b"],
     isFree: false,
     freeDailyTokens: 0,
-    aliases: ["allam", "groq/allam-2-7b"],
+    aliases: ["groq/allam-2-7b"],
     recommendedForAgents: false,
     supportsNativeTools: false,
     supportsStreamingTools: true,
     supportsVision: false,
     supportsReasoning: false,
     pricing: {
-      inr: { prompt: 425, completion: 1275, cachedPrompt: 213 },
-      usd: { prompt: 0.05, completion: 0.15, cachedPrompt: 0.03 },
+      inr: { prompt: 425, completion: 1275 },
+      usd: { prompt: 0.05, completion: 0.15 },
       freeDailyTokens: 0
     }
   }
 ];
+function assertRegistryIntegrity() {
+  const seen = /* @__PURE__ */ new Set();
+  for (const entry of CURATED_MODELS) {
+    if (!VERIFIED_BACKEND_MODELS[entry.backendTarget]) {
+      throw new Error(
+        `Curated model "${entry.slug}" references unknown backend "${entry.backendTarget}".`
+      );
+    }
+    if (!entry.fallbackChain.includes(entry.backendTarget)) {
+      throw new Error(
+        `Curated model "${entry.slug}" must include its backend target in the fallback chain.`
+      );
+    }
+    for (const backendId of entry.fallbackChain) {
+      if (!VERIFIED_BACKEND_MODELS[backendId]) {
+        throw new Error(
+          `Curated model "${entry.slug}" references unknown fallback backend "${backendId}".`
+        );
+      }
+    }
+    const identifiers = [entry.slug, ...entry.aliases];
+    for (const identifier of identifiers) {
+      const normalized = identifier.trim().toLowerCase();
+      if (!normalized) {
+        throw new Error(`Curated model "${entry.slug}" contains an empty identifier.`);
+      }
+      if (seen.has(normalized)) {
+        throw new Error(`Duplicate curated model identifier "${identifier}".`);
+      }
+      seen.add(normalized);
+    }
+  }
+}
+assertRegistryIntegrity();
+var ModelAliasRegistry = class {
+  static lookupMap = /* @__PURE__ */ new Map();
+  static init() {
+    if (this.lookupMap.size > 0) return;
+    for (const model of CURATED_MODELS) {
+      this.lookupMap.set(model.slug.toLowerCase(), model);
+      for (const alias of model.aliases) {
+        this.lookupMap.set(alias.toLowerCase(), model);
+      }
+    }
+  }
+  static resolve(slug2) {
+    this.init();
+    if (!slug2) return void 0;
+    return this.lookupMap.get(slug2.trim().toLowerCase());
+  }
+  static resolveToBackend(slug2) {
+    const entry = this.resolve(slug2);
+    if (!entry) return null;
+    const backend = VERIFIED_BACKEND_MODELS[entry.backendTarget];
+    if (!backend) {
+      throw new Error(
+        `Curated model "${entry.slug}" references unknown backend "${entry.backendTarget}".`
+      );
+    }
+    const fallbackChain = [];
+    for (const backendId of entry.fallbackChain) {
+      const candidate = VERIFIED_BACKEND_MODELS[backendId];
+      if (!candidate) {
+        throw new Error(
+          `Curated model "${entry.slug}" references unknown fallback backend "${backendId}".`
+        );
+      }
+      if (!fallbackChain.some((item) => item.id === candidate.id)) {
+        fallbackChain.push(candidate);
+      }
+    }
+    if (!fallbackChain.some((item) => item.id === backend.id)) {
+      fallbackChain.unshift(backend);
+    }
+    return { entry, backend, fallbackChain };
+  }
+  static getAllCuratedModels() {
+    return CURATED_MODELS;
+  }
+  static getModelsByCategory(category) {
+    return CURATED_MODELS.filter((model) => model.category === category);
+  }
+  static isNativeToolCapable(slug2) {
+    return this.resolve(slug2)?.supportsNativeTools ?? false;
+  }
+  static getOpenAiModelsList() {
+    return CURATED_MODELS.map((model) => ({
+      id: model.slug,
+      object: "model",
+      created: 171e7,
+      owned_by: "prorouter",
+      name: model.name,
+      display_name: model.displayName,
+      family: model.family,
+      category: model.category,
+      category_label: model.categoryLabel,
+      description: model.description,
+      context_length: model.contextWindow,
+      max_output_tokens: model.maxOutputTokens,
+      recommended_for_agents: model.recommendedForAgents,
+      capabilities: {
+        tools: model.supportsNativeTools,
+        streaming_tools: model.supportsStreamingTools,
+        vision: model.supportsVision,
+        reasoning: model.supportsReasoning,
+        streaming: true
+      },
+      pricing: {
+        inr: model.pricing.inr,
+        usd: model.pricing.usd,
+        free_daily_tokens: model.freeDailyTokens
+      }
+    }));
+  }
+};
 
 // packages/routing/src/catalog-generator.ts
-function caps(overrides = {}) {
+function getRequiredBackend(m) {
+  const backend = VERIFIED_BACKEND_MODELS[m.backendTarget];
+  if (!backend) {
+    throw new Error(
+      `Curated model "${m.slug}" references unknown backend "${m.backendTarget}".`
+    );
+  }
+  return backend;
+}
+function resolveRoutingPolicy(m) {
+  const primary = getRequiredBackend(m);
+  const chain = m.fallbackChain.map((backendId) => {
+    const backend = VERIFIED_BACKEND_MODELS[backendId];
+    if (!backend) {
+      throw new Error(
+        `Curated model "${m.slug}" references unknown fallback backend "${backendId}".`
+      );
+    }
+    return backend;
+  });
+  const secondary = chain.find((backend) => backend.id !== primary.id);
+  const final = chain[chain.length - 1] ?? primary;
+  const requiredCapabilities = [];
+  if (m.category === "coding") {
+    requiredCapabilities.push("coding");
+  }
+  if (m.supportsNativeTools) {
+    requiredCapabilities.push("tool_calling");
+  }
+  if (m.supportsVision) {
+    requiredCapabilities.push("vision");
+  }
+  if (m.supportsReasoning) {
+    requiredCapabilities.push("reasoning");
+  }
   return {
-    general_intelligence: "supported",
-    reasoning: "supported",
-    deep_reasoning: "unknown",
-    mathematics: "unknown",
-    coding: "unknown",
-    agentic_coding: "unknown",
-    tool_calling: "supported",
-    function_calling: "supported",
-    vision: "unsupported",
-    image_understanding: "unsupported",
-    document_understanding: "unknown",
-    multilingual: "supported",
-    tamil_language: "unknown",
-    long_context: "unknown",
-    json_structured: "supported",
-    streaming: "supported",
-    low_latency: "supported",
-    complex_analysis: "unknown",
-    research: "unknown",
-    planning: "unknown",
-    instruction_following: "supported",
-    ...overrides
+    primaryBackend: primary.id,
+    secondaryBackend: secondary?.id,
+    finalFallback: final.id,
+    requiredCapabilities
   };
 }
-function resolveConsolidatedPolicy(m) {
-  const isCoding = m.category === "coding";
-  const isVision = m.category === "vision" || Boolean(m.supportsVision);
-  const isReasoning = m.category === "reasoning";
-  const isFast = m.category === "fast";
-  if (isCoding || m.recommendedForAgents) {
-    return {
-      primaryBackend: m.slug.includes("flash") || m.slug.includes("20b") ? "ovh-kepler/DeepSeek-V4.1-Flash-1017" : "ovh-kepler/Qwen3.5-397B-A17B",
-      secondaryBackend: "ovh-kepler/gpt-oss-120b",
-      finalFallback: "aihorde/koboldcpp/debug-Gemma-4-E2B-it-ARA-Abliterated.i1",
-      requiredCapabilities: m.supportsNativeTools ? ["tool_calling"] : []
-    };
-  }
-  if (isVision) {
-    return {
-      primaryBackend: "ovh-kepler/Qwen2.5-VL-72B-Instruct",
-      secondaryBackend: "ovh-kepler/DeepSeek-V4.1-Flash-1017",
-      finalFallback: "blockrun/nvidia/nemotron-3.5-lightning",
-      requiredCapabilities: ["vision"]
-    };
-  }
-  if (isReasoning) {
-    return {
-      primaryBackend: "ovh-kepler/Qwen3.5-397B-A17B",
-      secondaryBackend: "blockrun/nvidia/nemotron-3-ultra-550b",
-      finalFallback: "ovh-kepler/gpt-oss-120b",
-      requiredCapabilities: ["reasoning"]
-    };
-  }
-  if (isFast) {
-    return {
-      primaryBackend: "ovh-kepler/DeepSeek-V4.1-Flash-1017",
-      secondaryBackend: "ovh-kepler/gpt-oss-20b",
-      finalFallback: "blockrun/nvidia/nemotron-3.5-bolt",
-      requiredCapabilities: []
-    };
-  }
-  const primary = m.slug.includes("qwen3.8") ? "ovh-kepler/Qwen3.8-27B" : m.slug.includes("mistral") ? "ovh-kepler/Mistral-Small-3.2-24B-Instruct-2506" : "ovh-kepler/Meta-Llama-3_3-70B-Instruct";
+function deriveCapabilities(m, backend) {
+  const base = backend.capabilities;
   return {
-    primaryBackend: primary,
-    secondaryBackend: "ovh-kepler/Qwen3.8-27B",
-    finalFallback: "blockrun/nvidia/nemotron-3.5-lightning",
-    requiredCapabilities: []
+    general_intelligence: base.general_intelligence,
+    reasoning: m.supportsReasoning ? "supported" : "unsupported",
+    deep_reasoning: base.deep_reasoning,
+    mathematics: base.mathematics,
+    coding: base.coding,
+    agentic_coding: base.agentic_coding,
+    tool_calling: m.supportsNativeTools ? "supported" : "unsupported",
+    function_calling: m.supportsNativeTools ? "supported" : "unsupported",
+    vision: m.supportsVision ? "supported" : "unsupported",
+    image_understanding: m.supportsVision ? "supported" : "unsupported",
+    document_understanding: base.document_understanding,
+    multilingual: base.multilingual,
+    tamil_language: base.tamil_language,
+    long_context: m.contextWindow >= 2e5 ? "supported" : base.long_context,
+    json_structured: base.json_structured,
+    streaming: base.streaming,
+    low_latency: base.low_latency,
+    complex_analysis: base.complex_analysis,
+    research: base.research,
+    planning: base.planning,
+    instruction_following: base.instruction_following
   };
 }
-function generateProfiles(usdToInrRate = getUsdToInrRate()) {
-  return CURATED_MODELS.map((m) => {
+function generateProfiles(_usdToInrRate = getUsdToInrRate()) {
+  return CURATED_MODELS.map((m, index7) => {
+    const primary = getRequiredBackend(m);
     const isCoding = m.category === "coding";
     const isReasoning = m.category === "reasoning";
-    const isVision = m.category === "vision";
     const behavior = {
       reasoning_style: isReasoning ? "step_by_step" : "structured",
       answer_style: isCoding ? "code_first" : "clear_and_precise",
@@ -9441,32 +8914,20 @@ function generateProfiles(usdToInrRate = getUsdToInrRate()) {
       formatting: isCoding ? "code_focused" : "chat_assistant",
       uncertainty_handling: "transparent"
     };
-    const routingPolicy = resolveConsolidatedPolicy(m);
-    const capabilities = caps({
-      coding: isCoding ? "supported" : "unknown",
-      agentic_coding: isCoding && m.supportsNativeTools ? "supported" : "unknown",
-      tool_calling: m.supportsNativeTools ? "supported" : "unsupported",
-      function_calling: m.supportsNativeTools ? "supported" : "unsupported",
-      vision: m.supportsVision ? "supported" : "unsupported",
-      image_understanding: m.supportsVision ? "supported" : "unsupported",
-      reasoning: m.supportsReasoning ? "supported" : "unknown",
-      deep_reasoning: isReasoning ? "supported" : "unknown",
-      long_context: m.contextWindow >= 2e5 ? "supported" : "unknown",
-      streaming: m.supportsStreamingTools ? "supported" : "supported",
-      low_latency: m.category === "fast" ? "supported" : "unknown"
-    });
+    const routingPolicy = resolveRoutingPolicy(m);
+    const capabilities = deriveCapabilities(m, primary);
     const tags = [
       m.category,
       m.family.toLowerCase(),
-      ...m.recommendedForAgents ? ["agent-ready", "tools", "coding"] : [],
+      ...m.supportsNativeTools ? ["tools"] : [],
+      ...m.supportsVision ? ["vision"] : [],
+      ...m.supportsReasoning ? ["reasoning"] : [],
+      ...m.recommendedForAgents ? ["agent-ready", "coding"] : [],
       ...m.isFree ? ["free-tier", "1m-free-daily"] : []
     ];
-    const hasUsdPricing = m.pricing.usd.prompt > 0 || m.pricing.usd.completion > 0;
-    const hasInrPricing = m.pricing.inr.prompt > 0 || m.pricing.inr.completion > 0;
-    const pricingStatus = m.isFree || hasUsdPricing || hasInrPricing ? "approved" : "pricing_pending";
-    const inputInr = m.pricing.usd.prompt > 0 ? usdToPaise(m.pricing.usd.prompt, usdToInrRate) : m.pricing.inr.prompt;
-    const outputInr = m.pricing.usd.completion > 0 ? usdToPaise(m.pricing.usd.completion, usdToInrRate) : m.pricing.inr.completion;
-    const cachedInr = m.pricing.usd.cachedPrompt !== void 0 && m.pricing.usd.cachedPrompt > 0 ? usdToPaise(m.pricing.usd.cachedPrompt, usdToInrRate) : m.pricing.inr.cachedPrompt;
+    const hasUsdPricing = m.pricing.usd.prompt > 0 && m.pricing.usd.completion > 0;
+    const hasInrPricing = m.pricing.inr.prompt > 0 && m.pricing.inr.completion > 0;
+    const pricingStatus = hasUsdPricing && hasInrPricing ? "approved" : "pricing_pending";
     return {
       id: m.slug,
       canonicalModelId: m.slug,
@@ -9487,21 +8948,16 @@ function generateProfiles(usdToInrRate = getUsdToInrRate()) {
         cachedInputPerMillion: m.pricing.usd.cachedPrompt
       },
       customerPricingInr: {
-        inputPerMillion: inputInr,
-        outputPerMillion: outputInr,
-        cachedInputPerMillion: cachedInr
-      },
-      upstreamCostUsd: {
-        inputPerMillion: Number((m.pricing.usd.prompt * 0.7).toFixed(4)),
-        outputPerMillion: Number((m.pricing.usd.completion * 0.7).toFixed(4)),
-        cachedInputPerMillion: m.pricing.usd.cachedPrompt ? Number((m.pricing.usd.cachedPrompt * 0.7).toFixed(4)) : void 0
+        inputPerMillion: m.pricing.inr.prompt,
+        outputPerMillion: m.pricing.inr.completion,
+        cachedInputPerMillion: m.pricing.inr.cachedPrompt
       },
       capabilities,
       behavior,
       routingPolicy,
-      rank: m.recommendedForAgents ? 1 : 10,
-      popularity: m.isFree ? 1e4 : 9e3,
-      rating: 98,
+      rank: index7 + 1,
+      popularity: 0,
+      rating: 0,
       tags
     };
   });
@@ -10163,17 +9619,6 @@ var FallbackManager = class {
         reason: `Fell back from ${failure.backendId} (${failure.status}) to ${candidate.id}.`
       };
     }
-    const universal = BackendModelRegistry.get("prorouter/deepseek-v4.1-flash");
-    if (universal && failure.backendId !== universal.id) {
-      const universalMatch = CapabilityMatcher.match(universal, profile, {});
-      if (universalMatch.isCompatible) {
-        return {
-          action: "next_provider",
-          nextBackend: universal,
-          reason: `Guaranteed universal fallback to deepseek-v4.1-flash after upstream failure (${failure.status}: ${failure.message}).`
-        };
-      }
-    }
     return {
       action: "abort_error",
       reason: `All eligible backend fallbacks exhausted for profile ${profile.id}. Last error: ${failure.message}`
@@ -10185,16 +9630,14 @@ var FallbackManager = class {
   static buildChain(primary, profile) {
     const chain = [primary];
     const seenUpstreams = /* @__PURE__ */ new Set([primary.upstreamModelId]);
-    const seenProviders = /* @__PURE__ */ new Set([primary.provider]);
     if (profile.routingPolicy.secondaryBackend) {
       const secondary = BackendModelRegistry.get(profile.routingPolicy.secondaryBackend);
       if (secondary && secondary.id !== primary.id && !seenUpstreams.has(secondary.upstreamModelId)) {
         chain.push(secondary);
         seenUpstreams.add(secondary.upstreamModelId);
-        seenProviders.add(secondary.provider);
       }
     }
-    const finalFallback = BackendModelRegistry.get(profile.routingPolicy.finalFallback) || BackendModelRegistry.get("prorouter/deepseek-v4.1-flash");
+    const finalFallback = BackendModelRegistry.get(profile.routingPolicy.finalFallback);
     if (finalFallback && !chain.some((b) => b.id === finalFallback.id) && !seenUpstreams.has(finalFallback.upstreamModelId)) {
       chain.push(finalFallback);
       seenUpstreams.add(finalFallback.upstreamModelId);
@@ -10216,7 +9659,9 @@ var IntelligentModelRouter = class {
     };
   }
   /**
-   * Route an incoming user request to the optimal backend and fallback chain.
+   * Route an incoming user request to a backend within the requested model's
+   * own identity-compatible chain. Unknown models return null; they are never
+   * silently routed to an unrelated default model.
    */
   static route(requestedModel, req = {}) {
     this.totalRouted++;
@@ -10225,8 +9670,21 @@ var IntelligentModelRouter = class {
     trace.push(`incoming_model=${requestedModel}`);
     let profile = ModelProfileRegistry.get(cleanId);
     if (!profile) {
+      const curated = ModelAliasRegistry.resolve(cleanId);
+      if (curated) {
+        profile = ModelProfileRegistry.get(curated.slug);
+        if (profile) {
+          trace.push(`resolved_curated_alias=${curated.slug}`);
+        }
+      }
+    }
+    if (!profile) {
       const directBackend = BackendModelRegistry.get(cleanId);
       if (directBackend) {
+        if (!ProviderHealthMonitor.isAvailable(directBackend.id, directBackend.provider)) {
+          trace.push(`direct_backend_unavailable=${directBackend.id}`);
+          return null;
+        }
         trace.push(`direct_backend_match=${directBackend.id}`);
         return {
           profileId: directBackend.id,
@@ -10245,54 +9703,39 @@ var IntelligentModelRouter = class {
           trace
         };
       }
-      profile = ModelProfileRegistry.get("deepseek-v4.1-flash") || ModelProfileRegistry.getAll()[0];
-      trace.push(`profile_fallback_to_default=${profile.id}`);
-    } else {
-      trace.push(`resolved_profile=${profile.id} category=${profile.category}`);
+      trace.push(`unknown_model=${cleanId}`);
+      return null;
     }
-    let primaryBackend = BackendModelRegistry.get(profile.routingPolicy.primaryBackend);
-    if (primaryBackend) {
-      const match = CapabilityMatcher.match(primaryBackend, profile, req);
-      const isHealthy = ProviderHealthMonitor.isAvailable(primaryBackend.id, primaryBackend.provider);
-      if (!match.isCompatible || !isHealthy) {
-        trace.push(
-          `primary_${primaryBackend.id}_ineligible: compatible=${match.isCompatible} healthy=${isHealthy}`
-        );
-        primaryBackend = void 0;
+    trace.push(`resolved_profile=${profile.id} category=${profile.category}`);
+    const policyPrimary = BackendModelRegistry.get(profile.routingPolicy.primaryBackend);
+    if (!policyPrimary) {
+      trace.push(`missing_primary_backend=${profile.routingPolicy.primaryBackend}`);
+      return null;
+    }
+    const policyChain = FallbackManager.buildChain(policyPrimary, profile);
+    const selectedIndex = policyChain.findIndex((backend) => {
+      const match = CapabilityMatcher.match(backend, profile, req);
+      const healthy = ProviderHealthMonitor.isAvailable(backend.id, backend.provider);
+      if (!match.isCompatible) {
+        trace.push(`backend_incompatible=${backend.id}`);
+      } else if (!healthy) {
+        trace.push(`backend_unavailable=${backend.id}`);
       }
+      return match.isCompatible && healthy;
+    });
+    if (selectedIndex < 0) {
+      trace.push("no_eligible_backend_in_profile_chain");
+      return null;
     }
-    if (!primaryBackend) {
-      const compatibleBackends = BackendModelRegistry.findCompatible(
-        profile.routingPolicy.requiredCapabilities
-      );
-      const compatibleScored = compatibleBackends.map((b) => ({
-        backend: b,
-        match: CapabilityMatcher.match(b, profile, req),
-        healthy: ProviderHealthMonitor.isAvailable(b.id, b.provider)
-      })).filter((item) => item.match.isCompatible).sort((a, b) => {
-        if (a.healthy !== b.healthy) return a.healthy ? -1 : 1;
-        return b.match.score - a.match.score;
-      });
-      const healthyCandidate = compatibleScored.find((item) => item.healthy) ?? compatibleScored[0];
-      if (healthyCandidate) {
-        primaryBackend = healthyCandidate.backend;
-        trace.push(
-          `fallback_primary_selected=${primaryBackend.id} score=${healthyCandidate.match.score} healthy=${healthyCandidate.healthy}`
-        );
-      } else {
-        primaryBackend = BackendModelRegistry.get("prorouter/deepseek-v4.1-flash");
-        trace.push("ultimate_gateway_fallback_selected");
-      }
-    } else {
-      trace.push(`primary_selected=${primaryBackend.id}`);
-    }
-    const fallbackChain = FallbackManager.buildChain(primaryBackend, profile);
-    trace.push(`fallback_chain_length=${fallbackChain.length}`);
+    const orderedChain = selectedIndex === 0 ? policyChain : [...policyChain.slice(selectedIndex), ...policyChain.slice(0, selectedIndex)];
+    const primaryBackend = orderedChain[0];
+    trace.push(`primary_selected=${primaryBackend.id}`);
+    trace.push(`fallback_chain_length=${orderedChain.length}`);
     return {
       profileId: profile.id,
       profileName: profile.name,
       primary: primaryBackend,
-      fallbackChain,
+      fallbackChain: orderedChain,
       behavior: profile.behavior,
       trace
     };
@@ -10781,7 +10224,7 @@ async function getModelDetail(slug2) {
     })).sort((a, b) => a.priority - b.priority)
   };
 }
-function toModelDto(m, pricing, caps2, providerSlug, providerName, links, providerById, effective) {
+function toModelDto(m, pricing, caps, providerSlug, providerName, links, providerById, effective) {
   const servingLinks = links.filter((l) => l.status !== "disabled");
   const available = servingLinks.some((l) => {
     const p = providerById.get(l.providerId);
@@ -10794,15 +10237,15 @@ function toModelDto(m, pricing, caps2, providerSlug, providerName, links, provid
     currency: "INR"
   };
   const capabilities = {
-    modalities: caps2?.modalities ?? ["text"],
-    streaming: caps2?.streaming ?? true,
-    toolCalls: caps2?.toolCalls ?? false,
-    structuredOutputs: caps2?.structuredOutputs ?? false,
-    reasoning: caps2?.reasoning ?? false,
-    vision: caps2?.vision ?? false,
-    imageGeneration: caps2?.imageGeneration ?? false,
-    audio: caps2?.audio ?? false,
-    jsonMode: caps2?.jsonMode ?? true
+    modalities: caps?.modalities ?? ["text"],
+    streaming: caps?.streaming ?? true,
+    toolCalls: caps?.toolCalls ?? false,
+    structuredOutputs: caps?.structuredOutputs ?? false,
+    reasoning: caps?.reasoning ?? false,
+    vision: caps?.vision ?? false,
+    imageGeneration: caps?.imageGeneration ?? false,
+    audio: caps?.audio ?? false,
+    jsonMode: caps?.jsonMode ?? true
   };
   return {
     id: m.id,
@@ -11343,11 +10786,47 @@ async function* parseSse(body, options = {}) {
   }
 }
 
+// packages/providers/src/ids.ts
+import { randomBytes as randomBytes3 } from "node:crypto";
+function generateId(prefix, bytes = 12) {
+  const normalized = prefix.endsWith("_") ? prefix : `${prefix}_`;
+  return `${normalized}${randomBytes3(bytes).toString("hex")}`;
+}
+
 // packages/providers/src/openai.ts
 var KNOWN_SPECIAL_TOKENS_RE = /<[｜|](?:im_start|im_end|endoftext|end_of_text|eot_id|start_header_id|end_header_id|begin▁of▁sentence|end▁of▁sentence|begin_of_text|tool_calls?_section_(?:begin|end)|tool_call_(?:begin|end|argument_begin|argument_end)|assistant|system|user|thought|channel|pad|unk|bos|eos)[｜|]>/gi;
 function cleanSpecialTokens(text7) {
   if (!text7) return text7;
   return text7.replace(/(?:assistant)?<[｜|]channel[｜|]>[a-zA-Z0-9_-]*/gi, "").replace(/<\/?[｜|]DSML[｜|][^>\r\n]*>/gi, "").replace(/<\/?｜[^｜\r\n<>]{1,64}｜>/g, "").replace(/<\/?｜[^>\r\n]*>/g, "").replace(KNOWN_SPECIAL_TOKENS_RE, "");
+}
+function cleanToolArgumentArtifacts(text7) {
+  if (!text7) return text7;
+  return text7.replace(/(?:assistant)?<[｜|]channel[｜|]>[a-zA-Z0-9_-]*/gi, "").replace(/<\/?[｜|]DSML[｜|][^>\r\n]*>/gi, "");
+}
+function normalizeToolArguments(providerSlug, toolName, rawArgs, allowTruncated = false) {
+  if (rawArgs === void 0 || rawArgs === null) return "{}";
+  if (typeof rawArgs !== "string") return JSON.stringify(rawArgs);
+  const cleaned = cleanToolArgumentArtifacts(rawArgs);
+  if (cleaned.trim() === "") return "{}";
+  if (allowTruncated) return cleaned;
+  try {
+    JSON.parse(cleaned);
+  } catch {
+    throw new ProviderError(
+      providerSlug,
+      "invalid_tool_arguments",
+      `Tool "${toolName}" returned malformed JSON arguments`,
+      502,
+      true
+    );
+  }
+  return cleaned;
+}
+function resolveFinishReason(reason, hasToolCalls) {
+  if (reason === "length" || reason === "content_filter") return reason;
+  if (hasToolCalls) return "tool_calls";
+  if (reason === "tool_calls") return "stop";
+  return reason || "stop";
 }
 function isChannelTokenToolCall(name, optionsOrDeclared) {
   if (!name) return false;
@@ -11463,22 +10942,36 @@ var OpenAICompatibleAdapter = class {
       });
       if (!res.ok) await this.fail(res);
       const json = await res.json();
+      if (json.error && !json.choices?.length) {
+        throw new ProviderError(
+          this.providerSlug,
+          "upstream_error",
+          sanitizeUpstreamErrorMessage(json.error.message ?? "Upstream returned an error payload", 502),
+          502,
+          true
+        );
+      }
       const choice = json.choices?.[0];
       const content = cleanSpecialTokens(choice?.message?.content ?? "");
       const rawReasoning = choice?.message?.reasoning_content ?? choice?.message?.reasoning ?? choice?.message?.thinking;
       const reasoningContent = typeof rawReasoning === "string" && rawReasoning ? cleanSpecialTokens(rawReasoning) : void 0;
       const rawToolCalls = choice?.message?.tool_calls ?? [];
-      const toolCalls = rawToolCalls.filter((tc) => !isChannelTokenToolCall(tc.function?.name, { declaredToolNames })).map((tc, idx) => {
-        const rawArgs = tc.function?.arguments;
-        const normalizedArgs = typeof rawArgs === "string" ? cleanSpecialTokens(rawArgs) : rawArgs !== void 0 && rawArgs !== null ? JSON.stringify(rawArgs) : "{}";
+      const allowTruncatedArguments = choice?.finish_reason === "length" || choice?.finish_reason === "content_filter";
+      const toolCalls = rawToolCalls.filter((tc) => !isChannelTokenToolCall(tc.function?.name, { declaredToolNames })).map((tc) => {
+        const name = tc.function?.name ? cleanSpecialTokens(tc.function.name) : tc.function?.name;
         return {
           ...tc,
-          id: tc.id || `call_${idx}_${Date.now().toString(36)}`,
+          id: tc.id || generateId("call"),
           type: "function",
           function: {
             ...tc.function,
-            name: tc.function?.name ? cleanSpecialTokens(tc.function.name) : tc.function?.name,
-            arguments: normalizedArgs
+            name,
+            arguments: normalizeToolArguments(
+              this.providerSlug,
+              name ?? "unknown",
+              tc.function?.arguments,
+              allowTruncatedArguments
+            )
           }
         };
       });
@@ -11488,7 +10981,7 @@ var OpenAICompatibleAdapter = class {
         content,
         ...reasoningContent ? { reasoningContent } : {},
         toolCalls,
-        finishReason: toolCalls.length > 0 ? "tool_calls" : choice?.finish_reason ?? "stop",
+        finishReason: resolveFinishReason(choice?.finish_reason, toolCalls.length > 0),
         usage,
         usageSource,
         upstreamRequestId: json.id
@@ -11535,25 +11028,44 @@ var OpenAICompatibleAdapter = class {
       let finishReason = "stop";
       let sawToolCalls = false;
       const seenToolIndices = /* @__PURE__ */ new Map();
+      const suppressedToolIndices = /* @__PURE__ */ new Set();
+      const assembledToolArgs = /* @__PURE__ */ new Map();
       const fallbackIdToIndex = /* @__PURE__ */ new Map();
       let nextFallbackToolIndex = 0;
       let activeFallbackToolIndex = null;
+      let sawDone = false;
+      let sawFinishReason = false;
       for await (const data of parseSse(res.body, {
         idleTimeoutMs: this.streamIdleTimeoutMs,
         signal: controller.signal,
         onIdleTimeout: () => controller.abort()
       })) {
-        if (data === "[DONE]") break;
+        if (data === "[DONE]") {
+          sawDone = true;
+          break;
+        }
         let chunk;
         try {
           chunk = JSON.parse(data);
         } catch {
           continue;
         }
+        if (chunk.error) {
+          throw new ProviderError(
+            this.providerSlug,
+            "upstream_error",
+            sanitizeUpstreamErrorMessage(chunk.error.message ?? "Upstream returned an error payload", 502),
+            502,
+            true
+          );
+        }
         if (chunk.usage) usage = chunk.usage;
         const choice = chunk.choices?.[0];
         if (!choice) continue;
-        if (choice.finish_reason) finishReason = choice.finish_reason;
+        if (choice.finish_reason) {
+          finishReason = choice.finish_reason;
+          sawFinishReason = true;
+        }
         const delta = choice.delta;
         const reasoning = delta?.reasoning ?? delta?.reasoning_content ?? delta?.thinking;
         if (reasoning) yield { type: "reasoning_delta", text: reasoning };
@@ -11562,8 +11074,12 @@ var OpenAICompatibleAdapter = class {
           if (cleanedContent) yield { type: "delta", text: cleanedContent };
         }
         for (const tc of delta?.tool_calls ?? []) {
+          if (typeof tc.index === "number" && suppressedToolIndices.has(tc.index)) {
+            continue;
+          }
           const rawName = tc.function?.name;
           if (rawName && isChannelTokenToolCall(rawName, { declaredToolNames })) {
+            if (typeof tc.index === "number") suppressedToolIndices.add(tc.index);
             continue;
           }
           sawToolCalls = true;
@@ -11588,20 +11104,48 @@ var OpenAICompatibleAdapter = class {
             }
             tcIndex = activeFallbackToolIndex;
           }
-          let emitId = tc.id;
+          let emitId;
           if (!seenToolIndices.has(tcIndex)) {
-            const assigned = tc.id || `call_${tcIndex}_${Date.now().toString(36)}`;
+            const assigned = tc.id || generateId("call");
             seenToolIndices.set(tcIndex, assigned);
             emitId = assigned;
           }
           const cleanedName = rawName !== void 0 ? cleanSpecialTokens(rawName) : void 0;
           const rawArgs = tc.function?.arguments;
-          const argsStr = typeof rawArgs === "string" ? cleanSpecialTokens(rawArgs) : rawArgs !== void 0 && rawArgs !== null ? JSON.stringify(rawArgs) : void 0;
+          const argsStr = typeof rawArgs === "string" ? cleanToolArgumentArtifacts(rawArgs) : rawArgs !== void 0 && rawArgs !== null ? JSON.stringify(rawArgs) : void 0;
+          if (typeof argsStr === "string") {
+            assembledToolArgs.set(tcIndex, (assembledToolArgs.get(tcIndex) ?? "") + argsStr);
+          }
           yield { type: "tool_call_delta", index: tcIndex, id: emitId, name: cleanedName, arguments: argsStr };
         }
       }
+      if (!sawDone && !sawFinishReason && (sawToolCalls || assembledToolArgs.size > 0)) {
+        throw new ProviderError(
+          this.providerSlug,
+          "stream_interrupted",
+          "Upstream stream terminated before emitting finish_reason or [DONE]",
+          502,
+          true
+        );
+      }
+      if (finishReason !== "length" && finishReason !== "content_filter") {
+        for (const [index7, args] of assembledToolArgs) {
+          if (!args.trim()) continue;
+          try {
+            JSON.parse(args);
+          } catch {
+            throw new ProviderError(
+              this.providerSlug,
+              "invalid_tool_arguments",
+              `Tool call ${index7} returned malformed JSON arguments`,
+              502,
+              true
+            );
+          }
+        }
+      }
       if (usage) yield { type: "usage", usage, usageSource: "upstream" };
-      yield { type: "done", finishReason: sawToolCalls ? "tool_calls" : finishReason };
+      yield { type: "done", finishReason: resolveFinishReason(finishReason, sawToolCalls) };
     } catch (err) {
       if (err instanceof ProviderError) throw err;
       if (signal?.aborted) {
@@ -11643,7 +11187,7 @@ var OpenAICompatibleAdapter = class {
       const latencyMs = Date.now() - start;
       if (res.ok) return { available: true, latencyMs };
       if (res.status === 401 || res.status === 403) return { available: false, latencyMs, message: "Invalid or missing API key" };
-      if (res.status === 404) return { available: true, latencyMs, message: "Endpoint reachable (no /models)" };
+      if (res.status === 404) return { available: false, latencyMs, message: "Endpoint or models path not found" };
       return { available: false, latencyMs, message: `HTTP ${res.status}` };
     } catch (err) {
       return { available: false, latencyMs: Date.now() - start, message: err.message };
@@ -11967,13 +11511,20 @@ ${msg.content}`;
       res.status === 429 ? "rate_limited" : res.status >= 500 ? "server_error" : "request_rejected",
       sanitizeUpstreamErrorMessage(detail, res.status),
       res.status,
-      res.status === 429 || res.status >= 500 || res.status === 401 || res.status === 403
+      res.status === 429 || res.status >= 500 || res.status === 400 || res.status === 401 || res.status === 402 || res.status === 403 || res.status === 404 || res.status === 408
     );
   }
   static mapStopReason(reason) {
     if (reason === "tool_use") return "tool_calls";
     if (reason === "max_tokens") return "length";
+    if (reason === "refusal") return "content_filter";
+    if (reason === "pause_turn") return "pause_turn";
     return "stop";
+  }
+  static resolveFinishReason(reason, hasToolCalls) {
+    if (reason === "length" || reason === "content_filter" || reason === "pause_turn") return reason;
+    if (hasToolCalls || reason === "tool_calls") return "tool_calls";
+    return reason === "stop" ? "stop" : reason;
   }
   async chat(params, signal) {
     if (signal?.aborted) {
@@ -11994,8 +11545,8 @@ ${msg.content}`;
       const json = await res.json();
       const text7 = (json.content ?? []).filter((b) => b.type === "text").map((b) => b.text ?? "").join("");
       const thinkingText = (json.content ?? []).filter((b) => b.type === "thinking").map((b) => b.thinking ?? "").join("");
-      const toolCalls = (json.content ?? []).filter((b) => b.type === "tool_use").map((b, i) => ({
-        id: b.id ?? `toolu_${i}`,
+      const toolCalls = (json.content ?? []).filter((b) => b.type === "tool_use").map((b) => ({
+        id: b.id ?? generateId("toolu"),
         type: "function",
         function: {
           name: b.name ?? "",
@@ -12020,7 +11571,7 @@ ${msg.content}`;
         content: text7,
         ...thinkingText ? { reasoningContent: thinkingText } : {},
         toolCalls,
-        finishReason: _AnthropicAdapter.mapStopReason(json.stop_reason),
+        finishReason: json.stop_reason ? _AnthropicAdapter.mapStopReason(json.stop_reason) : toolCalls.length > 0 ? "tool_calls" : "stop",
         usage,
         usageSource,
         upstreamRequestId: json.id
@@ -12102,7 +11653,7 @@ ${msg.content}`;
             yield {
               type: "tool_call_delta",
               index: tcIdx,
-              id: block.id ?? `toolu_${tcIdx}`,
+              id: block.id ?? generateId("toolu"),
               name: block.name,
               arguments: hasInitialInput ? JSON.stringify(block.input) : ""
             };
@@ -12153,7 +11704,10 @@ ${msg.content}`;
           usageSource: "upstream"
         };
       }
-      yield { type: "done", finishReason: sawToolUse && finishReason === "stop" ? "tool_calls" : finishReason };
+      yield {
+        type: "done",
+        finishReason: _AnthropicAdapter.resolveFinishReason(finishReason, sawToolUse)
+      };
     } catch (err) {
       if (err instanceof ProviderError) throw err;
       if (signal?.aborted) {
@@ -12193,7 +11747,7 @@ ${msg.content}`;
       const latencyMs = Date.now() - start;
       if (res.ok) return { available: true, latencyMs };
       if (res.status === 401) return { available: false, latencyMs, message: "Invalid API key" };
-      if (res.status === 404) return { available: true, latencyMs, message: "Endpoint reachable" };
+      if (res.status === 404) return { available: false, latencyMs, message: "Endpoint or models path not found" };
       return { available: false, latencyMs, message: `HTTP ${res.status}` };
     } catch (err) {
       return { available: false, latencyMs: Date.now() - start, message: sanitizeUpstreamErrorMessage(err.message) };
@@ -12739,7 +12293,7 @@ async function settleGatewayBilling(state2, params) {
 }
 
 // apps/api/src/lib/responses-translator.ts
-import { randomBytes as randomBytes3 } from "node:crypto";
+import { randomBytes as randomBytes4 } from "node:crypto";
 function convertResponsesPayloadToChat(rawBody) {
   const out = { ...rawBody };
   if (!Array.isArray(out.messages)) {
@@ -12771,7 +12325,7 @@ function convertResponsesPayloadToChat(rawBody) {
           continue;
         }
         if (item.type === "function_call") {
-          const callId = item.call_id || item.id || `call_${randomBytes3(6).toString("hex")}`;
+          const callId = item.call_id || item.id || `call_${randomBytes4(6).toString("hex")}`;
           pendingAssistantToolCalls.push({
             id: callId,
             type: "function",
@@ -12862,13 +12416,13 @@ var ChatSseToResponsesTranslator = class {
   }
   write;
   requestedModel;
-  responseId = `resp_${randomBytes3(10).toString("hex")}`;
-  msgItemId = `msg_${randomBytes3(8).toString("hex")}`;
+  responseId = `resp_${randomBytes4(10).toString("hex")}`;
+  msgItemId = `msg_${randomBytes4(8).toString("hex")}`;
   createdAt = Math.floor(Date.now() / 1e3);
   baseResponse;
   buffer = "";
   reasoningAdded = false;
-  reasoningItemId = `rs_${randomBytes3(8).toString("hex")}`;
+  reasoningItemId = `rs_${randomBytes4(8).toString("hex")}`;
   reasoningOutputIndex = 0;
   fullReasoning = "";
   messageAdded = false;
@@ -12877,6 +12431,7 @@ var ChatSseToResponsesTranslator = class {
   nextOutputIndex = 0;
   toolItems = /* @__PURE__ */ new Map();
   finalUsage = null;
+  finishReason = null;
   streamError = null;
   finished = false;
   emit(event, data) {
@@ -12915,6 +12470,9 @@ data: ${JSON.stringify({ type: event, ...data })}
       this.finalUsage = chunk.usage;
     }
     const choice = chunk.choices?.[0];
+    if (choice && typeof choice.finish_reason === "string") {
+      this.finishReason = choice.finish_reason;
+    }
     const delta = choice?.delta;
     if (!delta) return;
     const reasoningDelta = typeof delta.reasoning_content === "string" ? delta.reasoning_content : typeof delta.reasoning === "string" ? delta.reasoning : "";
@@ -12980,8 +12538,8 @@ data: ${JSON.stringify({ type: event, ...data })}
         const tcIdx = typeof tc.index === "number" ? tc.index : 0;
         let state2 = this.toolItems.get(tcIdx);
         if (!state2) {
-          const itemId = `fc_${randomBytes3(8).toString("hex")}`;
-          const callId = tc.id || `call_${tcIdx}_${randomBytes3(4).toString("hex")}`;
+          const itemId = `fc_${randomBytes4(8).toString("hex")}`;
+          const callId = tc.id || `call_${tcIdx}_${randomBytes4(4).toString("hex")}`;
           const fnName = tc.function?.name || "tool";
           const outIdx = this.nextOutputIndex++;
           state2 = {
@@ -13037,6 +12595,9 @@ data: ${JSON.stringify({ type: event, ...data })}
       });
       return;
     }
+    const incomplete = this.finishReason === "length" || this.finishReason === "content_filter";
+    const incompleteReason = this.finishReason === "length" ? "max_output_tokens" : this.finishReason === "content_filter" ? "content_filter" : null;
+    const itemStatus = incomplete ? "incomplete" : "completed";
     const orderedOutput = [];
     if (this.reasoningAdded) {
       this.emit("response.reasoning_summary_text.done", {
@@ -13054,7 +12615,7 @@ data: ${JSON.stringify({ type: event, ...data })}
       const completedReasoning = {
         id: this.reasoningItemId,
         type: "reasoning",
-        status: "completed",
+        status: itemStatus,
         summary: [{ type: "summary_text", text: this.fullReasoning }]
       };
       this.emit("response.output_item.done", {
@@ -13079,7 +12640,7 @@ data: ${JSON.stringify({ type: event, ...data })}
       const completedMsg = {
         id: this.msgItemId,
         type: "message",
-        status: "completed",
+        status: itemStatus,
         role: "assistant",
         content: [{ type: "output_text", text: this.fullText, annotations: [] }]
       };
@@ -13090,7 +12651,7 @@ data: ${JSON.stringify({ type: event, ...data })}
       orderedOutput.push({ index: this.messageOutputIndex, item: completedMsg });
     }
     for (const state2 of this.toolItems.values()) {
-      const argsFinal = state2.arguments || "{}";
+      const argsFinal = incomplete ? state2.arguments : state2.arguments || "{}";
       this.emit("response.function_call_arguments.done", {
         item_id: state2.itemId,
         output_index: state2.outputIndex,
@@ -13102,7 +12663,7 @@ data: ${JSON.stringify({ type: event, ...data })}
         type: "function_call",
         name: state2.name,
         arguments: argsFinal,
-        status: "completed"
+        status: itemStatus
       };
       this.emit("response.output_item.done", {
         output_index: state2.outputIndex,
@@ -13115,78 +12676,114 @@ data: ${JSON.stringify({ type: event, ...data })}
     const promptTokens = Number(this.finalUsage?.prompt_tokens ?? 0);
     const completionTokens = Number(this.finalUsage?.completion_tokens ?? 0);
     const totalTokens = Number(this.finalUsage?.total_tokens ?? promptTokens + completionTokens);
-    this.emit("response.completed", {
+    const usage = {
+      input_tokens: promptTokens,
+      output_tokens: completionTokens,
+      total_tokens: totalTokens
+    };
+    const promptDetails = this.finalUsage?.prompt_tokens_details;
+    if (promptDetails && typeof promptDetails === "object") {
+      usage.input_tokens_details = {
+        cached_tokens: Number(promptDetails.cached_tokens ?? 0)
+      };
+    }
+    const completionDetails = this.finalUsage?.completion_tokens_details;
+    if (completionDetails && typeof completionDetails === "object") {
+      usage.output_tokens_details = {
+        reasoning_tokens: Number(completionDetails.reasoning_tokens ?? 0)
+      };
+    }
+    this.emit(incomplete ? "response.incomplete" : "response.completed", {
       response: {
         id: this.responseId,
         object: "response",
         created_at: this.createdAt,
         model: this.requestedModel,
-        status: "completed",
+        status: incomplete ? "incomplete" : "completed",
         output: finalOutput,
         output_text: this.fullText,
-        usage: {
-          input_tokens: promptTokens,
-          output_tokens: completionTokens,
-          total_tokens: totalTokens,
-          prompt_tokens: promptTokens,
-          completion_tokens: completionTokens
-        }
+        ...incompleteReason ? { incomplete_details: { reason: incompleteReason } } : {},
+        usage
       }
     });
   }
 };
 function buildNonStreamingResponseObject(chatJson, fallbackId) {
-  const msg = chatJson?.choices?.[0]?.message || {};
+  const choice = chatJson?.choices?.[0] || {};
+  const msg = choice?.message || {};
   const outputText = typeof msg.content === "string" ? msg.content : "";
   const reasoningText = typeof msg.reasoning_content === "string" ? msg.reasoning_content : typeof msg.reasoning === "string" ? msg.reasoning : "";
+  const finishReason = typeof choice?.finish_reason === "string" ? choice.finish_reason : "stop";
+  const incomplete = finishReason === "length" || finishReason === "content_filter";
+  const incompleteReason = finishReason === "length" ? "max_output_tokens" : finishReason === "content_filter" ? "content_filter" : null;
+  const itemStatus = incomplete ? "incomplete" : "completed";
+  const baseId = String(chatJson?.id || fallbackId).replace(/^req_/, "").replace(/^resp_/, "");
   const outputItems = [];
   if (reasoningText) {
     outputItems.push({
-      id: "rs_" + String(chatJson.id || fallbackId).replace(/^req_/, ""),
+      id: `rs_${baseId}`,
       type: "reasoning",
-      status: "completed",
+      status: itemStatus,
       summary: [{ type: "summary_text", text: reasoningText }]
     });
   }
   if (outputText) {
     outputItems.push({
-      id: "msg_" + String(chatJson.id || fallbackId).replace(/^req_/, ""),
+      id: `msg_${baseId}`,
       type: "message",
-      status: "completed",
+      status: itemStatus,
       role: msg.role || "assistant",
       content: [{ type: "output_text", text: outputText, annotations: [] }]
     });
   }
   if (Array.isArray(msg.tool_calls)) {
     for (const tc of msg.tool_calls) {
+      const callId = tc?.id || `call_${randomBytes4(8).toString("hex")}`;
+      const rawArgs = tc?.function?.arguments;
+      const args = typeof rawArgs === "string" ? rawArgs : rawArgs ? JSON.stringify(rawArgs) : "{}";
       outputItems.push({
-        id: tc.id || `call_${randomBytes3(4).toString("hex")}`,
-        call_id: tc.id || `call_${randomBytes3(4).toString("hex")}`,
+        id: `fc_${randomBytes4(8).toString("hex")}`,
+        call_id: callId,
         type: "function_call",
-        name: tc.function?.name || "tool",
-        arguments: tc.function?.arguments || "{}",
-        status: "completed"
+        name: tc?.function?.name || "tool",
+        arguments: args,
+        status: itemStatus
       });
     }
   }
-  const usage = chatJson.usage || {};
-  const promptTokens = usage.prompt_tokens || 0;
-  const completionTokens = usage.completion_tokens || 0;
-  return {
-    ...chatJson,
-    id: "resp_" + String(chatJson.id || fallbackId).replace(/^req_/, ""),
+  const usageRaw = chatJson?.usage || {};
+  const promptTokens = Number(usageRaw.prompt_tokens ?? 0);
+  const completionTokens = Number(usageRaw.completion_tokens ?? 0);
+  const totalTokens = Number(usageRaw.total_tokens ?? promptTokens + completionTokens);
+  const usage = {
+    total_tokens: totalTokens,
+    input_tokens: promptTokens,
+    output_tokens: completionTokens
+  };
+  if (usageRaw.prompt_tokens_details && typeof usageRaw.prompt_tokens_details === "object") {
+    usage.input_tokens_details = {
+      cached_tokens: Number(usageRaw.prompt_tokens_details.cached_tokens ?? 0)
+    };
+  }
+  if (usageRaw.completion_tokens_details && typeof usageRaw.completion_tokens_details === "object") {
+    usage.output_tokens_details = {
+      reasoning_tokens: Number(usageRaw.completion_tokens_details.reasoning_tokens ?? 0)
+    };
+  }
+  const response = {
+    id: `resp_${baseId}`,
     object: "response",
-    status: "completed",
+    created_at: Number(chatJson?.created) || Math.floor(Date.now() / 1e3),
+    model: typeof chatJson?.model === "string" ? chatJson.model : "",
+    status: incomplete ? "incomplete" : "completed",
     output: outputItems,
     output_text: outputText,
-    usage: {
-      total_tokens: usage.total_tokens || promptTokens + completionTokens,
-      input_tokens: promptTokens,
-      output_tokens: completionTokens,
-      prompt_tokens: promptTokens,
-      completion_tokens: completionTokens
-    }
+    usage
   };
+  if (incompleteReason) {
+    response.incomplete_details = { reason: incompleteReason };
+  }
+  return response;
 }
 
 // apps/api/src/lib/queue.ts
@@ -13561,7 +13158,7 @@ async function hydrateCandidates(modelId, forcedProvider, requirements) {
         requiresTools: requirements?.tools,
         requiresReasoning: requirements?.reasoning
       });
-      const chain = [decision.primary, ...decision.fallbackChain];
+      const chain = decision?.fallbackChain ?? [];
       const allProviders = await db2.select().from(providers);
       const providerBySlug = new Map(allProviders.map((p) => [p.slug, p]));
       const dynamicCandidates = [];
@@ -14082,7 +13679,7 @@ async function resolveAutoModel(hints) {
   const links = await db2.select().from(modelProviders);
   const providerRows = await db2.select().from(providers);
   const providerById = new Map(providerRows.map((p) => [p.id, p]));
-  const options = all.map(({ model, caps: caps2 }) => {
+  const options = all.map(({ model, caps }) => {
     const modelLinks = links.filter((l) => l.modelId === model.id);
     const available = modelLinks.some((l) => l.status === "active" && providerById.get(l.providerId)?.status === "active");
     return {
@@ -14091,8 +13688,8 @@ async function resolveAutoModel(hints) {
       isFree: model.isFree,
       rank: model.rank,
       popularity: model.popularity,
-      reasoning: caps2?.reasoning ?? false,
-      toolCalls: caps2?.toolCalls ?? false,
+      reasoning: caps?.reasoning ?? false,
+      toolCalls: caps?.toolCalls ?? false,
       available
     };
   });
@@ -14218,7 +13815,7 @@ function filterNonStreamingToolCalls(toolCalls, declaredToolNames) {
 }
 
 // apps/api/src/routes/chat.ts
-import { randomBytes as randomBytes4 } from "node:crypto";
+import { randomBytes as randomBytes5 } from "node:crypto";
 var bodySchema = z3.looseObject({
   model: z3.string().min(1),
   messages: z3.array(z3.looseObject({ role: z3.string() })).min(1).max(500),
@@ -14245,14 +13842,14 @@ var bodySchema = z3.looseObject({
   n: z3.number().int().positive().optional()
 });
 function newRequestId() {
-  return `req_${randomBytes4(12).toString("hex")}`;
+  return `req_${randomBytes5(12).toString("hex")}`;
 }
 async function chatRoutes(app) {
   app.get("/v1/models", async (_request, reply) => {
     const catalog = await listModels({ limit: 1e3, sort: "popularity" });
     const data = catalog.items.map((model) => {
-      const caps2 = model.capabilities;
-      const toolCalling = Boolean(caps2?.toolCalls);
+      const caps = model.capabilities;
+      const toolCalling = Boolean(caps?.toolCalls);
       const supportedParams = [
         ...toolCalling ? ["tools", "tool_choice", "parallel_tool_calls"] : [],
         "temperature",
@@ -14276,10 +13873,10 @@ async function chatRoutes(app) {
         capabilities: {
           tool_calls: toolCalling,
           function_calling: toolCalling,
-          streaming: Boolean(caps2?.streaming ?? true),
-          reasoning: Boolean(caps2?.reasoning),
-          vision: Boolean(caps2?.vision),
-          structured_outputs: Boolean(caps2?.structuredOutputs)
+          streaming: Boolean(caps?.streaming ?? true),
+          reasoning: Boolean(caps?.reasoning),
+          vision: Boolean(caps?.vision),
+          structured_outputs: Boolean(caps?.structuredOutputs)
         }
       };
     });
@@ -14335,8 +13932,8 @@ async function chatRoutes(app) {
       });
     }
     const model = detail.model;
-    const caps2 = model.capabilities;
-    const toolCalling = Boolean(caps2?.toolCalls);
+    const caps = model.capabilities;
+    const toolCalling = Boolean(caps?.toolCalls);
     reply.header("Access-Control-Allow-Origin", "*");
     return reply.send({
       id: model.slug,
@@ -14360,10 +13957,10 @@ async function chatRoutes(app) {
       capabilities: {
         tool_calls: toolCalling,
         function_calling: toolCalling,
-        streaming: Boolean(caps2?.streaming ?? true),
-        reasoning: Boolean(caps2?.reasoning),
-        vision: Boolean(caps2?.vision),
-        structured_outputs: Boolean(caps2?.structuredOutputs)
+        streaming: Boolean(caps?.streaming ?? true),
+        reasoning: Boolean(caps?.reasoning),
+        vision: Boolean(caps?.vision),
+        structured_outputs: Boolean(caps?.structuredOutputs)
       }
     });
   });
@@ -14696,7 +14293,7 @@ async function chatRoutes(app) {
             const profile = ModelProfileRegistry.get(slug2);
             let base = isAgentRequest ? result.content : sanitizeModelOutput(result.content, ctx.model.name);
             if (!base && extractedText) base = extractedText;
-            if (profile) base = ModelBehaviorEngine.sanitizeOutput(base, profile);
+            if (!isAgentRequest && profile) base = ModelBehaviorEngine.sanitizeOutput(base, profile);
             return base;
           })();
           app.log.info({
@@ -14846,18 +14443,18 @@ async function chatRoutes(app) {
                 ensureRoleAnnouncement();
                 const profile = ModelProfileRegistry.get(slug2);
                 let sanitizedText = isAgentRequest ? ev.text : sanitizeModelOutput(ev.text, ctx.model.name);
-                if (profile) sanitizedText = ModelBehaviorEngine.sanitizeOutput(sanitizedText, profile);
+                if (!isAgentRequest && profile) sanitizedText = ModelBehaviorEngine.sanitizeOutput(sanitizedText, profile);
                 contentSoFar += sanitizedText;
                 write(oaiChunk({ content: sanitizedText }));
               } else if (ev.type === "reasoning_delta") {
                 ensureRoleAnnouncement();
                 const profile = ModelProfileRegistry.get(slug2);
                 let sanitizedReasoning = isAgentRequest ? ev.text : sanitizeModelOutput(ev.text, ctx.model.name);
-                if (profile) sanitizedReasoning = ModelBehaviorEngine.sanitizeOutput(sanitizedReasoning, profile);
+                if (!isAgentRequest && profile) sanitizedReasoning = ModelBehaviorEngine.sanitizeOutput(sanitizedReasoning, profile);
                 write(oaiChunk({ reasoning_content: sanitizedReasoning }));
               } else if (ev.type === "tool_call_delta") {
                 const tcIdx = typeof ev.index === "number" ? ev.index : 0;
-                const cleanedArgs = ev.arguments !== void 0 ? cleanSpecialTokens(ev.arguments) : void 0;
+                const cleanedArgs = ev.arguments !== void 0 ? cleanToolArgumentArtifacts(ev.arguments) : void 0;
                 if (ev.name !== void 0) {
                   const cleanedName = cleanSpecialTokens(ev.name);
                   if (isChannelTokenToolCall(ev.name, { declaredToolNames }) || isChannelTokenToolCall(cleanedName, { declaredToolNames })) {
@@ -15237,7 +14834,7 @@ async function chatRoutes(app) {
 // apps/api/src/routes/messages.ts
 import { z as z4 } from "zod";
 import { eq as eq15, sql as sql13 } from "drizzle-orm";
-import { randomBytes as randomBytes5 } from "node:crypto";
+import { randomBytes as randomBytes6 } from "node:crypto";
 var anthropicBodySchema = z4.looseObject({
   model: z4.string().min(1),
   messages: z4.array(z4.unknown()).min(1).max(500),
@@ -15251,7 +14848,7 @@ var anthropicBodySchema = z4.looseObject({
   tool_choice: z4.unknown().optional()
 });
 function newRequestId2() {
-  return `req_${randomBytes5(12).toString("hex")}`;
+  return `req_${randomBytes6(12).toString("hex")}`;
 }
 function convertAnthropicToolsToOpenAI(tools) {
   if (!Array.isArray(tools) || tools.length === 0) return void 0;
@@ -15312,7 +14909,7 @@ function convertAnthropicMessagesToCanonical(messages2, system) {
           if (url) contentParts.push({ type: "image_url", image_url: { url } });
         } else if (block.type === "tool_use") {
           toolCalls.push({
-            id: block.id || `toolu_${randomBytes5(8).toString("hex")}`,
+            id: block.id || `toolu_${randomBytes6(8).toString("hex")}`,
             type: "function",
             function: {
               name: block.name,
@@ -15675,7 +15272,7 @@ var messagesRoutes = async (app) => {
           }
           contentBlocks.push({
             type: "tool_use",
-            id: tc.id || `toolu_${randomBytes5(8).toString("hex")}`,
+            id: tc.id || `toolu_${randomBytes6(8).toString("hex")}`,
             name: tc.function?.name || "tool",
             input: parsedInput
           });
@@ -15778,7 +15375,7 @@ data: ${JSON.stringify(data)}
         const resolvedName = toolName || "tool";
         const toolBlock = {
           blockIndex,
-          id: id || `toolu_${randomBytes5(8).toString("hex")}`,
+          id: id || `toolu_${randomBytes6(8).toString("hex")}`,
           name: resolvedName
         };
         toolBlocks.set(tcIndex, toolBlock);
@@ -15884,7 +15481,7 @@ data: ${JSON.stringify(data)}
             }
           } else if (ev.type === "tool_call_delta") {
             const tcIndex = typeof ev.index === "number" ? ev.index : 0;
-            const cleanedArgs = ev.arguments !== void 0 ? cleanSpecialTokens(ev.arguments) : void 0;
+            const cleanedArgs = ev.arguments !== void 0 ? cleanToolArgumentArtifacts(ev.arguments) : void 0;
             if (ev.name !== void 0) {
               const cleanedName = cleanSpecialTokens(ev.name);
               if (isChannelTokenToolCall(ev.name, { declaredToolNames }) || isChannelTokenToolCall(cleanedName, { declaredToolNames })) {
@@ -19698,7 +19295,7 @@ data: ${JSON.stringify({
 }
 
 // apps/api/src/app.ts
-import { randomBytes as randomBytes6 } from "node:crypto";
+import { randomBytes as randomBytes7 } from "node:crypto";
 function getExplicitAllowedOrigins() {
   const base = [
     ...env.corsAllowedOrigins,
@@ -19780,7 +19377,7 @@ async function buildApp() {
   });
   app.addHook("onRequest", async (request, reply) => {
     const incoming = request.headers["x-request-id"];
-    const rid = typeof incoming === "string" && /^[\w-]{8,64}$/.test(incoming) ? incoming : `req_${randomBytes6(12).toString("hex")}`;
+    const rid = typeof incoming === "string" && /^[\w-]{8,64}$/.test(incoming) ? incoming : `req_${randomBytes7(12).toString("hex")}`;
     request.requestId = rid;
     reply.header("x-request-id", rid);
   });

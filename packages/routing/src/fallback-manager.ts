@@ -93,19 +93,6 @@ export class FallbackManager {
       };
     }
 
-    // 6. Guaranteed Universal Fallback: deepseek-v4.1-flash as the ultimate last resort (when modality-compatible)
-    const universal = BackendModelRegistry.get("prorouter/deepseek-v4.1-flash");
-    if (universal && failure.backendId !== universal.id) {
-      const universalMatch = CapabilityMatcher.match(universal, profile, {});
-      if (universalMatch.isCompatible) {
-        return {
-          action: "next_provider",
-          nextBackend: universal,
-          reason: `Guaranteed universal fallback to deepseek-v4.1-flash after upstream failure (${failure.status}: ${failure.message}).`,
-        };
-      }
-    }
-
     // No eligible backends remaining in fallback chain
     return {
       action: "abort_error",
@@ -122,9 +109,7 @@ export class FallbackManager {
   ): BackendModel[] {
     const chain: BackendModel[] = [primary];
     const seenUpstreams = new Set<string>([primary.upstreamModelId]);
-    const seenProviders = new Set<string>([primary.provider]);
 
-    // 1. Add secondary backend if configured and distinct
     if (profile.routingPolicy.secondaryBackend) {
       const secondary = BackendModelRegistry.get(profile.routingPolicy.secondaryBackend);
       if (
@@ -134,13 +119,10 @@ export class FallbackManager {
       ) {
         chain.push(secondary);
         seenUpstreams.add(secondary.upstreamModelId);
-        seenProviders.add(secondary.provider);
       }
     }
 
-    // 2. Add final fallback gateway backend
-    const finalFallback = BackendModelRegistry.get(profile.routingPolicy.finalFallback) ||
-      BackendModelRegistry.get("prorouter/deepseek-v4.1-flash");
+    const finalFallback = BackendModelRegistry.get(profile.routingPolicy.finalFallback);
 
     if (
       finalFallback &&

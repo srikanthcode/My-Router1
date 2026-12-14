@@ -197,7 +197,7 @@ describe("Coding Agent v2 Reliability & Fallback Regressions", () => {
   it("includes live multi-provider tool backends in ModelAliasRegistry fallback chains", () => {
     const resolved = ModelAliasRegistry.resolveToBackend("deepseek-v4.1-flash");
     const ids = resolved.fallbackChain.map((b) => b.id);
-    expect(ids).toContain("requesty/nemotron-3.5-lightning-30b-a3b");
-    expect(ids).toContain("nabh/gpt-oss-20b");
+    expect(ids).toContain("prorouter/deepseek-v4.1-flash");
+    expect(ids).toContain("ovh-kepler/DeepSeek-V4.1-Flash-1017");
   });
 });

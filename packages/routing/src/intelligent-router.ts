@@ -7,7 +7,7 @@ import type {
 import { BackendModelRegistry } from "./backend-registry.js";
 import { CapabilityMatcher } from "./capability-matcher.js";
 import { FallbackManager } from "./fallback-manager.js";
-import { ModelBehaviorEngine } from "./behavior-engine.js";
+import { ModelAliasRegistry } from "./model-alias-registry.js";
 import { ModelProfileRegistry } from "./profile-registry.js";
 import { ProviderHealthMonitor } from "./health-monitor.js";
 
@@ -28,27 +28,41 @@ export class IntelligentModelRouter {
     };
   }
   /**
-   * Route an incoming user request to the optimal backend and fallback chain.
+   * Route an incoming user request to a backend within the requested model's
+   * own identity-compatible chain. Unknown models return null; they are never
+   * silently routed to an unrelated default model.
    */
   public static route(
-    // track routing count
-    
     requestedModel: string,
     req: UserRequestRequirements = {}
-  ): IntelligentRouteDecision {
+  ): IntelligentRouteDecision | null {
     this.totalRouted++;
     const trace: string[] = [];
     const cleanId = requestedModel.toLowerCase().trim();
     trace.push(`incoming_model=${requestedModel}`);
 
-    // 1. Resolve frontend profile
+    // 1. Resolve the exact frontend profile, then an exact curated alias.
     let profile = ModelProfileRegistry.get(cleanId);
 
-    // Fallback resolution for model slugs or aliases
     if (!profile) {
-      // Check if it's an existing backend model requested directly
+      const curated = ModelAliasRegistry.resolve(cleanId);
+      if (curated) {
+        profile = ModelProfileRegistry.get(curated.slug);
+        if (profile) {
+          trace.push(`resolved_curated_alias=${curated.slug}`);
+        }
+      }
+    }
+
+    // 2. An exact backend ID may be requested directly, but only if that
+    // backend is currently available. No cross-model substitution.
+    if (!profile) {
       const directBackend = BackendModelRegistry.get(cleanId);
       if (directBackend) {
+        if (!ProviderHealthMonitor.isAvailable(directBackend.id, directBackend.provider)) {
+          trace.push(`direct_backend_unavailable=${directBackend.id}`);
+          return null;
+        }
         trace.push(`direct_backend_match=${directBackend.id}`);
         return {
           profileId: directBackend.id,
@@ -68,72 +82,54 @@ export class IntelligentModelRouter {
         };
       }
 
-      // Default to standard general-purpose profile
-      profile = ModelProfileRegistry.get("deepseek-v4.1-flash") || ModelProfileRegistry.getAll()[0]!;
-      trace.push(`profile_fallback_to_default=${profile.id}`);
-    } else {
-      trace.push(`resolved_profile=${profile.id} category=${profile.category}`);
+      trace.push(`unknown_model=${cleanId}`);
+      return null;
     }
 
-    // 2. Select primary backend
-    let primaryBackend = BackendModelRegistry.get(profile.routingPolicy.primaryBackend);
+    trace.push(`resolved_profile=${profile.id} category=${profile.category}`);
 
-    // Check if primary backend is available and compatible with request requirements
-    if (primaryBackend) {
-      const match = CapabilityMatcher.match(primaryBackend, profile, req);
-      const isHealthy = ProviderHealthMonitor.isAvailable(primaryBackend.id, primaryBackend.provider);
+    // 3. Build the profile's identity-compatible chain. Only these backends
+    // are eligible; there is no global compatible-model fallback.
+    const policyPrimary = BackendModelRegistry.get(profile.routingPolicy.primaryBackend);
+    if (!policyPrimary) {
+      trace.push(`missing_primary_backend=${profile.routingPolicy.primaryBackend}`);
+      return null;
+    }
 
-      if (!match.isCompatible || !isHealthy) {
-        trace.push(
-          `primary_${primaryBackend.id}_ineligible: compatible=${match.isCompatible} healthy=${isHealthy}`
-        );
-        primaryBackend = undefined;
+    const policyChain = FallbackManager.buildChain(policyPrimary, profile);
+    const selectedIndex = policyChain.findIndex((backend) => {
+      const match = CapabilityMatcher.match(backend, profile, req);
+      const healthy = ProviderHealthMonitor.isAvailable(backend.id, backend.provider);
+      if (!match.isCompatible) {
+        trace.push(`backend_incompatible=${backend.id}`);
+      } else if (!healthy) {
+        trace.push(`backend_unavailable=${backend.id}`);
       }
+      return match.isCompatible && healthy;
+    });
+
+    if (selectedIndex < 0) {
+      trace.push("no_eligible_backend_in_profile_chain");
+      return null;
     }
 
-    // 3. If primary is unavailable or incompatible, find best compatible alternative
-    if (!primaryBackend) {
-      const compatibleBackends = BackendModelRegistry.findCompatible(
-        profile.routingPolicy.requiredCapabilities
-      );
+    // Preserve the authored order while starting from the first eligible
+    // backend. Ineligible backends remain later in the chain so a temporary
+    // cooldown can recover without changing model identity.
+    const orderedChain =
+      selectedIndex === 0
+        ? policyChain
+        : [...policyChain.slice(selectedIndex), ...policyChain.slice(0, selectedIndex)];
 
-      // Score compatible candidates, preferring healthy ones when available
-      const compatibleScored = compatibleBackends
-        .map((b) => ({
-          backend: b,
-          match: CapabilityMatcher.match(b, profile, req),
-          healthy: ProviderHealthMonitor.isAvailable(b.id, b.provider),
-        }))
-        .filter((item) => item.match.isCompatible)
-        .sort((a, b) => {
-          if (a.healthy !== b.healthy) return a.healthy ? -1 : 1;
-          return b.match.score - a.match.score;
-        });
-
-      const healthyCandidate = compatibleScored.find((item) => item.healthy) ?? compatibleScored[0];
-      if (healthyCandidate) {
-        primaryBackend = healthyCandidate.backend;
-        trace.push(
-          `fallback_primary_selected=${primaryBackend.id} score=${healthyCandidate.match.score} healthy=${healthyCandidate.healthy}`
-        );
-      } else {
-        // Absolute fallback to primary gateway
-        primaryBackend = BackendModelRegistry.get("prorouter/deepseek-v4.1-flash")!;
-        trace.push("ultimate_gateway_fallback_selected");
-      }
-    } else {
-      trace.push(`primary_selected=${primaryBackend.id}`);
-    }
-
-    // 4. Build loop-free fallback chain
-    const fallbackChain = FallbackManager.buildChain(primaryBackend, profile);
-    trace.push(`fallback_chain_length=${fallbackChain.length}`);
+    const primaryBackend = orderedChain[0]!;
+    trace.push(`primary_selected=${primaryBackend.id}`);
+    trace.push(`fallback_chain_length=${orderedChain.length}`);
 
     return {
       profileId: profile.id,
       profileName: profile.name,
       primary: primaryBackend,
-      fallbackChain,
+      fallbackChain: orderedChain,
       behavior: profile.behavior,
       trace,
     };

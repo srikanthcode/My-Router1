@@ -1,4 +1,5 @@
 import type { ChatMessage, ToolCall, Usage, UsageSource } from "@pro/shared";
+import { generateId } from "./ids.js";
 import {
   ProviderError,
   StreamIdleTimeoutError,
@@ -283,14 +284,29 @@ export class AnthropicAdapter implements ProviderAdapter {
       res.status === 429 ? "rate_limited" : res.status >= 500 ? "server_error" : "request_rejected",
       sanitizeUpstreamErrorMessage(detail, res.status),
       res.status,
-      res.status === 429 || res.status >= 500 || res.status === 401 || res.status === 403,
+      res.status === 429 ||
+        res.status >= 500 ||
+        res.status === 400 ||
+        res.status === 401 ||
+        res.status === 402 ||
+        res.status === 403 ||
+        res.status === 404 ||
+        res.status === 408,
     );
   }
 
   private static mapStopReason(reason: string | undefined): string {
     if (reason === "tool_use") return "tool_calls";
     if (reason === "max_tokens") return "length";
+    if (reason === "refusal") return "content_filter";
+    if (reason === "pause_turn") return "pause_turn";
     return "stop";
+  }
+
+  private static resolveFinishReason(reason: string, hasToolCalls: boolean): string {
+    if (reason === "length" || reason === "content_filter" || reason === "pause_turn") return reason;
+    if (hasToolCalls || reason === "tool_calls") return "tool_calls";
+    return reason === "stop" ? "stop" : reason;
   }
 
   async chat(params: AdapterChatParams, signal?: AbortSignal): Promise<ChatResult> {
@@ -322,8 +338,8 @@ export class AnthropicAdapter implements ProviderAdapter {
         .join("");
       const toolCalls: ToolCall[] = (json.content ?? [])
         .filter((b) => b.type === "tool_use")
-        .map((b, i) => ({
-          id: b.id ?? `toolu_${i}`,
+        .map((b) => ({
+          id: b.id ?? generateId("toolu"),
           type: "function" as const,
           function: {
             name: b.name ?? "",
@@ -348,7 +364,11 @@ export class AnthropicAdapter implements ProviderAdapter {
         content: text,
         ...(thinkingText ? { reasoningContent: thinkingText } : {}),
         toolCalls,
-        finishReason: AnthropicAdapter.mapStopReason(json.stop_reason),
+        finishReason: json.stop_reason
+          ? AnthropicAdapter.mapStopReason(json.stop_reason)
+          : toolCalls.length > 0
+            ? "tool_calls"
+            : "stop",
         usage,
         usageSource,
         upstreamRequestId: json.id,
@@ -436,7 +456,7 @@ export class AnthropicAdapter implements ProviderAdapter {
             yield {
               type: "tool_call_delta",
               index: tcIdx,
-              id: block.id ?? `toolu_${tcIdx}`,
+              id: block.id ?? generateId("toolu"),
               name: block.name,
               arguments: hasInitialInput ? JSON.stringify(block.input) : "",
             };
@@ -487,7 +507,10 @@ export class AnthropicAdapter implements ProviderAdapter {
           usageSource: "upstream",
         };
       }
-      yield { type: "done", finishReason: sawToolUse && finishReason === "stop" ? "tool_calls" : finishReason };
+      yield {
+        type: "done",
+        finishReason: AnthropicAdapter.resolveFinishReason(finishReason, sawToolUse),
+      };
     } catch (err) {
       if (err instanceof ProviderError) throw err;
       if (signal?.aborted) {
@@ -531,7 +554,7 @@ export class AnthropicAdapter implements ProviderAdapter {
       const latencyMs = Date.now() - start;
       if (res.ok) return { available: true, latencyMs };
       if (res.status === 401) return { available: false, latencyMs, message: "Invalid API key" };
-      if (res.status === 404) return { available: true, latencyMs, message: "Endpoint reachable" };
+      if (res.status === 404) return { available: false, latencyMs, message: "Endpoint or models path not found" };
       return { available: false, latencyMs, message: `HTTP ${res.status}` };
     } catch (err) {
       return { available: false, latencyMs: Date.now() - start, message: sanitizeUpstreamErrorMessage((err as Error).message) };
