@@ -107,6 +107,19 @@ export const env = {
   requestyBaseUrl: str("PROVIDER_REQUESTY_BASE_URL", "https://router.requesty.ai/v1"),
   requestyApiKey: str("PROVIDER_REQUESTY_API_KEY"),
 
+  /** Server-only configuration for the Qwen4-35B-A3B central backend orchestrator. */
+  qwenOrchestratorEnabled: str("QWEN_ORCHESTRATOR_ENABLED", "false").toLowerCase() === "true",
+  qwenOrchestratorBaseUrl: str("QWEN_ORCHESTRATOR_BASE_URL", "https://cheapllm.shop/v1").replace(/\/+$/, ""),
+  qwenOrchestratorApiKey: str("QWEN_ORCHESTRATOR_API_KEY"),
+  qwenOrchestratorModel: str("QWEN_ORCHESTRATOR_MODEL", "qwen4-35b-a3b"),
+  qwenOrchestratorContextWindow: Math.max(4096, num("QWEN_ORCHESTRATOR_CONTEXT_WINDOW", 1_048_576)),
+  qwenOrchestratorMaxConcurrent: Math.max(1, Math.min(4, Math.floor(num("QWEN_ORCHESTRATOR_MAX_CONCURRENT_REQUESTS", 4)))),
+  qwenOrchestratorTimeoutMs: Math.max(5_000, num("QWEN_ORCHESTRATOR_TIMEOUT", 120_000)),
+  qwenOrchestratorMode: (["direct", "orchestrated", "hybrid"].includes(str("QWEN_ORCHESTRATOR_MODE", "hybrid").toLowerCase())
+    ? str("QWEN_ORCHESTRATOR_MODE", "hybrid").toLowerCase()
+    : "hybrid") as "direct" | "orchestrated" | "hybrid",
+  qwenOrchestratorFallbackDirect: str("QWEN_ORCHESTRATOR_FALLBACK_DIRECT", "true").toLowerCase() !== "false",
+
   emailApiKey: str("EMAIL_API_KEY"),
   emailFrom: str("EMAIL_FROM", "noreply@prorouter.com"),
   sentryDsn: str("SENTRY_DSN"),

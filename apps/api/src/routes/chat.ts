@@ -18,6 +18,7 @@ import { getUsdToInrRate, resolveEffectivePricing } from "../lib/pricing.js";
 import { getModelDetail, listModels } from "../lib/catalog.js";
 import { buildRequestDiagnosticTrace } from "../lib/diagnostics.js";
 import { extractDeclaredToolNames, extractTextFromSuppressedToolArgs, filterNonStreamingToolCalls, isUndeclaredPseudoTool } from "../lib/tool-guard.js";
+import { getOrchestratorRuntimeStats, orchestrateBeforeExecution, validateExecutionOutput, type OrchestrationMode } from "../lib/qwen-orchestrator.js";
 import { randomBytes } from "node:crypto";
 
 const bodySchema = z.looseObject({
@@ -61,6 +62,12 @@ function newRequestId(): string {
 }
 
 export async function chatRoutes(app: FastifyInstance) {
+  // ── Central Backend Orchestrator Status (secret-free) ────────────────
+  app.get("/v1/orchestration/status", async (_request, reply) => {
+    reply.header("Access-Control-Allow-Origin", "*");
+    return reply.send(getOrchestratorRuntimeStats());
+  });
+
   // ── OpenAI-compatible model discovery ───────────────────────────────
   // Do not return a hard-coded five-model list here: coding clients call this
   // endpoint to populate their model selector. Returning an incomplete list
@@ -348,20 +355,60 @@ export async function chatRoutes(app: FastifyInstance) {
       );
       const isGreetingTurn = !isAgentRequest && CodingIntentDetector.isGreetingInput(messages as unknown as ChatMessage[]);
       const isCodingTask = !isAgentRequest && !isGreetingTurn && CodingIntentDetector.isCodingIntent(messages as unknown as ChatMessage[]);
+      const resolvedProfile = ModelProfileRegistry.get(slug);
+      const identityConfig = ModelBehaviorEngine.resolveIdentityConfig({
+        publicModelId: body.model || slug,
+        publicDisplayName: ctx.model.name,
+        profile: resolvedProfile,
+        upstreamProvider: decision.primary.providerSlug,
+        upstreamModelId: decision.primary.upstreamModelId,
+        fallbackModelId: decision.fallbackChain?.[0]?.upstreamModelId,
+      });
       let effectiveMessages = messages as unknown as ChatMessage[];
-      if (!isAgentRequest && !hasClientSystemPrompt && isCodingTask) {
-        const intent = CodingIntentDetector.detectIntent(messages as unknown as ChatMessage[]);
-        const directive = CodingIntentDetector.buildCodingDirective(intent);
-        effectiveMessages = [
-          { role: "system", content: directive } as ChatMessage,
-          ...messages as unknown as ChatMessage[],
-        ];
+      if (!isAgentRequest) {
+        effectiveMessages = ModelBehaviorEngine.applyBehaviorToMessages(
+          effectiveMessages,
+          identityConfig,
+          {
+            applyIdentityPrompt: true,
+            isAgentRequest: false,
+            isCodingTask,
+            hasClientSystemPrompt,
+            upstreamProvider: decision.primary.providerSlug,
+            upstreamModelId: decision.primary.upstreamModelId,
+            fallbackModelId: decision.fallbackChain?.[0]?.upstreamModelId,
+          },
+        ) as unknown as ChatMessage[];
+      }
+
+      const rawOrchMode =
+        (typeof request.headers["x-prorouter-orchestration-mode"] === "string"
+          ? request.headers["x-prorouter-orchestration-mode"]
+          : typeof (request.body as Record<string, unknown> | undefined)?.orchestration_mode === "string"
+            ? String((request.body as Record<string, unknown>).orchestration_mode)
+            : undefined)?.trim().toLowerCase();
+      const requestedOrchMode: OrchestrationMode | undefined =
+        rawOrchMode === "direct" || rawOrchMode === "orchestrated" || rawOrchMode === "hybrid"
+          ? rawOrchMode
+          : undefined;
+
+      const orchestrationPlan = await orchestrateBeforeExecution({
+        selectedModel: body.model || slug,
+        executionModel: slug,
+        messages: effectiveMessages,
+        requiresTools,
+        requestedMode: requestedOrchMode,
+        signal: abortController.signal,
+      });
+      reply.header("x-prorouter-execution-mode", orchestrationPlan.metadata.orchestration_status);
+      if (orchestrationPlan.metadata.orchestrator_model) {
+        reply.header("x-prorouter-orchestrator-model", orchestrationPlan.metadata.orchestrator_model);
       }
 
       const adapterParams = {
         model: decision.primary.upstreamModelId,
-        // Pass client messages verbatim (with coding directive when client system prompt is absent)
-        messages: effectiveMessages,
+        // Pass client messages (with optional backend orchestration guidance when orchestrated)
+        messages: orchestrationPlan.messages,
         stream,
         temperature: body.temperature,
         topP: body.top_p,
@@ -575,14 +622,21 @@ export async function chatRoutes(app: FastifyInstance) {
               ? "stop"
               : result.finishReason;
           const sanitizedContent = (() => {
-            const profile = ModelProfileRegistry.get(slug);
             let base = isAgentRequest
               ? result.content
               : sanitizeModelOutput(result.content, ctx.model.name);
             if (!base && extractedText) base = extractedText;
-            if (!isAgentRequest && profile) base = ModelBehaviorEngine.sanitizeOutput(base, profile);
+            if (!isAgentRequest) base = ModelBehaviorEngine.sanitizeOutput(base, identityConfig);
             return base;
           })();
+          if (orchestrationPlan.metadata.orchestration_status === "orchestrated" && !hasToolCalls && sanitizedContent) {
+            await validateExecutionOutput({
+              userMessages: effectiveMessages,
+              candidateOutput: sanitizedContent,
+              executionModel: slug,
+              signal: abortController.signal,
+            }).catch(() => undefined);
+          }
           app.log.info({
             tag: "coding_agent_telemetry",
             requestId,
@@ -620,6 +674,7 @@ export async function chatRoutes(app: FastifyInstance) {
               is_free: billing.isFree,
               billing_source: billing.billingSource,
               usage_source: result.usageSource,
+              orchestration: orchestrationPlan.metadata,
             },
           });
         }
@@ -743,16 +798,14 @@ export async function chatRoutes(app: FastifyInstance) {
               } else if (ev.type === "delta") {
                 if (ttftMs === null) ttftMs = Date.now() - startedAt;
                 ensureRoleAnnouncement();
-                const profile = ModelProfileRegistry.get(slug);
                 let sanitizedText = isAgentRequest ? ev.text : sanitizeModelOutput(ev.text, ctx.model.name);
-                if (!isAgentRequest && profile) sanitizedText = ModelBehaviorEngine.sanitizeOutput(sanitizedText, profile);
+                if (!isAgentRequest) sanitizedText = ModelBehaviorEngine.sanitizeOutput(sanitizedText, identityConfig);
                 contentSoFar += sanitizedText;
                 write(oaiChunk({ content: sanitizedText }));
               } else if (ev.type === "reasoning_delta") {
                 ensureRoleAnnouncement();
-                const profile = ModelProfileRegistry.get(slug);
                 let sanitizedReasoning = isAgentRequest ? ev.text : sanitizeModelOutput(ev.text, ctx.model.name);
-                if (!isAgentRequest && profile) sanitizedReasoning = ModelBehaviorEngine.sanitizeOutput(sanitizedReasoning, profile);
+                if (!isAgentRequest) sanitizedReasoning = ModelBehaviorEngine.sanitizeOutput(sanitizedReasoning, identityConfig);
                 write(oaiChunk({ reasoning_content: sanitizedReasoning }));
               } else if (ev.type === "tool_call_delta") {
                 const tcIdx = typeof ev.index === "number" ? ev.index : 0;
@@ -938,16 +991,17 @@ export async function chatRoutes(app: FastifyInstance) {
           usage,
           ...(includeUnoMetadata
             ? {
-                uno: {
-                  request_id: requestId,
-                  provider: providerSlug,
-                  cost_paise: cost,
-                  is_free: billing.isFree,
-                  queue_wait_ms: queueWaitMs,
-                  route: activeDecision.trace,
-                  usage_source: usageSource,
-                },
-              }
+              uno: {
+                request_id: requestId,
+                provider: providerSlug,
+                cost_paise: cost,
+                is_free: billing.isFree,
+                queue_wait_ms: queueWaitMs,
+                route: activeDecision.trace,
+                usage_source: usageSource,
+                orchestration: orchestrationPlan.metadata,
+              },
+            }
             : {}),
         });
         res.write("data: [DONE]\n\n");

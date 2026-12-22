@@ -169,6 +169,24 @@ export interface ChatMessage {
   timestamp: string;
 }
 
+export interface OrchestrationMeta {
+  selected_model?: string;
+  orchestrator_model?: string | null;
+  execution_model?: string;
+  final_response_model?: string;
+  mode?: "direct" | "orchestrated" | "hybrid";
+  orchestration_status?: "bypassed" | "orchestrated" | "fallback_direct" | "failed";
+}
+
+export interface OrchestrationStatusInfo {
+  enabled: boolean;
+  mode: "direct" | "orchestrated" | "hybrid";
+  centralModel: string;
+  contextWindow: number;
+  maxConcurrent: number;
+  providerConnected: boolean;
+}
+
 export interface UsageInfo {
   provider?: string;
   requestId?: string;
@@ -177,6 +195,7 @@ export interface UsageInfo {
   completionTokens?: number;
   totalTokens?: number;
   ttftMs?: number | null;
+  orchestration?: OrchestrationMeta;
 }
 
 // ── Formatted Message Block (handles code snippets with copy button) ──
@@ -301,6 +320,9 @@ export default function ChatPage() {
   const [apiKey, setApiKey] = useState("");
   const [showKey, setShowKey] = useState(false);
   const [usage, setUsage] = useState<UsageInfo | null>(null);
+  const [orchestratorEnabled, setOrchestratorEnabled] = useState(true);
+  const [executionMode, setExecutionMode] = useState<"direct" | "orchestrated" | "hybrid">("hybrid");
+  const [orchestratorStatus, setOrchestratorStatus] = useState<OrchestrationStatusInfo | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<"model" | "telemetry" | "curl">("model");
@@ -323,6 +345,18 @@ export default function ChatPage() {
     } catch { }
 
     // Fetch live model catalog from /v1/models
+    fetch("/v1/orchestration/status")
+      .then(async (res) => (res.ok ? res.json() : null))
+      .then((status: OrchestrationStatusInfo | null) => {
+        if (!status) return;
+        setOrchestratorStatus(status);
+        setOrchestratorEnabled(Boolean(status.enabled));
+        if (status.mode === "direct" || status.mode === "orchestrated" || status.mode === "hybrid") {
+          setExecutionMode(status.mode);
+        }
+      })
+      .catch(() => { });
+
     fetch("/v1/models")
       .then(async (res) => {
         if (!res.ok) return null;
@@ -512,6 +546,7 @@ export default function ChatPage() {
             model: selectedModelMeta.slug,
             messages: historyToSend,
             stream: true,
+            orchestration_mode: orchestratorEnabled ? executionMode : "direct",
           }),
           signal: ctrl.signal,
         });
@@ -735,6 +770,62 @@ export default function ChatPage() {
               <RotateCcw className="size-3" />
               <span>New</span>
             </button>
+          </div>
+        </div>
+
+        {/* Compact Backend Orchestrator Status & Mode Bar */}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line/70 py-1.5 text-[11px]">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center gap-1.5 font-mono text-[10.5px] text-mut2">
+              <span
+                className={cx(
+                  "size-1.5 rounded-full",
+                  orchestratorStatus?.providerConnected ? "bg-good" : "bg-warn"
+                )}
+              />
+              <span>Orchestrator:</span>
+              <strong className="text-fg">
+                {orchestratorStatus?.centralModel || "qwen4-35b-a3b"}
+              </strong>
+            </span>
+            <span className="rounded border border-line bg-ink2 px-1.5 py-0.5 font-mono text-[10px] text-mut">
+              {(orchestratorStatus?.contextWindow ?? 1048576).toLocaleString()} ctx
+            </span>
+            <span className="hidden md:inline-flex items-center rounded border border-line bg-ink2 px-1.5 py-0.5 font-mono text-[10px] text-mut2">
+              Selected: {selectedModelMeta.slug}
+            </span>
+            {usage?.orchestration?.orchestration_status && (
+              <span className="inline-flex items-center rounded border border-accent/30 bg-accent/10 px-1.5 py-0.5 font-mono text-[10px] text-accent">
+                {usage.orchestration.orchestration_status}
+              </span>
+            )}
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={streaming}
+              onClick={() => setOrchestratorEnabled((v) => !v)}
+              className={cx(
+                "cursor-pointer rounded border px-2 py-0.5 font-mono text-[10.5px] transition-colors",
+                orchestratorEnabled
+                  ? "border-accent/40 bg-accent/15 text-accent"
+                  : "border-line2 bg-ink2 text-mut"
+              )}
+            >
+              {orchestratorEnabled ? "Orchestrator: Enabled" : "Orchestrator: Disabled"}
+            </button>
+            <select
+              aria-label="Execution Mode"
+              value={orchestratorEnabled ? executionMode : "direct"}
+              disabled={!orchestratorEnabled || streaming}
+              onChange={(e) => setExecutionMode(e.target.value as "direct" | "orchestrated" | "hybrid")}
+              className="h-6 cursor-pointer rounded border border-line2 bg-ink2 px-1.5 font-mono text-[10.5px] text-fg focus:border-accent focus:outline-none disabled:opacity-50"
+            >
+              <option value="direct">Mode: Direct</option>
+              <option value="orchestrated">Mode: Orchestrated</option>
+              <option value="hybrid">Mode: Hybrid</option>
+            </select>
           </div>
         </div>
 
