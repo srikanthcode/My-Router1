@@ -14,7 +14,6 @@ import {
   ChevronDown,
   Info,
   Search,
-  Sparkles,
   Zap,
 } from "lucide-react";
 import { PublicNav } from "@/components/PublicNav";
@@ -102,8 +101,8 @@ const mappedProfiles: ModelMeta[] = MODEL_PROFILES_500.map((m) => ({
   description: m.description || "",
   context: m.contextWindow ? String(Math.round(m.contextWindow / 1000)) + "k context" : "128k context",
   badge: m.isFree ? "Free" : (m.rank && m.rank <= 10 ? "Top Pick" : undefined),
-  inputPer1M: Number(((m.pricing?.inputPerMillion || 0) / DEFAULT_USD_TO_INR_RATE).toFixed(4)),
-  outputPer1M: Number(((m.pricing?.outputPerMillion || 0) / DEFAULT_USD_TO_INR_RATE).toFixed(4)),
+  inputPer1M: Number(((m.pricing?.inputPerMillion || 0) / (DEFAULT_USD_TO_INR_RATE * 100)).toFixed(4)),
+  outputPer1M: Number(((m.pricing?.outputPerMillion || 0) / (DEFAULT_USD_TO_INR_RATE * 100)).toFixed(4)),
 }));
 
 const seenSlugs = new Set<string>();
@@ -702,8 +701,8 @@ export default function ChatPage() {
       <div className="mx-auto flex w-full max-w-7xl flex-1 min-h-0 flex-col px-3 py-2 sm:px-4 overflow-hidden">
         {/* Sleek, Professional Header Bar */}
         <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-line pb-2">
-          <div className="flex items-center gap-2.5">
-            <span className="text-[13.5px] font-semibold tracking-tight text-fg">Playground</span>
+            <div className="flex items-center gap-2.5">
+            <h1 className="text-[13.5px] font-semibold tracking-tight text-fg">Playground</h1>
             <span className="text-line2 text-xs">/</span>
 
             {/* Model Selector & Filter */}
@@ -713,7 +712,7 @@ export default function ChatPage() {
                   value={model}
                   onChange={(e) => setModel(e.target.value)}
                   disabled={streaming}
-                  className="h-7.5 max-w-[200px] sm:max-w-[280px] cursor-pointer appearance-none rounded-md border border-line2 bg-ink2 pl-2.5 pr-7 font-mono text-[11.5px] font-medium text-fg shadow-sm transition-colors duration-150 hover:border-mut focus:border-accent focus:outline-none focus:ring-1 focus:ring-accent truncate"
+                  className="h-7.5 max-w-[200px] sm:max-w-[280px] cursor-pointer appearance-none rounded-md border border-line bg-panel2 pl-2.5 pr-7 font-mono text-[11.5px] font-medium text-fg shadow-xs transition-colors duration-150 hover:border-line2 focus:border-accent focus:outline-none focus:ring-1 focus:ring-accent truncate"
                 >
                   {modelCategories.map((cat) => (
                     <optgroup key={cat} label={cat + " (" + filteredModels.filter((m) => m.category === cat).length + ")"}>
@@ -737,7 +736,7 @@ export default function ChatPage() {
                   placeholder="Filter models..."
                   value={modelSearch}
                   onChange={(e) => setModelSearch(e.target.value)}
-                  className="h-7.5 w-36 lg:w-44 rounded-md border border-line2 bg-ink2 pl-6 pr-2 font-mono text-[11px] text-fg placeholder:text-mut2 focus:border-accent focus:outline-none transition-all duration-200"
+                  className="h-7.5 w-36 lg:w-44 rounded-md border border-line bg-panel2 pl-6 pr-2 font-mono text-[11px] text-fg placeholder:text-mut2 focus:border-accent focus:outline-none transition-all duration-150"
                 />
               </div>
             </div>
@@ -754,7 +753,7 @@ export default function ChatPage() {
                 "inline-flex h-7.5 items-center gap-1.5 rounded-md border px-2.5 text-[11.5px] font-medium transition-colors",
                 apiKey.trim()
                   ? "border-accent/40 bg-accent/10 text-accent hover:bg-accent/20"
-                  : "border-line2 bg-white/[0.04] text-mut hover:text-fg"
+                  : "border-line bg-panel2 text-mut hover:text-fg"
               )}
             >
               <span className={cx("size-1.5 rounded-full", apiKey.trim() ? "bg-good" : "bg-warn")} />
@@ -764,7 +763,7 @@ export default function ChatPage() {
             <button
               onClick={reset}
               disabled={messages.length === 0 && !streaming}
-              className="inline-flex h-7.5 cursor-pointer items-center gap-1 rounded-md border border-line2 bg-white/[0.04] px-2.5 text-[11.5px] font-medium text-mut transition-colors hover:bg-white/[0.08] hover:text-fg disabled:pointer-events-none disabled:opacity-40"
+              className="inline-flex h-7.5 cursor-pointer items-center gap-1 rounded-md border border-line bg-panel2 px-2.5 text-[11.5px] font-medium text-mut transition-colors hover:bg-panel hover:text-fg disabled:pointer-events-none disabled:opacity-40"
               title="Reset conversation"
             >
               <RotateCcw className="size-3" />
@@ -1002,9 +1001,9 @@ export default function ChatPage() {
 
                 <div className="flex items-center justify-between border-t border-line/30 px-2 py-1 text-[10px]">
                   <div className="flex items-center gap-1.5 text-mut2">
-                    <span className="inline-block size-1.5 rounded-full bg-accent animate-pulse" />
+                    <span className={cx("inline-block size-1.5 rounded-full", streaming ? "bg-accent" : "bg-good")} />
                     <span className="font-mono text-[9.5px] text-fg font-medium">{selectedModelMeta.slug}</span>
-                    <span className="text-[9.5px] text-mut2/80 hidden sm:inline">· ↵ to send</span>
+                    <span className="text-[9.5px] text-mut2/80 hidden sm:inline">· Enter to send</span>
                   </div>
 
                   <div className="flex items-center gap-1.5">
@@ -1102,8 +1101,10 @@ export default function ChatPage() {
                       </div>
                       <div className="flex items-center justify-between p-1.5">
                         <span className="text-mut">In / Out 1M</span>
-                        <span className="font-mono text-fg">
-                          ${selectedModelMeta.inputPer1M.toFixed(2)} / ${selectedModelMeta.outputPer1M.toFixed(2)}
+                        <span className="font-mono text-fg tabular-nums">
+                          {selectedModelMeta.slug === "deepseek-v4.1-flash" || selectedModelMeta.slug === "qwen3.8-27b"
+                            ? "$0.00 (1M free/day)"
+                            : `$${selectedModelMeta.inputPer1M.toFixed(2)} / $${selectedModelMeta.outputPer1M.toFixed(2)}`}
                         </span>
                       </div>
                     </div>
@@ -1175,7 +1176,7 @@ export default function ChatPage() {
                     <div className="mt-2">
                       <Link
                         href="/dashboard/keys"
-                        className="inline-flex w-full items-center justify-center gap-1.5 rounded-md border border-line2 bg-white/[0.04] py-1 text-[10px] font-medium text-fg hover:bg-white/[0.08] transition-colors"
+                        className="inline-flex w-full items-center justify-center gap-1.5 rounded-md border border-line bg-panel2 py-1 text-[10px] font-medium text-fg hover:bg-panel transition-colors"
                       >
                         <KeyRound className="size-2.5" />
                         <span>Manage Keys</span>

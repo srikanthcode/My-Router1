@@ -20,7 +20,6 @@ import {
     Receipt,
     RefreshCw,
     ShieldCheck,
-    Sparkles,
     SlidersHorizontal,
     Wallet,
 } from "lucide-react";
@@ -189,22 +188,46 @@ function loadRazorpayScript(): Promise<boolean> {
     razorpayScriptPromise = new Promise<boolean>((resolve) => {
         const existing = document.querySelector<HTMLScriptElement>('script[src="https://checkout.razorpay.com/v1/checkout.js"]');
         if (existing) {
-            existing.addEventListener("load", () => resolve(true), { once: true });
-            existing.addEventListener(
-                "error",
-                () => {
+            if (existing.dataset.rzpState === "loaded") {
+                // eslint-disable-next-line @typescript-eslint/no-explicit-any
+                if ((window as any).Razorpay) {
+                    resolve(true);
+                    return;
+                }
+            }
+            if (existing.dataset.rzpState === "error") {
+                existing.remove();
+            } else {
+                const timer = setTimeout(() => {
+                    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+                    const ok = Boolean((window as any).Razorpay);
+                    if (!ok) razorpayScriptPromise = null;
+                    resolve(ok);
+                }, 6000);
+                existing.addEventListener("load", () => {
+                    clearTimeout(timer);
+                    existing.dataset.rzpState = "loaded";
+                    resolve(true);
+                }, { once: true });
+                existing.addEventListener("error", () => {
+                    clearTimeout(timer);
+                    existing.dataset.rzpState = "error";
                     razorpayScriptPromise = null;
                     resolve(false);
-                },
-                { once: true },
-            );
-            return;
+                }, { once: true });
+                return;
+            }
         }
         const script = document.createElement("script");
         script.src = "https://checkout.razorpay.com/v1/checkout.js";
         script.async = true;
-        script.onload = () => resolve(true);
+        script.dataset.rzpState = "loading";
+        script.onload = () => {
+            script.dataset.rzpState = "loaded";
+            resolve(true);
+        };
         script.onerror = () => {
+            script.dataset.rzpState = "error";
             razorpayScriptPromise = null;
             resolve(false);
         };
@@ -362,9 +385,9 @@ function WalletContent() {
                     if (q.supported === false) {
                         setQuoteError(
                             q.reason ||
-                                (currency === "USD"
-                                    ? "USD / International cards pending activation — pay in INR (UPI / Domestic Cards / NetBanking)."
-                                    : "Amount is outside gateway limits."),
+                            (currency === "USD"
+                                ? "USD / International cards pending activation — pay in INR (UPI / Domestic Cards / NetBanking)."
+                                : "Amount is outside gateway limits."),
                         );
                     } else {
                         setQuoteError(null);
@@ -654,7 +677,7 @@ function WalletContent() {
                     flow: "wallet_recharge",
                     tag: params.keyTag,
                 },
-                theme: { color: "#10b981" },
+                theme: { color: "#2458D3" },
                 modal: {
                     ondismiss: async () => {
                         stopPolling();
@@ -1188,8 +1211,7 @@ function WalletContent() {
 
                 <Card className="p-5 border-accent/30 bg-accent/[0.02]">
                     <div className="flex items-center justify-between gap-2">
-                        <div className="text-[11px] uppercase tracking-wide text-accent font-medium flex items-center gap-1">
-                            <Sparkles className="size-3" />
+                        <div className="text-[11px] uppercase tracking-wide text-accent font-medium">
                             <span>Daily Free Tokens</span>
                         </div>
                         <Clock className="size-3.5 text-mut2" />
@@ -1417,11 +1439,11 @@ function WalletContent() {
 
                 <Card className="lg:col-span-4 p-5 flex flex-col justify-between border-accent/40">
                     <div>
-                        <Badge tone="accent">Bundle &amp; Save</Badge>
-                        <h3 className="mt-2 text-base font-semibold text-fg">ProRouter AI Text Combo (₹199/mo)</h3>
+                        <Badge tone="accent">Monthly Bundles</Badge>
+                        <h3 className="mt-2 text-base font-semibold text-fg">Text Combo 4 (₹100) &amp; Combo 10 (₹300)</h3>
                         <p className="mt-1 text-xs leading-relaxed text-mut">
-                            Unlock 4 flagship text models with a ₹100 metered monthly allowance, 60 RPM priority rate limits, and optional
-                            wallet overage control.
+                            Choose 4 or 10 verified text models with a dedicated monthly metered allowance and optional
+                            wallet overage protection.
                         </p>
                     </div>
                     <Link

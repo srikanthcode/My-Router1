@@ -35,9 +35,7 @@ function sleep(ms: number) {
 async function proxyRequest(req: NextRequest, path: string[]) {
   const firstSegment = (path[0] || "").toLowerCase();
   const isStateful = STATEFUL_PREFIXES.has(firstSegment);
-  const hasExternalBackend = Boolean(
-    BACKEND_BASE && !BACKEND_BASE.includes("127.0.0.1") && !BACKEND_BASE.includes("localhost"),
-  );
+  const hasExternalBackend = Boolean(BACKEND_BASE && BACKEND_BASE !== req.nextUrl.origin);
   const isCooldownActive = !isStateful && Date.now() - lastBackendFailureTime < BACKEND_FAILURE_COOLDOWN_MS;
 
   // Stateful/authenticated routes must ALWAYS hit the authoritative backend when configured,

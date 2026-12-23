@@ -13,12 +13,14 @@ export default function robots(): MetadataRoute.Robots {
     };
   }
 
+  const privatePaths = ["/api/", "/v1/", "/dashboard/", "/admin/", "/login", "/signup"];
+
   return {
     rules: [
       {
         userAgent: "*",
         allow: "/",
-        disallow: ["/api/", "/v1/"],
+        disallow: privatePaths,
       },
       {
         userAgent: [
@@ -30,19 +32,22 @@ export default function robots(): MetadataRoute.Robots {
           "YandexBot",
         ],
         allow: "/",
-        disallow: ["/api/", "/v1/"],
+        disallow: privatePaths,
       },
       {
         userAgent: [
-          "GPTBot",
+          "OAI-SearchBot",
           "ChatGPT-User",
           "PerplexityBot",
+          "Claude-SearchBot",
           "ClaudeBot",
-          "anthropic-ai",
-          "Google-Extended",
         ],
-        allow: "/",
-        disallow: ["/api/", "/v1/"],
+        allow: ["/", "/llms.txt", "/llms-full.txt"],
+        disallow: privatePaths,
+      },
+      {
+        userAgent: ["CCBot", "Bytespider"],
+        disallow: "/",
       },
     ],
     sitemap: `${SITE_URL}/sitemap.xml`,

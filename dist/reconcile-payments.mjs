@@ -1340,6 +1340,16 @@ var env = {
   proRouterGatewayApiKey: str("PROVIDER_PROROUTER_GATEWAY_API_KEY"),
   requestyBaseUrl: str("PROVIDER_REQUESTY_BASE_URL", "https://router.requesty.ai/v1"),
   requestyApiKey: str("PROVIDER_REQUESTY_API_KEY"),
+  /** Server-only configuration for the Qwen4-35B-A3B central backend orchestrator. */
+  qwenOrchestratorEnabled: str("QWEN_ORCHESTRATOR_ENABLED", "false").toLowerCase() === "true",
+  qwenOrchestratorBaseUrl: str("QWEN_ORCHESTRATOR_BASE_URL", "https://cheapllm.shop/v1").replace(/\/+$/, ""),
+  qwenOrchestratorApiKey: str("QWEN_ORCHESTRATOR_API_KEY"),
+  qwenOrchestratorModel: str("QWEN_ORCHESTRATOR_MODEL", "qwen4-35b-a3b"),
+  qwenOrchestratorContextWindow: Math.max(4096, num("QWEN_ORCHESTRATOR_CONTEXT_WINDOW", 1048576)),
+  qwenOrchestratorMaxConcurrent: Math.max(1, Math.min(4, Math.floor(num("QWEN_ORCHESTRATOR_MAX_CONCURRENT_REQUESTS", 4)))),
+  qwenOrchestratorTimeoutMs: Math.max(5e3, num("QWEN_ORCHESTRATOR_TIMEOUT", 12e4)),
+  qwenOrchestratorMode: ["direct", "orchestrated", "hybrid"].includes(str("QWEN_ORCHESTRATOR_MODE", "hybrid").toLowerCase()) ? str("QWEN_ORCHESTRATOR_MODE", "hybrid").toLowerCase() : "hybrid",
+  qwenOrchestratorFallbackDirect: str("QWEN_ORCHESTRATOR_FALLBACK_DIRECT", "true").toLowerCase() !== "false",
   emailApiKey: str("EMAIL_API_KEY"),
   emailFrom: str("EMAIL_FROM", "noreply@prorouter.com"),
   sentryDsn: str("SENTRY_DSN"),
@@ -1451,11 +1461,65 @@ var DAILY_FREE_ELIGIBLE_MODELS = [
 var IST_OFFSET_MS = (5 * 60 + 30) * 60 * 1e3;
 var PROMO_DURATION_MS = 24 * 60 * 60 * 1e3;
 
+// packages/shared/src/plans.ts
+var FREE_PLAN_MODELS = ["deepseek-v4.1-flash", "qwen3.8-27b"];
+var COMBO_4_MODELS = [
+  "deepseek-v4.1-flash",
+  "qwen3.8-27b",
+  "glm-5.3-flash",
+  "gpt-oss-20b"
+];
+var COMBO_10_MODELS = [
+  ...COMBO_4_MODELS,
+  "gpt-oss-120b",
+  "claude-haiku-5.5",
+  "gpt-6-luna",
+  "mimo-v2.6-flash",
+  "qwen3.6-27b",
+  "mistral-small-3.2"
+];
+var VERIFIED_CATALOG_MODELS = [...COMBO_10_MODELS];
+var TEXT_COMBO_4_PRICE_PAISE = 1e4;
+var TEXT_COMBO_10_PRICE_PAISE = 3e4;
+var TEXT_COMBO_4_ANNUAL_PRICE_PAISE = 99900;
+var TEXT_COMBO_10_ANNUAL_PRICE_PAISE = 299900;
+var TEXT_COMBO_4_ALLOWANCE_PAISE = 6e3;
+var TEXT_COMBO_10_ALLOWANCE_PAISE = 2e4;
+var TEXT_COMBO_4_ANNUAL_ALLOWANCE_PAISE = TEXT_COMBO_4_ALLOWANCE_PAISE * 12;
+var TEXT_COMBO_10_ANNUAL_ALLOWANCE_PAISE = TEXT_COMBO_10_ALLOWANCE_PAISE * 12;
+var PLAN_SLUGS = {
+  free: "free",
+  combo4: "text-combo-4",
+  combo10: "text-combo-10",
+  combo4Annual: "text-combo-4-annual",
+  combo10Annual: "text-combo-10-annual",
+  business: "business",
+  legacyCombo: "ai-text-combo"
+};
+var PUBLIC_PLAN_SLUGS = [
+  PLAN_SLUGS.free,
+  PLAN_SLUGS.combo4,
+  PLAN_SLUGS.combo10,
+  PLAN_SLUGS.combo4Annual,
+  PLAN_SLUGS.combo10Annual,
+  PLAN_SLUGS.business
+];
+function annualSavingsPaise(monthlyPaise, annualPaise) {
+  const fullYear = monthlyPaise * 12;
+  const savingsPaise = Math.max(0, fullYear - annualPaise);
+  const savingsPercent = fullYear > 0 ? Math.round(savingsPaise / fullYear * 1e3) / 10 : 0;
+  return { savingsPaise, savingsPercent };
+}
+var ANNUAL_SAVINGS = {
+  combo4: annualSavingsPaise(TEXT_COMBO_4_PRICE_PAISE, TEXT_COMBO_4_ANNUAL_PRICE_PAISE),
+  combo10: annualSavingsPaise(TEXT_COMBO_10_PRICE_PAISE, TEXT_COMBO_10_ANNUAL_PRICE_PAISE)
+};
+
 // packages/database/src/mongo/client.ts
 import { MongoClient } from "mongodb";
 
 // packages/database/src/seed.ts
-import { and, eq, inArray, notInArray } from "drizzle-orm";
+import { and, eq, notInArray } from "drizzle-orm";
 
 // packages/database/src/catalog-aliases.ts
 var PRICING_TIER_SEEDS = [
@@ -1665,11 +1729,11 @@ async function seedDatabase(closeAtEnd = false) {
   const planSeeds = [
     {
       slug: "free",
-      name: "Free",
-      tagline: "1,000,000 free tokens every day across 2 designated models.",
+      name: "Free Developer",
+      tagline: "1,000,000 free tokens every day across 2 designated models. No card required.",
       pricePaise: 0,
-      period: "day",
-      durationDays: 1,
+      period: "month",
+      durationDays: 30,
       monthlyAllowancePaise: 0,
       monthlyTokenLimit: 1e6,
       billingMode: "daily_free_tokens",
@@ -1680,26 +1744,27 @@ async function seedDatabase(closeAtEnd = false) {
       queuePriority: 10,
       sortOrder: 10,
       active: true,
-      eligibleModels: ["deepseek-v4.1-flash", "qwen3.8-27b"],
+      eligibleModels: [...FREE_PLAN_MODELS],
       fairUsePolicy: {
         dailyAllowanceTokens: 1e6,
         timezone: "Asia/Kolkata",
         rpmLimit: 10,
         concurrencyLimit: 2,
-        policySummary: "1,000,000 free tokens/day across designated free models (resets 00:00 IST Asia/Kolkata), enforced per account across all keys."
+        policySummary: "1,000,000 free tokens/day across the 2 designated free models (resets daily at 00:00 IST, Asia/Kolkata), enforced per account across all API keys."
       },
       features: [
-        "\u20B90 \u2014 zero payment required",
-        "1,000,000 free daily tokens on designated free models",
-        "Basic OpenAI & Anthropic compatible API access",
-        "Chat Playground access & standard rate limits",
-        "Abuse protection & IST midnight reset"
+        "\u20B90 \u2014 no payment method required",
+        "1,000,000 free tokens per day across 2 designated free models",
+        "Unified OpenAI-compatible API access + API key management",
+        "Playground access and usage dashboard",
+        "Standard rate limits: 10 RPM, 2 concurrent streams",
+        "Resets daily at 00:00 IST"
       ]
     },
     {
       slug: "starter",
-      name: "Starter",
-      tagline: "Economical monthly plan for indie builders and quick prototypes.",
+      name: "Starter (Legacy)",
+      tagline: "Grandfathered plan for existing subscribers.",
       pricePaise: 4900,
       period: "month",
       durationDays: 30,
@@ -1712,8 +1777,8 @@ async function seedDatabase(closeAtEnd = false) {
       freeRpd: 4e3,
       concurrency: 4,
       queuePriority: 7,
-      sortOrder: 20,
-      active: true,
+      sortOrder: 910,
+      active: false,
       eligibleModels: ["deepseek-v4.1-flash", "qwen3.8-27b", "gpt-oss-20b"],
       fairUsePolicy: {
         monthlyAllowancePaise: 2500,
@@ -1731,8 +1796,8 @@ async function seedDatabase(closeAtEnd = false) {
     },
     {
       slug: "ai-text-combo",
-      name: "ProRouter AI Text Combo",
-      tagline: "Access four powerful AI text models with one affordable monthly plan.",
+      name: "AI Text Combo (Legacy)",
+      tagline: "Grandfathered \u20B9199 plan for existing subscribers.",
       pricePaise: 19900,
       period: "month",
       durationDays: 30,
@@ -1745,8 +1810,8 @@ async function seedDatabase(closeAtEnd = false) {
       freeRpd: 12e3,
       concurrency: 6,
       queuePriority: 4,
-      sortOrder: 30,
-      active: true,
+      sortOrder: 920,
+      active: false,
       eligibleModels: ["deepseek-v4.1-flash", "qwen3.8-27b", "gpt-oss-20b", "ling-3.1-flash"],
       fairUsePolicy: {
         monthlyAllowancePaise: 1e4,
@@ -1764,8 +1829,8 @@ async function seedDatabase(closeAtEnd = false) {
     },
     {
       slug: "developer",
-      name: "Developer",
-      tagline: "Expanded catalog access and higher monthly metered allowance for daily coding.",
+      name: "Developer (Legacy)",
+      tagline: "Grandfathered plan for existing subscribers.",
       pricePaise: 49900,
       period: "month",
       durationDays: 30,
@@ -1778,8 +1843,8 @@ async function seedDatabase(closeAtEnd = false) {
       freeRpd: 25e3,
       concurrency: 8,
       queuePriority: 3,
-      sortOrder: 40,
-      active: true,
+      sortOrder: 930,
+      active: false,
       eligibleModels: ["*"],
       fairUsePolicy: {
         monthlyAllowancePaise: 3e4,
@@ -1797,8 +1862,8 @@ async function seedDatabase(closeAtEnd = false) {
     },
     {
       slug: "pro",
-      name: "Pro",
-      tagline: "High-throughput production tier with \u20B9650 monthly allowance & priority routing.",
+      name: "Pro (Legacy)",
+      tagline: "Grandfathered plan for existing subscribers.",
       pricePaise: 99900,
       period: "month",
       durationDays: 30,
@@ -1811,8 +1876,8 @@ async function seedDatabase(closeAtEnd = false) {
       freeRpd: 5e4,
       concurrency: 12,
       queuePriority: 1,
-      sortOrder: 50,
-      active: true,
+      sortOrder: 940,
+      active: false,
       eligibleModels: ["*"],
       fairUsePolicy: {
         monthlyAllowancePaise: 65e3,
@@ -1857,6 +1922,133 @@ async function seedDatabase(closeAtEnd = false) {
         "Team management & organization-level billing",
         "Custom rate limits & centralized API key policies",
         "Consolidated GST invoices & enterprise support"
+      ]
+    },
+    {
+      slug: "text-combo-4",
+      name: "Text Combo 4",
+      tagline: "Four verified text models with a transparent monthly usage allowance.",
+      pricePaise: TEXT_COMBO_4_PRICE_PAISE,
+      period: "month",
+      durationDays: 30,
+      monthlyAllowancePaise: TEXT_COMBO_4_ALLOWANCE_PAISE,
+      monthlyTokenLimit: null,
+      billingMode: "metered_allowance",
+      freeRpm: 20,
+      freeRph: 400,
+      freeRpd: 4e3,
+      concurrency: 3,
+      queuePriority: 5,
+      sortOrder: 20,
+      active: true,
+      eligibleModels: [...COMBO_4_MODELS],
+      fairUsePolicy: {
+        monthlyAllowancePaise: TEXT_COMBO_4_ALLOWANCE_PAISE,
+        rpmLimit: 20,
+        concurrencyLimit: 3,
+        policySummary: `Includes a \u20B9${TEXT_COMBO_4_ALLOWANCE_PAISE / 100} metered monthly usage allowance across 4 verified text models for 30 days. Usage stops cleanly when the allowance is exhausted unless you enable wallet overage.`
+      },
+      features: [
+        `\u20B9${TEXT_COMBO_4_PRICE_PAISE / 100}/month \xB7 \u20B9${TEXT_COMBO_4_ALLOWANCE_PAISE / 100} included metered usage allowance`,
+        "4 verified text models: DeepSeek V4.1 Flash, Qwen3.8 27B, GLM-5.3 Flash, GPT-OSS 20B",
+        "Unified API, API key management, streaming where supported",
+        "Coding assistance, Playground and usage analytics",
+        "20 RPM \xB7 3 concurrent streams \xB7 optional wallet overage"
+      ]
+    },
+    {
+      slug: "text-combo-10",
+      name: "Text Combo 10",
+      tagline: "Ten verified text models with a larger allowance, higher limits and reasoning options.",
+      pricePaise: TEXT_COMBO_10_PRICE_PAISE,
+      period: "month",
+      durationDays: 30,
+      monthlyAllowancePaise: TEXT_COMBO_10_ALLOWANCE_PAISE,
+      monthlyTokenLimit: null,
+      billingMode: "metered_allowance",
+      freeRpm: 40,
+      freeRph: 1200,
+      freeRpd: 12e3,
+      concurrency: 6,
+      queuePriority: 3,
+      sortOrder: 30,
+      active: true,
+      eligibleModels: [...COMBO_10_MODELS],
+      fairUsePolicy: {
+        monthlyAllowancePaise: TEXT_COMBO_10_ALLOWANCE_PAISE,
+        rpmLimit: 40,
+        concurrencyLimit: 6,
+        policySummary: `Includes a \u20B9${TEXT_COMBO_10_ALLOWANCE_PAISE / 100} metered monthly usage allowance across 10 verified text models for 30 days. Usage stops cleanly when the allowance is exhausted unless you enable wallet overage.`
+      },
+      features: [
+        `\u20B9${TEXT_COMBO_10_PRICE_PAISE / 100}/month \xB7 \u20B9${TEXT_COMBO_10_ALLOWANCE_PAISE / 100} included metered usage allowance`,
+        "Everything in Text Combo 4, plus 6 more verified text models",
+        "Includes Claude Haiku 5.5, GPT-6 Luna, GPT-OSS 120B and MiMo V2.6 Flash routes",
+        "Reasoning and tool-calling models where supported by the route",
+        "40 RPM \xB7 6 concurrent streams \xB7 advanced usage analytics",
+        "Optional wallet overage when the allowance runs out"
+      ]
+    },
+    {
+      slug: "text-combo-4-annual",
+      name: "Text Combo 4 \u2014 Annual",
+      tagline: "A full year of Text Combo 4, billed once. Save vs monthly.",
+      pricePaise: TEXT_COMBO_4_ANNUAL_PRICE_PAISE,
+      period: "year",
+      durationDays: 365,
+      monthlyAllowancePaise: TEXT_COMBO_4_ANNUAL_ALLOWANCE_PAISE,
+      monthlyTokenLimit: null,
+      billingMode: "metered_allowance",
+      freeRpm: 20,
+      freeRph: 400,
+      freeRpd: 4e3,
+      concurrency: 3,
+      queuePriority: 5,
+      sortOrder: 40,
+      active: true,
+      eligibleModels: [...COMBO_4_MODELS],
+      fairUsePolicy: {
+        monthlyAllowancePaise: TEXT_COMBO_4_ANNUAL_ALLOWANCE_PAISE,
+        rpmLimit: 20,
+        concurrencyLimit: 3,
+        policySummary: `Includes a \u20B9${TEXT_COMBO_4_ANNUAL_ALLOWANCE_PAISE / 100} metered usage allowance (12\xD7 the monthly allowance) across 4 verified text models for 365 days.`
+      },
+      features: [
+        `\u20B9${TEXT_COMBO_4_ANNUAL_PRICE_PAISE / 100}/year \xB7 billed once for 365 days`,
+        "Same 4 verified models and limits as Text Combo 4",
+        `\u20B9${TEXT_COMBO_4_ANNUAL_ALLOWANCE_PAISE / 100} annual metered usage allowance (12\xD7 monthly)`,
+        "Manual renewal \u2014 no automatic charge"
+      ]
+    },
+    {
+      slug: "text-combo-10-annual",
+      name: "Text Combo 10 \u2014 Annual",
+      tagline: "A full year of Text Combo 10, billed once. Save vs monthly.",
+      pricePaise: TEXT_COMBO_10_ANNUAL_PRICE_PAISE,
+      period: "year",
+      durationDays: 365,
+      monthlyAllowancePaise: TEXT_COMBO_10_ANNUAL_ALLOWANCE_PAISE,
+      monthlyTokenLimit: null,
+      billingMode: "metered_allowance",
+      freeRpm: 40,
+      freeRph: 1200,
+      freeRpd: 12e3,
+      concurrency: 6,
+      queuePriority: 3,
+      sortOrder: 50,
+      active: true,
+      eligibleModels: [...COMBO_10_MODELS],
+      fairUsePolicy: {
+        monthlyAllowancePaise: TEXT_COMBO_10_ANNUAL_ALLOWANCE_PAISE,
+        rpmLimit: 40,
+        concurrencyLimit: 6,
+        policySummary: `Includes a \u20B9${TEXT_COMBO_10_ANNUAL_ALLOWANCE_PAISE / 100} metered usage allowance (12\xD7 the monthly allowance) across 10 verified text models for 365 days.`
+      },
+      features: [
+        `\u20B9${TEXT_COMBO_10_ANNUAL_PRICE_PAISE / 100}/year \xB7 billed once for 365 days`,
+        "Same 10 verified models and limits as Text Combo 10",
+        `\u20B9${TEXT_COMBO_10_ANNUAL_ALLOWANCE_PAISE / 100} annual metered usage allowance (12\xD7 monthly)`,
+        "Manual renewal \u2014 no automatic charge"
       ]
     },
     // Legacy pass preserved inactive for new signups without revoking existing subscribers
@@ -2810,22 +3002,292 @@ async function seedDatabase(closeAtEnd = false) {
       ));
     }
   }
-  const proAliasSlugs = PRO_ALIASES.map((a) => a.slug);
-  if (proAliasSlugs.length > 0) {
-    await db2.update(models).set({ status: "archived" }).where(inArray(models.slug, proAliasSlugs));
+  const verifiedModelSpecs = [
+    {
+      slug: "deepseek-v4.1-flash",
+      canonicalId: "deepseek-ai/DeepSeek-V4.1-Flash-1017",
+      name: "DeepSeek V4.1 Flash",
+      description: "DeepSeek V4.1 Flash is a fast, tool-capable text model with a 262K context window. Included in the Free Developer daily allowance and both Text Combo plans.",
+      isFree: true,
+      contextWindow: 262144,
+      maxOutputTokens: 65536,
+      input: 1760,
+      output: 3520,
+      toolCalls: true,
+      reasoning: true,
+      vision: false,
+      structured: true,
+      rank: 1,
+      popularity: 98,
+      links: [
+        { provider: "cantrustai", providerModelId: "deepseek/deepseek-v4.1-flash", priority: 2 },
+        { provider: "ovh-kepler", providerModelId: "DeepSeek-V4.1-Flash-1017", priority: 5 },
+        { provider: "prorouter-gateway", providerModelId: "deepseek-ai/DeepSeek-V4.1-Flash-1017", priority: 10 }
+      ]
+    },
+    {
+      slug: "qwen3.8-27b",
+      canonicalId: "Qwen/Qwen3.8-27B",
+      name: "Qwen3.8 27B",
+      description: "Qwen3.8 27B is a 27B-parameter general text model with a 131K context window. Included in the Free Developer daily allowance and both Text Combo plans.",
+      isFree: true,
+      contextWindow: 131072,
+      maxOutputTokens: 65536,
+      input: 2510,
+      output: 10060,
+      toolCalls: true,
+      reasoning: true,
+      vision: false,
+      structured: true,
+      rank: 2,
+      popularity: 94,
+      links: [
+        { provider: "ovh-kepler", providerModelId: "Qwen3.8-27B", priority: 5 },
+        { provider: "groq", providerModelId: "qwen/qwen3.8-27b", priority: 10 }
+      ]
+    },
+    {
+      slug: "glm-5.3-flash",
+      canonicalId: "z-ai/glm-5.3-flash",
+      name: "GLM-5.3 Flash",
+      description: "GLM-5.3 Flash is a low-latency Z.ai text model with a 131K context window, included in the Text Combo 4 and Text Combo 10 plans.",
+      isFree: false,
+      contextWindow: 131072,
+      maxOutputTokens: 16384,
+      input: 1510,
+      output: 4530,
+      toolCalls: true,
+      reasoning: true,
+      vision: false,
+      structured: true,
+      rank: 3,
+      popularity: 88,
+      links: [{ provider: "cantrustai", providerModelId: "z-ai/glm-5.3-flash", priority: 2 }]
+    },
+    {
+      slug: "gpt-oss-20b",
+      canonicalId: "openai/gpt-oss-20b",
+      name: "GPT-OSS 20B",
+      description: "GPT-OSS 20B is OpenAI's open-weight 20B text model with a 131K context window, included in the Text Combo 4 and Text Combo 10 plans.",
+      isFree: false,
+      contextWindow: 131072,
+      maxOutputTokens: 16384,
+      input: 1010,
+      output: 3020,
+      toolCalls: true,
+      reasoning: true,
+      vision: false,
+      structured: true,
+      rank: 4,
+      popularity: 86,
+      links: [
+        { provider: "ovh-kepler", providerModelId: "gpt-oss-20b", priority: 5 },
+        { provider: "groq", providerModelId: "openai/gpt-oss-20b", priority: 20 }
+      ]
+    },
+    {
+      slug: "gpt-oss-120b",
+      canonicalId: "openai/gpt-oss-120b",
+      name: "GPT-OSS 120B",
+      description: "GPT-OSS 120B is OpenAI's open-weight 120B text model with a 131K context window, included in the Text Combo 10 plan.",
+      isFree: false,
+      contextWindow: 131072,
+      maxOutputTokens: 32768,
+      input: 3770,
+      output: 15090,
+      toolCalls: true,
+      reasoning: true,
+      vision: false,
+      structured: true,
+      rank: 5,
+      popularity: 90,
+      links: [
+        { provider: "ovh-kepler", providerModelId: "gpt-oss-120b", priority: 5 },
+        { provider: "groq", providerModelId: "openai/gpt-oss-120b", priority: 20 }
+      ]
+    },
+    {
+      slug: "claude-haiku-5.5",
+      canonicalId: "anthropic/claude-haiku-5.5",
+      name: "Claude Haiku 5.5",
+      description: "Claude Haiku 5.5 is Anthropic's fast Haiku-tier text model with a 200K context window, included in the Text Combo 10 plan.",
+      isFree: false,
+      contextWindow: 2e5,
+      maxOutputTokens: 16384,
+      input: 7550,
+      output: 37750,
+      toolCalls: true,
+      reasoning: true,
+      vision: false,
+      structured: true,
+      rank: 6,
+      popularity: 84,
+      links: [{ provider: "cantrustai", providerModelId: "anthropic/claude-haiku-5.5", priority: 2 }]
+    },
+    {
+      slug: "gpt-6-luna",
+      canonicalId: "openai/gpt-6-luna",
+      name: "GPT-6 Luna",
+      description: "GPT-6 Luna is a 128K-context text model available through the CantrustAI route, included in the Text Combo 10 plan.",
+      isFree: false,
+      contextWindow: 128e3,
+      maxOutputTokens: 16384,
+      input: 12580,
+      output: 50320,
+      toolCalls: true,
+      reasoning: true,
+      vision: false,
+      structured: true,
+      rank: 7,
+      popularity: 80,
+      links: [{ provider: "cantrustai", providerModelId: "openai/gpt-6-luna", priority: 2 }]
+    },
+    {
+      slug: "mimo-v2.6-flash",
+      canonicalId: "xiaomi/mimo-v2.6-flash",
+      name: "MiMo V2.6 Flash",
+      description: "MiMo V2.6 Flash is a compact Xiaomi text model with a 131K context window, included in the Text Combo 10 plan.",
+      isFree: false,
+      contextWindow: 131072,
+      maxOutputTokens: 16384,
+      input: 1510,
+      output: 4530,
+      toolCalls: true,
+      reasoning: true,
+      vision: false,
+      structured: true,
+      rank: 8,
+      popularity: 78,
+      links: [{ provider: "cantrustai", providerModelId: "xiaomi/mimo-v2.6-flash", priority: 2 }]
+    },
+    {
+      slug: "qwen3.6-27b",
+      canonicalId: "Qwen/Qwen3.6-27B",
+      name: "Qwen3.6 27B",
+      description: "Qwen3.6 27B is a 27B-parameter general text model with a 131K context window, included in the Text Combo 10 plan.",
+      isFree: false,
+      contextWindow: 131072,
+      maxOutputTokens: 32768,
+      input: 2510,
+      output: 10060,
+      toolCalls: false,
+      reasoning: false,
+      vision: false,
+      structured: false,
+      rank: 9,
+      popularity: 74,
+      links: [{ provider: "ovh-kepler", providerModelId: "Qwen3.6-27B", priority: 5 }]
+    },
+    {
+      slug: "mistral-small-3.2",
+      canonicalId: "mistralai/Mistral-Small-3.2-24B-Instruct-2506",
+      name: "Mistral Small 3.2",
+      description: "Mistral Small 3.2 (24B) is a general text model with a 131K context window, included in the Text Combo 10 plan.",
+      isFree: false,
+      contextWindow: 131072,
+      maxOutputTokens: 32768,
+      input: 1510,
+      output: 4530,
+      toolCalls: false,
+      reasoning: false,
+      vision: false,
+      structured: false,
+      rank: 10,
+      popularity: 72,
+      links: [{ provider: "ovh-kepler", providerModelId: "Mistral-Small-3.2-24B-Instruct-2506", priority: 5 }]
+    }
+  ];
+  for (const spec of verifiedModelSpecs) {
+    const providerRow = providerBySlug.get(spec.links[0].provider) ?? null;
+    await db2.insert(models).values({
+      slug: spec.slug,
+      name: spec.name,
+      canonicalModelId: spec.canonicalId,
+      description: spec.description,
+      providerId: providerRow?.id ?? null,
+      type: "chat",
+      status: "active",
+      pricingStatus: "approved",
+      isFree: spec.isFree,
+      contextWindow: spec.contextWindow,
+      maxOutputTokens: spec.maxOutputTokens,
+      rank: spec.rank,
+      popularity: spec.popularity,
+      rating: Math.max(0, 100 - spec.rank * 3)
+    }).onConflictDoNothing({ target: models.slug });
+    const [row] = await db2.select().from(models).where(eq(models.slug, spec.slug));
+    if (!row) continue;
+    await db2.update(models).set({
+      name: spec.name,
+      canonicalModelId: spec.canonicalId,
+      description: spec.description,
+      providerId: providerRow?.id ?? row.providerId,
+      status: "active",
+      pricingStatus: "approved",
+      isFree: spec.isFree,
+      contextWindow: spec.contextWindow,
+      maxOutputTokens: spec.maxOutputTokens,
+      rank: spec.rank,
+      popularity: spec.popularity,
+      updatedAt: /* @__PURE__ */ new Date()
+    }).where(eq(models.id, row.id));
+    await db2.insert(modelPricing).values({
+      modelId: row.id,
+      inputPerMillion: spec.input,
+      outputPerMillion: spec.output,
+      cachedInputPerMillion: Math.round(spec.input / 2),
+      currency: "INR"
+    }).onConflictDoUpdate({
+      target: modelPricing.modelId,
+      set: {
+        inputPerMillion: spec.input,
+        outputPerMillion: spec.output,
+        cachedInputPerMillion: Math.round(spec.input / 2),
+        currency: "INR"
+      }
+    });
+    await db2.insert(modelCapabilities).values({
+      modelId: row.id,
+      modalities: ["text"],
+      streaming: true,
+      toolCalls: spec.toolCalls,
+      structuredOutputs: spec.structured,
+      reasoning: spec.reasoning,
+      vision: spec.vision,
+      imageGeneration: false,
+      audio: false,
+      jsonMode: spec.structured
+    }).onConflictDoUpdate({
+      target: modelCapabilities.modelId,
+      set: {
+        modalities: ["text"],
+        streaming: true,
+        toolCalls: spec.toolCalls,
+        structuredOutputs: spec.structured,
+        reasoning: spec.reasoning,
+        vision: spec.vision,
+        jsonMode: spec.structured
+      }
+    });
+    await db2.delete(modelProviders).where(eq(modelProviders.modelId, row.id));
+    for (const link of spec.links) {
+      const linkProvider = providerBySlug.get(link.provider);
+      if (!linkProvider) continue;
+      await db2.insert(modelProviders).values({
+        modelId: row.id,
+        providerId: linkProvider.id,
+        providerModelId: link.providerModelId,
+        priority: isVitest ? Math.max(65, link.priority) : link.priority,
+        status: "active"
+      }).onConflictDoUpdate({
+        target: [modelProviders.modelId, modelProviders.providerId],
+        set: { providerModelId: link.providerModelId, priority: link.priority, status: "active" }
+      });
+    }
   }
-  if (PRO_ALIASES.length > 0) {
-    await db2.insert(modelAliases).values(
-      PRO_ALIASES.map((alias) => ({
-        alias: alias.slug,
-        canonicalModelId: "deepseek-v4.1-flash",
-        providerSlug: PRO_ALIAS_PROVIDER_SLUG,
-        description: alias.description,
-        active: true
-      }))
-    ).onConflictDoNothing();
-  }
-  console.log(`[prorouter] Pro alias lookup table ready: ${PRO_ALIASES.length} aliases (archived from public catalog).`);
+  await db2.update(models).set({ status: "disabled" }).where(notInArray(models.slug, [...VERIFIED_CATALOG_MODELS]));
+  await db2.delete(modelAliases);
+  console.log(`[prorouter] Verified catalog ready: ${verifiedModelSpecs.length} models; ${VERIFIED_CATALOG_MODELS.length} public.`);
   await db2.insert(astraCampaigns).values({
     slug: "astra-7day-launch",
     name: "Astra 7-Day Access",
@@ -3331,6 +3793,10 @@ async function redeemCouponInTx(tx, params) {
 }
 
 // apps/api/src/lib/subscription.ts
+function parseModelList(raw, fallback) {
+  const parsed = Array.isArray(raw) ? raw.map((m) => String(m).trim().toLowerCase()).filter(Boolean) : typeof raw === "string" ? raw.split(",").map((m) => m.trim().toLowerCase()).filter(Boolean) : [];
+  return parsed.length > 0 ? parsed : [...fallback];
+}
 async function getProFairUseConfig() {
   const pricePaise = await getNumber("PRO_UNLIMITED_PRICE_PAISE", PRO_UNLIMITED_PRICE_PAISE);
   const priceUsdCents = await getNumber("PRO_UNLIMITED_PRICE_USD_CENTS", PRO_UNLIMITED_PRICE_USD_CENTS);
@@ -3338,7 +3804,17 @@ async function getProFairUseConfig() {
   const textComboAllowancePaise = await getNumber("TEXT_COMBO_ALLOWANCE_PAISE", 1e4);
   const defaultComboModels = ["deepseek-v4.1-flash", "qwen3.8-27b", "gpt-oss-20b", "ling-3.1-flash"];
   const rawCombo = await getSetting("TEXT_COMBO_ELIGIBLE_MODELS", defaultComboModels);
-  const textComboModels = Array.isArray(rawCombo) ? rawCombo.map((m) => String(m).trim().toLowerCase()).filter(Boolean) : typeof rawCombo === "string" ? rawCombo.split(",").map((m) => m.trim().toLowerCase()).filter(Boolean) : defaultComboModels;
+  const textComboModels = parseModelList(rawCombo, defaultComboModels);
+  const textCombo4AllowancePaise = await getNumber("TEXT_COMBO_4_ALLOWANCE_PAISE", TEXT_COMBO_4_ALLOWANCE_PAISE);
+  const textCombo4Models = parseModelList(
+    await getSetting("TEXT_COMBO_4_ELIGIBLE_MODELS", [...COMBO_4_MODELS]),
+    COMBO_4_MODELS
+  );
+  const textCombo10AllowancePaise = await getNumber("TEXT_COMBO_10_ALLOWANCE_PAISE", TEXT_COMBO_10_ALLOWANCE_PAISE);
+  const textCombo10Models = parseModelList(
+    await getSetting("TEXT_COMBO_10_ELIGIBLE_MODELS", [...COMBO_10_MODELS]),
+    COMBO_10_MODELS
+  );
   const defaultFree = await getSetting("DAILY_FREE_ELIGIBLE_MODELS", [...DAILY_FREE_ELIGIBLE_MODELS]);
   const fallbackTwo = Array.isArray(defaultFree) ? defaultFree.map((m) => String(m).trim().toLowerCase()).filter(Boolean).slice(0, 2) : [...DAILY_FREE_ELIGIBLE_MODELS];
   const rawEligible = await getSetting("PRO_UNLIMITED_ELIGIBLE_MODELS", fallbackTwo);
@@ -3359,6 +3835,10 @@ async function getProFairUseConfig() {
     eligibleModels: eligibleModels.slice(0, 2),
     textComboAllowancePaise,
     textComboModels: textComboModels.length > 0 ? textComboModels : defaultComboModels,
+    textCombo4AllowancePaise,
+    textCombo4Models,
+    textCombo10AllowancePaise,
+    textCombo10Models,
     fairUse: {
       rpmLimit,
       concurrencyLimit,
@@ -3426,13 +3906,13 @@ async function activateSubscriptionInTx(tx, params) {
     }).returning();
     subId = inserted.id;
   }
-  const budgetPaise = targetSlug === "ai-text-combo" ? proCfg.textComboAllowancePaise : Number(planRow.monthlyAllowancePaise ?? 0);
+  const budgetPaise = targetSlug === "ai-text-combo" ? proCfg.textComboAllowancePaise : targetSlug === "text-combo-4" ? proCfg.textCombo4AllowancePaise : targetSlug === "text-combo-10" ? proCfg.textCombo10AllowancePaise : targetSlug === "text-combo-4-annual" ? proCfg.textCombo4AllowancePaise * 12 : targetSlug === "text-combo-10-annual" ? proCfg.textCombo10AllowancePaise * 12 : Number(planRow.monthlyAllowancePaise ?? 0);
   if (budgetPaise > 0) {
     if (!isSamePlanRenewal) {
       await tx.update(subscriptionAllowances).set({ status: "expired", updatedAt: now }).where(and5(eq5(subscriptionAllowances.userId, params.userId), eq5(subscriptionAllowances.status, "active"))).catch(() => {
       });
     }
-    const eligibleForPool = targetSlug === "ai-text-combo" ? proCfg.textComboModels : planRow.eligibleModels ?? [];
+    const eligibleForPool = targetSlug === "ai-text-combo" ? proCfg.textComboModels : targetSlug === "text-combo-4" ? proCfg.textCombo4Models : targetSlug === "text-combo-10" ? proCfg.textCombo10Models : targetSlug === "text-combo-4-annual" ? proCfg.textCombo4Models : targetSlug === "text-combo-10-annual" ? proCfg.textCombo10Models : planRow.eligibleModels ?? [];
     await tx.insert(subscriptionAllowances).values({
       subscriptionId: subId,
       userId: params.userId,

@@ -6,20 +6,14 @@ import {
   ArrowRight,
   Brain,
   Check,
-  CheckCircle2,
   Code2,
   Copy,
   Eye,
-  FileCode2,
-  FileText,
-  Filter,
-  Image as ImageIcon,
+  GitCompare,
   Play,
   Search,
   SlidersHorizontal,
-  Sparkles,
   Terminal,
-  Volume2,
   X,
   Zap,
 } from "lucide-react";
@@ -36,6 +30,7 @@ interface ModelsTableProps {
   initialCategory?: string;
   initialQuery?: string;
   usdToInrRate?: number;
+  freeEligibleSlugs?: string[];
 }
 
 const CATEGORY_TABS = [
@@ -55,11 +50,13 @@ export function ModelsTable({
   initialCategory = "",
   initialQuery = "",
   usdToInrRate = DEFAULT_USD_TO_INR_RATE,
+  freeEligibleSlugs = ["deepseek-v4.1-flash", "qwen3.8-27b"],
 }: ModelsTableProps) {
   const paisePerUsd = Math.max(100, usdToInrRate * 100);
+  const freeSet = useMemo(() => new Set(freeEligibleSlugs), [freeEligibleSlugs]);
   const dailyFreeCount = useMemo(
-    () => initialModels.filter((m) => m.isFree || m.slug === "deepseek-v4.1-flash" || m.slug === "qwen3.8-27b").length,
-    [initialModels],
+    () => initialModels.filter((m) => freeSet.has(m.slug)).length,
+    [initialModels, freeSet],
   );
   const [currency, setCurrency] = useState<"INR" | "USD">(initialCurrency);
   const [searchQuery, setSearchQuery] = useState(initialQuery);
@@ -73,6 +70,15 @@ export function ModelsTable({
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [curlModel, setCurlModel] = useState<ModelSummary | null>(null);
   const [curlCopied, setCurlCopied] = useState(false);
+  const [compareSlugs, setCompareSlugs] = useState<string[]>([]);
+
+  const toggleCompare = (slug: string) => {
+    setCompareSlugs((prev) => {
+      if (prev.includes(slug)) return prev.filter((s) => s !== slug);
+      if (prev.length >= 4) return [...prev.slice(1), slug];
+      return [...prev, slug];
+    });
+  };
 
   // Compute unique providers for dropdown filter
   const uniqueProviders = useMemo(() => {
@@ -120,14 +126,14 @@ export function ModelsTable({
       }
 
       // 5. Tier filter
-      const isDailyFree = m.slug === "deepseek-v4.1-flash" || m.slug === "qwen3.8-27b";
+      const isDailyFree = freeSet.has(m.slug);
       if (tierFilter === "promo_free" && !isDailyFree) return false;
       if (tierFilter === "paid" && isDailyFree) return false;
 
       return true;
     }).sort((a, b) => {
-      const isPromoA = a.slug === "deepseek-v4.1-flash" || a.slug === "qwen3.8-27b";
-      const isPromoB = b.slug === "deepseek-v4.1-flash" || b.slug === "qwen3.8-27b";
+      const isPromoA = freeSet.has(a.slug);
+      const isPromoB = freeSet.has(b.slug);
 
       // Keep designated daily free models prioritized on default sort
       if (sortBy === "rank") {
@@ -158,7 +164,7 @@ export function ModelsTable({
       }
       return 0;
     });
-  }, [initialModels, searchQuery, selectedCategory, selectedProvider, selectedCapability, tierFilter, sortBy, paisePerUsd]);
+  }, [initialModels, searchQuery, selectedCategory, selectedProvider, selectedCapability, tierFilter, sortBy, paisePerUsd, freeSet]);
 
   // Pagination calculation
   const totalItems = filteredModels.length;
@@ -235,25 +241,25 @@ export function ModelsTable({
                 type="button"
                 onClick={() => setCurrency("INR")}
                 className={cx(
-                  "flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-all duration-200",
+                  "flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-all duration-150 cursor-pointer",
                   currency === "INR"
                     ? "bg-accent text-accent-ink shadow-xs"
                     : "text-mut hover:text-fg"
                 )}
               >
-                <span>🇮🇳</span> INR (₹)
+                INR (₹)
               </button>
               <button
                 type="button"
                 onClick={() => setCurrency("USD")}
                 className={cx(
-                  "flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-all duration-200",
+                  "flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-all duration-150 cursor-pointer",
                   currency === "USD"
                     ? "bg-accent text-accent-ink shadow-xs"
                     : "text-mut hover:text-fg"
                 )}
               >
-                <span>🇺🇸</span> USD ($)
+                USD ($)
               </button>
             </div>
 
@@ -301,8 +307,7 @@ export function ModelsTable({
                     : "text-accent hover:bg-accent/10"
                 )}
               >
-                <Sparkles className="size-3" />
-                1M Free/Day ({dailyFreeCount} {dailyFreeCount === 1 ? "Model" : "Models"})
+                1M Free/Day ({dailyFreeCount})
               </button>
               <button
                 onClick={() => handleTierChange("paid")}
@@ -395,24 +400,147 @@ export function ModelsTable({
         </div>
       </div>
 
-      {/* ── Swiss-Style Structured Data Table ── */}
-      <div className="rounded-2xl border border-line/80 bg-panel shadow-md overflow-hidden backdrop-blur-xs">
+      {/* Compare selection bar */}
+      {compareSlugs.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-accent/40 bg-accent/10 px-4 py-2.5 text-xs">
+          <div className="flex flex-wrap items-center gap-2">
+            <GitCompare className="size-4 text-accent shrink-0" />
+            <span className="font-medium text-fg">Compare ({compareSlugs.length}/4):</span>
+            {compareSlugs.map((slug) => (
+              <span
+                key={slug}
+                className="inline-flex items-center gap-1 rounded-md border border-line bg-panel px-2 py-0.5 font-mono text-[11px] text-fg"
+              >
+                {slug}
+                <button
+                  type="button"
+                  onClick={() => toggleCompare(slug)}
+                  aria-label={`Remove ${slug} from comparison`}
+                  className="text-mut hover:text-fg cursor-pointer"
+                >
+                  <X className="size-3" />
+                </button>
+              </span>
+            ))}
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setCompareSlugs([])}
+              className="text-mut hover:text-fg font-medium cursor-pointer"
+            >
+              Clear
+            </button>
+            <Link
+              href={`/compare?models=${compareSlugs.join(",")}`}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-3 py-1.5 text-xs font-semibold text-accent-ink hover:bg-accent2 transition-colors"
+            >
+              <span>Compare selected</span>
+              <ArrowRight className="size-3" />
+            </Link>
+          </div>
+        </div>
+      )}
+
+      {/* Mobile Card List (< md) */}
+      <div className="md:hidden space-y-3">
+        {paginatedModels.length === 0 ? (
+          <div className="rounded-xl border border-line bg-panel p-6 text-center text-xs text-mut">
+            No models found matching your filters.
+          </div>
+        ) : (
+          paginatedModels.map((m) => {
+            const isDailyFree = freeSet.has(m.slug);
+            const canonicalId = m.canonicalModelId || m.slug;
+            const inputUsd = m.customerPricingUsd?.inputPerMillion ?? (m.pricing.inputPerMillion / paisePerUsd);
+            const outputUsd = m.customerPricingUsd?.outputPerMillion ?? (m.pricing.outputPerMillion / paisePerUsd);
+            const inputInr = m.pricing.inputPerMillion / 100;
+            const outputInr = m.pricing.outputPerMillion / 100;
+            const inStr = currency === "INR" ? `₹${inputInr.toFixed(2)}` : `$${inputUsd.toFixed(2)}`;
+            const outStr = currency === "INR" ? `₹${outputInr.toFixed(2)}` : `$${outputUsd.toFixed(2)}`;
+            const isCompared = compareSlugs.includes(m.slug);
+
+            return (
+              <div
+                key={`mob-${m.slug}`}
+                className={cx(
+                  "rounded-xl border border-line bg-panel p-4 space-y-3",
+                  isDailyFree && "border-l-2 border-l-accent"
+                )}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <Link href={`/models/${m.slug}`} className="font-semibold text-sm text-fg hover:text-accent">
+                        {m.name}
+                      </Link>
+                      {isDailyFree && (
+                        <span className="rounded bg-accent/15 border border-accent/30 px-1.5 py-0.5 text-[10px] font-semibold text-accent">
+                          1M Free / Day
+                        </span>
+                      )}
+                    </div>
+                    <div className="mt-1 font-mono text-[11px] text-mut truncate">
+                      {canonicalId} · {m.providerName}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => toggleCompare(m.slug)}
+                    className={cx(
+                      "rounded-md border px-2 py-1 text-[11px] font-medium shrink-0 cursor-pointer",
+                      isCompared ? "border-accent bg-accent/15 text-accent" : "border-line bg-panel2 text-mut"
+                    )}
+                  >
+                    {isCompared ? "Added" : "Compare"}
+                  </button>
+                </div>
+
+                <div className="flex items-center justify-between text-xs border-t border-line/60 pt-2.5">
+                  <div>
+                    <div className="text-[11px] text-mut2">Pricing / 1M</div>
+                    <div className="font-mono font-semibold text-fg tabular-nums">
+                      {isDailyFree ? (currency === "INR" ? "₹0.00" : "$0.00") : `${inStr} / ${outStr}`}
+                    </div>
+                  </div>
+                  <div className="text-right">
+                    <div className="text-[11px] text-mut2">Context</div>
+                    <div className="font-mono text-fg">{compactNumber(m.contextWindow)}</div>
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between gap-2 pt-1">
+                  <Link href={`/chat?model=${m.slug}`} className="text-xs font-medium text-accent hover:underline">
+                    Open in Playground
+                  </Link>
+                  <Link href={`/models/${m.slug}`} className="text-xs font-medium text-fg hover:text-accent">
+                    Model details →
+                  </Link>
+                </div>
+              </div>
+            );
+          })
+        )}
+      </div>
+
+      {/* ── Structured Desktop Data Table ── */}
+      <div className="hidden md:block rounded-xl border border-line bg-panel shadow-sm overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse">
             <thead>
-              <tr className="border-b border-line bg-panel2/60 text-[11px] font-mono uppercase tracking-wider text-mut2">
-                <th scope="col" className="py-3 px-3.5 w-12 text-center">#</th>
-                <th scope="col" className="py-3 px-4 min-w-[280px]">Model & Canonical ID</th>
-                <th scope="col" className="py-3 px-4 min-w-[200px]">
+              <tr className="border-b border-line bg-panel2 text-[11px] font-mono uppercase tracking-wider text-mut2">
+                <th scope="col" className="py-3 px-3 w-12 text-center">#</th>
+                <th scope="col" className="py-3 px-4 min-w-[260px]">Model &amp; Canonical ID</th>
+                <th scope="col" className="py-3 px-4 min-w-[190px]">
                   Pricing / 1M Tokens
                   <span className="block text-[10px] lowercase text-mut normal-case font-sans">
                     {currency === "INR" ? "Input / Output (₹ INR)" : "Input / Output ($ USD)"}
                   </span>
                 </th>
-                <th scope="col" className="py-3 px-3 min-w-[100px] text-center">Context</th>
+                <th scope="col" className="py-3 px-3 min-w-[90px] text-center">Context</th>
                 <th scope="col" className="py-3 px-3 min-w-[130px]">Capabilities</th>
-                <th scope="col" className="py-3 px-3 min-w-[90px] text-center">Status</th>
-                <th scope="col" className="py-3 px-4 w-32 text-right">Actions</th>
+                <th scope="col" className="py-3 px-3 min-w-[85px] text-center">Status</th>
+                <th scope="col" className="py-3 px-4 w-40 text-right">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-line/60 text-xs">
@@ -438,8 +566,9 @@ export function ModelsTable({
               ) : (
                 paginatedModels.map((m, idx) => {
                   const globalIdx = (currentPage - 1) * pageSize + idx + 1;
-                  const isDailyFree = m.slug === "deepseek-v4.1-flash" || m.slug === "qwen3.8-27b";
+                  const isDailyFree = freeSet.has(m.slug);
                   const canonicalId = m.canonicalModelId || m.slug;
+                  const isCompared = compareSlugs.includes(m.slug);
 
                   // Extract prices
                   const inputUsd = m.customerPricingUsd?.inputPerMillion ?? (m.pricing.inputPerMillion / paisePerUsd);
@@ -460,23 +589,18 @@ export function ModelsTable({
                     <tr
                       key={m.slug}
                       className={cx(
-                        "group hover:bg-white/[0.03] transition-colors duration-150",
-                        isDailyFree && "bg-accent/[0.03] border-l-2 border-l-accent"
+                        "group hover:bg-panel2/60 transition-colors duration-150",
+                        isDailyFree && "bg-accent/[0.04] border-l-2 border-l-accent"
                       )}
                     >
                       {/* 1. Rank Column */}
-                      <td className="py-3 px-3.5 text-center font-mono text-[11px] text-mut2">
+                      <td className="py-3 px-3 text-center font-mono text-[11px] text-mut2">
                         {globalIdx}
                       </td>
 
                       {/* 2. Model & Canonical ID */}
                       <td className="py-3 px-4">
                         <div className="flex items-start gap-2.5">
-                          {/* Clean Provider Badge */}
-                          <div className="size-8 rounded-lg flex items-center justify-center font-mono text-xs font-bold shrink-0 border border-line bg-panel2/80 text-fg mt-0.5">
-                            {m.providerName ? m.providerName.slice(0, 2).toUpperCase() : "PR"}
-                          </div>
-
                           <div className="min-w-0 flex-1">
                             <div className="flex flex-wrap items-center gap-1.5">
                               <Link
@@ -488,19 +612,18 @@ export function ModelsTable({
 
                               {/* Daily Free Entitlement Badge */}
                               {isDailyFree && (
-                                <span className="inline-flex items-center gap-1 rounded bg-accent/20 border border-accent/40 px-1.5 py-0.5 text-[10px] font-bold text-accent tracking-wide">
-                                  <Sparkles className="size-2.5" />
-                                  1M FREE / DAY
+                                <span className="inline-flex items-center rounded bg-accent/15 border border-accent/35 px-1.5 py-0.5 text-[10px] font-semibold text-accent tracking-wide">
+                                  1M Free / Day
                                 </span>
                               )}
                             </div>
 
-                            {/* Canonical ID with 1-Click Copy */}
+                            {/* Canonical ID with 1-Click Copy & Route Info */}
                             <div className="flex items-center gap-1.5 mt-1">
                               <button
                                 onClick={() => copyToClipboard(canonicalId, `copy-${m.slug}`)}
                                 title="Click to copy canonical model ID"
-                                className="group/copy inline-flex items-center gap-1 font-mono text-[11px] text-mut hover:text-fg transition-colors rounded px-1 py-0.5 hover:bg-panel2 border border-transparent hover:border-line"
+                                className="group/copy inline-flex items-center gap-1 font-mono text-[11px] text-mut hover:text-fg transition-colors rounded px-1 py-0.5 hover:bg-panel2 border border-transparent hover:border-line cursor-pointer"
                               >
                                 <span>{canonicalId}</span>
                                 {copiedId === `copy-${m.slug}` ? (
@@ -510,7 +633,7 @@ export function ModelsTable({
                                 )}
                               </button>
                               <span className="text-mut2 text-[10px]">·</span>
-                              <span className="text-[10.5px] text-mut">{m.providerName}</span>
+                              <span className="text-[10.5px] text-mut">Route: {m.providerName}</span>
                             </div>
                           </div>
                         </div>
@@ -594,6 +717,21 @@ export function ModelsTable({
                       {/* 7. Action Column */}
                       <td className="py-3 px-4 text-right">
                         <div className="flex items-center justify-end gap-1.5">
+                          {/* Compare Toggle */}
+                          <button
+                            type="button"
+                            onClick={() => toggleCompare(m.slug)}
+                            title={isCompared ? "Remove from comparison" : "Add to comparison"}
+                            className={cx(
+                              "inline-flex size-7 items-center justify-center rounded-lg border transition-colors cursor-pointer",
+                              isCompared
+                                ? "border-accent bg-accent/15 text-accent"
+                                : "border-line bg-panel2/80 text-mut hover:text-fg hover:border-line2"
+                            )}
+                          >
+                            <GitCompare className="size-3" />
+                          </button>
+
                           {/* Quick API Curl Modal Button */}
                           <button
                             onClick={() => {
@@ -646,7 +784,7 @@ export function ModelsTable({
               <button
                 onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
                 disabled={currentPage === 1}
-                className="rounded-lg border border-line bg-panel2 px-3 py-1 font-medium text-fg disabled:opacity-40 disabled:pointer-events-none hover:bg-white/[0.06] transition-colors cursor-pointer"
+                className="rounded-lg border border-line bg-panel2 px-3 py-1 font-medium text-fg disabled:opacity-40 disabled:pointer-events-none hover:bg-panel transition-colors cursor-pointer"
               >
                 Previous
               </button>
@@ -658,7 +796,7 @@ export function ModelsTable({
               <button
                 onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
                 disabled={currentPage === totalPages}
-                className="rounded-lg border border-line bg-panel2 px-3 py-1 font-medium text-fg disabled:opacity-40 disabled:pointer-events-none hover:bg-white/[0.06] transition-colors cursor-pointer"
+                className="rounded-lg border border-line bg-panel2 px-3 py-1 font-medium text-fg disabled:opacity-40 disabled:pointer-events-none hover:bg-panel transition-colors cursor-pointer"
               >
                 Next
               </button>
@@ -677,7 +815,7 @@ export function ModelsTable({
           <div className="space-y-4">
             <div>
               <p className="text-xs text-mut">
-                ProRouter is 100% compatible with <strong>Cline, Kilo Code, Claude Code, Cursor, and Aider</strong>, plus standard OpenAI and Anthropic SDKs.
+                Compatible with OpenAI and Anthropic SDK clients used by <strong className="text-fg">Cline, Kilo Code, Claude Code, Cursor, and Aider</strong>.
               </p>
               <div className="mt-2 flex items-center gap-2">
                 <span className="text-[11px] font-mono text-mut">Model Slug:</span>

@@ -21,9 +21,9 @@ export function Button({ variant = "primary", size = "md", className, loading, c
   const base = `inline-flex cursor-pointer select-none items-center justify-center gap-2 rounded-lg font-medium transition-colors duration-200 disabled:pointer-events-none disabled:opacity-50 ${focusRing}`;
   const variants = {
     primary: "bg-accent text-accent-ink hover:bg-accent2",
-    secondary: "border border-line2 bg-white/[0.04] text-fg hover:bg-white/[0.08]",
-    outline: "border border-line2 text-fg hover:border-mut2 hover:bg-white/[0.04]",
-    ghost: "text-mut hover:bg-white/[0.06] hover:text-fg",
+    secondary: "border border-line2 bg-panel2 text-fg hover:bg-panel",
+    outline: "border border-line2 text-fg hover:border-mut2 hover:bg-panel2",
+    ghost: "text-mut hover:bg-panel2 hover:text-fg",
     danger: "border border-bad/30 bg-bad/10 text-bad hover:bg-bad/20",
   };
   const sizes = { sm: "h-8 px-3 text-[13px]", md: "h-10 px-4 text-sm", lg: "h-12 px-6 text-[15px]" };
@@ -40,7 +40,7 @@ export function IconButton({ label, size = "md", className, children, ...rest }:
     <button
       aria-label={label}
       className={cx(
-        `inline-flex cursor-pointer items-center justify-center rounded-md text-mut transition-colors duration-200 hover:bg-white/[0.06] hover:text-fg disabled:pointer-events-none disabled:opacity-50 ${focusRing}`,
+        `inline-flex cursor-pointer items-center justify-center rounded-md text-mut transition-colors duration-150 hover:bg-panel2 hover:text-fg disabled:pointer-events-none disabled:opacity-50 ${focusRing}`,
         size === "sm" ? "size-7" : "size-9",
         className,
       )}
@@ -68,7 +68,7 @@ export function CopyButton({ value, label = "Copy to clipboard", className }: { 
         }
       }}
       className={cx(
-        `inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-line2 bg-white/[0.04] px-2 py-1 text-[12px] text-mut transition-colors duration-200 hover:bg-white/[0.08] hover:text-fg ${focusRing}`,
+        `inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-line2 bg-panel2 px-2 py-1 text-[12px] text-mut transition-colors duration-150 hover:bg-panel hover:text-fg ${focusRing}`,
         className,
       )}
     >
@@ -89,7 +89,7 @@ export function Spinner({ className }: { className?: string }) {
 
 export function Badge({ tone = "neutral", children, className }: { tone?: "neutral" | "good" | "warn" | "bad" | "accent" | "free"; children: ReactNode; className?: string }) {
   const tones = {
-    neutral: "border-line2 bg-white/[0.06] text-mut",
+    neutral: "border-line2 bg-panel2 text-mut",
     good: "border-good/25 bg-good/10 text-good",
     warn: "border-warn/25 bg-warn/10 text-warn",
     bad: "border-bad/25 bg-bad/10 text-bad",
@@ -101,9 +101,34 @@ export function Badge({ tone = "neutral", children, className }: { tone?: "neutr
 
 export function Card({ className, children, ...rest }: React.HTMLAttributes<HTMLDivElement>) {
   return (
-    <div className={cx("rounded-xl border border-line bg-panel", className)} {...rest}>
+    <div className={cx("rounded-lg border border-line bg-panel", className)} {...rest}>
       {children}
     </div>
+  );
+}
+
+export function Breadcrumbs({
+  items,
+  className,
+}: {
+  items: Array<{ label: string; href?: string }>;
+  className?: string;
+}) {
+  return (
+    <nav aria-label="Breadcrumb" className={cx("flex items-center gap-1.5 text-[12px] text-mut2", className)}>
+      {items.map((item, idx) => (
+        <span key={`${item.label}-${idx}`} className="inline-flex items-center gap-1.5">
+          {idx > 0 && <span aria-hidden="true">/</span>}
+          {item.href ? (
+            <a href={item.href} className="transition-colors duration-150 hover:text-fg">
+              {item.label}
+            </a>
+          ) : (
+            <span className="font-medium text-fg">{item.label}</span>
+          )}
+        </span>
+      ))}
+    </nav>
   );
 }
 
@@ -196,7 +221,7 @@ export function Select({ className, label, id, children, ...rest }: React.Select
 }
 
 export function Skeleton({ className }: { className?: string }) {
-  return <div className={cx("animate-pulse rounded-lg bg-white/[0.05]", className)} aria-hidden="true" />;
+  return <div className={cx("animate-pulse rounded-lg bg-panel2", className)} aria-hidden="true" />;
 }
 
 export function EmptyState({ icon, title, body, action }: { icon?: ReactNode; title: string; body?: string; action?: ReactNode }) {

@@ -115,22 +115,46 @@ function loadRazorpayScript(): Promise<boolean> {
   razorpayScriptPromise = new Promise<boolean>((resolve) => {
     const existing = document.querySelector<HTMLScriptElement>('script[src="https://checkout.razorpay.com/v1/checkout.js"]');
     if (existing) {
-      existing.addEventListener("load", () => resolve(true), { once: true });
-      existing.addEventListener(
-        "error",
-        () => {
+      if (existing.dataset.rzpState === "loaded") {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        if ((window as any).Razorpay) {
+          resolve(true);
+          return;
+        }
+      }
+      if (existing.dataset.rzpState === "error") {
+        existing.remove();
+      } else {
+        const timer = setTimeout(() => {
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          const ok = Boolean((window as any).Razorpay);
+          if (!ok) razorpayScriptPromise = null;
+          resolve(ok);
+        }, 6000);
+        existing.addEventListener("load", () => {
+          clearTimeout(timer);
+          existing.dataset.rzpState = "loaded";
+          resolve(true);
+        }, { once: true });
+        existing.addEventListener("error", () => {
+          clearTimeout(timer);
+          existing.dataset.rzpState = "error";
           razorpayScriptPromise = null;
           resolve(false);
-        },
-        { once: true },
-      );
-      return;
+        }, { once: true });
+        return;
+      }
     }
     const script = document.createElement("script");
     script.src = "https://checkout.razorpay.com/v1/checkout.js";
     script.async = true;
-    script.onload = () => resolve(true);
+    script.dataset.rzpState = "loading";
+    script.onload = () => {
+      script.dataset.rzpState = "loaded";
+      resolve(true);
+    };
     script.onerror = () => {
+      script.dataset.rzpState = "error";
       razorpayScriptPromise = null;
       resolve(false);
     };
@@ -170,8 +194,8 @@ function SubscriptionsContent() {
   const { me, refresh } = useSession();
   const searchParams = useSearchParams();
   const rawRequestedPlan = (searchParams.get("plan") || "").toLowerCase().trim();
-  const isLegacyPassBookmark = rawRequestedPlan === "pro-unlimited";
-  const requestedPlan = isLegacyPassBookmark ? "ai-text-combo" : rawRequestedPlan;
+  const isLegacyPassBookmark = rawRequestedPlan === "pro-unlimited" || rawRequestedPlan === "ai-text-combo";
+  const requestedPlan = isLegacyPassBookmark ? "text-combo-4" : rawRequestedPlan;
   const requestedCurrency = (searchParams.get("currency") || "").toUpperCase().trim();
 
   const [currency, setCurrency] = useState<"INR" | "USD">(requestedCurrency === "USD" ? "USD" : "INR");
@@ -253,8 +277,8 @@ function SubscriptionsContent() {
   const isUsdCheckoutBlocked = currency === "USD" && usdCheckoutSupported === false;
   const blockingSubPayment = Boolean(
     subData?.pendingPayment &&
-      subData.pendingPayment.state === "confirming" &&
-      (subData.pendingPayment.status === "authorized" || Boolean(subData.pendingPayment.gatewayPaymentId)),
+    subData.pendingPayment.state === "confirming" &&
+    (subData.pendingPayment.status === "authorized" || Boolean(subData.pendingPayment.gatewayPaymentId)),
   );
   const dailyLimit = quota?.dailyLimit ?? cfg?.dailyAllowanceTokens ?? 1_000_000;
   const tokensUsed = (quota?.tokensConsumed ?? 0) + (quota?.tokensReserved ?? 0);
@@ -565,7 +589,7 @@ function SubscriptionsContent() {
             setBusyPlanSlug(null);
           },
         },
-        theme: { color: "#10b981" },
+        theme: { color: "#2458D3" },
       };
 
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -662,10 +686,10 @@ function SubscriptionsContent() {
       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
         <div>
           <h1 className="text-xl font-semibold tracking-tight text-fg sm:text-2xl">
-            Plans, AI Text Combo &amp; Monthly Allowances
+            Plans, Text Combos &amp; Monthly Allowances
           </h1>
           <p className="mt-1 text-[13.5px] text-mut">
-            Manage your ₹199 AI Text Combo allowance, opt-in overage preferences, or compare all platform plans.
+            Manage your active plan allowance, opt-in wallet overage preferences, or compare Text Combo 4 (₹100/mo) and Text Combo 10 (₹300/mo).
           </p>
         </div>
 
@@ -714,9 +738,9 @@ function SubscriptionsContent() {
       {isLegacyPassBookmark && (
         <Card className="flex flex-wrap items-center justify-between gap-3 border-accent/40 bg-accent/5 p-4 text-xs text-fg">
           <div>
-            <strong className="font-semibold text-accent">Plan Updated:</strong> The previous 15-Day Unlimited Pass has
-            been upgraded to our <strong className="font-semibold">ProRouter AI Text Combo (₹199/month)</strong>{" "}
-            covering 4 flagship models with ₹100 metered allowance, plus Pay-As-You-Go wallet recharges starting at ₹1.
+            <strong className="font-semibold text-accent">Plan Updated:</strong> Legacy pass plans have been
+            superseded by <strong className="font-semibold">Text Combo 4 (₹100/month)</strong> and{" "}
+            <strong className="font-semibold">Text Combo 10 (₹300/month)</strong>, plus Pay-As-You-Go wallet recharges starting at ₹1.
           </div>
           <Link href="/dashboard/wallet" className="font-mono font-semibold text-accent hover:underline">
             Recharge from ₹1 →

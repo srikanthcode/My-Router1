@@ -17,44 +17,18 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  metadataBase: new URL("https://www.prorouter.in"),
+  metadataBase: new URL(SITE_URL),
   title: {
-    default: "ProRouter — #1 Unified AI API Gateway & Model Router",
+    default: "ProRouter — Free & Affordable AI Models, Unified AI API Gateway",
     template: "%s | ProRouter",
   },
   description:
-    "ProRouter is the leading unified AI API provider and model router. Access frontier AI models including DeepSeek V4.1, Claude 3.5 Sonnet, Moonshot Kimi K2.7 Code, and OpenAI with one unified API key, one wallet, automatic zero-downtime fallback, and ultra low-latency token streaming.",
-  keywords: [
-    "ProRouter",
-    "Pro Router",
-    "prorouter.in",
-    "AI API provider",
-    "best AI API provider",
-    "AI model router",
-    "LLM router",
-    "unified AI gateway",
-    "OpenAI compatible API",
-    "OpenRouter alternative",
-    "DeepSeek API",
-    "DeepSeek V4.1 Flash",
-    "Claude 3.5 Sonnet API",
-    "Claude Opus API",
-    "Kimi K2.7 Code API",
-    "Qwen 3.8 API",
-    "AI API gateway",
-    "cheap AI API",
-    "fast LLM inference",
-    "AI infrastructure",
-    "AI token router",
-    "automatic AI fallback",
-    "free AI API",
-    "India AI API",
-  ],
+    "Explore free and affordable AI models through ProRouter's unified OpenAI-compatible AI API. Access developer-friendly model routing, transparent INR and USD pricing, and flexible subscriptions.",
   openGraph: {
-    title: "ProRouter — #1 Unified AI API Gateway & Model Router",
+    title: "ProRouter — Unified AI API Gateway & Model Marketplace",
     description:
-      "One API, one wallet, one dashboard. Route across frontier AI models including DeepSeek, Claude, Kimi, and OpenAI with zero downtime and automatic fallback.",
-    url: "https://www.prorouter.in",
+      "Access free and affordable AI models through one unified OpenAI-compatible API with transparent pricing, model routing, and prepaid INR/USD billing.",
+    url: SITE_URL,
     siteName: "ProRouter",
     locale: "en_US",
     type: "website",
@@ -63,21 +37,21 @@ export const metadata: Metadata = {
         url: "/icon.svg",
         width: 512,
         height: 512,
-        alt: "ProRouter Logo — One API. Every Model.",
+        alt: "ProRouter — Unified AI API Gateway",
       },
     ],
   },
   twitter: {
-    card: "summary_large_image",
-    title: "ProRouter — #1 Unified AI API Gateway & Model Router",
+    card: "summary",
+    title: "ProRouter — Unified AI API Gateway & Model Marketplace",
     description:
-      "One API, one wallet, one dashboard. Route across frontier AI models including DeepSeek, Claude, Kimi, and OpenAI.",
+      "One unified OpenAI-compatible API for free and affordable AI models with transparent pricing and developer-first infrastructure.",
     images: ["/icon.svg"],
   },
   robots: DEFAULT_INDEXABLE_ROBOTS,
   category: "technology",
   applicationName: "ProRouter",
-  authors: [{ name: "ProRouter Team", url: "https://www.prorouter.in" }],
+  authors: [{ name: "ProRouter", url: SITE_URL }],
   creator: "ProRouter",
   publisher: "ProRouter",
   verification: {
@@ -93,62 +67,62 @@ export const metadata: Metadata = {
 
 export const viewport: Viewport = {
   themeColor: [
-    { media: "(prefers-color-scheme: light)", color: "#f8fafc" },
-    { media: "(prefers-color-scheme: dark)", color: "#020617" },
+    { media: "(prefers-color-scheme: light)", color: "#FFFFFF" },
+    { media: "(prefers-color-scheme: dark)", color: "#0D0F12" },
   ],
   width: "device-width",
   initialScale: 1,
 };
 
-// Rich Structured Data (JSON-LD) for Google Search dominance
 const organizationJsonLd = {
   "@context": "https://schema.org",
   "@type": "Organization",
+  "@id": `${SITE_URL}/#organization`,
   name: "ProRouter",
-  alternateName: ["prorouter", "ProRouter", "Pro Router", "ProRouter AI", "prorouter.in", "www.prorouter.in"],
-  url: "https://www.prorouter.in",
-  logo: "https://www.prorouter.in/icon.svg",
+  url: SITE_URL,
+  logo: `${SITE_URL}/icon.svg`,
   description:
-    "ProRouter is the premier unified AI infrastructure platform and model router providing low-latency inference across frontier AI models.",
-  sameAs: ["https://twitter.com/prorouter", "https://github.com/srikanthcode"],
+    "ProRouter is a unified AI API gateway, model marketplace, and inference routing platform for developers.",
   contactPoint: {
     "@type": "ContactPoint",
-    contactType: "technical support",
-    url: "https://www.prorouter.in/chat",
+    contactType: "customer support",
+    url: `${SITE_URL}/status`,
   },
 };
 
 const websiteJsonLd = {
   "@context": "https://schema.org",
   "@type": "WebSite",
+  "@id": `${SITE_URL}/#website`,
   name: "ProRouter",
-  alternateName: ["prorouter", "ProRouter", "Pro Router", "ProRouter AI"],
-  url: "https://www.prorouter.in",
+  url: SITE_URL,
+  publisher: { "@id": `${SITE_URL}/#organization` },
   potentialAction: {
     "@type": "SearchAction",
-    target: "https://www.prorouter.in/models?q={search_term_string}",
+    target: `${SITE_URL}/models?q={search_term_string}`,
     "query-input": "required name=search_term_string",
   },
 };
 
 const softwareApplicationJsonLd = {
   "@context": "https://schema.org",
-  "@type": "WebApplication",
-  name: "ProRouter Unified AI Gateway",
+  "@type": "SoftwareApplication",
+  name: "ProRouter AI API Gateway",
   applicationCategory: "DeveloperApplication",
-  operatingSystem: "All",
-  url: "https://www.prorouter.in",
+  operatingSystem: "Cross-platform",
+  url: SITE_URL,
   offers: {
     "@type": "Offer",
     price: "0",
     priceCurrency: "INR",
+    description: "Free Developer tier with 1,000,000 daily tokens across 2 designated models",
   },
   featureList: [
-    "Unified OpenAI-compatible API endpoint",
-    "Curated Frontier AI Models (Claude, DeepSeek, Kimi, OpenAI, Qwen)",
-    "Zero-downtime automatic provider failover",
-    "Real-time token streaming playground",
-    "Unified wallet with transparent INR pricing",
+    "Unified OpenAI-compatible /v1/chat/completions endpoint",
+    "Anthropic-compatible /v1/messages endpoint where supported",
+    "Free daily token tier and flexible INR/USD metered billing",
+    "Side-by-side model comparison and live testing playground",
+    "API key budgets, model allowlists, and request logs",
   ],
 };
 
@@ -156,23 +130,20 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   return (
     <html lang="en" className={`light ${inter.variable} ${jetbrainsMono.variable}`} suppressHydrationWarning>
       <head>
-        {/* Runs before first paint so the saved theme applies without a flash. */}
+        {/* Resolves light, dark, or system theme before first paint to prevent flash. */}
         <script
           dangerouslySetInnerHTML={{
-            __html: `(function(){try{var t=localStorage.getItem("prorouter-theme");if(t!=="light"&&t!=="dark"){t="light"}var r=document.documentElement;r.classList.toggle("light",t==="light");r.classList.toggle("dark",t==="dark")}catch(e){}})()`,
+            __html: `(function(){try{var p=localStorage.getItem("prorouter-theme");var eff=p==="dark"?"dark":p==="light"?"light":(window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light");var r=document.documentElement;r.classList.toggle("light",eff==="light");r.classList.toggle("dark",eff==="dark")}catch(e){}})()`,
           }}
         />
-        {/* Structured Data: Organization */}
         <script
           type="application/ld+json"
           dangerouslySetInnerHTML={{ __html: JSON.stringify(organizationJsonLd) }}
         />
-        {/* Structured Data: WebSite with Google Sitelinks Search */}
         <script
           type="application/ld+json"
           dangerouslySetInnerHTML={{ __html: JSON.stringify(websiteJsonLd) }}
         />
-        {/* Structured Data: WebApplication */}
         <script
           type="application/ld+json"
           dangerouslySetInnerHTML={{ __html: JSON.stringify(softwareApplicationJsonLd) }}

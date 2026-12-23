@@ -93,11 +93,8 @@ export function LiveNetworkStats({ initialStats }: { initialStats: PlatformStats
     <div className="mx-auto mt-10 max-w-4xl">
       <div className="mb-3 flex items-center justify-between px-1">
         <div className="inline-flex items-center gap-2 font-mono text-[11px] uppercase tracking-[0.14em] text-mut2">
-          <span className="relative flex size-2" aria-hidden="true">
-            <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-good opacity-75" />
-            <span className="relative inline-flex size-2 rounded-full bg-good" />
-          </span>
-          <span>Live Network Usage Across All Users</span>
+          <span className="inline-flex size-2 rounded-full bg-good" aria-hidden="true" />
+          <span>Network Usage Summary</span>
         </div>
         <span className="font-mono text-[10.5px] text-mut2">
           {isSyncing ? "Syncing…" : updatedLabel}

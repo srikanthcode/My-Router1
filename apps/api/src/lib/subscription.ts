@@ -12,12 +12,16 @@ import {
 } from "@pro/database";
 import {
   ApiError,
+  COMBO_4_MODELS,
+  COMBO_10_MODELS,
   DAILY_FREE_ELIGIBLE_MODELS,
   DAILY_QUOTA_TIMEZONE,
   DEFAULT_PRO_FAIR_USE_POLICY,
   PRO_UNLIMITED_DURATION_DAYS,
   PRO_UNLIMITED_PRICE_PAISE,
   PRO_UNLIMITED_PRICE_USD_CENTS,
+  TEXT_COMBO_4_ALLOWANCE_PAISE,
+  TEXT_COMBO_10_ALLOWANCE_PAISE,
   env,
   formatMoney,
   getStartOfDayForTimezone,
@@ -75,7 +79,15 @@ export interface ActiveSubscriptionInfo {
 }
 
 const LEGACY_UNLIMITED_SLUGS = new Set(["pro-unlimited", "ultra"]);
-const METERED_PLAN_SLUGS = new Set(["starter", "ai-text-combo", "developer", "pro"]);
+
+function parseModelList(raw: unknown, fallback: readonly string[]): string[] {
+  const parsed = Array.isArray(raw)
+    ? raw.map((m) => String(m).trim().toLowerCase()).filter(Boolean)
+    : typeof raw === "string"
+      ? raw.split(",").map((m) => m.trim().toLowerCase()).filter(Boolean)
+      : [];
+  return parsed.length > 0 ? parsed : [...fallback];
+}
 
 export async function getProFairUseConfig(): Promise<{
   pricePaise: number;
@@ -84,6 +96,10 @@ export async function getProFairUseConfig(): Promise<{
   eligibleModels: string[];
   textComboAllowancePaise: number;
   textComboModels: string[];
+  textCombo4AllowancePaise: number;
+  textCombo4Models: string[];
+  textCombo10AllowancePaise: number;
+  textCombo10Models: string[];
   fairUse: ProFairUsePolicy;
 }> {
   const pricePaise = await getNumber("PRO_UNLIMITED_PRICE_PAISE", PRO_UNLIMITED_PRICE_PAISE);
@@ -92,11 +108,17 @@ export async function getProFairUseConfig(): Promise<{
   const textComboAllowancePaise = await getNumber("TEXT_COMBO_ALLOWANCE_PAISE", 10000);
   const defaultComboModels = ["deepseek-v4.1-flash", "qwen3.8-27b", "gpt-oss-20b", "ling-3.1-flash"];
   const rawCombo = await getSetting<unknown>("TEXT_COMBO_ELIGIBLE_MODELS", defaultComboModels);
-  const textComboModels = Array.isArray(rawCombo)
-    ? rawCombo.map((m) => String(m).trim().toLowerCase()).filter(Boolean)
-    : typeof rawCombo === "string"
-      ? rawCombo.split(",").map((m) => m.trim().toLowerCase()).filter(Boolean)
-      : defaultComboModels;
+  const textComboModels = parseModelList(rawCombo, defaultComboModels);
+  const textCombo4AllowancePaise = await getNumber("TEXT_COMBO_4_ALLOWANCE_PAISE", TEXT_COMBO_4_ALLOWANCE_PAISE);
+  const textCombo4Models = parseModelList(
+    await getSetting<unknown>("TEXT_COMBO_4_ELIGIBLE_MODELS", [...COMBO_4_MODELS]),
+    COMBO_4_MODELS,
+  );
+  const textCombo10AllowancePaise = await getNumber("TEXT_COMBO_10_ALLOWANCE_PAISE", TEXT_COMBO_10_ALLOWANCE_PAISE);
+  const textCombo10Models = parseModelList(
+    await getSetting<unknown>("TEXT_COMBO_10_ELIGIBLE_MODELS", [...COMBO_10_MODELS]),
+    COMBO_10_MODELS,
+  );
 
   const defaultFree = await getSetting<unknown>("DAILY_FREE_ELIGIBLE_MODELS", [...DAILY_FREE_ELIGIBLE_MODELS]);
   const fallbackTwo = Array.isArray(defaultFree)
@@ -128,6 +150,10 @@ export async function getProFairUseConfig(): Promise<{
     eligibleModels: eligibleModels.slice(0, 2),
     textComboAllowancePaise,
     textComboModels: textComboModels.length > 0 ? textComboModels : defaultComboModels,
+    textCombo4AllowancePaise,
+    textCombo4Models,
+    textCombo10AllowancePaise,
+    textCombo10Models,
     fairUse: {
       rpmLimit,
       concurrencyLimit,
@@ -228,17 +254,25 @@ export async function getActiveSubscriptionState(userId: string): Promise<Active
   const isProUnlimited = LEGACY_UNLIMITED_SLUGS.has(slug) || matched.plan.billingMode === "legacy_pass";
   const hasMeteredAllowance =
     !isProUnlimited &&
-    (METERED_PLAN_SLUGS.has(slug) || matched.plan.monthlyAllowancePaise > 0) &&
-    slug !== "free";
+    slug !== "free" &&
+    (matched.plan.billingMode === "metered_allowance" || matched.plan.monthlyAllowancePaise > 0);
 
   const rawPlanEligible =
     slug === "ai-text-combo"
       ? proCfg.textComboModels
-      : Array.isArray(matched.plan.eligibleModels) && matched.plan.eligibleModels.length > 0
-        ? matched.plan.eligibleModels
-        : isProUnlimited
-          ? proCfg.eligibleModels
-          : ["*"];
+      : slug === "text-combo-4"
+        ? proCfg.textCombo4Models
+        : slug === "text-combo-10"
+          ? proCfg.textCombo10Models
+          : slug === "text-combo-4-annual"
+            ? proCfg.textCombo4Models
+            : slug === "text-combo-10-annual"
+              ? proCfg.textCombo10Models
+              : Array.isArray(matched.plan.eligibleModels) && matched.plan.eligibleModels.length > 0
+                ? matched.plan.eligibleModels
+                : isProUnlimited
+                  ? proCfg.eligibleModels
+                  : ["*"];
 
   const planEligible =
     isProUnlimited && rawPlanEligible.length === 1 && rawPlanEligible[0] === "*"
@@ -811,7 +845,15 @@ export async function activateSubscriptionInTx(
   const budgetPaise =
     targetSlug === "ai-text-combo"
       ? proCfg.textComboAllowancePaise
-      : Number(planRow.monthlyAllowancePaise ?? 0);
+      : targetSlug === "text-combo-4"
+        ? proCfg.textCombo4AllowancePaise
+        : targetSlug === "text-combo-10"
+          ? proCfg.textCombo10AllowancePaise
+          : targetSlug === "text-combo-4-annual"
+            ? proCfg.textCombo4AllowancePaise * 12
+            : targetSlug === "text-combo-10-annual"
+              ? proCfg.textCombo10AllowancePaise * 12
+              : Number(planRow.monthlyAllowancePaise ?? 0);
 
   if (budgetPaise > 0) {
     if (!isSamePlanRenewal) {
@@ -821,7 +863,18 @@ export async function activateSubscriptionInTx(
         .where(and(eq(subscriptionAllowances.userId, params.userId), eq(subscriptionAllowances.status, "active")))
         .catch(() => {});
     }
-    const eligibleForPool = targetSlug === "ai-text-combo" ? proCfg.textComboModels : (planRow.eligibleModels ?? []);
+    const eligibleForPool =
+      targetSlug === "ai-text-combo"
+        ? proCfg.textComboModels
+        : targetSlug === "text-combo-4"
+          ? proCfg.textCombo4Models
+          : targetSlug === "text-combo-10"
+            ? proCfg.textCombo10Models
+            : targetSlug === "text-combo-4-annual"
+              ? proCfg.textCombo4Models
+              : targetSlug === "text-combo-10-annual"
+                ? proCfg.textCombo10Models
+                : (planRow.eligibleModels ?? []);
     await tx.insert(subscriptionAllowances).values({
       subscriptionId: subId,
       userId: params.userId,
@@ -897,7 +950,7 @@ export async function createProCheckoutOrder(params: {
   fetchImpl?: typeof fetch;
 }) {
   const db = await getDb();
-  const requestedSlug = (params.planSlug || "ai-text-combo").trim().toLowerCase();
+  const requestedSlug = (params.planSlug || "text-combo-4").trim().toLowerCase();
   const planRows = await db.select().from(plans).where(eq(plans.slug, requestedSlug));
   const plan = planRows[0];
   if (!plan || !plan.active) {
@@ -1032,7 +1085,18 @@ export async function createProCheckoutOrder(params: {
         couponId,
         discountPaise: couponDiscountPaise,
         discountInrPaise: couponEval.discountInrPaise,
-        monthlyAllowancePaise: plan.slug === "ai-text-combo" ? proCfg.textComboAllowancePaise : plan.monthlyAllowancePaise,
+        monthlyAllowancePaise:
+          plan.slug === "ai-text-combo"
+            ? proCfg.textComboAllowancePaise
+            : plan.slug === "text-combo-4"
+              ? proCfg.textCombo4AllowancePaise
+              : plan.slug === "text-combo-10"
+                ? proCfg.textCombo10AllowancePaise
+                : plan.slug === "text-combo-4-annual"
+                  ? proCfg.textCombo4AllowancePaise * 12
+                  : plan.slug === "text-combo-10-annual"
+                    ? proCfg.textCombo10AllowancePaise * 12
+                    : plan.monthlyAllowancePaise,
       },
     })
     .returning();

@@ -1,9 +1,9 @@
 import Link from "next/link";
 import type { Metadata } from "next";
 import { notFound, permanentRedirect } from "next/navigation";
-import { ArrowLeft, Check, Minus, Route } from "lucide-react";
+import { ArrowLeft, Check, GitCompare, Minus, Route } from "lucide-react";
 import { PublicShell } from "@/components/PublicShell";
-import { Badge, CopyButton, EmptyState } from "@/components/ui";
+import { Badge, Breadcrumbs, CopyButton, EmptyState } from "@/components/ui";
 import { compactNumber, DEFAULT_MODELS, fetchJson, formatPerMillion, getDefaultModelDetail, type ModelSummary, type PlansApiResponse } from "@/lib/server-api";
 import { DEFAULT_USD_TO_INR_RATE } from "@/lib/pricing-engine";
 import { buildPageMetadata, NOINDEX_ROBOTS, SITE_URL } from "@/lib/seo";
@@ -175,7 +175,7 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
 
   const m = detail.model;
   const title = `${m.name} API — Low Latency Inference & Pricing`;
-  const description = `Access ${m.name} by ${m.providerName} with one unified OpenAI-compatible API key on ProRouter. Context window: ${m.contextWindow.toLocaleString()} tokens. Real-time streaming, zero downtime, and instant failover.`;
+  const description = `Access ${m.name} via ${m.providerName} using one unified OpenAI-compatible API key on ProRouter. Context window: ${m.contextWindow.toLocaleString()} tokens, streaming, and automatic failover.`;
 
   return buildPageMetadata({
     title,
@@ -297,30 +297,57 @@ const response = await client.chat.completions.create({
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: JSON.stringify(breadcrumbJsonLd) }}
       />
-      <div className="mx-auto max-w-7xl px-4 py-10 sm:px-6">
-        <Link
-          href="/models"
-          className="group inline-flex cursor-pointer items-center gap-1.5 text-[13px] font-medium text-mut transition-colors duration-200 hover:text-fg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
-        >
-          <ArrowLeft className="size-3.5 transition-transform duration-200 group-hover:-translate-x-0.5" strokeWidth={1.75} aria-hidden="true" />
-          All models
-        </Link>
+      <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <Breadcrumbs
+            items={[
+              { label: "Home", href: "/" },
+              { label: "Models", href: "/models" },
+              { label: m.name },
+            ]}
+          />
+          <Link
+            href="/models"
+            className="group inline-flex cursor-pointer items-center gap-1.5 text-[13px] font-medium text-mut transition-colors duration-150 hover:text-fg"
+          >
+            <ArrowLeft className="size-3.5 transition-transform duration-150 group-hover:-translate-x-0.5" strokeWidth={1.75} aria-hidden="true" />
+            All models
+          </Link>
+        </div>
 
         {/* Header */}
         <div className="mt-4 flex flex-col gap-4 border-b border-line pb-8 md:flex-row md:items-end md:justify-between">
           <div className="max-w-3xl">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="font-mono text-[11px] uppercase tracking-wider text-accent">{m.providerName}</span>
-              {m.isFree && <Badge tone="free">FREE TIER</Badge>}
+              <span className="font-mono text-[11px] uppercase tracking-wider text-accent">Route: {m.providerName}</span>
+              {m.isFree && <Badge tone="free">FREE TIER · 1M / DAY</Badge>}
             </div>
-            <h1 className="mt-2 text-2xl font-bold tracking-tight sm:text-3xl">{m.name}</h1>
-            <p className="mt-1 font-mono text-[13px] text-mut">{m.slug}</p>
+            <h1 className="mt-2 text-2xl font-bold tracking-tight text-fg sm:text-3xl">{m.name}</h1>
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              <code className="rounded-md border border-line bg-panel2 px-2 py-0.5 font-mono text-[12.5px] text-fg">
+                {m.canonicalModelId || m.slug}
+              </code>
+              <CopyButton value={m.canonicalModelId || m.slug} label="Copy model ID" />
+            </div>
             <p className="mt-3 text-[14px] leading-relaxed text-mut">{m.description}</p>
           </div>
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            <Link
+              href={`/compare?models=${encodeURIComponent(m.slug)}`}
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-line bg-panel px-3.5 text-[13px] font-medium text-fg hover:bg-panel2 transition-colors"
+            >
+              <GitCompare className="size-3.5 text-mut" />
+              Compare
+            </Link>
+            <Link
+              href="/dashboard/keys"
+              className="inline-flex h-9 items-center rounded-lg border border-line bg-panel px-3.5 text-[13px] font-medium text-fg hover:bg-panel2 transition-colors"
+            >
+              Get API Key
+            </Link>
             <Link
               href={`/chat?model=${encodeURIComponent(m.slug)}`}
-              className="inline-flex h-9 cursor-pointer items-center justify-center rounded-lg bg-accent px-4 text-[13px] font-medium text-accent-ink transition-colors duration-200 hover:bg-accent2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+              className="inline-flex h-9 cursor-pointer items-center justify-center rounded-lg bg-accent px-4 text-[13px] font-medium text-accent-ink transition-colors duration-150 hover:bg-accent2"
             >
               Try in Playground
             </Link>
@@ -439,7 +466,7 @@ const response = await client.chat.completions.create({
                 </thead>
                 <tbody>
                   {routes.map((r, i) => (
-                    <tr key={`${r.providerSlug}-${i}`} className="border-b border-line/60 transition-colors duration-200 last:border-0 hover:bg-white/[0.03]">
+                    <tr key={`${r.providerSlug}-${i}`} className="border-b border-line/60 transition-colors duration-150 last:border-0 hover:bg-panel2/60">
                       <td className="whitespace-nowrap px-5 py-2.5 font-mono tabular-nums text-mut">{r.priority}</td>
                       <td className="px-3 py-2.5">{r.providerName}</td>
                       <td className="px-3 py-2.5"><Badge tone={r.status === "active" ? "good" : "neutral"}>{r.status}</Badge></td>

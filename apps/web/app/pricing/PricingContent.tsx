@@ -11,7 +11,6 @@ import {
   Clock,
   Cpu,
   ShieldCheck,
-  Sparkles,
   Wallet,
 } from "lucide-react";
 import { Badge, Button, Card, Input, Modal, useToast } from "@/components/ui";
@@ -61,10 +60,10 @@ function convertPaiseToUsdCents(paise: number, usdRate: number): number {
 }
 
 const DEFAULT_COMBO_MODELS: PlanModelDetail[] = [
-  { slug: "gpt-oss-20b", name: "GPT-OSS 20B", status: "active" },
-  { slug: "ling-3.1-flash", name: "Ling 3.1 Flash", status: "active" },
   { slug: "deepseek-v4.1-flash", name: "DeepSeek V4.1 Flash", status: "active" },
   { slug: "qwen3.8-27b", name: "Qwen3.8-27B", status: "active" },
+  { slug: "glm-5.3-flash", name: "GLM-5.3 Flash", status: "active" },
+  { slug: "gpt-oss-20b", name: "GPT-OSS 20B", status: "active" },
 ];
 
 export function PricingContent({ initialPlans }: { initialPlans: PlansApiResponse | null }) {
@@ -98,14 +97,14 @@ export function PricingContent({ initialPlans }: { initialPlans: PlansApiRespons
       .then((d: PlansApiResponse | null) => {
         if (d?.items?.length) setPlansData(d);
       })
-      .catch(() => {});
+      .catch(() => { });
 
     fetch("/api/auth/me", { credentials: "include" })
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
         if (d?.user) setSignedIn(true);
       })
-      .catch(() => {});
+      .catch(() => { });
   }, []);
 
   // Fetch live recharge quote whenever amount, currency, or coupon changes
@@ -148,9 +147,9 @@ export function PricingContent({ initialPlans }: { initialPlans: PlansApiRespons
         setQuoteError(
           q.supported === false
             ? q.reason ||
-                (currency === "USD" && q.usdCheckoutSupported === false
-                  ? "USD / International cards pending activation — pay in INR (UPI / Domestic Cards / NetBanking)."
-                  : "Amount is outside gateway limits.")
+            (currency === "USD" && q.usdCheckoutSupported === false
+              ? "USD / International cards pending activation — pay in INR (UPI / Domestic Cards / NetBanking)."
+              : "Amount is outside gateway limits.")
             : null,
         );
       })
@@ -178,42 +177,46 @@ export function PricingContent({ initialPlans }: { initialPlans: PlansApiRespons
     cfg?.freeEligibleModelDetails && cfg.freeEligibleModelDetails.length > 0
       ? cfg.freeEligibleModelDetails
       : (cfg?.freeEligibleModels ?? ["deepseek-v4.1-flash", "qwen3.8-27b"]).map((slug) => ({
-          slug,
-          name: slug,
-          status: "active",
-        }));
+        slug,
+        name: slug,
+        status: "active",
+      }));
 
   const comboModels: PlanModelDetail[] =
-    cfg?.textComboModelDetails && cfg.textComboModelDetails.length > 0
-      ? cfg.textComboModelDetails
-      : DEFAULT_COMBO_MODELS;
+    cfg?.textCombo4ModelDetails && cfg.textCombo4ModelDetails.length > 0
+      ? cfg.textCombo4ModelDetails
+      : cfg?.textComboModelDetails && cfg.textComboModelDetails.length > 0
+        ? cfg.textComboModelDetails
+        : DEFAULT_COMBO_MODELS;
 
   const fallbackPlans = currency === "USD" ? DEFAULT_PLANS_USD : DEFAULT_PLANS;
   const plans: PlanSummary[] =
     plansData?.items && plansData.items.length > 0
       ? plansData.items.map((p) => {
-          if (currency === "USD") {
-            const usdCents = p.priceUsdCents ?? convertPaiseToUsdCents(p.pricePaise, usdRate);
-            return {
-              ...p,
-              currency: "USD",
-              priceFormatted: p.isCustom ? "Custom" : usdCents === 0 ? "$0" : `$${(usdCents / 100).toFixed(usdCents % 100 === 0 ? 0 : 2)}`,
-            };
-          }
-          return p;
-        })
+        if (currency === "USD") {
+          const usdCents = p.priceUsdCents ?? convertPaiseToUsdCents(p.pricePaise, usdRate);
+          return {
+            ...p,
+            currency: "USD",
+            priceFormatted: p.isCustom ? "Custom" : usdCents === 0 ? "$0" : `$${(usdCents / 100).toFixed(usdCents % 100 === 0 ? 0 : 2)}`,
+          };
+        }
+        return p;
+      })
       : fallbackPlans;
 
-  const comboPlan = plans.find((p) => p.slug === "ai-text-combo") ?? fallbackPlans.find((p) => p.slug === "ai-text-combo")!;
-  const comboAllowanceRupees = Math.round((comboPlan.monthlyAllowancePaise ?? cfg?.textComboAllowancePaise ?? 10000) / 100);
+  const comboPlan =
+    plans.find((p) => p.slug === "text-combo-4") ??
+    plans.find((p) => p.slug === "ai-text-combo") ??
+    fallbackPlans.find((p) => p.slug === "text-combo-4")!;
+  const comboAllowanceRupees = Math.round((comboPlan.monthlyAllowancePaise ?? cfg?.textCombo4AllowancePaise ?? cfg?.textComboAllowancePaise ?? 6000) / 100);
   const freeModelNames = freeModels.map((m) => m.name || m.slug).join(" and ");
 
   const quickButtons = currency === "USD" ? QUICK_AMOUNTS_USD : QUICK_AMOUNTS_INR;
   const parsedMajor = Number(customRupeesInput);
   const validRechargeMajor = Number.isFinite(parsedMajor) && parsedMajor >= 1;
-  const walletDeepLink = `/dashboard/wallet?customAmount=${validRechargeMajor ? parsedMajor : 1}&currency=${currency}${
-    appliedCoupon ? `&coupon=${encodeURIComponent(appliedCoupon)}` : ""
-  }`;
+  const walletDeepLink = `/dashboard/wallet?customAmount=${validRechargeMajor ? parsedMajor : 1}&currency=${currency}${appliedCoupon ? `&coupon=${encodeURIComponent(appliedCoupon)}` : ""
+    }`;
 
   const faqItems = [
     {
@@ -221,8 +224,8 @@ export function PricingContent({ initialPlans }: { initialPlans: PlansApiRespons
       a: "Yes. ProRouter supports custom prepaid wallet recharges starting from ₹1 (100 paise) in INR via Razorpay UPI, RuPay, cards, or NetBanking. Your wallet balance never expires and is billed per million tokens consumed.",
     },
     {
-      q: "How does the ₹199 ProRouter AI Text Combo plan work?",
-      a: `The ₹199/month AI Text Combo grants priority access (60 RPM, 8 concurrent streams) and a ₹${comboAllowanceRupees} metered monthly usage pool shared across 4 flagship text models: GPT-OSS 20B, Ling 3.1 Flash, DeepSeek V4.1 Flash, and Qwen3.8-27B — with full native tool calling.`,
+      q: `How does the ${comboPlan.priceFormatted} ${comboPlan.name} plan work?`,
+      a: `The ${comboPlan.priceFormatted}/month ${comboPlan.name} grants ${comboPlan.freeRpm} RPM and ${comboPlan.concurrency} concurrent streams with a ₹${comboAllowanceRupees} metered monthly usage pool shared across ${comboModels.length} eligible text models (${comboModels.map((m) => m.name).join(", ")}) — including native tool calling.`,
     },
     {
       q: "What happens if my ₹199 combo allowance finishes before the 30-day cycle ends?",
@@ -278,23 +281,22 @@ export function PricingContent({ initialPlans }: { initialPlans: PlansApiRespons
     <div className="mx-auto max-w-6xl px-4 py-14 sm:px-6">
       {/* 1. Hero Section */}
       <header className="mx-auto max-w-3xl text-center">
-        <div className="mb-3 inline-flex items-center gap-2 rounded-full border border-line bg-panel px-3 py-1 font-mono text-[11px] uppercase tracking-[0.14em] text-accent">
-          <Sparkles className="size-3.5" aria-hidden="true" />
-          <span>Transparent Token Infrastructure</span>
+        <div className="mb-3 inline-flex items-center rounded-md border border-line bg-panel2 px-3 py-1 font-mono text-[11px] uppercase tracking-[0.12em] text-accent">
+          Transparent Token Billing
         </div>
         <h1 className="text-3xl font-semibold tracking-tight text-fg sm:text-5xl">
-          Powerful AI Models. Flexible Pricing.
+          Simple, Predictable AI API Pricing
         </h1>
         <p className="mt-4 text-base leading-relaxed text-mut sm:text-lg">
-          Start free with 1M daily tokens, recharge your wallet from{" "}
-          <strong className="font-semibold text-fg">₹1</strong>, or unlock 4 flagship models for{" "}
-          <strong className="font-semibold text-fg">₹199/month</strong>.
+          Start free with {dailyAllowance.toLocaleString()} tokens/day, recharge your wallet from{" "}
+          <strong className="font-semibold text-fg">₹1</strong>, or subscribe to{" "}
+          <strong className="font-semibold text-fg">{comboPlan.name} ({comboPlan.priceFormatted}/mo)</strong>.
         </p>
 
         {/* Currency Switcher + Quick Jump CTAs */}
         <div className="mt-7 flex flex-wrap items-center justify-center gap-3">
           <div
-            className="inline-flex items-center rounded-lg border border-line bg-panel p-1"
+            className="inline-flex items-center rounded-lg border border-line bg-panel2 p-1"
             role="group"
             aria-label="Billing currency"
           >
@@ -322,17 +324,24 @@ export function PricingContent({ initialPlans }: { initialPlans: PlansApiRespons
 
           <a
             href="#custom-recharge"
-            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-line2 bg-panel px-4 text-xs font-medium text-fg transition-colors hover:border-accent/50 hover:text-accent"
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-line bg-panel px-4 text-xs font-medium text-fg transition-colors hover:bg-panel2"
           >
             <Wallet className="size-3.5 text-accent" />
             <span>Pay-As-You-Go from {currency === "USD" ? "$1" : "₹1"}</span>
           </a>
 
+          <Link
+            href="/pricing-calculator"
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-line bg-panel px-4 text-xs font-medium text-fg transition-colors hover:bg-panel2"
+          >
+            Cost Calculator
+          </Link>
+
           <a
             href="#ai-text-combo"
             className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-accent px-4 text-xs font-medium text-accent-ink transition-colors hover:bg-accent2"
           >
-            <span>Explore ₹199 Combo</span>
+            <span>Explore {comboPlan.priceFormatted} Combo</span>
             <ArrowRight className="size-3.5" />
           </a>
         </div>
@@ -452,11 +461,11 @@ export function PricingContent({ initialPlans }: { initialPlans: PlansApiRespons
                   {(quote?.supportedPaymentMethods ??
                     (currency === "INR"
                       ? [
-                          { id: "upi", label: "UPI (GPay, PhonePe, Paytm, BHIM)", supported: true },
-                          { id: "rupay", label: "RuPay Debit Cards", supported: true },
-                          { id: "card", label: "Debit & Credit Cards", supported: true },
-                          { id: "netbanking", label: "NetBanking", supported: true },
-                        ]
+                        { id: "upi", label: "UPI (GPay, PhonePe, Paytm, BHIM)", supported: true },
+                        { id: "rupay", label: "RuPay Debit Cards", supported: true },
+                        { id: "card", label: "Debit & Credit Cards", supported: true },
+                        { id: "netbanking", label: "NetBanking", supported: true },
+                      ]
                       : [{ id: "card", label: "International Cards (Visa, Mastercard, Amex)", supported: !isUsdCheckoutBlocked }])
                   ).map((m) => {
                     const supported = m.supported !== false && !(currency === "USD" && usdCheckoutSupported === false);
@@ -576,21 +585,21 @@ export function PricingContent({ initialPlans }: { initialPlans: PlansApiRespons
                 </span>
               </div>
               <h2 className="text-2xl font-semibold tracking-tight text-fg sm:text-3xl">
-                ProRouter AI Text Combo — {comboPlan.priceFormatted}/month
+                {comboPlan.name} — {comboPlan.priceFormatted}/{comboPlan.period}
               </h2>
               <p className="text-[14px] leading-relaxed text-mut">
-                Get unified API, Playground, and coding-agent access to four high-capability text models with a{" "}
-                <strong className="text-fg">₹{comboAllowanceRupees} metered monthly usage allowance</strong> per 30-day
-                billing period, 60 RPM priority throughput, and 8 concurrent streams.
+                Get unified API, Playground, and coding-agent access to {comboModels.length} included text models with a{" "}
+                <strong className="text-fg">₹{comboAllowanceRupees} metered monthly usage allowance</strong> per{" "}
+                {comboPlan.durationDays ?? 30}-day billing period, {comboPlan.freeRpm} RPM, and {comboPlan.concurrency} concurrent streams.
               </p>
 
-              {/* 4 Combo Model Cards */}
+              {/* Combo Model Cards */}
               <div className="grid gap-2.5 pt-2 sm:grid-cols-2">
                 {comboModels.map((m) => (
                   <Link
                     key={m.slug}
                     href={`/models/${m.slug}`}
-                    className="flex items-center justify-between rounded-xl border border-line2 bg-ink2/60 px-3.5 py-2.5 transition-colors hover:border-accent/50"
+                    className="flex items-center justify-between rounded-xl border border-line bg-panel2 px-3.5 py-2.5 transition-colors hover:border-accent/50"
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
                       <Cpu className="size-4 shrink-0 text-accent" />
@@ -606,15 +615,17 @@ export function PricingContent({ initialPlans }: { initialPlans: PlansApiRespons
             </div>
 
             {/* Right CTA & Metering Summary */}
-            <div className="w-full lg:w-80 shrink-0 rounded-xl border border-line2 bg-ink2/70 p-5 space-y-4">
+            <div className="w-full lg:w-80 shrink-0 rounded-xl border border-line bg-panel2 p-5 space-y-4">
               <div>
-                <div className="font-mono text-[11px] uppercase tracking-wider text-mut2">30-Day Combo Pass</div>
+                <div className="font-mono text-[11px] uppercase tracking-wider text-mut2">
+                  {comboPlan.durationDays ?? 30}-Day Plan
+                </div>
                 <div className="mt-1 flex items-baseline gap-2">
                   <span className="font-mono text-3xl font-semibold text-fg tabular-nums">{comboPlan.priceFormatted}</span>
-                  <span className="text-xs text-mut2">/ 30 days</span>
+                  <span className="text-xs text-mut2">/ {comboPlan.durationDays ?? 30} days</span>
                 </div>
                 <div className="mt-1 text-xs font-medium text-accent">
-                  Includes ₹{comboAllowanceRupees} metered model allowance
+                  Includes ₹{comboAllowanceRupees} metered model allowance · {comboPlan.freeRpm} RPM · {comboPlan.concurrency} concurrent
                 </div>
               </div>
 
@@ -635,22 +646,22 @@ export function PricingContent({ initialPlans }: { initialPlans: PlansApiRespons
                 <Link
                   href={
                     signedIn
-                      ? `/dashboard/subscriptions?plan=ai-text-combo&currency=${currency}`
-                      : `/login?next=${encodeURIComponent(`/dashboard/subscriptions?plan=ai-text-combo&currency=${currency}`)}`
+                      ? `/dashboard/subscriptions?plan=${comboPlan.slug}&currency=${currency}`
+                      : `/login?next=${encodeURIComponent(`/dashboard/subscriptions?plan=${comboPlan.slug}&currency=${currency}`)}`
                   }
                   className="inline-flex h-11 w-full items-center justify-center rounded-lg bg-accent px-5 text-sm font-medium text-accent-ink transition-colors hover:bg-accent2"
                 >
-                  Activate AI Text Combo ({comboPlan.priceFormatted})
+                  Activate {comboPlan.name} ({comboPlan.priceFormatted})
                 </Link>
               )}
             </div>
           </div>
 
-          <div className="mt-6 flex items-start gap-2.5 rounded-xl border border-line bg-ink2/40 px-4 py-3 text-xs leading-relaxed text-mut">
+          <div className="mt-6 flex items-start gap-2.5 rounded-xl border border-line bg-panel2 px-4 py-3 text-xs leading-relaxed text-mut">
             <ShieldCheck className="mt-0.5 size-4 shrink-0 text-accent" />
             <p>
               <strong className="font-medium text-fg">Metered Usage &amp; Zero-Surprise Policy:</strong> Requests on
-              these 4 models deduct transparently at token cost from your ₹{comboAllowanceRupees} monthly allowance first.
+              these {comboModels.length} models deduct transparently at token cost from your ₹{comboAllowanceRupees} monthly allowance first.
               Once exhausted, wallet overage is strictly <strong className="text-fg">opt-in</strong> — your prepaid wallet
               is never touched unless you enable overage in Subscription Preferences.
             </p>
@@ -703,7 +714,7 @@ export function PricingContent({ initialPlans }: { initialPlans: PlansApiRespons
 
                 <p className="mt-2 text-[13px] leading-relaxed text-mut">{p.tagline}</p>
 
-                <dl className="mt-4 grid grid-cols-3 gap-2 rounded-lg border border-line bg-ink2/50 p-2.5 text-center font-mono text-[11px]">
+                <dl className="mt-4 grid grid-cols-3 gap-2 rounded-lg border border-line bg-panel2 p-2.5 text-center font-mono text-[11px]">
                   <div>
                     <dt className="text-mut2">RPM</dt>
                     <dd className="font-semibold text-fg">{p.freeRpm}</dd>
@@ -774,6 +785,54 @@ export function PricingContent({ initialPlans }: { initialPlans: PlansApiRespons
             );
           })}
         </div>
+
+        {/* Structured Side-by-Side Comparison Table */}
+        <div className="mt-8 rounded-xl border border-line bg-panel overflow-hidden">
+          <div className="border-b border-line bg-panel2 px-5 py-3.5">
+            <h3 className="text-sm font-semibold text-fg">Plan Specifications Summary</h3>
+            <p className="text-xs text-mut mt-0.5">Derived directly from the active pricing ledger.</p>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs border-collapse">
+              <thead>
+                <tr className="border-b border-line bg-panel2/60 font-mono text-[11px] uppercase tracking-wider text-mut2">
+                  <th className="py-2.5 px-4">Plan</th>
+                  <th className="py-2.5 px-4">Price</th>
+                  <th className="py-2.5 px-4">Included Allowance</th>
+                  <th className="py-2.5 px-4">Rate Limit</th>
+                  <th className="py-2.5 px-4">Concurrency</th>
+                  <th className="py-2.5 px-4">Eligible Models</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-line">
+                {plans.map((p) => (
+                  <tr key={`tbl-${p.slug}`} className="hover:bg-panel2/50">
+                    <td className="py-2.5 px-4 font-semibold text-fg">{p.name}</td>
+                    <td className="py-2.5 px-4 font-mono tabular-nums text-fg">
+                      {p.priceFormatted}{p.isCustom ? "" : `/${p.period}`}
+                    </td>
+                    <td className="py-2.5 px-4 font-mono text-mut">
+                      {p.slug === "free"
+                        ? "1M tokens/day"
+                        : (p.monthlyAllowancePaise ?? 0) > 0
+                          ? `₹${Math.round((p.monthlyAllowancePaise ?? 0) / 100)}`
+                          : p.isCustom
+                            ? "Custom"
+                            : "Prepaid wallet"}
+                    </td>
+                    <td className="py-2.5 px-4 font-mono tabular-nums text-fg">{p.freeRpm} RPM</td>
+                    <td className="py-2.5 px-4 font-mono tabular-nums text-fg">{p.concurrency} streams</td>
+                    <td className="py-2.5 px-4 font-mono text-mut">
+                      {p.eligibleModels?.includes("*")
+                        ? "All catalog models"
+                        : `${p.eligibleModels?.length ?? 0} designated models`}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
       </section>
 
       {/* 5. Billing Transparency: Wallet vs Subscription */}
@@ -826,6 +885,54 @@ export function PricingContent({ initialPlans }: { initialPlans: PlansApiRespons
               </div>
             );
           })}
+        </div>
+
+        {/* Structured Side-by-Side Comparison Table */}
+        <div className="mt-8 rounded-xl border border-line bg-panel overflow-hidden">
+          <div className="border-b border-line bg-panel2 px-5 py-3.5">
+            <h3 className="text-sm font-semibold text-fg">Plan Specifications Summary</h3>
+            <p className="text-xs text-mut mt-0.5">Derived directly from the active pricing ledger.</p>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs border-collapse">
+              <thead>
+                <tr className="border-b border-line bg-panel2/60 font-mono text-[11px] uppercase tracking-wider text-mut2">
+                  <th className="py-2.5 px-4">Plan</th>
+                  <th className="py-2.5 px-4">Price</th>
+                  <th className="py-2.5 px-4">Included Allowance</th>
+                  <th className="py-2.5 px-4">Rate Limit</th>
+                  <th className="py-2.5 px-4">Concurrency</th>
+                  <th className="py-2.5 px-4">Eligible Models</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-line">
+                {plans.map((p) => (
+                  <tr key={`tbl-${p.slug}`} className="hover:bg-panel2/50">
+                    <td className="py-2.5 px-4 font-semibold text-fg">{p.name}</td>
+                    <td className="py-2.5 px-4 font-mono tabular-nums text-fg">
+                      {p.priceFormatted}{p.isCustom ? "" : `/${p.period}`}
+                    </td>
+                    <td className="py-2.5 px-4 font-mono text-mut">
+                      {p.slug === "free"
+                        ? "1M tokens/day"
+                        : (p.monthlyAllowancePaise ?? 0) > 0
+                          ? `₹${Math.round((p.monthlyAllowancePaise ?? 0) / 100)}`
+                          : p.isCustom
+                            ? "Custom"
+                            : "Prepaid wallet"}
+                    </td>
+                    <td className="py-2.5 px-4 font-mono tabular-nums text-fg">{p.freeRpm} RPM</td>
+                    <td className="py-2.5 px-4 font-mono tabular-nums text-fg">{p.concurrency} streams</td>
+                    <td className="py-2.5 px-4 font-mono text-mut">
+                      {p.eligibleModels?.includes("*")
+                        ? "All catalog models"
+                        : `${p.eligibleModels?.length ?? 0} designated models`}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </div>
       </section>
 

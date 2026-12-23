@@ -207,38 +207,43 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
 const nav = [
   {
-    section: "Platform", items: [
-      { href: "/dashboard", label: "Overview", icon: LayoutDashboard },
-      { href: "/chat", label: "Playground", icon: MessageSquare },
-      { href: "/models", label: "Models", icon: Boxes },
-    ]
-  },
-  {
-    section: "Developer Tools", items: [
-      { href: "/dashboard/keys", label: "API Keys", icon: KeyRound },
-      { href: "/dashboard/activity", label: "Activity", icon: ScrollText },
+    section: "Overview",
+    items: [
+      { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
       { href: "/dashboard/usage", label: "Usage", icon: ChartColumn },
-      { href: "/dashboard/inspector", label: "Inspector", icon: ScanSearch },
-    ]
+      { href: "/dashboard/activity", label: "Activity", icon: ScrollText },
+    ],
   },
   {
-    section: "Billing & Finance", items: [
-      { href: "/dashboard/wallet", label: "Wallet & Billing", icon: Wallet },
+    section: "Develop",
+    items: [
+      { href: "/dashboard/keys", label: "API Keys", icon: KeyRound },
+      { href: "/models", label: "Models", icon: Boxes },
+      { href: "/chat", label: "Playground", icon: MessageSquare },
+      { href: "/dashboard/inspector", label: "Request Logs", icon: ScanSearch },
+    ],
+  },
+  {
+    section: "Billing",
+    items: [
+      { href: "/dashboard/wallet", label: "Wallet", icon: Wallet },
+      { href: "/dashboard/subscriptions", label: "Plans", icon: CreditCard },
       { href: "/dashboard/transactions", label: "Transactions", icon: Receipt },
-      { href: "/dashboard/subscriptions", label: "Subscription Management", icon: CreditCard },
       { href: "/dashboard/referrals", label: "Referrals", icon: Users },
-    ]
+    ],
   },
   {
-    section: "Administration", items: [
+    section: "Administration",
+    items: [
       { href: "/dashboard/admin", label: "Admin Console", icon: ShieldCheck, roles: ["admin", "support"] as const },
-    ]
+    ],
   },
   {
-    section: "Account", items: [
-      { href: "/dashboard/settings", label: "Account Settings", icon: Settings },
+    section: "Account",
+    items: [
+      { href: "/dashboard/settings", label: "Settings", icon: Settings },
       { href: "/docs", label: "Documentation", icon: BookOpen },
-    ]
+    ],
   },
 ];
 
@@ -263,7 +268,7 @@ function NavLink({ item, pathname, onNavigate }: { item: NavItem; pathname: stri
       aria-current={active ? "page" : undefined}
       className={cx(
         "group relative flex items-center gap-2.5 rounded-md px-2.5 py-2 text-[13.5px] transition-colors duration-200",
-        active ? "bg-white/[0.06] text-fg" : "text-mut hover:bg-white/[0.04] hover:text-fg",
+        active ? "bg-panel2 text-fg" : "text-mut hover:bg-panel2/70 hover:text-fg",
       )}
     >
       <span aria-hidden="true" className={cx("absolute left-0 top-1/2 h-3.5 w-0.5 -translate-y-1/2 rounded-full transition-colors duration-200", active ? "bg-accent" : "bg-transparent")} />
@@ -416,7 +421,7 @@ export function DashboardShell({ children }: { children: ReactNode }) {
 
       {/* Main */}
       <div className="lg:pl-60">
-        <header className="sticky top-0 z-20 border-b border-line bg-ink/85 backdrop-blur-xl">
+        <header className="sticky top-0 z-20 border-b border-line bg-ink">
           <div className="flex h-14 items-center justify-between gap-3 px-4">
             <div className="flex min-w-0 items-center gap-3">
               <IconButton label="Open menu" className="lg:hidden" onClick={() => setDrawer(true)}>
@@ -530,13 +535,13 @@ export function DashboardShell({ children }: { children: ReactNode }) {
                       </div>
                     </div>
                     <div className="p-1.5">
-                      <Link href="/dashboard/settings" onClick={() => setUserOpen(false)} className="flex items-center gap-2.5 rounded-md px-2.5 py-2 text-[13px] text-mut transition-colors duration-200 hover:bg-white/[0.05] hover:text-fg">
+                      <Link href="/dashboard/settings" onClick={() => setUserOpen(false)} className="flex items-center gap-2.5 rounded-md px-2.5 py-2 text-[13px] text-mut transition-colors duration-150 hover:bg-panel2 hover:text-fg">
                         <Settings className="size-4" strokeWidth={1.75} aria-hidden="true" /> Settings &amp; Credentials
                       </Link>
-                      <Link href="/dashboard/wallet" onClick={() => setUserOpen(false)} className="flex items-center gap-2.5 rounded-md px-2.5 py-2 text-[13px] text-mut transition-colors duration-200 hover:bg-white/[0.05] hover:text-fg">
+                      <Link href="/dashboard/wallet" onClick={() => setUserOpen(false)} className="flex items-center gap-2.5 rounded-md px-2.5 py-2 text-[13px] text-mut transition-colors duration-150 hover:bg-panel2 hover:text-fg">
                         <Wallet className="size-4" strokeWidth={1.75} aria-hidden="true" /> Wallet &amp; Billing
                       </Link>
-                      <button onClick={logout} className="flex w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-[13px] text-mut transition-colors duration-200 hover:bg-white/[0.05] hover:text-fg">
+                      <button onClick={logout} className="flex w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-[13px] text-mut transition-colors duration-150 hover:bg-panel2 hover:text-fg">
                         <LogOut className="size-4" strokeWidth={1.75} aria-hidden="true" /> Sign out
                       </button>
                     </div>
@@ -549,8 +554,8 @@ export function DashboardShell({ children }: { children: ReactNode }) {
         <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8">
           {loading ? (
             <div className="space-y-4">
-              <div className="h-8 w-52 animate-pulse rounded-lg bg-white/[0.05]" />
-              <div className="h-40 animate-pulse rounded-xl bg-white/[0.04]" />
+              <div className="h-8 w-52 animate-pulse rounded-lg bg-panel2" />
+              <div className="h-40 animate-pulse rounded-xl bg-panel2" />
             </div>
           ) : !me && sessionError ? (
             <div className="mx-auto max-w-md rounded-xl border border-line bg-panel p-8 text-center">

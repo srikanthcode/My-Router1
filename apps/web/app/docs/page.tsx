@@ -122,7 +122,7 @@ export default function DocsPage() {
             <div className="sticky top-24 space-y-0.5">
               <div className="mb-2 font-mono text-[10.5px] uppercase tracking-[0.16em] text-mut2">On this page</div>
               {nav.map((n) => (
-                <a key={n.id} href={`#${n.id}`} className="block cursor-pointer rounded-md px-2 py-1.5 text-[13px] text-mut transition-colors duration-200 hover:bg-white/[0.04] hover:text-fg">
+                <a key={n.id} href={`#${n.id}`} className="block cursor-pointer rounded-md px-2 py-1.5 text-[13px] text-mut transition-colors duration-150 hover:bg-panel2 hover:text-fg">
                   {n.label}
                 </a>
               ))}

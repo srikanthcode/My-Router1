@@ -54,12 +54,9 @@ export function BarChart({
         </div>
 
         <div className="z-10 flex items-center gap-2">
-          <span className="relative flex size-2">
-            <span className="absolute inline-flex size-full animate-ping rounded-full bg-accent opacity-75" />
-            <span className="relative inline-flex size-2 rounded-full bg-accent" />
-          </span>
+          <span className="inline-flex size-2 rounded-full bg-mut2" aria-hidden="true" />
           <span className="font-mono text-[12px] font-medium tracking-wide text-fg">
-            Live Telemetry Active · 0 Requests Yet
+            Zero Usage Recorded Yet
           </span>
         </div>
 
@@ -200,7 +197,7 @@ export function UsageBars({
               </span>
               <span className="font-mono text-[12px] font-semibold tabular-nums text-fg">{pct}%</span>
             </div>
-            <div className="h-2 overflow-hidden rounded-full bg-white/[0.06] p-[1px]">
+            <div className="h-2 overflow-hidden rounded-full bg-panel2 p-[1px]">
               <div
                 className={`h-full rounded-full bg-gradient-to-r ${gradientClass} transition-all duration-700 ease-out`}
                 style={{ width: `${widthPct}%` }}

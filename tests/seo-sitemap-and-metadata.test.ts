@@ -40,7 +40,7 @@ describe("ProRouter Technical SEO: robots, sitemap, metadata & model detail", ()
       const rules = Array.isArray(cfg.rules) ? cfg.rules : [cfg.rules];
       const wildcard = rules.find((r) => r.userAgent === "*");
       expect(wildcard?.allow).toBe("/");
-      expect(wildcard?.disallow).toEqual(["/api/", "/v1/"]);
+      expect(wildcard?.disallow).toEqual(["/api/", "/v1/", "/dashboard/", "/admin/", "/login", "/signup"]);
     } finally {
       if (prevEnv !== undefined) process.env.VERCEL_ENV = prevEnv;
     }

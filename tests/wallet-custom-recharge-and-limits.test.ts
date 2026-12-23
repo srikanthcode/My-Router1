@@ -345,7 +345,7 @@ describe("Custom ₹1+ Wallet Recharge, Coupons, Receipts, Limits, Refunds & Adm
       url: "/v1/chat/completions",
       headers: { authorization: `Bearer ${tightKey}` },
       payload: {
-        model: "gpt-4.1",
+        model: "gpt-oss-120b",
         messages: [{ role: "user", content: "Should trigger API key spend cap check" }],
         max_tokens: 4000,
       },

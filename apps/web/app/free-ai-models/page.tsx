@@ -1,0 +1,148 @@
+import Link from "next/link";
+import type { Metadata } from "next";
+import { ArrowRight, Check, Play } from "lucide-react";
+import { PageHeader, PublicShell } from "@/components/PublicShell";
+import { Badge } from "@/components/ui";
+import { compactNumber, fetchJson, getFilteredDefaultModels, type ModelSummary, type PlansApiResponse } from "@/lib/server-api";
+import { buildPageMetadata, SITE_URL } from "@/lib/seo";
+
+export const dynamic = "force-dynamic";
+
+export const metadata: Metadata = buildPageMetadata({
+  title: "Free AI Models API — 1,000,000 Free Tokens Daily | ProRouter",
+  description:
+    "Access DeepSeek V4.1 Flash and Qwen3.8-27B via unified OpenAI-compatible API with 1,000,000 shared free tokens daily on ProRouter. No credit card required.",
+  path: "/free-ai-models",
+  keywords: [
+    "free AI API",
+    "free LLM API India",
+    "DeepSeek V4.1 Flash free API",
+    "Qwen3.8-27B free API",
+    "1M free tokens daily",
+  ],
+});
+
+export default async function FreeAiModelsPage() {
+  const [modelsRes, plansRes] = await Promise.all([
+    fetchJson<{ items: ModelSummary[] }>("/models?limit=100"),
+    fetchJson<PlansApiResponse>("/plans"),
+  ]);
+
+  const allModels =
+    modelsRes?.items && modelsRes.items.length > 0
+      ? modelsRes.items
+      : getFilteredDefaultModels({ sort: "popularity" });
+
+  const freeSlugs = new Set(plansRes?.config?.freeEligibleModels ?? ["deepseek-v4.1-flash", "qwen3.8-27b"]);
+  const freeModels = allModels.filter((m) => freeSlugs.has(m.slug));
+  const dailyTokens = plansRes?.config?.dailyAllowanceTokens ?? 1_000_000;
+  const resetTz = plansRes?.config?.dailyQuotaTimezone ?? "Asia/Kolkata";
+
+  const faqLd = {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    mainEntity: [
+      {
+        "@type": "Question",
+        name: "Which models are included in ProRouter's Free Developer tier?",
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: `ProRouter includes ${freeModels.map((m) => m.name).join(" and ")} in its Free Developer tier, sharing a ${dailyTokens.toLocaleString()} token daily allowance.`,
+        },
+      },
+      {
+        "@type": "Question",
+        name: "When does the 1,000,000 daily free token quota reset?",
+        acceptedAnswer: {
+          "@type": "Answer",
+          text: `The daily free allowance resets at midnight (${resetTz}) across your registered account and API keys.`,
+        },
+      },
+    ],
+  };
+
+  return (
+    <PublicShell>
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(faqLd) }} />
+      <PageHeader
+        eyebrow="Free Developer Tier"
+        title="Free AI Models API — 1M Tokens Daily"
+        subtitle={`Start prototyping with ${dailyTokens.toLocaleString()} shared free tokens every day (${resetTz} reset), backed by OpenAI and Anthropic compatible endpoints.`}
+        actions={
+          <Link
+            href="/signup"
+            className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-4 py-2 text-xs font-medium text-accent-ink hover:bg-accent2 transition-colors"
+          >
+            <span>Get Free API Key</span>
+            <ArrowRight className="size-3.5" />
+          </Link>
+        }
+      />
+
+      <div className="mx-auto max-w-6xl px-4 py-8 sm:px-6 space-y-8">
+        <div className="grid gap-4 md:grid-cols-2">
+          {freeModels.map((m) => (
+            <div key={m.slug} className="rounded-xl border border-line bg-panel p-6 flex flex-col justify-between space-y-4">
+              <div>
+                <div className="flex items-center justify-between gap-2">
+                  <Badge tone="accent">1M Free / Day</Badge>
+                  <span className="font-mono text-xs text-mut2">{m.providerName}</span>
+                </div>
+                <h2 className="mt-3 text-xl font-semibold text-fg">{m.name}</h2>
+                <div className="mt-1 font-mono text-xs text-mut">{m.canonicalModelId || m.slug}</div>
+                <p className="mt-2.5 text-xs leading-relaxed text-mut">{m.description}</p>
+              </div>
+
+              <div className="space-y-3 border-t border-line pt-4">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="text-mut">Context window</span>
+                  <span className="font-mono font-semibold text-fg">{compactNumber(m.contextWindow)} tokens</span>
+                </div>
+                <div className="flex items-center justify-between text-xs">
+                  <span className="text-mut">Included daily quota</span>
+                  <span className="font-mono font-semibold text-good">₹0.00 (up to 1M tokens/day)</span>
+                </div>
+                <div className="flex items-center gap-2 pt-1">
+                  <Link
+                    href={`/chat?model=${encodeURIComponent(m.slug)}`}
+                    className="inline-flex h-9 flex-1 items-center justify-center gap-1.5 rounded-lg bg-accent px-3 text-xs font-medium text-accent-ink hover:bg-accent2"
+                  >
+                    <Play className="size-3.5" /> Test in Playground
+                  </Link>
+                  <Link
+                    href={`/models/${encodeURIComponent(m.slug)}`}
+                    className="inline-flex h-9 items-center justify-center rounded-lg border border-line bg-panel2 px-3 text-xs font-medium text-fg hover:bg-panel"
+                  >
+                    API Specs
+                  </Link>
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+
+        <div className="rounded-xl border border-line bg-panel2 p-6 space-y-3">
+          <h2 className="text-base font-semibold text-fg">Fair-Use &amp; Spillover Transparency</h2>
+          <ul className="space-y-2 text-xs text-mut">
+            <li className="flex items-start gap-2">
+              <Check className="size-3.5 text-good shrink-0 mt-0.5" />
+              <span>Daily free quota applies to {freeModels.map((m) => m.name).join(" and ")} and is tracked at the account level.</span>
+            </li>
+            <li className="flex items-start gap-2">
+              <Check className="size-3.5 text-good shrink-0 mt-0.5" />
+              <span>No credit card is required to register or issue your first API key.</span>
+            </li>
+            <li className="flex items-start gap-2">
+              <Check className="size-3.5 text-good shrink-0 mt-0.5" />
+              <span>If you exceed the daily allowance and have prepaid wallet balance (top-ups start at ₹1), requests can bill transparently at published per-token rates; otherwise requests return a clear quota-reached error.</span>
+            </li>
+          </ul>
+          <div className="pt-2 flex flex-wrap gap-3 text-xs">
+            <Link href="/models" className="text-accent hover:underline font-medium">Browse full catalog →</Link>
+            <Link href="/pricing" className="text-fg hover:text-accent font-medium">View paid &amp; combo plans →</Link>
+          </div>
+        </div>
+      </div>
+    </PublicShell>
+  );
+}

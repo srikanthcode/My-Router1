@@ -1,0 +1,49 @@
+# ProRouter — Complete Technical & Pricing Reference
+
+Official URL: https://www.prorouter.in
+OpenAI API Base URL: https://www.prorouter.in/v1
+Anthropic API Base URL: https://www.prorouter.in
+
+## 1. Endpoints
+- `GET /v1/models` — Returns active models, canonical slugs, pricing metadata, and capabilities.
+- `POST /v1/chat/completions` — OpenAI Chat Completions format supporting SSE streaming (`stream: true`), `tools`, `tool_choice`, and JSON mode where supported by the target model route.
+- `POST /v1/responses` — OpenAI Responses API endpoint.
+- `POST /v1/messages` — Anthropic Messages compatibility bridge for clients such as Claude Code CLI.
+
+## 2. Authentication & Rate Limits
+- Pass `Authorization: Bearer <YOUR_PRO_ROUTER_KEY>` (or `x-api-key: <YOUR_PRO_ROUTER_KEY>` for Anthropic bridge).
+- Keys support optional per-key spending limits, expiration dates, and model allowlists.
+- Authenticated account routes (`/dashboard`, `/admin`, `/login`, `/signup`) and inference endpoints (`/api/*`, `/v1/*`) are disallowed from search indexing.
+
+## 3. Plans & Billing Architecture
+- **Free Developer (₹0)**: 1,000,000 shared free tokens/day across designated free models (`deepseek-v4.1-flash`, `qwen3.8-27b`), resetting daily in `Asia/Kolkata`. No credit card required.
+- **Pay-As-You-Go Prepaid Wallet**: Recharge starting at ₹1 INR via Razorpay (UPI, RuPay, domestic cards, NetBanking) or $1 USD where international cards are enabled. Unused prepaid wallet credits do not expire.
+- **Monthly Subscription Bundles**: Fixed 30-day plans with defined RPM, concurrency limits, eligible model lists, and explicit opt-in wallet overage control so prepaid balances are never consumed unexpectedly.
+- **Authoritative Plan Truth**: Rate limits, concurrency limits, and eligible model counts displayed on `/pricing` and `/models` are synchronized directly with the backend plan ledger (e.g., legacy `ai-text-combo` at 40 RPM and 6 concurrent streams; `free` tier with 2 designated daily-free models).
+
+## 4. Coding Agent Integration (`opencode.json` & Claude Code)
+```json
+{
+  "provider": {
+    "prorouter": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "ProRouter",
+      "options": {
+        "baseURL": "https://www.prorouter.in/v1",
+        "apiKey": "{env:PROROUTER_API_KEY}"
+      }
+    }
+  }
+}
+```
+
+```bash
+export ANTHROPIC_BASE_URL="https://www.prorouter.in"
+export ANTHROPIC_API_KEY="$PROROUTER_API_KEY"
+claude --model deepseek-v4.1-flash
+```
+
+## 5. Limitations & Verification
+- Capability flags (reasoning, tool calling, vision, structured outputs) apply per model route and are not guaranteed on unsupported models.
+- Provider retention policies reflect published terms; providers without verified zero-data-retention guarantees are marked unknown.
+- Service status and active upstream availability are published on `https://www.prorouter.in/status`.

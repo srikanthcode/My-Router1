@@ -42,6 +42,8 @@ export async function planRoutes(app: FastifyInstance) {
       new Set([
         ...configuredFreeModels,
         ...proCfg.textComboModels,
+        ...proCfg.textCombo4Models,
+        ...proCfg.textCombo10Models,
         ...rows.flatMap((r) => (Array.isArray(r.eligibleModels) ? r.eligibleModels.filter((m) => m !== "*") : [])),
       ]),
     );
@@ -75,20 +77,40 @@ export async function planRoutes(app: FastifyInstance) {
         textComboAllowancePaise: proCfg.textComboAllowancePaise,
         textComboModels: proCfg.textComboModels,
         textComboModelDetails: resolveModels(proCfg.textComboModels),
+        textCombo4AllowancePaise: proCfg.textCombo4AllowancePaise,
+        textCombo4Models: proCfg.textCombo4Models,
+        textCombo4ModelDetails: resolveModels(proCfg.textCombo4Models),
+        textCombo10AllowancePaise: proCfg.textCombo10AllowancePaise,
+        textCombo10Models: proCfg.textCombo10Models,
+        textCombo10ModelDetails: resolveModels(proCfg.textCombo10Models),
         usdToInrRate: usdRate,
         usdCheckoutSupported,
         fairUsePolicy: proCfg.fairUse,
       },
       items: rows.map((p) => {
         const isFree = p.slug === "free";
-        const isCombo = p.slug === "ai-text-combo";
-        const allowancePaise = isCombo ? proCfg.textComboAllowancePaise : Number(p.monthlyAllowancePaise ?? 0);
+        const comboCfg: Record<string, { allowancePaise: number; models: string[] }> = {
+          "ai-text-combo": { allowancePaise: proCfg.textComboAllowancePaise, models: proCfg.textComboModels },
+          "text-combo-4": { allowancePaise: proCfg.textCombo4AllowancePaise, models: proCfg.textCombo4Models },
+          "text-combo-10": { allowancePaise: proCfg.textCombo10AllowancePaise, models: proCfg.textCombo10Models },
+          "text-combo-4-annual": {
+            allowancePaise: proCfg.textCombo4AllowancePaise * 12,
+            models: proCfg.textCombo4Models,
+          },
+          "text-combo-10-annual": {
+            allowancePaise: proCfg.textCombo10AllowancePaise * 12,
+            models: proCfg.textCombo10Models,
+          },
+        };
+        const combo = comboCfg[p.slug];
+        const allowancePaise = combo ? combo.allowancePaise : Number(p.monthlyAllowancePaise ?? 0);
         const eligibleModels = isFree
           ? configuredFreeModels
-          : isCombo
-            ? proCfg.textComboModels
+          : combo
+            ? combo.models
             : (p.eligibleModels ?? []);
         const usdCents = p.pricePaise > 0 ? Math.max(100, Math.ceil(p.pricePaise / usdRate)) : 0;
+        const isAnnual = (p.durationDays ?? 30) >= 365;
         return {
           id: p.id,
           slug: p.slug,
@@ -100,6 +122,7 @@ export async function planRoutes(app: FastifyInstance) {
           currency: p.currency,
           period: p.period,
           durationDays: p.durationDays ?? 30,
+          isAnnual,
           monthlyAllowancePaise: allowancePaise,
           monthlyAllowanceFormatted: allowancePaise > 0 ? formatMoney(allowancePaise) : null,
           monthlyTokenLimit: p.monthlyTokenLimit ?? null,
@@ -238,7 +261,7 @@ export async function planRoutes(app: FastifyInstance) {
     const user = await requireUser(request);
     const body = z
       .object({
-        planSlug: z.string().default("ai-text-combo"),
+        planSlug: z.string().default("text-combo-4"),
         currency: z.enum(["INR", "USD"]).optional(),
         couponCode: z.string().max(48).optional(),
         autoRenew: z.boolean().optional(),

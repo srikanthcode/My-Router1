@@ -394,7 +394,7 @@ describe("Webhook-Free Razorpay Checkout, Reconciliation, Atomicity & Scheduler"
         if (target.includes("SUB-")) {
           return new Response(
             JSON.stringify({
-              items: [{ id: "pay_race_sub_199", status: "captured", amount: 19900, currency: "INR" }],
+              items: [{ id: "pay_race_sub_100", status: "captured", amount: 10000, currency: "INR" }],
             }),
             { status: 200 },
           );
@@ -457,7 +457,7 @@ describe("Webhook-Free Razorpay Checkout, Reconciliation, Atomicity & Scheduler"
         method: "POST",
         url: "/subscriptions/checkout",
         headers: { cookie: userCookie },
-        payload: { planSlug: "ai-text-combo", currency: "INR", idempotencyKey: "browser-closed-sub-199" },
+        payload: { planSlug: "text-combo-4", currency: "INR", idempotencyKey: "browser-closed-sub-100" },
       });
       expect(coSub.statusCode).toBe(200);
 
@@ -488,11 +488,11 @@ describe("Webhook-Free Razorpay Checkout, Reconciliation, Atomicity & Scheduler"
         fetchImpl: globalThis.fetch,
       });
       expect(recSub.state).toBe("fulfilled");
-      expect(recSub.planSlug).toBe("ai-text-combo");
+      expect(recSub.planSlug).toBe("text-combo-4");
 
       const subMe = await app.inject({ method: "GET", url: "/subscriptions/me", headers: { cookie: userCookie } });
       expect(subMe.statusCode).toBe(200);
-      expect(subMe.json().subscription.planSlug).toBe("ai-text-combo");
+      expect(subMe.json().subscription.planSlug).toBe("text-combo-4");
       expect(subMe.json().subscription.status).toBe("active");
       expect(subMe.json().subscription.isRecurring).toBe(false);
 

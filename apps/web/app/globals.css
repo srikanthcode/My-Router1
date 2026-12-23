@@ -1,49 +1,53 @@
 @import "tailwindcss";
 
 /*
- * ProRouter — Design System (Minimalism & Swiss Style, dark)
- * Source of truth: design-system/prorouter/MASTER.md
- * Palette: slate scale + single emerald accent. Hairline borders, no glows.
+ * ProRouter Design System — Enterprise Developer Infrastructure
+ * Light & Dark semantic tokens with 4px spacing scale and neutral + cobalt accent.
  */
 @theme {
-  /* ── Surfaces ─────────────────────────────────────────────── */
-  --color-ink: #020617;
-  /* page background */
-  --color-ink2: #060b1a;
-  /* sidebar / alternating sections */
-  --color-panel: #0e1223;
-  /* cards */
-  --color-panel2: #141a30;
-  /* popovers, elevated surfaces */
+  /* ── Dark theme baseline tokens ────────────────────────────── */
+  --color-ink: #0D0F12;
+  --color-ink2: #111419;
+  --color-panel: #171B21;
+  --color-panel2: #1D222A;
 
-  --color-line: rgba(148, 163, 184, 0.14);
-  --color-line2: rgba(148, 163, 184, 0.26);
+  --color-line: #292F38;
+  --color-line2: #363E4A;
 
-  /* ── Text ─────────────────────────────────────────────────── */
-  --color-fg: #f8fafc;
-  --color-mut: #94a3b8;
-  --color-mut2: #738199;
+  /* ── Text hierarchy ───────────────────────────────────────── */
+  --color-fg: #F2F4F7;
+  --color-mut: #B0B8C4;
+  --color-mut2: #8B95A5;
 
-  /* ── Accent & semantic ────────────────────────────────────── */
-  --color-accent: #22c55e;
-  --color-accent2: #4ade80;
-  --color-accent-ink: #052e16;
-  --color-good: #22c55e;
-  --color-warn: #f59e0b;
-  --color-bad: #ef4444;
+  /* ── Brand accent & semantic status ───────────────────────── */
+  --color-accent: #7095FF;
+  --color-accent2: #8FAEFF;
+  --color-accent-ink: #0D0F12;
+  --color-good: #47C98A;
+  --color-warn: #E8AD57;
+  --color-bad: #F97066;
+  --color-info: #7095FF;
 
-  /* Overlay scrim behind modals / drawers */
-  --color-scrim: rgba(0, 0, 0, 0.6);
+  /* ── Code & chart tokens ──────────────────────────────────── */
+  --color-code-bg: #111419;
+  --color-code-fg: #E5E7EB;
+  --color-chart-1: #7095FF;
+  --color-chart-2: #47C98A;
+  --color-chart-3: #E8AD57;
+  --color-chart-4: #A78BFA;
+  --color-chart-5: #64748B;
+
+  --color-scrim: rgba(0, 0, 0, 0.64);
 
   /* ── Typography ───────────────────────────────────────────── */
   --font-sans: var(--font-inter), ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --font-mono: var(--font-jetbrains), ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
 
-  /* ── Radii (geometric, Swiss) ─────────────────────────────── */
+  /* ── Radii ────────────────────────────────────────────────── */
   --radius-md: 6px;
   --radius-lg: 8px;
-  --radius-xl: 12px;
-  --radius-2xl: 16px;
+  --radius-xl: 10px;
+  --radius-2xl: 12px;
 }
 
 @layer base {
@@ -70,86 +74,80 @@ body {
   -webkit-tap-highlight-color: transparent;
 }
 
-/*
- * Light mode via the `light` class on <html>. Every color token from @theme
- * is re-declared here, so utilities like text-fg / bg-panel / border-line
- * (which all resolve to var(--color-*)) flip automatically.
- */
+/* ── Light theme overrides ──────────────────────────────────── */
 html.light {
-  --color-ink: #f8fafc;
-  --color-ink2: #ffffff;
-  --color-panel: #ffffff;
-  --color-panel2: #ffffff;
+  --color-ink: #FFFFFF;
+  --color-ink2: #F8F9FB;
+  --color-panel: #FFFFFF;
+  --color-panel2: #F8F9FB;
 
-  --color-line: rgba(100, 116, 139, 0.16);
-  --color-line2: rgba(100, 116, 139, 0.3);
+  --color-line: #E4E7EC;
+  --color-line2: #D0D5DD;
 
-  --color-fg: #0f172a;
-  --color-mut: #475569;
-  --color-mut2: #5b6b82;
+  --color-fg: #101828;
+  --color-mut: #475467;
+  --color-mut2: #667085;
 
-  --color-accent: #147838;
-  --color-accent2: #166534;
-  --color-accent-ink: #ffffff;
-  --color-good: #147838;
-  --color-warn: #a04b06;
-  --color-bad: #b91c1c;
+  --color-accent: #2458D3;
+  --color-accent2: #1D49B8;
+  --color-accent-ink: #FFFFFF;
+  --color-good: #067647;
+  --color-warn: #B54708;
+  --color-bad: #B42318;
+  --color-info: #2458D3;
 
-  --color-scrim: rgba(15, 23, 42, 0.45);
+  --color-code-bg: #F8F9FB;
+  --color-code-fg: #101828;
+  --color-chart-1: #2458D3;
+  --color-chart-2: #067647;
+  --color-chart-3: #B54708;
+  --color-chart-4: #475467;
+  --color-chart-5: #98A2B3;
+
+  --color-scrim: rgba(16, 24, 40, 0.45);
 
   background: var(--color-ink);
   color: var(--color-fg);
 }
 
-/* Dark assumes white-alpha tints; light needs ink-alpha so fills stay visible. */
+/* Subtle tint adapters for light surfaces */
 html.light :is(.bg-white\/\[0\.02\], .bg-white\/\[0\.025\]) {
-  background-color: rgba(15, 23, 42, 0.025);
+  background-color: rgba(16, 24, 40, 0.02);
 }
 
 html.light .bg-white\/\[0\.03\] {
-  background-color: rgba(15, 23, 42, 0.035);
+  background-color: rgba(16, 24, 40, 0.03);
 }
 
 html.light .bg-white\/\[0\.04\] {
-  background-color: rgba(15, 23, 42, 0.045);
+  background-color: rgba(16, 24, 40, 0.04);
 }
 
 html.light :is(.bg-white\/\[0\.05\], .bg-white\/\[0\.06\]) {
-  background-color: rgba(15, 23, 42, 0.065);
+  background-color: rgba(16, 24, 40, 0.055);
 }
 
 html.light .bg-white\/\[0\.08\] {
-  background-color: rgba(15, 23, 42, 0.09);
+  background-color: rgba(16, 24, 40, 0.08);
 }
 
 html.light :is(.hover\:bg-white\/\[0\.02\]:hover, .hover\:bg-white\/\[0\.03\]:hover) {
-  background-color: rgba(15, 23, 42, 0.04) !important;
+  background-color: rgba(16, 24, 40, 0.035) !important;
 }
 
 html.light :is(.hover\:bg-white\/\[0\.04\]:hover, .hover\:bg-white\/\[0\.05\]:hover, .hover\:bg-white\/\[0\.06\]:hover) {
-  background-color: rgba(15, 23, 42, 0.06) !important;
+  background-color: rgba(16, 24, 40, 0.055) !important;
 }
 
 html.light :is(.hover\:bg-white\/\[0\.07\]:hover, .hover\:bg-white\/\[0\.08\]:hover) {
-  background-color: rgba(15, 23, 42, 0.09) !important;
+  background-color: rgba(16, 24, 40, 0.08) !important;
 }
 
-/* Skeletons need a clearly visible tint on white panels. */
 html.light :is(.animate-pulse.bg-white\/\[0\.04\], .animate-pulse.bg-white\/\[0\.05\]) {
-  background-color: rgba(15, 23, 42, 0.08);
+  background-color: rgba(16, 24, 40, 0.07);
 }
 
-/* Scrollbars */
-html.light ::-webkit-scrollbar-thumb {
-  background: rgba(100, 116, 139, 0.3);
-  border-color: var(--color-ink);
-}
-
-html.light ::-webkit-scrollbar-thumb:hover {
-  background: rgba(100, 116, 139, 0.5);
-}
-
-/* All interactive elements must show a pointer cursor */
+/* Interactive cursor & focus visibility */
 button,
 [role="button"],
 summary,
@@ -158,84 +156,44 @@ select {
   cursor: pointer;
 }
 
-/* ── Selection ───────────────────────────────────────────────── */
 ::selection {
-  background: rgba(34, 197, 94, 0.28);
+  background: color-mix(in oklab, var(--color-accent) 22%, transparent);
 }
 
-/* ── Focus visible ────────────────────────────────────────────── */
 :focus-visible {
   outline: 2px solid var(--color-accent);
   outline-offset: 2px;
 }
 
-/* ── Scrollbars ───────────────────────────────────────────────── */
+/* Scrollbars */
 ::-webkit-scrollbar {
-  width: 10px;
-  height: 10px;
+  width: 8px;
+  height: 8px;
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(148, 163, 184, 0.16);
-  border-radius: 8px;
-  border: 2px solid var(--color-ink);
+  background: var(--color-line2);
+  border-radius: 6px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(148, 163, 184, 0.3);
+  background: var(--color-mut2);
 }
 
 ::-webkit-scrollbar-track {
   background: transparent;
 }
 
-/* ── Utility classes ──────────────────────────────────────────── */
+/* Restrained surface & utility helpers */
 .accent-text {
   color: var(--color-accent);
 }
 
-.glass {
-  background: color-mix(in oklab, var(--color-panel) 72%, transparent);
-  border: 1px solid var(--color-line);
-  backdrop-filter: blur(12px);
-}
-
-/* Blueprint grid backdrop for hero / page headers (decorative). */
-.grid-backdrop {
-  background-image:
-    linear-gradient(to right, rgba(148, 163, 184, 0.07) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(148, 163, 184, 0.07) 1px, transparent 1px);
-  background-size: 44px 44px;
-  mask-image: radial-gradient(ellipse 80% 70% at 50% 0%, black 30%, transparent 75%);
-  -webkit-mask-image: radial-gradient(ellipse 80% 70% at 50% 0%, black 30%, transparent 75%);
-}
-
-/* Light mode grid backdrop */
-html.light .grid-backdrop {
-  background-image:
-    linear-gradient(to right, rgba(100, 116, 139, 0.1) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(100, 116, 139, 0.1) 1px, transparent 1px);
-}
-
-/* Animated entrance + interactive primitives */
-.fade-up {
-  animation: fadeUp 0.4s cubic-bezier(0.22, 1, 0.36, 1) both;
-}
-
-@keyframes fadeUp {
-  from {
-    opacity: 0;
-    transform: translateY(8px);
-  }
-
-  to {
-    opacity: 1;
-    transform: none;
-  }
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
 }
 
 @media (prefers-reduced-motion: reduce) {
-
   *,
   *::before,
   *::after {
@@ -243,81 +201,4 @@ html.light .grid-backdrop {
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
   }
-}
-
-@keyframes pulseGlow {
-
-  0%,
-  100% {
-    box-shadow: 0 0 15px -3px rgba(34, 197, 94, 0.2), 0 0 6px -2px rgba(34, 197, 94, 0.3);
-  }
-
-  50% {
-    box-shadow: 0 0 25px 2px rgba(34, 197, 94, 0.4), 0 0 10px 0px rgba(74, 222, 128, 0.5);
-  }
-}
-
-@keyframes radarScan {
-  0% {
-    transform: translateX(-100%);
-  }
-
-  100% {
-    transform: translateX(100%);
-  }
-}
-
-@keyframes livePulse {
-  0% {
-    transform: scale(0.95);
-    opacity: 0.8;
-  }
-
-  50% {
-    transform: scale(1.05);
-    opacity: 1;
-  }
-
-  100% {
-    transform: scale(0.95);
-    opacity: 0.8;
-  }
-}
-
-@keyframes shimmerWave {
-  0% {
-    background-position: -200% 0;
-  }
-
-  100% {
-    background-position: 200% 0;
-  }
-}
-
-.animate-pulse-glow {
-  animation: pulseGlow 3s ease-in-out infinite;
-}
-
-.animate-radar {
-  animation: radarScan 3s cubic-bezier(0.4, 0, 0.2, 1) infinite;
-}
-
-.animate-live-pulse {
-  animation: livePulse 2s ease-in-out infinite;
-}
-
-.shimmer-bg {
-  background: linear-gradient(90deg, rgba(34, 197, 94, 0.05) 0%, rgba(34, 197, 94, 0.2) 50%, rgba(34, 197, 94, 0.05) 100%);
-  background-size: 200% 100%;
-  animation: shimmerWave 2.5s infinite;
-}
-
-.card-hover-lift {
-  transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.2s ease, box-shadow 0.2s ease;
-}
-
-.card-hover-lift:hover {
-  transform: translateY(-2px);
-  border-color: rgba(34, 197, 94, 0.35);
-  box-shadow: 0 8px 24px -6px rgba(0, 0, 0, 0.35), 0 0 12px -2px rgba(34, 197, 94, 0.15);
 }

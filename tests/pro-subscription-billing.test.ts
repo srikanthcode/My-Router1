@@ -71,8 +71,8 @@ describe("Free Plan 1M/Day Quota, Key Isolation, & ₹199 AI Text Combo Subscrip
     process.env.PROVIDER_PROROUTER_GATEWAY_API_KEY = "mock-billing-key";
     process.env.PROVIDER_PROROUTER_GATEWAY_BASE_URL = mockBaseUrl;
 
-    // Bind all 4 combo models + gpt-4.1 to prorouter-gateway mock upstream
-    for (const targetSlug of ["gpt-oss-20b", "ling-3.1-flash", "deepseek-v4.1-flash", "qwen3.8-27b", "gpt-4.1"]) {
+    // Bind all 4 combo4 models + gpt-oss-120b to prorouter-gateway mock upstream
+    for (const targetSlug of ["gpt-oss-20b", "glm-5.3-flash", "deepseek-v4.1-flash", "qwen3.8-27b", "gpt-oss-120b"]) {
       const mRows = await db.select().from(database.models).where(eq(database.models.slug, targetSlug));
       if (mRows[0]) {
         await db.delete(database.modelProviders).where(eq(database.modelProviders.modelId, mRows[0].id));
@@ -130,27 +130,27 @@ describe("Free Plan 1M/Day Quota, Key Isolation, & ₹199 AI Text Combo Subscrip
     fs.rmSync(path.resolve(TEST_DB), { recursive: true, force: true });
   });
 
-  it("Seeds 6 active flexible plans including Free (₹0), Starter (₹49), AI Text Combo (₹199 / ₹100 pool), Developer (₹499), Pro (₹999), and Business", async () => {
+  it("Seeds 6 active plans including Free (₹0), Text Combo 4 (₹100 / ₹60 pool), Text Combo 10 (₹300 / ₹200 pool), Annual plans, and Business", async () => {
     const res = await app.inject({ method: "GET", url: "/plans" });
     expect(res.statusCode).toBe(200);
     const body = res.json();
     const items = body.items as Array<any>;
     const slugs = items.map((p) => p.slug);
-    expect(slugs).toEqual(["free", "starter", "ai-text-combo", "developer", "pro", "business"]);
+    expect(slugs).toEqual(["free", "text-combo-4", "text-combo-10", "text-combo-4-annual", "text-combo-10-annual", "business"]);
 
     const freePlan = items.find((p) => p.slug === "free");
-    const comboPlan = items.find((p) => p.slug === "ai-text-combo");
+    const comboPlan = items.find((p) => p.slug === "text-combo-4");
     const legacyPlan = items.find((p) => p.slug === "pro-unlimited");
     expect(legacyPlan).toBeUndefined(); // Replaced cleanly in active catalog
 
     expect(freePlan.pricePaise).toBe(0);
     expect(freePlan.eligibleModels).toEqual(["deepseek-v4.1-flash", "qwen3.8-27b"]);
 
-    expect(comboPlan.name).toBe("ProRouter AI Text Combo");
-    expect(comboPlan.pricePaise).toBe(19900);
-    expect(comboPlan.monthlyAllowancePaise).toBe(10000);
+    expect(comboPlan.name).toBe("Text Combo 4");
+    expect(comboPlan.pricePaise).toBe(10000);
+    expect(comboPlan.monthlyAllowancePaise).toBe(6000);
     expect(comboPlan.durationDays).toBe(30);
-    expect([...comboPlan.eligibleModels].sort()).toEqual(["deepseek-v4.1-flash", "gpt-oss-20b", "ling-3.1-flash", "qwen3.8-27b"]);
+    expect([...comboPlan.eligibleModels].sort()).toEqual(["deepseek-v4.1-flash", "glm-5.3-flash", "gpt-oss-20b", "qwen3.8-27b"]);
     expect(body.config.dailyQuotaTimezone).toBe("Asia/Kolkata");
   });
 
@@ -241,19 +241,19 @@ describe("Free Plan 1M/Day Quota, Key Isolation, & ₹199 AI Text Combo Subscrip
     expect(exhaustedQwen.json().error.code).toBe("free_quota_exceeded");
   });
 
-  it("Activates ₹199 AI Text Combo cleanly with ₹100 metered allowance via Razorpay signature & idempotent webhook", async () => {
+  it("Activates ₹100 Text Combo 4 cleanly with ₹60 metered allowance via Razorpay signature & idempotent webhook", async () => {
     const subLib = await import("../apps/api/src/lib/subscription.js");
 
     const order = await subLib.createProCheckoutOrder({
       userId: comboUserId,
-      planSlug: "ai-text-combo",
+      planSlug: "text-combo-4",
       currency: "INR",
       idempotencyKey: "combo-order-test-1",
       fetchImpl: (async () =>
-        new Response(JSON.stringify({ id: "order_rzp_combo_199" }), { status: 200 })) as any,
+        new Response(JSON.stringify({ id: "order_rzp_combo_100" }), { status: 200 })) as any,
     });
-    expect(order.amountPaise).toBe(19900); // ₹199
-    expect(order.gatewayOrderId).toBe("order_rzp_combo_199");
+    expect(order.amountPaise).toBe(10000); // ₹100
+    expect(order.gatewayOrderId).toBe("order_rzp_combo_100");
 
     // Forged signature rejected
     const badVerify = await app.inject({
@@ -263,28 +263,28 @@ describe("Free Plan 1M/Day Quota, Key Isolation, & ₹199 AI Text Combo Subscrip
       payload: {
         paymentId: order.paymentId,
         razorpayPaymentId: "pay_combo_1",
-        razorpayOrderId: "order_rzp_combo_199",
+        razorpayOrderId: "order_rzp_combo_100",
         razorpaySignature: "invalid_forged_sig",
       },
     });
     expect(badVerify.statusCode).toBe(403);
 
-    // Valid signature + authoritative Razorpay payment check activates subscription + ₹100 allowance pool
+    // Valid signature + authoritative Razorpay payment check activates subscription + ₹60 allowance pool
     const validSig = createHmac("sha256", process.env.RAZORPAY_KEY_SECRET!)
-      .update("order_rzp_combo_199|pay_combo_1")
+      .update("order_rzp_combo_100|pay_combo_1")
       .digest("hex");
 
     const origFetch = globalThis.fetch;
     vi.stubGlobal("fetch", (async (url: string | URL, init?: RequestInit) => {
-      if (String(url) === "https://api.razorpay.com/v1/orders/order_rzp_combo_199/payments") {
+      if (String(url) === "https://api.razorpay.com/v1/orders/order_rzp_combo_100/payments") {
         return new Response(
           JSON.stringify({
             items: [
               {
                 id: "pay_combo_1",
-                order_id: "order_rzp_combo_199",
+                order_id: "order_rzp_combo_100",
                 status: "captured",
-                amount: 19900,
+                amount: 10000,
                 currency: "INR",
               },
             ],
@@ -304,7 +304,7 @@ describe("Free Plan 1M/Day Quota, Key Isolation, & ₹199 AI Text Combo Subscrip
         payload: {
           paymentId: order.paymentId,
           razorpayPaymentId: "pay_combo_1",
-          razorpayOrderId: "order_rzp_combo_199",
+          razorpayOrderId: "order_rzp_combo_100",
           razorpaySignature: validSig,
         },
       });
@@ -313,7 +313,7 @@ describe("Free Plan 1M/Day Quota, Key Isolation, & ₹199 AI Text Combo Subscrip
     }
     expect(okVerify.statusCode).toBe(200);
     expect(okVerify.json().status).toBe("activated");
-    expect(okVerify.json().planSlug).toBe("ai-text-combo");
+    expect(okVerify.json().planSlug).toBe("text-combo-4");
 
     // Prepaid wallet balance stays 0 (never conflated with combo subscription allowance)
     const meRes = await app.inject({
@@ -322,16 +322,16 @@ describe("Free Plan 1M/Day Quota, Key Isolation, & ₹199 AI Text Combo Subscrip
       headers: { cookie: comboUserCookie },
     });
     expect(meRes.statusCode).toBe(200);
-    expect(meRes.json().subscription.planSlug).toBe("ai-text-combo");
+    expect(meRes.json().subscription.planSlug).toBe("text-combo-4");
     expect(meRes.json().subscription.hasMeteredAllowance).toBe(true);
-    expect(meRes.json().allowance.budgetPaise).toBe(10000);
-    expect(meRes.json().allowance.remainingPaise).toBe(10000);
+    expect(meRes.json().allowance.budgetPaise).toBe(6000);
+    expect(meRes.json().allowance.remainingPaise).toBe(6000);
     expect(meRes.json().subscription.allowWalletOverage).toBe(false);
 
     // Duplicate webhook replay is safely idempotent
     const webhookBody = JSON.stringify({
       event: "payment.captured",
-      payload: { payment: { entity: { id: "pay_combo_1", order_id: "order_rzp_combo_199", status: "captured" } } },
+      payload: { payment: { entity: { id: "pay_combo_1", order_id: "order_rzp_combo_100", status: "captured" } } },
     });
     const webhookSig = createHmac("sha256", process.env.RAZORPAY_WEBHOOK_SECRET!).update(webhookBody).digest("hex");
     const wh1 = await app.inject({
@@ -352,7 +352,7 @@ describe("Free Plan 1M/Day Quota, Key Isolation, & ₹199 AI Text Combo Subscrip
     expect(wh2.json().status).toBe("duplicate_ignored");
   });
 
-  it("Routes all 4 combo models via ₹100 metered allowance (wallet=₹0), blocks excluded models, enforces opt-in wallet overage, and cancels cleanly", async () => {
+  it("Routes all 4 combo models via ₹60 metered allowance (wallet=₹0), blocks excluded models, enforces opt-in wallet overage, and cancels cleanly", async () => {
     const comboKeyRes = await app.inject({
       method: "POST",
       url: "/keys",
@@ -362,7 +362,7 @@ describe("Free Plan 1M/Day Quota, Key Isolation, & ₹199 AI Text Combo Subscrip
     const comboKey = comboKeyRes.json().secret;
 
     // 1. All 4 combo models work with ₹0 wallet balance and bill cleanly to metered allowance
-    for (const modelSlug of ["gpt-oss-20b", "ling-3.1-flash", "deepseek-v4.1-flash", "qwen3.8-27b"]) {
+    for (const modelSlug of ["gpt-oss-20b", "glm-5.3-flash", "deepseek-v4.1-flash", "qwen3.8-27b"]) {
       const res = await app.inject({
         method: "POST",
         url: "/v1/chat/completions",
@@ -384,16 +384,16 @@ describe("Free Plan 1M/Day Quota, Key Isolation, & ₹199 AI Text Combo Subscrip
       headers: { cookie: comboUserCookie },
     });
     expect(subAfter4Calls.json().allowance.usedPaise).toBeGreaterThan(0);
-    expect(subAfter4Calls.json().allowance.remainingPaise).toBeLessThan(10000);
+    expect(subAfter4Calls.json().allowance.remainingPaise).toBeLessThan(6000);
 
-    // 2. Excluded paid model (gpt-4.1) requires prepaid wallet balance -> 402
+    // 2. Excluded paid model (gpt-oss-120b) requires prepaid wallet balance -> 402
     const excludedRes = await app.inject({
       method: "POST",
       url: "/v1/chat/completions",
       headers: { authorization: `Bearer ${comboKey}` },
       payload: {
-        model: "gpt-4.1",
-        messages: [{ role: "user", content: "Should not be covered by text combo" }],
+        model: "gpt-oss-120b",
+        messages: [{ role: "user", content: "Should not be covered by text combo 4" }],
       },
     });
     expect(excludedRes.statusCode).toBe(402);
@@ -415,7 +415,7 @@ describe("Free Plan 1M/Day Quota, Key Isolation, & ₹199 AI Text Combo Subscrip
     const allowanceId = subAfter4Calls.json().allowance.allowanceId;
     await db
       .update(database.subscriptionAllowances)
-      .set({ usedPaise: 10000, status: "exhausted" })
+      .set({ usedPaise: 6000, status: "exhausted" })
       .where(eq(database.subscriptionAllowances.id, allowanceId));
 
     const blockedNoConsent = await app.inject({
