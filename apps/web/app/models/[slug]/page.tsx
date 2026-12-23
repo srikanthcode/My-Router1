@@ -175,7 +175,7 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
 
   const m = detail.model;
   const title = `${m.name} API — Low Latency Inference & Pricing`;
-  const description = `Access ${m.name} via ${m.providerName} using one unified OpenAI-compatible API key on ProRouter. Context window: ${m.contextWindow.toLocaleString()} tokens, streaming, and automatic failover.`;
+  const description = `Access ${m.name} via ProRouter using one unified OpenAI-compatible API key. Context window: ${m.contextWindow.toLocaleString()} tokens, streaming, and automatic failover.`;
 
   return buildPageMetadata({
     title,
@@ -186,7 +186,6 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
       `${m.name} API`,
       `${m.name} pricing`,
       `${m.name} token cost`,
-      `${m.providerName} API`,
       `${m.name} inference`,
       "ProRouter",
       "AI model router",
@@ -249,7 +248,7 @@ const response = await client.chat.completions.create({
   ];
 
   const keyFacts: Array<{ label: string; value: string; mono?: boolean }> = [
-    { label: "Provider", value: m.providerName },
+    { label: "Gateway", value: "ProRouter" },
     { label: "Context window", value: `${compactNumber(m.contextWindow)} tokens`, mono: true },
     { label: "Max output", value: `${compactNumber(m.maxOutputTokens)} tokens`, mono: true },
     { label: "Modalities", value: m.capabilities.modalities.join(", ") },
@@ -271,7 +270,7 @@ const response = await client.chat.completions.create({
     },
     provider: {
       "@type": "Organization",
-      name: m.providerName,
+      name: "ProRouter",
       url: "https://www.prorouter.in",
     },
   };
@@ -319,7 +318,7 @@ const response = await client.chat.completions.create({
         <div className="mt-4 flex flex-col gap-4 border-b border-line pb-8 md:flex-row md:items-end md:justify-between">
           <div className="max-w-3xl">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="font-mono text-[11px] uppercase tracking-wider text-accent">Route: {m.providerName}</span>
+              <span className="font-mono text-[11px] uppercase tracking-wider text-accent">ProRouter</span>
               {m.isFree && <Badge tone="free">FREE TIER · 1M / DAY</Badge>}
             </div>
             <h1 className="mt-2 text-2xl font-bold tracking-tight text-fg sm:text-3xl">{m.name}</h1>
@@ -459,7 +458,7 @@ const response = await client.chat.completions.create({
                 <thead className="text-[11px] uppercase tracking-wide text-mut2">
                   <tr className="border-b border-line">
                     <th scope="col" className="px-5 py-2.5 font-medium">Priority</th>
-                    <th scope="col" className="px-3 py-2.5 font-medium">Provider</th>
+                    <th scope="col" className="px-3 py-2.5 font-medium">Gateway Route</th>
                     <th scope="col" className="px-3 py-2.5 font-medium">Route status</th>
                     <th scope="col" className="px-5 py-2.5 font-medium">Health</th>
                   </tr>
@@ -468,7 +467,7 @@ const response = await client.chat.completions.create({
                   {routes.map((r, i) => (
                     <tr key={`${r.providerSlug}-${i}`} className="border-b border-line/60 transition-colors duration-150 last:border-0 hover:bg-panel2/60">
                       <td className="whitespace-nowrap px-5 py-2.5 font-mono tabular-nums text-mut">{r.priority}</td>
-                      <td className="px-3 py-2.5">{r.providerName}</td>
+                      <td className="px-3 py-2.5">ProRouter Route #{i + 1}</td>
                       <td className="px-3 py-2.5"><Badge tone={r.status === "active" ? "good" : "neutral"}>{r.status}</Badge></td>
                       <td className="px-5 py-2.5"><Badge tone={r.healthy ? "good" : "warn"}>{r.healthy ? "healthy" : "degraded"}</Badge></td>
                     </tr>

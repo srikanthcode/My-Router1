@@ -322,21 +322,6 @@ export function ModelsTable({
               </button>
             </div>
 
-            {/* Provider Filter */}
-            <select
-              value={selectedProvider}
-              onChange={(e) => {
-                setSelectedProvider(e.target.value);
-                setCurrentPage(1);
-              }}
-              className="rounded-lg border border-line bg-panel2/60 px-2.5 py-1 text-xs text-fg focus:outline-hidden cursor-pointer"
-            >
-              <option value="">All Providers ({uniqueProviders.length})</option>
-              {uniqueProviders.map(([slug, name]) => (
-                <option key={slug} value={slug} className="bg-panel text-fg">{name}</option>
-              ))}
-            </select>
-
             {/* Capability Filter */}
             <select
               value={selectedCapability}
@@ -481,7 +466,7 @@ export function ModelsTable({
                       )}
                     </div>
                     <div className="mt-1 font-mono text-[11px] text-mut truncate">
-                      {canonicalId} · {m.providerName}
+                      {canonicalId}
                     </div>
                   </div>
                   <button
@@ -618,7 +603,7 @@ export function ModelsTable({
                               )}
                             </div>
 
-                            {/* Canonical ID with 1-Click Copy & Route Info */}
+                            {/* Canonical ID with 1-Click Copy */}
                             <div className="flex items-center gap-1.5 mt-1">
                               <button
                                 onClick={() => copyToClipboard(canonicalId, `copy-${m.slug}`)}
@@ -632,8 +617,6 @@ export function ModelsTable({
                                   <Copy className="size-3 opacity-0 group-hover/copy:opacity-100 transition-opacity text-mut2" />
                                 )}
                               </button>
-                              <span className="text-mut2 text-[10px]">·</span>
-                              <span className="text-[10.5px] text-mut">Route: {m.providerName}</span>
                             </div>
                           </div>
                         </div>

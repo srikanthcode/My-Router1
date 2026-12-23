@@ -60,7 +60,6 @@ export default async function ModelBenchmarksPage() {
             <thead>
               <tr className="border-b border-line bg-panel2 font-mono text-[11px] uppercase tracking-wider text-mut2">
                 <th className="py-3 px-4">Model</th>
-                <th className="py-3 px-3">Provider</th>
                 <th className="py-3 px-3 text-right">Context</th>
                 <th className="py-3 px-3 text-right">Max Output</th>
                 <th className="py-3 px-3 text-center">Stream</th>
@@ -78,9 +77,6 @@ export default async function ModelBenchmarksPage() {
                       {m.name}
                     </Link>
                     <div className="font-mono text-[11px] text-mut2">{m.canonicalModelId || m.slug}</div>
-                  </td>
-                  <td className="py-3 px-3">
-                    <Badge tone="neutral">{m.providerName}</Badge>
                   </td>
                   <td className="py-3 px-3 text-right font-mono tabular-nums text-fg">
                     {compactNumber(m.contextWindow)}

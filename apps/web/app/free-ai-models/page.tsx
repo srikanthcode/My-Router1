@@ -86,7 +86,7 @@ export default async function FreeAiModelsPage() {
               <div>
                 <div className="flex items-center justify-between gap-2">
                   <Badge tone="accent">1M Free / Day</Badge>
-                  <span className="font-mono text-xs text-mut2">{m.providerName}</span>
+                  <span className="font-mono text-xs text-mut2">ProRouter</span>
                 </div>
                 <h2 className="mt-3 text-xl font-semibold text-fg">{m.name}</h2>
                 <div className="mt-1 font-mono text-xs text-mut">{m.canonicalModelId || m.slug}</div>

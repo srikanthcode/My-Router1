@@ -701,7 +701,7 @@ export default function ChatPage() {
       <div className="mx-auto flex w-full max-w-7xl flex-1 min-h-0 flex-col px-3 py-2 sm:px-4 overflow-hidden">
         {/* Sleek, Professional Header Bar */}
         <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-line pb-2">
-            <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-2.5">
             <h1 className="text-[13.5px] font-semibold tracking-tight text-fg">Playground</h1>
             <span className="text-line2 text-xs">/</span>
 
@@ -718,7 +718,7 @@ export default function ChatPage() {
                     <optgroup key={cat} label={cat + " (" + filteredModels.filter((m) => m.category === cat).length + ")"}>
                       {filteredModels.filter((m) => m.category === cat).map((m) => (
                         <option key={m.slug} value={m.slug}>
-                          {m.name} ({m.provider})
+                          {m.name}
                         </option>
                       ))}
                     </optgroup>
@@ -844,7 +844,7 @@ export default function ChatPage() {
                   <div className="max-w-md px-2">
                     <div className="inline-flex items-center gap-1.5 rounded-full border border-line bg-panel2 px-2.5 py-0.5 font-mono text-[10px] text-mut mb-1.5">
                       <span className="size-1.5 rounded-full bg-accent" />
-                      <span>{selectedModelMeta.provider}</span>
+                      <span>ProRouter</span>
                       <span className="text-line2">·</span>
                       <span>{selectedModelMeta.context}</span>
                     </div>
@@ -926,11 +926,9 @@ export default function ChatPage() {
                             <span className="font-semibold uppercase tracking-wider text-accent text-[9.5px]">
                               {m.modelName || selectedModelMeta.name}
                             </span>
-                            {m.provider && (
-                              <span className="rounded bg-white/[0.05] border border-line px-1 py-0.2 text-[8.5px] text-mut font-medium">
-                                {m.provider}
-                              </span>
-                            )}
+                            <span className="rounded bg-panel2 border border-line px-1 py-0.2 text-[8.5px] text-mut font-medium">
+                              ProRouter
+                            </span>
                             <span>·</span>
                             <span className="text-[9px]">{m.timestamp}</span>
                           </div>
@@ -1092,8 +1090,8 @@ export default function ChatPage() {
 
                     <div className="mt-2 divide-y divide-line rounded-md border border-line bg-ink2/70 text-[10.5px]">
                       <div className="flex items-center justify-between p-1.5">
-                        <span className="text-mut">Provider</span>
-                        <span className="font-semibold text-fg">{selectedModelMeta.provider}</span>
+                        <span className="text-mut">Gateway</span>
+                        <span className="font-semibold text-fg">ProRouter</span>
                       </div>
                       <div className="flex items-center justify-between p-1.5">
                         <span className="text-mut">Context</span>

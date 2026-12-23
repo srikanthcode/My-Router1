@@ -64,17 +64,17 @@ export default async function ProvidersPage() {
           <EmptyState icon={<ServerOff className="size-6" strokeWidth={1.75} />} title="No active providers published yet." />
         ) : (
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {providers.map((p) => (
+            {providers.map((p, idx) => (
               <div key={p.slug} className="flex flex-col rounded-xl border border-line bg-panel p-5">
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
-                    <h2 className="truncate text-[15px] font-semibold text-fg">{p.name}</h2>
-                    <div className="mt-1 font-mono text-[11.5px] text-mut2">{p.slug}</div>
+                    <h2 className="truncate text-[15px] font-semibold text-fg">ProRouter Route #{idx + 1}</h2>
+                    <div className="mt-1 font-mono text-[11.5px] text-mut2">pro-router-route-{idx + 1}</div>
                   </div>
                   <Badge tone={statusTone[p.status] ?? "neutral"}>{p.status}</Badge>
                 </div>
 
-                <p className="mt-3 flex-1 text-[13px] leading-relaxed text-mut">{p.description || "Configured upstream inference provider."}</p>
+                <p className="mt-3 flex-1 text-[13px] leading-relaxed text-mut">Managed ProRouter inference route supporting unified OpenAI and Anthropic API requests.</p>
 
                 <div className="mt-4 flex flex-wrap gap-1.5">
                   <Badge tone="neutral">{p.region || "Region: Standard"}</Badge>
@@ -97,7 +97,7 @@ export default async function ProvidersPage() {
                 <div className="mt-4 flex items-center justify-between gap-3 border-t border-line pt-3 text-[12.5px]">
                   <span className="text-mut2 text-xs">Managed via gateway key</span>
                   <Link
-                    href={`/models?provider=${p.slug}`}
+                    href="/models"
                     className="group inline-flex cursor-pointer items-center gap-1.5 font-medium text-accent transition-colors duration-150 hover:text-accent2"
                   >
                     View models

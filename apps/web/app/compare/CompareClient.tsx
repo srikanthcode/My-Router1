@@ -102,7 +102,7 @@ export function CompareClient({
                   .filter((m) => !selectedSlugs.includes(m.slug))
                   .map((m) => (
                     <option key={m.slug} value={m.slug}>
-                      {m.name} ({m.providerName})
+                      {m.name}
                     </option>
                   ))}
               </select>
@@ -156,9 +156,9 @@ export function CompareClient({
           </thead>
           <tbody className="divide-y divide-line">
             <tr>
-              <td className="py-3 px-4 font-medium text-mut">Inference Provider</td>
+              <td className="py-3 px-4 font-medium text-mut">Gateway</td>
               {selectedModels.map((m) => (
-                <td key={m.slug} className="py-3 px-4 text-fg">{m.providerName}</td>
+                <td key={m.slug} className="py-3 px-4 text-fg">ProRouter</td>
               ))}
             </tr>
             <tr>

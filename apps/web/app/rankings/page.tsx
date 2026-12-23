@@ -76,7 +76,6 @@ export default async function RankingsPage({ searchParams }: { searchParams: Sea
                   <tr className="border-b border-line">
                     <th scope="col" className="px-5 py-3 font-medium">#</th>
                     <th scope="col" className="px-3 py-3 font-medium">Model</th>
-                    <th scope="col" className="px-3 py-3 font-medium">Provider</th>
                     <th scope="col" className="px-3 py-3 font-medium">Rating</th>
                     <th scope="col" className="px-3 py-3 font-medium">Popularity</th>
                     <th scope="col" className="px-3 py-3 font-medium">Context</th>
@@ -86,17 +85,16 @@ export default async function RankingsPage({ searchParams }: { searchParams: Sea
                 </thead>
                 <tbody>
                   {models.map((m, i) => (
-                    <tr key={m.slug} className="border-b border-line/60 transition-colors duration-200 last:border-0 hover:bg-white/[0.03]">
+                    <tr key={m.slug} className="border-b border-line/60 transition-colors duration-150 last:border-0 hover:bg-panel2/60">
                       <td className="whitespace-nowrap px-5 py-3 font-mono tabular-nums text-mut2">{i + 1}</td>
                       <td className="px-3 py-3">
-                        <Link href={`/models/${m.slug}`} className="font-medium transition-colors duration-200 hover:text-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">
+                        <Link href={`/models/${m.slug}`} className="font-medium transition-colors duration-150 hover:text-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">
                           {m.name}
                         </Link>
                         <div className="mt-0.5 flex items-center gap-1.5">
                           <span className="font-mono text-[11px] text-mut2">{m.slug}</span>
                         </div>
                       </td>
-                      <td className="px-3 py-3 text-mut">{m.providerName}</td>
                       <td className="whitespace-nowrap px-3 py-3 font-mono tabular-nums">{m.rating}</td>
                       <td className="whitespace-nowrap px-3 py-3 font-mono tabular-nums text-mut">{compactNumber(m.popularity)}</td>
                       <td className="whitespace-nowrap px-3 py-3 font-mono tabular-nums text-mut">{compactNumber(m.contextWindow)}</td>

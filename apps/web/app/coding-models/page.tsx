@@ -57,7 +57,7 @@ export default async function CodingModelsPage() {
               <div>
                 <div className="flex items-center justify-between gap-2">
                   <span className="inline-flex items-center gap-1 font-mono text-[11px] text-accent">
-                    <Code2 className="size-3.5" /> {m.providerName}
+                    <Code2 className="size-3.5" /> ProRouter
                   </span>
                   <Badge tone="neutral">{compactNumber(m.contextWindow)} ctx</Badge>
                 </div>

@@ -80,7 +80,7 @@ export function CalculatorClient({ models, usdToInrRate, freeSlugs }: Calculator
           >
             {models.map((m) => (
               <option key={m.slug} value={m.slug}>
-                {m.name} ({m.providerName})
+                {m.name}
               </option>
             ))}
           </select>

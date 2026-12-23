@@ -238,7 +238,6 @@ export default async function LandingPage() {
               <thead>
                 <tr className="border-b border-line bg-ink2 text-[12px] font-medium text-mut2">
                   <th className="px-4 py-3">Model</th>
-                  <th className="px-4 py-3">Provider Route</th>
                   <th className="px-4 py-3 text-right">Context</th>
                   <th className="px-4 py-3 text-right">Input / 1M</th>
                   <th className="px-4 py-3 text-right">Output / 1M</th>
@@ -269,7 +268,6 @@ export default async function LandingPage() {
                         </Link>
                         <div className="font-mono text-[11.5px] text-mut2">{m.slug}</div>
                       </td>
-                      <td className="px-4 py-3 text-mut">{m.providerName || m.providerSlug}</td>
                       <td className="px-4 py-3 text-right font-mono text-[13px] tabular-nums text-fg">
                         {compactNumber(m.contextWindow || 128000)}
                       </td>
