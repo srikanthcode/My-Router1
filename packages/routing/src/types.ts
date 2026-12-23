@@ -114,6 +114,7 @@ export interface BackendModel {
   id: string;
   name: string;
   provider:
+  | "cantrustai"
   | "ovh-kepler"
   | "blockrun"
   | "aihorde"

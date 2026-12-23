@@ -7,8 +7,8 @@ import { getUsdToInrRate, resolveEffectivePricing, type PricingTierRow } from ".
 
 export const MODEL_ALIASES: Record<string, string> = {
   // Pro Router Official Tiered Models
-  "pr-zenith": "claude-opus-5",
-  "zenith": "claude-opus-5",
+  "pr-zenith": "claude-haiku-5.5",
+  "zenith": "claude-haiku-5.5",
   "pr-aura": "deepseek-v4.1-flash-1017",
   "aura": "deepseek-v4.1-flash-1017",
   "pr-nova": "deepseek-v4.1-flash",
@@ -81,11 +81,12 @@ export const MODEL_ALIASES: Record<string, string> = {
   "claude-opus-4-5": "claude-opus",
   "claude-3-opus": "claude-opus",
   "claude-3-opus-latest": "claude-opus",
-  "claude-opus-5": "claude-opus-5",
-  "claude-haiku": "claude-sonnet",
-  "claude-haiku-4-5": "claude-sonnet",
-  "claude-3-5-haiku": "claude-sonnet",
-  "claude-3-5-haiku-latest": "claude-sonnet",
+  "claude-opus-5": "claude-haiku-5.5",
+  "claude-haiku-5.5": "claude-haiku-5.5",
+  "claude-haiku": "claude-haiku-5.5",
+  "claude-haiku-4-5": "claude-haiku-5.5",
+  "claude-3-5-haiku": "claude-haiku-5.5",
+  "claude-3-5-haiku-latest": "claude-haiku-5.5",
   "claude": "claude-sonnet",
 
   // Gemini
@@ -535,6 +536,7 @@ const REQUIRES_API_KEY = new Set([
   "openai",
   "anthropic",
   "mistral",
+  "cantrustai",
 ]);
 
 const credentialCursor = new Map<string, number>();
@@ -617,6 +619,9 @@ export async function getCandidateKeyPool(candidate: RouteCandidate): Promise<st
   } else if (candidate.providerSlug === "blockrun") {
     const k = process.env.PROVIDER_BLOCKRUN_API_KEY?.trim();
     if (k) envPool = [k];
+  } else if (candidate.providerSlug === "cantrustai") {
+    const k = process.env.PROVIDER_CANTRUST_API_KEY?.trim();
+    if (k) envPool = [k];
   } else if (ENV_KEY_MAP[candidate.providerSlug]) {
     envPool = [ENV_KEY_MAP[candidate.providerSlug]!];
   }
@@ -694,6 +699,8 @@ export async function getAdapter(candidate: RouteCandidate, apiKeyOverride?: str
       apiKey = process.env.PROVIDER_OVH_API_KEY?.trim() || apiKey;
     } else if (candidate.providerSlug === "blockrun") {
       apiKey = process.env.PROVIDER_BLOCKRUN_API_KEY?.trim() || apiKey;
+    } else if (candidate.providerSlug === "cantrustai") {
+      apiKey = process.env.PROVIDER_CANTRUST_API_KEY?.trim() || apiKey;
     } else if (!apiKey) {
       apiKey = ENV_KEY_MAP[candidate.providerSlug];
     }
@@ -710,6 +717,8 @@ export async function getAdapter(candidate: RouteCandidate, apiKeyOverride?: str
     endpointUrl = process.env.PROVIDER_OVH_BASE_URL;
   } else if (candidate.providerSlug === "blockrun" && process.env.PROVIDER_BLOCKRUN_BASE_URL) {
     endpointUrl = process.env.PROVIDER_BLOCKRUN_BASE_URL;
+  } else if (candidate.providerSlug === "cantrustai" && process.env.PROVIDER_CANTRUST_BASE_URL) {
+    endpointUrl = process.env.PROVIDER_CANTRUST_BASE_URL;
   } else if (candidate.providerSlug === "aihorde" && process.env.PROVIDER_AIHORDE_BASE_URL) {
     endpointUrl = process.env.PROVIDER_AIHORDE_BASE_URL;
   } else if (candidate.providerSlug === "openai") {

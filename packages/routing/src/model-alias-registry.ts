@@ -58,8 +58,9 @@ export const CURATED_MODELS: CuratedModelEntry[] = [
       "Coding-focused DeepSeek V4.1 Flash snapshot with native tool calling, reasoning, and a 262K context window.",
     contextWindow: 262144,
     maxOutputTokens: 128000,
-    backendTarget: "ovh-kepler/DeepSeek-V4.1-Flash-1017",
+    backendTarget: "cantrustai/deepseek/deepseek-v4.1-flash",
     fallbackChain: [
+      "cantrustai/deepseek/deepseek-v4.1-flash",
       "ovh-kepler/DeepSeek-V4.1-Flash-1017",
       "blockrun/nvidia/nemotron-3.5-lightning",
       "ovh-kepler/Qwen3.8-27B",

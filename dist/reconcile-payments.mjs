@@ -1984,6 +1984,16 @@ async function seedDatabase(closeAtEnd = false) {
       description: "Verified consolidated inference cluster (Qwen3.5-397B, GPT-OSS-120B, Llama-3.3-70B, Qwen2.5-VL-72B, DeepSeek-V4.1-Flash, Qwen3.8-27B)."
     },
     {
+      slug: "cantrustai",
+      name: "CantrustAI Free Pool",
+      endpointUrl: process.env.PROVIDER_CANTRUST_BASE_URL || "https://api.cantrustai.xyz/v1",
+      adapterType: "openai",
+      priority: isVitest ? 65 : 2,
+      region: "global",
+      capabilities: ["chat", "tool_calls", "reasoning", "structured"],
+      description: "Verified CantrustAI free pool (DeepSeek-V4.1-Flash, MiMo-V2.6-Flash, GLM-5.3-Flash, Claude-Haiku-5.5, GPT-6-Luna)."
+    },
+    {
       slug: "blockrun",
       name: "BlockRun Free Pool",
       endpointUrl: process.env.PROVIDER_BLOCKRUN_BASE_URL || "https://blockrun.ai/api/v1",
@@ -2068,7 +2078,7 @@ async function seedDatabase(closeAtEnd = false) {
       updatedAt: /* @__PURE__ */ new Date()
     }).where(eq(providers.id, freemodelsRow.id));
   }
-  const activeSlugs = process.env.VITEST ? ["ovh-kepler", "blockrun", "aihorde", "prorouter-gateway", "freemodels", "requesty", "groq", "openrouter", "nabh", "openai"] : ["ovh-kepler", "blockrun", "aihorde"];
+  const activeSlugs = process.env.VITEST ? ["ovh-kepler", "cantrustai", "blockrun", "aihorde", "prorouter-gateway", "freemodels", "requesty", "groq", "openrouter", "nabh", "openai"] : ["ovh-kepler", "cantrustai", "blockrun", "aihorde"];
   for (const slug of activeSlugs) {
     await db2.update(providers).set({ status: "active" }).where(and(eq(providers.slug, slug), eq(providers.status, "unknown")));
   }
@@ -2219,6 +2229,7 @@ async function seedDatabase(closeAtEnd = false) {
       structured: true,
       pricingStatus: "approved",
       links: [
+        { provider: "cantrustai", providerModelId: "deepseek/deepseek-v4.1-flash", priority: isVitest ? 65 : 2 },
         { provider: "ovh-kepler", providerModelId: "DeepSeek-V4.1-Flash-1017", priority: consolidatedPrio },
         { provider: "prorouter-gateway", providerModelId: "deepseek-ai/DeepSeek-V4.1-Flash-1017", priority: 10 },
         { provider: "blockrun", providerModelId: "nvidia/nemotron-3.5-lightning", priority: isVitest ? 70 : 15 },
@@ -2246,6 +2257,7 @@ async function seedDatabase(closeAtEnd = false) {
       structured: true,
       pricingStatus: "approved",
       links: [
+        { provider: "cantrustai", providerModelId: "deepseek/deepseek-v4.1-flash", priority: isVitest ? 65 : 2 },
         { provider: "ovh-kepler", providerModelId: "DeepSeek-V4.1-Flash-1017", priority: consolidatedPrio },
         { provider: "prorouter-gateway", providerModelId: "deepseek-ai/DeepSeek-V4.1-Flash-1017", priority: 10 },
         { provider: "blockrun", providerModelId: "nvidia/nemotron-3.5-lightning", priority: isVitest ? 70 : 15 },
@@ -2450,7 +2462,110 @@ async function seedDatabase(closeAtEnd = false) {
       toolCalls: true,
       structured: true,
       pricingStatus: "approved",
-      links: [{ provider: "prorouter-gateway", providerModelId: "deepseek-ai/DeepSeek-V4.1-Flash-1017", priority: 10 }]
+      links: [
+        { provider: "cantrustai", providerModelId: "z-ai/glm-5.3-flash", priority: isVitest ? 65 : 2 },
+        { provider: "prorouter-gateway", providerModelId: "deepseek-ai/DeepSeek-V4.1-Flash-1017", priority: 10 }
+      ]
+    },
+    {
+      slug: "glm-5.3-flash",
+      canonicalId: "glm-5.3-flash",
+      name: "GLM 5.3 Flash",
+      description: "Zhipu AI GLM 5.3 Flash \u2014 fast bilingual reasoning, tool calling, and structured output.",
+      provider: "cantrustai",
+      isFree: true,
+      contextWindow: 131072,
+      maxOutputTokens: 16384,
+      input: 0,
+      output: 0,
+      rank: 5,
+      popularity: 9810,
+      reasoning: true,
+      vision: false,
+      toolCalls: true,
+      structured: true,
+      pricingStatus: "approved",
+      links: [
+        { provider: "cantrustai", providerModelId: "z-ai/glm-5.3-flash", priority: isVitest ? 65 : 2 },
+        { provider: "ovh-kepler", providerModelId: "Qwen3.8-27B", priority: consolidatedPrio },
+        { provider: "blockrun", providerModelId: "nvidia/nemotron-3.5-lightning", priority: isVitest ? 70 : 15 }
+      ],
+      freeLimits: { perMinute: 15, perHour: 150, perDay: 1500 }
+    },
+    {
+      slug: "mimo-v2.6-flash",
+      canonicalId: "mimo-v2.6-flash",
+      name: "MiMo V2.6 Flash",
+      description: "Xiaomi MiMo V2.6 Flash \u2014 ultra-fast conversational and tool-capable model.",
+      provider: "cantrustai",
+      isFree: true,
+      contextWindow: 131072,
+      maxOutputTokens: 16384,
+      input: 0,
+      output: 0,
+      rank: 5,
+      popularity: 9790,
+      reasoning: true,
+      vision: false,
+      toolCalls: true,
+      structured: true,
+      pricingStatus: "approved",
+      links: [
+        { provider: "cantrustai", providerModelId: "xiaomi/mimo-v2.6-flash", priority: isVitest ? 65 : 2 },
+        { provider: "ovh-kepler", providerModelId: "Qwen3.8-27B", priority: consolidatedPrio },
+        { provider: "blockrun", providerModelId: "nvidia/nemotron-3.5-lightning", priority: isVitest ? 70 : 15 }
+      ],
+      freeLimits: { perMinute: 15, perHour: 150, perDay: 1500 }
+    },
+    {
+      slug: "claude-haiku-5.5",
+      canonicalId: "claude-haiku-5.5",
+      name: "Claude Haiku 5.5",
+      description: "Anthropic Claude Haiku 5.5 \u2014 fast, articulate assistant with native tool calling.",
+      provider: "cantrustai",
+      isFree: true,
+      contextWindow: 2e5,
+      maxOutputTokens: 16384,
+      input: 0,
+      output: 0,
+      rank: 5,
+      popularity: 9830,
+      reasoning: true,
+      vision: false,
+      toolCalls: true,
+      structured: true,
+      pricingStatus: "approved",
+      links: [
+        { provider: "cantrustai", providerModelId: "anthropic/claude-haiku-5.5", priority: isVitest ? 65 : 2 },
+        { provider: "ovh-kepler", providerModelId: "Qwen3.5-397B-A17B", priority: consolidatedPrio },
+        { provider: "blockrun", providerModelId: "nvidia/nemotron-3.5-lightning", priority: isVitest ? 70 : 15 }
+      ],
+      freeLimits: { perMinute: 15, perHour: 150, perDay: 1500 }
+    },
+    {
+      slug: "gpt-6-luna",
+      canonicalId: "gpt-6-luna",
+      name: "GPT-6 Luna",
+      description: "OpenAI GPT-6 Luna \u2014 fast, versatile model with native tool calling and clear formatting.",
+      provider: "cantrustai",
+      isFree: true,
+      contextWindow: 128e3,
+      maxOutputTokens: 16384,
+      input: 0,
+      output: 0,
+      rank: 5,
+      popularity: 9825,
+      reasoning: true,
+      vision: false,
+      toolCalls: true,
+      structured: true,
+      pricingStatus: "approved",
+      links: [
+        { provider: "cantrustai", providerModelId: "openai/gpt-6-luna", priority: isVitest ? 65 : 2 },
+        { provider: "ovh-kepler", providerModelId: "gpt-oss-120b", priority: consolidatedPrio },
+        { provider: "blockrun", providerModelId: "nvidia/nemotron-3.5-lightning", priority: isVitest ? 70 : 15 }
+      ],
+      freeLimits: { perMinute: 15, perHour: 150, perDay: 1500 }
     },
     {
       slug: "kimi-k3",
