@@ -138,7 +138,7 @@ export function LaunchOfferModal() {
             </div>
             <div className="flex items-center justify-between px-3.5 py-2.5">
               <span className="text-mut">Capabilities</span>
-              <span className="text-fg">262.1K · Tools · Reasoning · Stream</span>
+              <span className="text-fg">1M context · Tools · Reasoning · Stream</span>
             </div>
             <div className="flex items-center justify-between px-3.5 py-2.5">
               <span className="text-mut">Access window</span>

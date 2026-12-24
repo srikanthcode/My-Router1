@@ -70,6 +70,10 @@ services:
         value: https://api.tokenrouter.com/v1
       - key: PROVIDER_TOKENROUTER_API_KEY
         sync: false
+      - key: PROVIDER_PACKET_BASE_URL
+        value: https://api.packet.ai/v1
+      - key: PROVIDER_PACKET_API_KEY
+        sync: false
       - key: QWEN_ORCHESTRATOR_ENABLED
         value: "true"
       - key: QWEN_ORCHESTRATOR_BASE_URL

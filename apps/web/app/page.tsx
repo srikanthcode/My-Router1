@@ -247,7 +247,8 @@ export default async function LandingPage() {
               </thead>
               <tbody className="divide-y divide-line">
                 {previewModels.map((m) => {
-                  const isDailyFree = m.slug === "deepseek-v4.1-flash" || m.slug === "qwen3.8-27b";
+                  const isLaunchOffer = m.slug === "deepseek-v4.1-flash-1214-free";
+                  const isDailyFree = !isLaunchOffer && (m.slug === "deepseek-v4.1-flash" || m.slug === "qwen3.8-27b");
                   const dual = formatDualPricing(
                     m.pricing.inputPerMillion,
                     m.pricing.outputPerMillion,
@@ -263,23 +264,34 @@ export default async function LandingPage() {
                   return (
                     <tr key={m.slug} className="transition-colors duration-150 hover:bg-panel2/60">
                       <td className="px-4 py-3">
-                        <Link href={`/models/${m.slug}`} className="font-medium text-fg hover:text-accent">
-                          {m.name}
-                        </Link>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Link href={`/models/${m.slug}`} className="font-medium text-fg hover:text-accent">
+                            {m.name}
+                          </Link>
+                          {isLaunchOffer && (
+                            <span className="rounded border border-accent/35 bg-accent/10 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-accent">
+                              Launch Offer
+                            </span>
+                          )}
+                        </div>
                         <div className="font-mono text-[11.5px] text-mut2">{m.slug}</div>
                       </td>
                       <td className="px-4 py-3 text-right font-mono text-[13px] tabular-nums text-fg">
                         {compactNumber(m.contextWindow || 128000)}
                       </td>
                       <td className="px-4 py-3 text-right font-mono text-[13px] tabular-nums text-fg">
-                        {isDailyFree ? (
+                        {isLaunchOffer ? (
+                          <span className="font-semibold text-accent">₹1 / mo</span>
+                        ) : isDailyFree ? (
                           <span className="font-medium text-good">Free tier</span>
                         ) : (
                           <span>{dual.inrInput}</span>
                         )}
                       </td>
                       <td className="px-4 py-3 text-right font-mono text-[13px] tabular-nums text-fg">
-                        {isDailyFree ? (
+                        {isLaunchOffer ? (
+                          <span className="text-good font-medium">Unlimited</span>
+                        ) : isDailyFree ? (
                           <span className="text-mut2">1M/day</span>
                         ) : (
                           <span>{dual.inrOutput}</span>
@@ -298,12 +310,22 @@ export default async function LandingPage() {
                         </div>
                       </td>
                       <td className="px-4 py-3 text-right">
-                        <Link
-                          href={`/chat?model=${encodeURIComponent(m.slug)}`}
-                          className="inline-flex items-center gap-1 text-[12.5px] font-medium text-accent hover:text-accent2"
-                        >
-                          Test <ArrowUpRight className="size-3.5" aria-hidden="true" />
-                        </Link>
+                        <div className="inline-flex items-center justify-end gap-2">
+                          {isLaunchOffer && (
+                            <Link
+                              href="/dashboard/subscriptions?plan=deepseek-launch-1"
+                              className="inline-flex items-center rounded bg-accent px-2 py-1 text-[11.5px] font-semibold text-accent-ink transition-colors hover:bg-accent2"
+                            >
+                              Pay ₹1
+                            </Link>
+                          )}
+                          <Link
+                            href={`/chat?model=${encodeURIComponent(m.slug)}`}
+                            className="inline-flex items-center gap-1 text-[12.5px] font-medium text-accent hover:text-accent2"
+                          >
+                            Test <ArrowUpRight className="size-3.5" aria-hidden="true" />
+                          </Link>
+                        </div>
                       </td>
                     </tr>
                   );

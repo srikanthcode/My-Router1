@@ -435,7 +435,8 @@ export function ModelsTable({
           </div>
         ) : (
           paginatedModels.map((m) => {
-            const isDailyFree = freeSet.has(m.slug);
+            const isLaunchOffer = m.slug === "deepseek-v4.1-flash-1214-free";
+            const isDailyFree = !isLaunchOffer && freeSet.has(m.slug);
             const canonicalId = m.canonicalModelId || m.slug;
             const inputUsd = m.customerPricingUsd?.inputPerMillion ?? (m.pricing.inputPerMillion / paisePerUsd);
             const outputUsd = m.customerPricingUsd?.outputPerMillion ?? (m.pricing.outputPerMillion / paisePerUsd);
@@ -459,7 +460,11 @@ export function ModelsTable({
                       <Link href={`/models/${m.slug}`} className="font-semibold text-sm text-fg hover:text-accent">
                         {m.name}
                       </Link>
-                      {isDailyFree && (
+                      {isLaunchOffer ? (
+                        <span className="rounded bg-accent/15 border border-accent/30 px-1.5 py-0.5 text-[10px] font-semibold text-accent">
+                          ₹1 Launch Offer
+                        </span>
+                      ) : isDailyFree && (
                         <span className="rounded bg-accent/15 border border-accent/30 px-1.5 py-0.5 text-[10px] font-semibold text-accent">
                           1M Free / Day
                         </span>
@@ -485,7 +490,7 @@ export function ModelsTable({
                   <div>
                     <div className="text-[11px] text-mut2">Pricing / 1M</div>
                     <div className="font-mono font-semibold text-fg tabular-nums">
-                      {isDailyFree ? (currency === "INR" ? "₹0.00" : "$0.00") : `${inStr} / ${outStr}`}
+                      {isLaunchOffer ? "₹1 / month · Unlimited" : isDailyFree ? (currency === "INR" ? "₹0.00" : "$0.00") : `${inStr} / ${outStr}`}
                     </div>
                   </div>
                   <div className="text-right">
@@ -495,9 +500,19 @@ export function ModelsTable({
                 </div>
 
                 <div className="flex items-center justify-between gap-2 pt-1">
-                  <Link href={`/chat?model=${m.slug}`} className="text-xs font-medium text-accent hover:underline">
-                    Open in Playground
-                  </Link>
+                  <div className="flex items-center gap-2">
+                    {isLaunchOffer && (
+                      <Link
+                        href="/dashboard/subscriptions?plan=deepseek-launch-1"
+                        className="rounded bg-accent px-2 py-1 text-[11px] font-semibold text-accent-ink hover:bg-accent2"
+                      >
+                        Pay ₹1
+                      </Link>
+                    )}
+                    <Link href={`/chat?model=${m.slug}`} className="text-xs font-medium text-accent hover:underline">
+                      Open in Playground
+                    </Link>
+                  </div>
                   <Link href={`/models/${m.slug}`} className="text-xs font-medium text-fg hover:text-accent">
                     Model details →
                   </Link>
@@ -551,7 +566,8 @@ export function ModelsTable({
               ) : (
                 paginatedModels.map((m, idx) => {
                   const globalIdx = (currentPage - 1) * pageSize + idx + 1;
-                  const isDailyFree = freeSet.has(m.slug);
+                  const isLaunchOffer = m.slug === "deepseek-v4.1-flash-1214-free";
+                  const isDailyFree = !isLaunchOffer && freeSet.has(m.slug);
                   const canonicalId = m.canonicalModelId || m.slug;
                   const isCompared = compareSlugs.includes(m.slug);
 
@@ -595,8 +611,12 @@ export function ModelsTable({
                                 {m.name}
                               </Link>
 
-                              {/* Daily Free Entitlement Badge */}
-                              {isDailyFree && (
+                              {/* Daily Free / Launch Offer Badge */}
+                              {isLaunchOffer ? (
+                                <span className="inline-flex items-center rounded bg-accent/15 border border-accent/35 px-1.5 py-0.5 text-[10px] font-semibold text-accent tracking-wide">
+                                  ₹1 / month · Launch Offer
+                                </span>
+                              ) : isDailyFree && (
                                 <span className="inline-flex items-center rounded bg-accent/15 border border-accent/35 px-1.5 py-0.5 text-[10px] font-semibold text-accent tracking-wide">
                                   1M Free / Day
                                 </span>
@@ -624,7 +644,21 @@ export function ModelsTable({
 
                       {/* 3. Pricing / 1M Tokens */}
                       <td className="py-3 px-4">
-                        {isDailyFree ? (
+                        {isLaunchOffer ? (
+                          <div className="space-y-0.5">
+                            <div className="flex items-center gap-1.5">
+                              <span className="font-bold text-accent font-mono text-[13px]">
+                                ₹1 / month
+                              </span>
+                              <span className="rounded bg-good/15 text-good px-1 py-0.2 text-[9.5px] font-bold">
+                                Unlimited
+                              </span>
+                            </div>
+                            <div className="text-[10px] text-mut font-mono">
+                              Limited-time launch offer · this month
+                            </div>
+                          </div>
+                        ) : isDailyFree ? (
                           <div className="space-y-0.5">
                             <div className="flex items-center gap-1.5">
                               <span className="font-bold text-accent font-mono text-[13px]">
@@ -700,6 +734,14 @@ export function ModelsTable({
                       {/* 7. Action Column */}
                       <td className="py-3 px-4 text-right">
                         <div className="flex items-center justify-end gap-1.5">
+                          {isLaunchOffer && (
+                            <Link
+                              href="/dashboard/subscriptions?plan=deepseek-launch-1"
+                              className="inline-flex h-7 items-center rounded-lg bg-accent px-2 text-[11px] font-semibold text-accent-ink hover:bg-accent2 transition-colors whitespace-nowrap"
+                            >
+                              Pay ₹1
+                            </Link>
+                          )}
                           {/* Compare Toggle */}
                           <button
                             type="button"

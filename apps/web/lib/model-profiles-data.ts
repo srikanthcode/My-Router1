@@ -29,7 +29,7 @@ export const MODEL_PROFILES_500: ModelSummary[] = [
     "name": "deepseek-v4.1-flash-1214-free",
     "category": "coding",
     "categoryLabel": "Coding & Agentic",
-    "description": "High-speed text, coding, reasoning, and tool-calling model routed via ProRouter with a 262.1K context window and 1M daily free tokens.",
+    "description": "High-speed text, coding, reasoning, and tool-calling model routed via ProRouter with a 1M context window. Limited-time ₹1 monthly launch offer.",
     "providerName": "ProRouter",
     "providerSlug": "prorouter",
     "type": "chat",
@@ -65,7 +65,7 @@ export const MODEL_PROFILES_500: ModelSummary[] = [
       "audio": false,
       "jsonMode": true
     },
-    "contextWindow": 262144,
+    "contextWindow": 1000000,
     "maxOutputTokens": 65536,
     "rank": 1,
     "popularity": 10000,
@@ -116,7 +116,7 @@ export const MODEL_PROFILES_500: ModelSummary[] = [
       "audio": false,
       "jsonMode": true
     },
-    "contextWindow": 262144,
+    "contextWindow": 1000000,
     "maxOutputTokens": 128000,
     "rank": 1,
     "popularity": 10000,
@@ -167,7 +167,7 @@ export const MODEL_PROFILES_500: ModelSummary[] = [
       "audio": false,
       "jsonMode": true
     },
-    "contextWindow": 262144,
+    "contextWindow": 1000000,
     "maxOutputTokens": 64000,
     "rank": 1,
     "popularity": 9000,
@@ -1301,7 +1301,7 @@ export const MODEL_PROFILES_500: ModelSummary[] = [
       "audio": false,
       "jsonMode": true
     },
-    "contextWindow": 262144,
+    "contextWindow": 1000000,
     "maxOutputTokens": 32768,
     "rank": 10,
     "popularity": 9000,
@@ -1607,7 +1607,7 @@ export const MODEL_PROFILES_500: ModelSummary[] = [
       "audio": false,
       "jsonMode": true
     },
-    "contextWindow": 262144,
+    "contextWindow": 1000000,
     "maxOutputTokens": 32768,
     "rank": 10,
     "popularity": 9000,
@@ -2071,7 +2071,7 @@ export const MODEL_PROFILES_500: ModelSummary[] = [
       "audio": false,
       "jsonMode": true
     },
-    "contextWindow": 262144,
+    "contextWindow": 1000000,
     "maxOutputTokens": 8192,
     "rank": 10,
     "popularity": 9000,

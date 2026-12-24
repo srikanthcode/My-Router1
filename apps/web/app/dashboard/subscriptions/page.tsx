@@ -746,7 +746,7 @@ function SubscriptionsContent() {
             </div>
             <p className="max-w-2xl text-mut">
               Activate 30-day unlimited monthly access to <span className="font-mono text-fg">deepseek-v4.1-flash-1214-free</span>{" "}
-              (262.1K context, tool calling, reasoning, streaming) for a one-time ₹1 Razorpay payment under standard fair-use guardrails (60 RPM, 8 concurrent streams).
+              (1M context, tool calling, reasoning, streaming) for a one-time ₹1 Razorpay payment under standard fair-use guardrails (60 RPM, 8 concurrent streams).
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -773,7 +773,7 @@ function SubscriptionsContent() {
                     billingMode: "legacy_pass",
                     features: [
                       "30-day deepseek-v4.1-flash-1214-free access",
-                      "262.1K context · Tools · Reasoning · Stream",
+                      "1M context · Tools · Reasoning · Stream",
                     ],
                     freeRpm: 60,
                     freeRph: 1500,

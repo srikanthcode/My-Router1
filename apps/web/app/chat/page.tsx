@@ -99,7 +99,11 @@ const mappedProfiles: ModelMeta[] = MODEL_PROFILES_500.map((m) => ({
   provider: m.providerName || "ProRouter",
   category: m.categoryLabel || m.category || "General-Purpose AI",
   description: m.description || "",
-  context: m.contextWindow ? String(Math.round(m.contextWindow / 1000)) + "k context" : "128k context",
+  context: m.contextWindow
+    ? m.contextWindow >= 1_000_000
+      ? `${Math.round(m.contextWindow / 1_000_000)}M context`
+      : `${Math.round(m.contextWindow / 1000)}k context`
+    : "128k context",
   badge: m.isFree ? "Free" : (m.rank && m.rank <= 10 ? "Top Pick" : undefined),
   inputPer1M: Number(((m.pricing?.inputPerMillion || 0) / (DEFAULT_USD_TO_INR_RATE * 100)).toFixed(4)),
   outputPer1M: Number(((m.pricing?.outputPerMillion || 0) / (DEFAULT_USD_TO_INR_RATE * 100)).toFixed(4)),

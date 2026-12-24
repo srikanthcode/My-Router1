@@ -61,6 +61,7 @@ export const CURATED_MODELS: CuratedModelEntry[] = [
     backendTarget: "tokenrouter/deepseek/deepseek-v4.1-flash-1214-free",
     fallbackChain: [
       "tokenrouter/deepseek/deepseek-v4.1-flash-1214-free",
+      "packet/deepseek-ai-deepseek-v4-1-flash-1214",
       "100milionseek/deepseek-v4.1-flash-free",
       "cantrustai/deepseek/deepseek-v4.1-flash",
       "ovh-kepler/DeepSeek-V4.1-Flash-1017",
@@ -71,8 +72,10 @@ export const CURATED_MODELS: CuratedModelEntry[] = [
     freeDailyTokens: 1_000_000,
     aliases: [
       "deepseek/deepseek-v4.1-flash-1214-free",
+      "deepseek-ai-deepseek-v4-1-flash-1214",
       "prorouter/deepseek-v4.1-flash-1214-free",
       "tokenrouter/deepseek/deepseek-v4.1-flash-1214-free",
+      "packet/deepseek-ai-deepseek-v4-1-flash-1214",
     ],
     recommendedForAgents: true,
     supportsNativeTools: true,
@@ -99,6 +102,7 @@ export const CURATED_MODELS: CuratedModelEntry[] = [
     backendTarget: "tokenrouter/deepseek/deepseek-v4.1-flash-1214-free",
     fallbackChain: [
       "tokenrouter/deepseek/deepseek-v4.1-flash-1214-free",
+      "packet/deepseek-ai-deepseek-v4-1-flash-1214",
       "100milionseek/deepseek-v4.1-flash-free",
       "cantrustai/deepseek/deepseek-v4.1-flash",
       "ovh-kepler/DeepSeek-V4.1-Flash-1017",

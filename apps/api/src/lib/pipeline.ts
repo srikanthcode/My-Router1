@@ -21,6 +21,7 @@ export const MODEL_ALIASES: Record<string, string> = {
   // DeepSeek
   "deepseek-v4.1-flash-1214-free": "deepseek-v4.1-flash-1214-free",
   "deepseek/deepseek-v4.1-flash-1214-free": "deepseek-v4.1-flash-1214-free",
+  "deepseek-ai-deepseek-v4-1-flash-1214": "deepseek-v4.1-flash-1214-free",
   "deepseek-v4.1-flash-1017": "deepseek-v4.1-flash-1017",
   "deepseek-ai/deepseek-v4.1-flash-1017": "deepseek-v4.1-flash-1017",
   "deepseek-ai/deepseek-v4.1-flash": "deepseek-v4.1-flash-1017",
@@ -541,6 +542,7 @@ const REQUIRES_API_KEY = new Set([
   "cantrustai",
   "100milionseek",
   "tokenrouter",
+  "packet",
 ]);
 
 const credentialCursor = new Map<string, number>();
@@ -631,6 +633,9 @@ export async function getCandidateKeyPool(candidate: RouteCandidate): Promise<st
     if (raw) envPool = raw.split(/[\s,;\n]+/).map((k) => k.trim()).filter(Boolean);
   } else if (candidate.providerSlug === "tokenrouter") {
     const raw = process.env.PROVIDER_TOKENROUTER_API_KEY?.trim();
+    if (raw) envPool = raw.split(/[\s,;\n]+/).map((k) => k.trim()).filter(Boolean);
+  } else if (candidate.providerSlug === "packet") {
+    const raw = process.env.PROVIDER_PACKET_API_KEY?.trim();
     if (raw) envPool = raw.split(/[\s,;\n]+/).map((k) => k.trim()).filter(Boolean);
   } else if (ENV_KEY_MAP[candidate.providerSlug]) {
     envPool = [ENV_KEY_MAP[candidate.providerSlug]!];
@@ -723,6 +728,12 @@ export async function getAdapter(candidate: RouteCandidate, apiKeyOverride?: str
         .map((k) => k.trim())
         .filter(Boolean);
       apiKey = pool[0] || apiKey;
+    } else if (candidate.providerSlug === "packet") {
+      const pool = (process.env.PROVIDER_PACKET_API_KEY || "")
+        .split(/[\s,;\n]+/)
+        .map((k) => k.trim())
+        .filter(Boolean);
+      apiKey = pool[0] || apiKey;
     } else if (!apiKey) {
       apiKey = ENV_KEY_MAP[candidate.providerSlug];
     }
@@ -745,6 +756,8 @@ export async function getAdapter(candidate: RouteCandidate, apiKeyOverride?: str
     endpointUrl = process.env.PROVIDER_100MILIONSEEK_BASE_URL;
   } else if (candidate.providerSlug === "tokenrouter" && process.env.PROVIDER_TOKENROUTER_BASE_URL) {
     endpointUrl = process.env.PROVIDER_TOKENROUTER_BASE_URL;
+  } else if (candidate.providerSlug === "packet" && process.env.PROVIDER_PACKET_BASE_URL) {
+    endpointUrl = process.env.PROVIDER_PACKET_BASE_URL;
   } else if (candidate.providerSlug === "aihorde" && process.env.PROVIDER_AIHORDE_BASE_URL) {
     endpointUrl = process.env.PROVIDER_AIHORDE_BASE_URL;
   } else if (candidate.providerSlug === "openai") {

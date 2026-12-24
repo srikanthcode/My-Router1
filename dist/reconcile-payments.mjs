@@ -2074,14 +2074,14 @@ async function seedDatabase(closeAtEnd = false) {
         rpmLimit: 60,
         concurrencyLimit: 8,
         dailySoftTokenCap: 25e6,
-        maxContextTokens: 262144,
+        maxContextTokens: 1e6,
         maxOutputTokens: 65536,
         policySummary: "ProRouter Launch Offer: \u20B91 for 30-day unlimited monthly deepseek-v4.1-flash-1214-free access under fair-use safeguards (60 RPM, 8 concurrent streams)."
       },
       features: [
-        "\u20B91 one-time launch offer for 30 days",
+        "\u20B91 one-time launch offer for this month (30 days)",
         "Unlimited monthly access to deepseek-v4.1-flash-1214-free under fair-use guardrails",
-        "262.1K context \xB7 Tools \xB7 Reasoning \xB7 Streaming",
+        "1M context \xB7 Tools \xB7 Reasoning \xB7 Streaming",
         "Manual renewal \u2014 no automatic charge"
       ]
     },
@@ -2220,11 +2220,21 @@ async function seedDatabase(closeAtEnd = false) {
       description: "Verified DeepSeek V4.1 Flash gateway (deepseek/deepseek-v4.1-flash-1214-free)."
     },
     {
+      slug: "packet",
+      name: "Packet AI",
+      endpointUrl: process.env.PROVIDER_PACKET_BASE_URL || "https://api.packet.ai/v1",
+      adapterType: "openai",
+      priority: isVitest ? 62 : 2,
+      region: "global",
+      capabilities: ["chat", "tool_calls", "reasoning", "structured"],
+      description: "Verified DeepSeek-V4.1-Flash-1214 fallback gateway (deepseek-ai-deepseek-v4-1-flash-1214)."
+    },
+    {
       slug: "100milionseek",
       name: "100MilionSeek",
       endpointUrl: process.env.PROVIDER_100MILIONSEEK_BASE_URL || "https://100milionseek.top/v1",
       adapterType: "openai",
-      priority: isVitest ? 62 : 2,
+      priority: isVitest ? 63 : 3,
       region: "global",
       capabilities: ["chat", "tool_calls", "reasoning", "structured"],
       description: "Verified DeepSeek V4.1 Flash free gateway (deepseek-v4.1-flash-free)."
@@ -2234,7 +2244,7 @@ async function seedDatabase(closeAtEnd = false) {
       name: "CantrustAI Free Pool",
       endpointUrl: process.env.PROVIDER_CANTRUST_BASE_URL || "https://api.cantrustai.xyz/v1",
       adapterType: "openai",
-      priority: isVitest ? 65 : 2,
+      priority: isVitest ? 65 : 4,
       region: "global",
       capabilities: ["chat", "tool_calls", "reasoning", "structured"],
       description: "Verified CantrustAI free pool (DeepSeek-V4.1-Flash, MiMo-V2.6-Flash, GLM-5.3-Flash, Claude-Haiku-5.5, GPT-6-Luna)."
@@ -2324,13 +2334,23 @@ async function seedDatabase(closeAtEnd = false) {
       updatedAt: /* @__PURE__ */ new Date()
     }).where(eq(providers.id, freemodelsRow.id));
   }
-  const activeSlugs = process.env.VITEST ? ["tokenrouter", "100milionseek", "ovh-kepler", "cantrustai", "blockrun", "aihorde", "prorouter-gateway", "freemodels", "requesty", "groq", "openrouter", "nabh", "openai"] : ["tokenrouter", "100milionseek", "ovh-kepler", "cantrustai", "blockrun", "aihorde"];
+  const activeSlugs = process.env.VITEST ? ["tokenrouter", "packet", "100milionseek", "ovh-kepler", "cantrustai", "blockrun", "aihorde", "prorouter-gateway", "freemodels", "requesty", "groq", "openrouter", "nabh", "openai"] : ["tokenrouter", "packet", "100milionseek", "ovh-kepler", "cantrustai", "blockrun", "aihorde"];
   for (const slug of activeSlugs) {
     await db2.update(providers).set({ status: "active" }).where(
       process.env.VITEST ? and(eq(providers.slug, slug), eq(providers.status, "unknown")) : and(eq(providers.slug, slug), inArray(providers.status, ["unknown", "degraded"]))
     );
   }
   if (!process.env.VITEST) {
+    const priorityMap = {
+      tokenrouter: 1,
+      packet: 2,
+      "100milionseek": 3,
+      cantrustai: 4,
+      "ovh-kepler": 6
+    };
+    for (const [slug, priority] of Object.entries(priorityMap)) {
+      await db2.update(providers).set({ priority }).where(eq(providers.slug, slug));
+    }
     for (const deadSlug of ["groq", "nabh", "requesty", "openrouter", "freemodels"]) {
       await db2.update(providers).set({ status: "disabled", healthMessage: "Disabled during provider cleanup (invalid/unfunded legacy credentials)" }).where(eq(providers.slug, deadSlug));
     }
@@ -2342,6 +2362,7 @@ async function seedDatabase(closeAtEnd = false) {
   const envPoolsFor = {
     aihorde: splitKeys(process.env.PROVIDER_AIHORDE_API_KEY || "0000000000"),
     tokenrouter: splitKeys(process.env.PROVIDER_TOKENROUTER_API_KEY),
+    packet: splitKeys(process.env.PROVIDER_PACKET_API_KEY),
     "100milionseek": splitKeys(process.env.PROVIDER_100MILIONSEEK_API_KEY),
     cantrustai: splitKeys(process.env.PROVIDER_CANTRUST_API_KEY),
     "ovh-kepler": splitKeys(process.env.PROVIDER_OVH_API_KEY),
@@ -3067,9 +3088,9 @@ async function seedDatabase(closeAtEnd = false) {
       slug: "deepseek-v4.1-flash-1214-free",
       canonicalId: "deepseek/deepseek-v4.1-flash-1214-free",
       name: "deepseek-v4.1-flash-1214-free",
-      description: "deepseek-v4.1-flash-1214-free is a fast, tool-capable text model with a 262.1K context window, native reasoning, and streaming support.",
+      description: "deepseek-v4.1-flash-1214-free is a fast, tool-capable text model with a 1M context window, native reasoning, and streaming support. Limited-time \u20B91 monthly launch offer.",
       isFree: true,
-      contextWindow: 262144,
+      contextWindow: 1e6,
       maxOutputTokens: 65536,
       input: 1760,
       output: 3520,
@@ -3081,9 +3102,10 @@ async function seedDatabase(closeAtEnd = false) {
       popularity: 99,
       links: [
         { provider: "tokenrouter", providerModelId: "deepseek/deepseek-v4.1-flash-1214-free", priority: 1 },
-        { provider: "100milionseek", providerModelId: "deepseek-v4.1-flash-free", priority: 2 },
-        { provider: "cantrustai", providerModelId: "deepseek/deepseek-v4.1-flash", priority: 3 },
-        { provider: "ovh-kepler", providerModelId: "DeepSeek-V4.1-Flash-1017", priority: 5 }
+        { provider: "packet", providerModelId: "deepseek-ai-deepseek-v4-1-flash-1214", priority: 2 },
+        { provider: "100milionseek", providerModelId: "deepseek-v4.1-flash-free", priority: 3 },
+        { provider: "cantrustai", providerModelId: "deepseek/deepseek-v4.1-flash", priority: 4 },
+        { provider: "ovh-kepler", providerModelId: "DeepSeek-V4.1-Flash-1017", priority: 6 }
       ]
     },
     {
@@ -3100,13 +3122,14 @@ async function seedDatabase(closeAtEnd = false) {
       reasoning: true,
       vision: false,
       structured: true,
-      rank: 1,
+      rank: 2,
       popularity: 98,
       links: [
         { provider: "tokenrouter", providerModelId: "deepseek/deepseek-v4.1-flash-1214-free", priority: 1 },
-        { provider: "100milionseek", providerModelId: "deepseek-v4.1-flash-free", priority: 2 },
-        { provider: "cantrustai", providerModelId: "deepseek/deepseek-v4.1-flash", priority: 3 },
-        { provider: "ovh-kepler", providerModelId: "DeepSeek-V4.1-Flash-1017", priority: 5 },
+        { provider: "packet", providerModelId: "deepseek-ai-deepseek-v4-1-flash-1214", priority: 2 },
+        { provider: "100milionseek", providerModelId: "deepseek-v4.1-flash-free", priority: 3 },
+        { provider: "cantrustai", providerModelId: "deepseek/deepseek-v4.1-flash", priority: 4 },
+        { provider: "ovh-kepler", providerModelId: "DeepSeek-V4.1-Flash-1017", priority: 6 },
         { provider: "prorouter-gateway", providerModelId: "deepseek-ai/DeepSeek-V4.1-Flash-1017", priority: 10 }
       ]
     },
