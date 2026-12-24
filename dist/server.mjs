@@ -2557,10 +2557,20 @@ async function seedDatabase(closeAtEnd = false) {
       name: "Packet AI",
       endpointUrl: process.env.PROVIDER_PACKET_BASE_URL || "https://api.packet.ai/v1",
       adapterType: "openai",
-      priority: isVitest ? 62 : 2,
+      priority: isVitest ? 63 : 3,
       region: "global",
       capabilities: ["chat", "tool_calls", "reasoning", "structured"],
-      description: "Verified DeepSeek-V4.1-Flash-1214 fallback gateway (deepseek-ai-deepseek-v4-1-flash-1214)."
+      description: "Verified DeepSeek-V4.1-Flash-1214 & Qwen2.5-1.5B-Instruct fallback gateway."
+    },
+    {
+      slug: "sandbase",
+      name: "SandBase AI",
+      endpointUrl: process.env.PROVIDER_SANDBASE_BASE_URL || "https://api.sandbase.ai/v1",
+      adapterType: "openai",
+      priority: isVitest ? 62 : 2,
+      region: "global",
+      capabilities: ["chat", "tool_calls", "vision", "reasoning", "structured"],
+      description: "Verified DeepSeek V4.1 Flash & 1214 fallback gateway (deepseek/deepseek-v4.1-flash:free & deepseek/deepseek-v4.1-flash-1214:free)."
     },
     {
       slug: "100milionseek",
@@ -2667,7 +2677,7 @@ async function seedDatabase(closeAtEnd = false) {
       updatedAt: /* @__PURE__ */ new Date()
     }).where(eq(providers.id, freemodelsRow.id));
   }
-  const activeSlugs = process.env.VITEST ? ["tokenrouter", "packet", "100milionseek", "ovh-kepler", "cantrustai", "blockrun", "aihorde", "prorouter-gateway", "freemodels", "requesty", "groq", "openrouter", "nabh", "openai"] : ["tokenrouter", "packet", "100milionseek", "ovh-kepler", "cantrustai", "blockrun", "aihorde"];
+  const activeSlugs = process.env.VITEST ? ["tokenrouter", "packet", "sandbase", "100milionseek", "ovh-kepler", "cantrustai", "blockrun", "aihorde", "prorouter-gateway", "freemodels", "requesty", "groq", "openrouter", "nabh", "openai"] : ["tokenrouter", "packet", "sandbase", "100milionseek", "ovh-kepler", "cantrustai", "blockrun", "aihorde"];
   for (const slug2 of activeSlugs) {
     await db2.update(providers).set({ status: "active" }).where(
       process.env.VITEST ? and(eq(providers.slug, slug2), eq(providers.status, "unknown")) : and(eq(providers.slug, slug2), inArray(providers.status, ["unknown", "degraded"]))
@@ -2676,9 +2686,10 @@ async function seedDatabase(closeAtEnd = false) {
   if (!process.env.VITEST) {
     const priorityMap = {
       tokenrouter: 1,
-      packet: 2,
-      "100milionseek": 3,
-      cantrustai: 4,
+      sandbase: 2,
+      packet: 3,
+      "100milionseek": 4,
+      cantrustai: 5,
       "ovh-kepler": 6
     };
     for (const [slug2, priority] of Object.entries(priorityMap)) {
@@ -2696,6 +2707,7 @@ async function seedDatabase(closeAtEnd = false) {
     aihorde: splitKeys(process.env.PROVIDER_AIHORDE_API_KEY || "0000000000"),
     tokenrouter: splitKeys(process.env.PROVIDER_TOKENROUTER_API_KEY),
     packet: splitKeys(process.env.PROVIDER_PACKET_API_KEY),
+    sandbase: splitKeys(process.env.PROVIDER_SANDBASE_API_KEY),
     "100milionseek": splitKeys(process.env.PROVIDER_100MILIONSEEK_API_KEY),
     cantrustai: splitKeys(process.env.PROVIDER_CANTRUST_API_KEY),
     "ovh-kepler": splitKeys(process.env.PROVIDER_OVH_API_KEY),
@@ -3435,9 +3447,10 @@ async function seedDatabase(closeAtEnd = false) {
       popularity: 99,
       links: [
         { provider: "tokenrouter", providerModelId: "deepseek/deepseek-v4.1-flash-1214-free", priority: 1 },
-        { provider: "packet", providerModelId: "deepseek-ai-deepseek-v4-1-flash-1214", priority: 2 },
-        { provider: "100milionseek", providerModelId: "deepseek-v4.1-flash-free", priority: 3 },
-        { provider: "cantrustai", providerModelId: "deepseek/deepseek-v4.1-flash", priority: 4 },
+        { provider: "sandbase", providerModelId: "deepseek/deepseek-v4.1-flash-1214:free", priority: 2 },
+        { provider: "packet", providerModelId: "deepseek-ai-deepseek-v4-1-flash-1214", priority: 3 },
+        { provider: "100milionseek", providerModelId: "deepseek-v4.1-flash-free", priority: 4 },
+        { provider: "cantrustai", providerModelId: "deepseek/deepseek-v4.1-flash", priority: 5 },
         { provider: "ovh-kepler", providerModelId: "DeepSeek-V4.1-Flash-1017", priority: 6 }
       ]
     },
@@ -3459,9 +3472,10 @@ async function seedDatabase(closeAtEnd = false) {
       popularity: 98,
       links: [
         { provider: "tokenrouter", providerModelId: "deepseek/deepseek-v4.1-flash-1214-free", priority: 1 },
-        { provider: "packet", providerModelId: "deepseek-ai-deepseek-v4-1-flash-1214", priority: 2 },
-        { provider: "100milionseek", providerModelId: "deepseek-v4.1-flash-free", priority: 3 },
-        { provider: "cantrustai", providerModelId: "deepseek/deepseek-v4.1-flash", priority: 4 },
+        { provider: "sandbase", providerModelId: "deepseek/deepseek-v4.1-flash:free", priority: 2 },
+        { provider: "packet", providerModelId: "deepseek-ai-deepseek-v4-1-flash-1214", priority: 3 },
+        { provider: "100milionseek", providerModelId: "deepseek-v4.1-flash-free", priority: 4 },
+        { provider: "cantrustai", providerModelId: "deepseek/deepseek-v4.1-flash", priority: 5 },
         { provider: "ovh-kepler", providerModelId: "DeepSeek-V4.1-Flash-1017", priority: 6 },
         { provider: "prorouter-gateway", providerModelId: "deepseek-ai/DeepSeek-V4.1-Flash-1017", priority: 10 }
       ]
@@ -3485,6 +3499,27 @@ async function seedDatabase(closeAtEnd = false) {
       links: [
         { provider: "ovh-kepler", providerModelId: "Qwen3.8-27B", priority: 5 },
         { provider: "groq", providerModelId: "qwen/qwen3.8-27b", priority: 10 }
+      ]
+    },
+    {
+      slug: "qwen2.5-1.5b-instruct",
+      canonicalId: "Qwen/Qwen2.5-1.5B-Instruct",
+      name: "Qwen2.5-1.5B-Instruct",
+      description: "Qwen2.5-1.5B-Instruct is a compact, tool-capable instruct model with a 32K context window.",
+      isFree: true,
+      contextWindow: 32768,
+      maxOutputTokens: 8192,
+      input: 500,
+      output: 1500,
+      toolCalls: true,
+      reasoning: false,
+      vision: false,
+      structured: true,
+      rank: 11,
+      popularity: 70,
+      links: [
+        { provider: "packet", providerModelId: "qwen-qwen2-5-1-5b-instruct", priority: 2 },
+        { provider: "ovh-kepler", providerModelId: "Qwen3.8-27B", priority: 25 }
       ]
     },
     {
@@ -3738,7 +3773,7 @@ async function seedDatabase(closeAtEnd = false) {
       });
     }
   }
-  await db2.update(models).set({ status: "disabled" }).where(notInArray(models.slug, [...VERIFIED_CATALOG_MODELS, "deepseek-v4.1-flash-1214-free"]));
+  await db2.update(models).set({ status: "disabled" }).where(notInArray(models.slug, [...VERIFIED_CATALOG_MODELS, "deepseek-v4.1-flash-1214-free", "qwen2.5-1.5b-instruct"]));
   await db2.delete(modelAliases);
   console.log(`[prorouter] Verified catalog ready: ${verifiedModelSpecs.length} models; ${VERIFIED_CATALOG_MODELS.length} public.`);
   await db2.insert(astraCampaigns).values({
@@ -8231,6 +8266,88 @@ var VERIFIED_BACKEND_MODELS = {
     supportsVision: false,
     supportsReasoning: true
   },
+  "packet/qwen-qwen2-5-1-5b-instruct": {
+    id: "packet/qwen-qwen2-5-1-5b-instruct",
+    name: "Qwen2.5-1.5B-Instruct (Packet)",
+    provider: "packet",
+    upstreamModelId: "qwen-qwen2-5-1-5b-instruct",
+    tier: "fast",
+    contextWindow: 32768,
+    maxOutputTokens: 8192,
+    capabilities: makeCaps({
+      reasoning: "unknown",
+      coding: "supported",
+      tool_calling: "supported",
+      function_calling: "supported",
+      low_latency: "supported"
+    }),
+    verified: true,
+    healthStatus: "active",
+    isFree: true,
+    costPaisePerMillion: { input: 0, output: 0 },
+    supportsNativeTools: true,
+    supportsStreamingTools: true,
+    supportsVision: false,
+    supportsReasoning: false
+  },
+  "sandbase/deepseek/deepseek-v4.1-flash-1214:free": {
+    id: "sandbase/deepseek/deepseek-v4.1-flash-1214:free",
+    name: "DeepSeek V4.1 Flash 1214 Free (SandBase)",
+    provider: "sandbase",
+    upstreamModelId: "deepseek/deepseek-v4.1-flash-1214:free",
+    tier: "powerful",
+    contextWindow: 1048576,
+    maxOutputTokens: 65536,
+    capabilities: makeCaps({
+      reasoning: "supported",
+      deep_reasoning: "supported",
+      coding: "supported",
+      agentic_coding: "supported",
+      tool_calling: "supported",
+      function_calling: "supported",
+      vision: "supported",
+      image_understanding: "supported",
+      long_context: "supported",
+      low_latency: "supported"
+    }),
+    verified: true,
+    healthStatus: "active",
+    isFree: true,
+    costPaisePerMillion: { input: 0, output: 0 },
+    supportsNativeTools: true,
+    supportsStreamingTools: true,
+    supportsVision: true,
+    supportsReasoning: true
+  },
+  "sandbase/deepseek/deepseek-v4.1-flash:free": {
+    id: "sandbase/deepseek/deepseek-v4.1-flash:free",
+    name: "DeepSeek V4.1 Flash Free (SandBase)",
+    provider: "sandbase",
+    upstreamModelId: "deepseek/deepseek-v4.1-flash:free",
+    tier: "powerful",
+    contextWindow: 1048576,
+    maxOutputTokens: 65536,
+    capabilities: makeCaps({
+      reasoning: "supported",
+      deep_reasoning: "supported",
+      coding: "supported",
+      agentic_coding: "supported",
+      tool_calling: "supported",
+      function_calling: "supported",
+      vision: "supported",
+      image_understanding: "supported",
+      long_context: "supported",
+      low_latency: "supported"
+    }),
+    verified: true,
+    healthStatus: "active",
+    isFree: true,
+    costPaisePerMillion: { input: 0, output: 0 },
+    supportsNativeTools: true,
+    supportsStreamingTools: true,
+    supportsVision: true,
+    supportsReasoning: true
+  },
   "100milionseek/deepseek-v4.1-flash-free": {
     id: "100milionseek/deepseek-v4.1-flash-free",
     name: "DeepSeek V4.1 Flash Free (100MilionSeek)",
@@ -9112,6 +9229,7 @@ var CURATED_MODELS = [
     backendTarget: "tokenrouter/deepseek/deepseek-v4.1-flash-1214-free",
     fallbackChain: [
       "tokenrouter/deepseek/deepseek-v4.1-flash-1214-free",
+      "sandbase/deepseek/deepseek-v4.1-flash-1214:free",
       "packet/deepseek-ai-deepseek-v4-1-flash-1214",
       "100milionseek/deepseek-v4.1-flash-free",
       "cantrustai/deepseek/deepseek-v4.1-flash",
@@ -9123,10 +9241,12 @@ var CURATED_MODELS = [
     freeDailyTokens: 1e6,
     aliases: [
       "deepseek/deepseek-v4.1-flash-1214-free",
+      "deepseek/deepseek-v4.1-flash-1214:free",
       "deepseek-ai-deepseek-v4-1-flash-1214",
       "prorouter/deepseek-v4.1-flash-1214-free",
       "tokenrouter/deepseek/deepseek-v4.1-flash-1214-free",
-      "packet/deepseek-ai-deepseek-v4-1-flash-1214"
+      "packet/deepseek-ai-deepseek-v4-1-flash-1214",
+      "sandbase/deepseek/deepseek-v4.1-flash-1214:free"
     ],
     recommendedForAgents: true,
     supportsNativeTools: true,
@@ -9152,6 +9272,7 @@ var CURATED_MODELS = [
     backendTarget: "tokenrouter/deepseek/deepseek-v4.1-flash-1214-free",
     fallbackChain: [
       "tokenrouter/deepseek/deepseek-v4.1-flash-1214-free",
+      "sandbase/deepseek/deepseek-v4.1-flash:free",
       "packet/deepseek-ai-deepseek-v4-1-flash-1214",
       "100milionseek/deepseek-v4.1-flash-free",
       "cantrustai/deepseek/deepseek-v4.1-flash",
@@ -9167,8 +9288,10 @@ var CURATED_MODELS = [
       "deepseek-v4.1-flash-1017",
       "deepseek-ai/deepseek-v4.1-flash-1017",
       "deepseek-ai/deepseek-v4.1-flash",
+      "deepseek/deepseek-v4.1-flash:free",
       "prorouter/deepseek-v4.1-flash",
-      "ovh-kepler/DeepSeek-V4.1-Flash-1017"
+      "ovh-kepler/DeepSeek-V4.1-Flash-1017",
+      "sandbase/deepseek/deepseek-v4.1-flash:free"
     ],
     recommendedForAgents: true,
     supportsNativeTools: true,
@@ -9483,6 +9606,39 @@ var CURATED_MODELS = [
     pricing: {
       inr: { prompt: 2515, completion: 10057, cachedPrompt: 1257 },
       usd: { prompt: 0.3, completion: 1.18, cachedPrompt: 0.15 },
+      freeDailyTokens: 1e6
+    }
+  },
+  {
+    slug: "qwen2.5-1.5b-instruct",
+    name: "Qwen2.5-1.5B-Instruct",
+    displayName: "Qwen2.5-1.5B-Instruct",
+    family: "Qwen",
+    category: "fast",
+    categoryLabel: "Fast & Efficient",
+    description: "Lightweight Qwen2.5 1.5B Instruct model with native tool calling and a 32K context window.",
+    contextWindow: 32768,
+    maxOutputTokens: 8192,
+    backendTarget: "packet/qwen-qwen2-5-1-5b-instruct",
+    fallbackChain: [
+      "packet/qwen-qwen2-5-1-5b-instruct",
+      "ovh-kepler/Qwen3.8-27B"
+    ],
+    isFree: true,
+    freeDailyTokens: 1e6,
+    aliases: [
+      "qwen-qwen2-5-1-5b-instruct",
+      "qwen/qwen2.5-1.5b-instruct",
+      "packet/qwen-qwen2-5-1-5b-instruct"
+    ],
+    recommendedForAgents: false,
+    supportsNativeTools: true,
+    supportsStreamingTools: true,
+    supportsVision: false,
+    supportsReasoning: false,
+    pricing: {
+      inr: { prompt: 500, completion: 1500, cachedPrompt: 250 },
+      usd: { prompt: 0.06, completion: 0.18, cachedPrompt: 0.03 },
       freeDailyTokens: 1e6
     }
   },
@@ -14077,10 +14233,12 @@ var MODEL_ALIASES = {
   // DeepSeek
   "deepseek-v4.1-flash-1214-free": "deepseek-v4.1-flash-1214-free",
   "deepseek/deepseek-v4.1-flash-1214-free": "deepseek-v4.1-flash-1214-free",
+  "deepseek/deepseek-v4.1-flash-1214:free": "deepseek-v4.1-flash-1214-free",
   "deepseek-ai-deepseek-v4-1-flash-1214": "deepseek-v4.1-flash-1214-free",
   "deepseek-v4.1-flash-1017": "deepseek-v4.1-flash-1017",
   "deepseek-ai/deepseek-v4.1-flash-1017": "deepseek-v4.1-flash-1017",
   "deepseek-ai/deepseek-v4.1-flash": "deepseek-v4.1-flash-1017",
+  "deepseek/deepseek-v4.1-flash:free": "deepseek-v4.1-flash",
   "deepseek-v4.1-flash": "deepseek-v4.1-flash",
   "deepseek-v4-pro-0813": "deepseek-v4-pro-0813",
   "deepseek-v4-pro": "deepseek-v4-pro-0813",
@@ -14090,6 +14248,9 @@ var MODEL_ALIASES = {
   "qwen3.8-27b": "qwen3.8-27b",
   "qwen-3.8-27b": "qwen3.8-27b",
   "qwen3.8": "qwen3.8-27b",
+  "qwen2.5-1.5b-instruct": "qwen2.5-1.5b-instruct",
+  "qwen-qwen2-5-1-5b-instruct": "qwen2.5-1.5b-instruct",
+  "qwen/qwen2.5-1.5b-instruct": "qwen2.5-1.5b-instruct",
   "qwen3-coder-next": "qwen3-coder-next",
   "qwen-coder": "qwen3-coder-next",
   "qwen": "qwen3.8-27b",
@@ -14497,7 +14658,8 @@ var REQUIRES_API_KEY = /* @__PURE__ */ new Set([
   "cantrustai",
   "100milionseek",
   "tokenrouter",
-  "packet"
+  "packet",
+  "sandbase"
 ]);
 var credentialCursor = /* @__PURE__ */ new Map();
 var pipelineKeyCooldownMap = /* @__PURE__ */ new Map();
@@ -14573,6 +14735,9 @@ async function getCandidateKeyPool(candidate) {
     if (raw) envPool = raw.split(/[\s,;\n]+/).map((k) => k.trim()).filter(Boolean);
   } else if (candidate.providerSlug === "packet") {
     const raw = process.env.PROVIDER_PACKET_API_KEY?.trim();
+    if (raw) envPool = raw.split(/[\s,;\n]+/).map((k) => k.trim()).filter(Boolean);
+  } else if (candidate.providerSlug === "sandbase") {
+    const raw = process.env.PROVIDER_SANDBASE_API_KEY?.trim();
     if (raw) envPool = raw.split(/[\s,;\n]+/).map((k) => k.trim()).filter(Boolean);
   } else if (ENV_KEY_MAP[candidate.providerSlug]) {
     envPool = [ENV_KEY_MAP[candidate.providerSlug]];
@@ -14656,6 +14821,9 @@ async function getAdapter(candidate, apiKeyOverride) {
     } else if (candidate.providerSlug === "packet") {
       const pool2 = (process.env.PROVIDER_PACKET_API_KEY || "").split(/[\s,;\n]+/).map((k) => k.trim()).filter(Boolean);
       apiKey = pool2[0] || apiKey;
+    } else if (candidate.providerSlug === "sandbase") {
+      const pool2 = (process.env.PROVIDER_SANDBASE_API_KEY || "").split(/[\s,;\n]+/).map((k) => k.trim()).filter(Boolean);
+      apiKey = pool2[0] || apiKey;
     } else if (!apiKey) {
       apiKey = ENV_KEY_MAP[candidate.providerSlug];
     }
@@ -14677,6 +14845,8 @@ async function getAdapter(candidate, apiKeyOverride) {
     endpointUrl = process.env.PROVIDER_TOKENROUTER_BASE_URL;
   } else if (candidate.providerSlug === "packet" && process.env.PROVIDER_PACKET_BASE_URL) {
     endpointUrl = process.env.PROVIDER_PACKET_BASE_URL;
+  } else if (candidate.providerSlug === "sandbase" && process.env.PROVIDER_SANDBASE_BASE_URL) {
+    endpointUrl = process.env.PROVIDER_SANDBASE_BASE_URL;
   } else if (candidate.providerSlug === "aihorde" && process.env.PROVIDER_AIHORDE_BASE_URL) {
     endpointUrl = process.env.PROVIDER_AIHORDE_BASE_URL;
   } else if (candidate.providerSlug === "openai") {
