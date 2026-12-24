@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import robots from "../apps/web/app/robots";
 import sitemap from "../apps/web/app/sitemap";
@@ -85,5 +87,28 @@ describe("ProRouter Technical SEO: robots, sitemap, metadata & model detail", ()
 
     const unknown = getDefaultModelDetail("nonexistent-seo-test-404");
     expect(unknown).toBeNull();
+
+    const launchModel = getDefaultModelDetail("deepseek-v4.1-flash-1214-free");
+    expect(launchModel).not.toBeNull();
+    expect(launchModel?.model.contextWindow).toBe(1_000_000);
+  });
+
+  it("includes Bing Webmaster verification tag, BingSiteAuth.xml, and accurate non-stale pricing/India SEO metadata", () => {
+    const layoutSource = fs.readFileSync(path.resolve("apps/web/app/layout.tsx"), "utf8");
+    expect(layoutSource).toContain('"msvalidate.01": "CC19621EB8538FF28A17CB8810F50924"');
+    expect(layoutSource).toContain("google616b6046b33b1d2d");
+
+    const bingXml = fs.readFileSync(path.resolve("apps/web/public/BingSiteAuth.xml"), "utf8");
+    expect(bingXml).toContain("<user>CC19621EB8538FF28A17CB8810F50924</user>");
+
+    const pricingSource = fs.readFileSync(path.resolve("apps/web/app/pricing/page.tsx"), "utf8");
+    expect(pricingSource).not.toContain("₹199");
+    expect(pricingSource).toContain("₹100");
+    expect(pricingSource).toContain("₹300");
+
+    const indiaSource = fs.readFileSync(path.resolve("apps/web/app/ai-api-india/page.tsx"), "utf8");
+    expect(indiaSource).toContain('path: "/ai-api-india"');
+    expect(indiaSource).toContain("INR");
+    expect(indiaSource).toContain("UPI");
   });
 });

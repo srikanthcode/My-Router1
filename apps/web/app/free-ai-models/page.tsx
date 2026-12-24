@@ -9,14 +9,16 @@ import { buildPageMetadata, SITE_URL } from "@/lib/seo";
 export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = buildPageMetadata({
-  title: "Free AI Models API — 1,000,000 Free Tokens Daily | ProRouter",
+  title: "Free AI Models API — 1M Free Tokens/Day & ₹1 DeepSeek V4.1 Launch | ProRouter",
   description:
-    "Access DeepSeek V4.1 Flash and Qwen3.8-27B via unified OpenAI-compatible API with 1,000,000 shared free tokens daily on ProRouter. No credit card required.",
+    "Access DeepSeek V4.1 Flash, deepseek-v4.1-flash-1214-free (1M context), and Qwen3.8 27B via unified OpenAI-compatible API with 1,000,000 free tokens daily on ProRouter.",
   path: "/free-ai-models",
   keywords: [
     "free AI API",
-    "free LLM API India",
+    "free AI models",
+    "free AI API provider India",
     "DeepSeek V4.1 Flash free API",
+    "deepseek-v4.1-flash-1214-free",
     "Qwen3.8-27B free API",
     "1M free tokens daily",
   ],

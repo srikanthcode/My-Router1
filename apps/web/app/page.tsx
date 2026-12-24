@@ -19,9 +19,20 @@ export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
 export const metadata: Metadata = {
-  title: "ProRouter — Free & Affordable AI Models, Unified AI API Gateway",
+  title: "ProRouter — AI API Gateway for India & Global Developers | Free DeepSeek V4.1 & ₹1 UPI",
   description:
-    "Explore free and affordable AI models through ProRouter's unified AI API. Access developer-friendly model routing, transparent INR and USD pricing, and flexible subscriptions.",
+    "Unified AI API provider accepting Indian Rupees (INR) & UPI from ₹1 via Razorpay. Access free AI models (1M tokens/day) and 1M-context DeepSeek V4.1 Flash 1214 (deepseek-v4.1-flash-1214-free) with OpenAI compatibility.",
+  keywords: [
+    "ProRouter",
+    "AI API India",
+    "Indian payment accepting AI API provider",
+    "UPI AI API gateway",
+    "OpenRouter alternative India",
+    "free AI models API",
+    "DeepSeek V4.1 Flash 1214 API",
+    "deepseek-v4.1-flash-1214-free",
+    "cheapest DeepSeek API India",
+  ],
   alternates: {
     canonical: SITE_URL,
   },
@@ -70,8 +81,12 @@ print(resp.choices[0].message.content)`;
 
 const faqs = [
   {
-    q: "Where can developers access free AI models on ProRouter?",
-    a: "Every registered ProRouter account includes the Free Developer tier at ₹0 with 1,000,000 free tokens per day across two designated models (DeepSeek V4.1 Flash and Qwen3.8-27B), resetting daily at 00:00 IST (Asia/Kolkata).",
+    q: "Where can developers access free AI models and DeepSeek V4.1 on ProRouter?",
+    a: "Every registered ProRouter account includes the Free Developer tier at ₹0 with 1,000,000 free tokens per day across DeepSeek V4.1 Flash and Qwen3.8 27B (resetting daily at 00:00 IST), plus a ₹1 monthly launch offer for 1M-context deepseek-v4.1-flash-1214-free.",
+  },
+  {
+    q: "Can Indian developers pay in Indian Rupees (INR) and UPI without an international credit card?",
+    a: "Yes. ProRouter accepts Indian Rupees (INR) via Razorpay, including UPI (Google Pay, PhonePe, Paytm, BHIM), RuPay debit cards, domestic credit cards, and NetBanking starting from ₹1—eliminating USD-only card declines and FX markups.",
   },
   {
     q: "How does ProRouter support OpenAI-compatible SDKs and coding agents?",
@@ -79,7 +94,7 @@ const faqs = [
   },
   {
     q: "How do monthly combo plans compare to Pay-As-You-Go?",
-    a: "Pay-As-You-Go lets you recharge a prepaid INR wallet starting from ₹1 with permanent balance rollover across the catalog. Monthly plans such as Text Combo 4 (₹100/month) and Text Combo 10 (₹300/month) bundle curated model access with a fixed monthly usage allowance and clear rate limits.",
+    a: "Pay-As-You-Go lets you recharge a prepaid INR wallet starting from ₹1 with permanent balance rollover across the catalog. Monthly plans include Text Combo 4 (₹100/month with ₹60 allowance) and Text Combo 10 (₹300/month with ₹200 allowance), plus clear rate limits.",
   },
   {
     q: "Which payment methods are supported?",

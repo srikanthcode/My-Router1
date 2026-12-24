@@ -27,6 +27,7 @@ const columns = [
   {
     title: "Compare & Guides",
     links: [
+      { label: "AI API for India (INR/UPI)", href: "/ai-api-india" },
       { label: "ProRouter vs OpenRouter", href: "/compare/openrouter" },
       { label: "OpenCode Integration", href: "/integrations/opencode" },
       { label: "Model Rankings", href: "/rankings" },
@@ -36,6 +37,8 @@ const columns = [
   {
     title: "Company & Legal",
     links: [
+      { label: "About ProRouter", href: "/about" },
+      { label: "Contact & Support", href: "/contact" },
       { label: "Terms of Service", href: "/terms" },
       { label: "Privacy Policy", href: "/privacy" },
       { label: "Refund Policy", href: "/refund" },

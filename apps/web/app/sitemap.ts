@@ -25,6 +25,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     { url: `${SITE_URL}/pricing`, lastModified: STATIC_RELEASE_DATE, changeFrequency: "weekly", priority: 0.9 },
     { url: `${SITE_URL}/pricing-calculator`, lastModified: STATIC_RELEASE_DATE, changeFrequency: "weekly", priority: 0.8 },
     { url: `${SITE_URL}/free-ai-models`, lastModified: STATIC_RELEASE_DATE, changeFrequency: "weekly", priority: 0.85 },
+    { url: `${SITE_URL}/ai-api-india`, lastModified: STATIC_RELEASE_DATE, changeFrequency: "weekly", priority: 0.9 },
     { url: `${SITE_URL}/coding-models`, lastModified: STATIC_RELEASE_DATE, changeFrequency: "weekly", priority: 0.85 },
     { url: `${SITE_URL}/compare/openrouter`, lastModified: STATIC_RELEASE_DATE, changeFrequency: "monthly", priority: 0.8 },
     { url: `${SITE_URL}/integrations/opencode`, lastModified: STATIC_RELEASE_DATE, changeFrequency: "monthly", priority: 0.8 },
@@ -33,6 +34,8 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     { url: `${SITE_URL}/providers`, lastModified: STATIC_RELEASE_DATE, changeFrequency: "weekly", priority: 0.85 },
     { url: `${SITE_URL}/rankings`, lastModified: STATIC_RELEASE_DATE, changeFrequency: "daily", priority: 0.8 },
     { url: `${SITE_URL}/docs`, lastModified: STATIC_RELEASE_DATE, changeFrequency: "weekly", priority: 0.85 },
+    { url: `${SITE_URL}/about`, lastModified: STATIC_RELEASE_DATE, changeFrequency: "monthly", priority: 0.5 },
+    { url: `${SITE_URL}/contact`, lastModified: STATIC_RELEASE_DATE, changeFrequency: "monthly", priority: 0.5 },
     { url: `${SITE_URL}/status`, lastModified: STATIC_RELEASE_DATE, changeFrequency: "hourly", priority: 0.7 },
     { url: `${SITE_URL}/changelog`, lastModified: STATIC_RELEASE_DATE, changeFrequency: "weekly", priority: 0.6 },
     { url: `${SITE_URL}/terms`, lastModified: STATIC_RELEASE_DATE, changeFrequency: "monthly", priority: 0.3 },
@@ -58,11 +61,13 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     if (m.status && m.status !== "active" && m.status !== "production") continue;
     addSlug(m.slug, m.updatedAt);
   }
-  for (const m of DEFAULT_MODELS) {
-    addSlug(m.slug);
-  }
-  for (const m of MODEL_PROFILES_500) {
-    addSlug(m.canonicalModelId || m.slug);
+  if (liveModels.length === 0) {
+    for (const m of DEFAULT_MODELS) {
+      addSlug(m.slug);
+    }
+    for (const m of MODEL_PROFILES_500) {
+      addSlug(m.canonicalModelId || m.slug);
+    }
   }
 
   const modelRoutes: MetadataRoute.Sitemap = Array.from(slugMap.entries()).map(([slug, lastModified]) => ({

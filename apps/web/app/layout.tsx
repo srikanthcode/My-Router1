@@ -20,18 +20,32 @@ const jetbrainsMono = JetBrains_Mono({
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
   title: {
-    default: "ProRouter — Free & Affordable AI Models, Unified AI API Gateway",
+    default: "ProRouter — Affordable AI API Gateway & Free DeepSeek V4.1 Models (INR & UPI)",
     template: "%s | ProRouter",
   },
   description:
-    "Explore free and affordable AI models through ProRouter's unified OpenAI-compatible AI API. Access developer-friendly model routing, transparent INR and USD pricing, and flexible subscriptions.",
+    "Unified OpenAI-compatible AI API gateway built for Indian & global developers. Pay in Indian Rupees (INR) via UPI & Razorpay from ₹1, access free AI models (1M tokens/day), and unlock 1M-context DeepSeek V4.1 Flash 1214 (deepseek-v4.1-flash-1214-free).",
+  keywords: [
+    "ProRouter",
+    "AI API India",
+    "INR AI API payment",
+    "UPI AI API gateway",
+    "OpenRouter alternative India",
+    "free AI API",
+    "free AI models",
+    "DeepSeek V4.1 Flash 1214 API",
+    "deepseek-v4.1-flash-1214-free",
+    "DeepSeek V4.1 free API",
+    "OpenAI compatible API India",
+    "affordable LLM API",
+  ],
   openGraph: {
-    title: "ProRouter — Unified AI API Gateway & Model Marketplace",
+    title: "ProRouter — AI API Gateway with INR UPI Billing & Free AI Models",
     description:
-      "Access free and affordable AI models through one unified OpenAI-compatible API with transparent pricing, model routing, and prepaid INR/USD billing.",
+      "Pay in INR via UPI from ₹1 or start with 1M free tokens/day. Access DeepSeek V4.1 Flash 1214 (1M context), Qwen3.8 27B, and GPT-OSS via one OpenAI-compatible API.",
     url: SITE_URL,
     siteName: "ProRouter",
-    locale: "en_US",
+    locale: "en_IN",
     type: "website",
     images: [
       {
@@ -44,9 +58,9 @@ export const metadata: Metadata = {
   },
   twitter: {
     card: "summary",
-    title: "ProRouter — Unified AI API Gateway & Model Marketplace",
+    title: "ProRouter — AI API Gateway with INR UPI Billing & Free AI Models",
     description:
-      "One unified OpenAI-compatible API for free and affordable AI models with transparent pricing and developer-first infrastructure.",
+      "Access free AI models (1M tokens/day), 1M-context DeepSeek V4.1 Flash 1214, and INR UPI payments via one unified OpenAI-compatible API.",
     images: ["/icon.svg"],
   },
   robots: DEFAULT_INDEXABLE_ROBOTS,
@@ -58,6 +72,7 @@ export const metadata: Metadata = {
   verification: {
     google: "google616b6046b33b1d2d",
     other: {
+      "msvalidate.01": "CC19621EB8538FF28A17CB8810F50924",
       "google-site-verification": [
         "google616b6046b33b1d2d",
         "google616b6046b33b1d2d.html",
@@ -83,11 +98,12 @@ const organizationJsonLd = {
   url: SITE_URL,
   logo: `${SITE_URL}/icon.svg`,
   description:
-    "ProRouter is a unified AI API gateway, model marketplace, and inference routing platform for developers.",
+    "ProRouter is a unified OpenAI- and Anthropic-compatible AI API gateway supporting INR (Razorpay UPI, RuPay, cards, NetBanking) and USD billing, free daily AI models, and coding agent routing.",
+  areaServed: ["IN", "Worldwide"],
   contactPoint: {
     "@type": "ContactPoint",
     contactType: "customer support",
-    url: `${SITE_URL}/status`,
+    url: `${SITE_URL}/contact`,
   },
 };
 
@@ -112,17 +128,28 @@ const softwareApplicationJsonLd = {
   applicationCategory: "DeveloperApplication",
   operatingSystem: "Cross-platform",
   url: SITE_URL,
-  offers: {
-    "@type": "Offer",
-    price: "0",
-    priceCurrency: "INR",
-    description: "Free Developer tier with 1,000,000 daily tokens across 2 designated models",
-  },
+  offers: [
+    {
+      "@type": "Offer",
+      name: "Free Developer Tier",
+      price: "0",
+      priceCurrency: "INR",
+      description: "Free Developer tier with 1,000,000 daily tokens across DeepSeek V4.1 Flash and Qwen3.8 27B",
+    },
+    {
+      "@type": "Offer",
+      name: "deepseek-v4.1-flash-1214-free Launch Pass",
+      price: "1",
+      priceCurrency: "INR",
+      description: "30-day launch access to 1M-context deepseek-v4.1-flash-1214-free via INR UPI Razorpay checkout",
+    },
+  ],
   featureList: [
-    "Unified OpenAI-compatible /v1/chat/completions endpoint",
+    "Unified OpenAI-compatible /v1/chat/completions and /v1/responses endpoints",
     "Anthropic-compatible /v1/messages endpoint where supported",
-    "Free daily token tier and flexible INR/USD metered billing",
-    "Side-by-side model comparison and live testing playground",
+    "Indian Rupee (INR) UPI, RuPay, card, and NetBanking billing from ₹1 via Razorpay",
+    "1M free daily tokens across DeepSeek V4.1 Flash and Qwen3.8 27B",
+    "1M-context deepseek-v4.1-flash-1214-free with tool calling, reasoning, and streaming",
     "API key budgets, model allowlists, and request logs",
   ],
 };

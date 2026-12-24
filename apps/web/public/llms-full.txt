@@ -15,11 +15,12 @@ Anthropic API Base URL: https://www.prorouter.in
 - Keys support optional per-key spending limits, expiration dates, and model allowlists.
 - Authenticated account routes (`/dashboard`, `/admin`, `/login`, `/signup`) and inference endpoints (`/api/*`, `/v1/*`) are disallowed from search indexing.
 
-## 3. Plans & Billing Architecture
+## 3. Plans & Billing Architecture (INR UPI & USD)
 - **Free Developer (₹0)**: 1,000,000 shared free tokens/day across designated free models (`deepseek-v4.1-flash`, `qwen3.8-27b`), resetting daily in `Asia/Kolkata`. No credit card required.
+- **Launch Offer (`deepseek-launch-1` — ₹1 / 30 days)**: Activates 30-day access to 1M-context `deepseek-v4.1-flash-1214-free` (tool calling, reasoning, streaming) under fair-use safeguards (60 RPM, 8 concurrent streams) via Razorpay INR checkout.
 - **Pay-As-You-Go Prepaid Wallet**: Recharge starting at ₹1 INR via Razorpay (UPI, RuPay, domestic cards, NetBanking) or $1 USD where international cards are enabled. Unused prepaid wallet credits do not expire.
-- **Monthly Subscription Bundles**: Fixed 30-day plans with defined RPM, concurrency limits, eligible model lists, and explicit opt-in wallet overage control so prepaid balances are never consumed unexpectedly.
-- **Authoritative Plan Truth**: Rate limits, concurrency limits, and eligible model counts displayed on `/pricing` and `/models` are synchronized directly with the backend plan ledger (e.g., legacy `ai-text-combo` at 40 RPM and 6 concurrent streams; `free` tier with 2 designated daily-free models).
+- **Text Combo 4 (₹100/month or ₹999/year)**: ₹60/month (₹720/year) metered allowance across 4 models (`deepseek-v4.1-flash`, `qwen3.8-27b`, `glm-5.3-flash`, `gpt-oss-20b`), 40 RPM, 6 concurrent streams, with explicit opt-in overage protection.
+- **Text Combo 10 (₹300/month or ₹2,999/year)**: ₹200/month (₹2,400/year) metered allowance across all 10 verified catalog models, 40 RPM, 6 concurrent streams, with explicit opt-in overage protection.
 
 ## 4. Coding Agent Integration (`opencode.json` & Claude Code)
 ```json
@@ -40,10 +41,10 @@ Anthropic API Base URL: https://www.prorouter.in
 ```bash
 export ANTHROPIC_BASE_URL="https://www.prorouter.in"
 export ANTHROPIC_API_KEY="$PROROUTER_API_KEY"
-claude --model deepseek-v4.1-flash
+claude --model deepseek-v4.1-flash-1214-free
 ```
 
 ## 5. Limitations & Verification
 - Capability flags (reasoning, tool calling, vision, structured outputs) apply per model route and are not guaranteed on unsupported models.
-- Provider retention policies reflect published terms; providers without verified zero-data-retention guarantees are marked unknown.
+- Provider retention policies reflect published terms; routes without verified zero-data-retention guarantees are labeled `unknown`.
 - Service status and active upstream availability are published on `https://www.prorouter.in/status`.

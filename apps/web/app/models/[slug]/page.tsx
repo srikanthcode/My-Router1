@@ -174,8 +174,16 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
   }
 
   const m = detail.model;
-  const title = `${m.name} API — Low Latency Inference & Pricing`;
-  const description = `Access ${m.name} via ProRouter using one unified OpenAI-compatible API key. Context window: ${m.contextWindow.toLocaleString()} tokens, streaming, and automatic failover.`;
+  const isLaunchModel = m.slug === "deepseek-v4.1-flash-1214-free";
+  const isDailyFreeModel = m.slug === "deepseek-v4.1-flash" || m.slug === "qwen3.8-27b";
+  const title = isLaunchModel
+    ? `${m.name} API — 1M Context & ₹1 Monthly Launch Offer`
+    : isDailyFreeModel
+      ? `${m.name} Free API — 1M Daily Tokens & INR Pricing`
+      : `${m.name} API — Low Latency Inference & INR/USD Pricing`;
+  const description = isLaunchModel
+    ? `Use ${m.name} on ProRouter with a 1M context window, native tool calling, reasoning, and streaming. Available in India via INR UPI for ₹1 this month.`
+    : `Access ${m.name} via ProRouter using one unified OpenAI-compatible API key with INR UPI and USD billing. Context window: ${m.contextWindow.toLocaleString()} tokens, streaming, and automatic failover.`;
 
   return buildPageMetadata({
     title,
@@ -264,7 +272,7 @@ const response = await client.chat.completions.create({
     url: `https://www.prorouter.in/models/${m.slug}`,
     offers: {
       "@type": "Offer",
-      price: (m.pricing.inputPerMillion / 100).toFixed(2),
+      price: m.slug === "deepseek-v4.1-flash-1214-free" ? "1.00" : m.isFree ? "0.00" : (m.pricing.inputPerMillion / 100).toFixed(2),
       priceCurrency: "INR",
       availability: "https://schema.org/InStock",
     },

@@ -1,28 +1,31 @@
 # ProRouter — Unified AI API Gateway
 
-> ProRouter (https://www.prorouter.in) is a unified OpenAI- and Anthropic-compatible AI model gateway with transparent INR (Razorpay UPI/cards/NetBanking from ₹1) and USD billing.
+> ProRouter (https://www.prorouter.in) is a unified OpenAI- and Anthropic-compatible AI model gateway with transparent Indian Rupee (INR via Razorpay UPI, RuPay, domestic cards, NetBanking from ₹1) and USD billing.
 
 ## Core Capabilities
 - **Base URL (OpenAI-compatible)**: `https://www.prorouter.in/v1` (`POST /v1/chat/completions`, `POST /v1/responses`, `GET /v1/models`)
 - **Base URL (Anthropic-compatible bridge)**: `https://www.prorouter.in` (`POST /v1/messages`)
 - **Authentication**: `Authorization: Bearer pro_sk_live_...` or `x-api-key`
-- **Free Developer Tier**: 1,000,000 free tokens/day shared across designated free models (`deepseek-v4.1-flash` and `qwen3.8-27b`), resetting at midnight `Asia/Kolkata`.
+- **Free Developer Tier (₹0)**: 1,000,000 free tokens/day shared across designated free models (`deepseek-v4.1-flash` and `qwen3.8-27b`), resetting at midnight `Asia/Kolkata`.
+- **Launch Offer (`deepseek-v4.1-flash-1214-free`)**: 1M context window (`1,000,000` tokens), native tool calling, reasoning, and streaming — available for ₹1 via Razorpay for 30 days under fair-use safeguards (60 RPM, 8 concurrent streams).
 - **Pay-As-You-Go Wallet**: Prepaid credits starting from ₹1 INR ($1 USD) via Razorpay, billed per token using catalog rates without credit expiration.
-- **Monthly Bundle Subscriptions**: Fixed-duration monthly plans with metered allowance pools and explicit opt-in wallet overage protection.
+- **Monthly Subscription Bundles**: Text Combo 4 (₹100/month with ₹60 metered allowance) and Text Combo 10 (₹300/month with ₹200 metered allowance), plus annual plans and opt-in wallet overage protection.
 
 ## Key Pages
+- [AI API Gateway for India](https://www.prorouter.in/ai-api-india): INR UPI billing via Razorpay from ₹1, no international card required.
 - [Model Directory](https://www.prorouter.in/models): Searchable model catalog, pricing in INR/USD, context limits, and capability flags.
 - [Compare Models](https://www.prorouter.in/compare): Side-by-side comparison of pricing, context length, and capabilities.
-- [Providers](https://www.prorouter.in/providers): Supported inference providers, availability states, and retention disclosures.
-- [Pricing & Recharge](https://www.prorouter.in/pricing): Free tier, ₹1 minimum wallet top-up, monthly bundle plans, and live Razorpay quote calculator.
+- [Providers](https://www.prorouter.in/providers): Supported inference routes, availability states, and retention disclosures.
+- [Pricing & Recharge](https://www.prorouter.in/pricing): Free tier, ₹1 launch pass, ₹1+ wallet top-up, and monthly bundle plans.
 - [Cost Calculator](https://www.prorouter.in/pricing-calculator): Estimate monthly INR/USD token spend across models.
-- [Free AI Models](https://www.prorouter.in/free-ai-models): Details on DeepSeek V4.1 Flash and Qwen3.8-27B 1M daily free token access.
+- [Free AI Models](https://www.prorouter.in/free-ai-models): Details on DeepSeek V4.1 Flash, deepseek-v4.1-flash-1214-free, and Qwen3.8-27B access.
 - [Coding Models](https://www.prorouter.in/coding-models): Models supporting tool calling for Cline, Kilo Code, Claude Code, Cursor, OpenCode, and Aider.
 - [ProRouter vs OpenRouter](https://www.prorouter.in/compare/openrouter): Factual comparison of INR UPI billing, minimum top-ups, and API compatibility.
 - [Documentation](https://www.prorouter.in/docs): API endpoints, SDK snippets, and error codes.
 - [OpenCode & Coding Agent Setup](https://www.prorouter.in/integrations/opencode): Configuration examples for OpenCode, Claude Code, and Cline.
+- [About](https://www.prorouter.in/about) & [Contact](https://www.prorouter.in/contact): Platform overview and developer support links.
 
 ## Compatibility & Disclosure Notes
-- ProRouter routes requests across configured upstream providers and tracks usage per API key and account.
-- Data retention policies vary by upstream provider; routes without a verified zero-retention policy are labeled `unknown`.
+- ProRouter routes requests across configured upstream providers with multi-provider failover and tracks usage per API key and account.
+- Data retention policies vary by upstream route; routes without a verified zero-retention policy are labeled `unknown`.
 - Full technical reference: https://www.prorouter.in/llms-full.txt

@@ -1,0 +1,19 @@
+cluster,primary_keyword,secondary_keywords,search_intent,target_route,priority
+Brand & Core Gateway,ProRouter AI API gateway,"unified AI API gateway;OpenAI compatible API India;multi-model AI router",Commercial / Navigational,/,P0
+India INR & UPI Payments,AI API India,"AI API pricing in INR;AI API with UPI payment;Indian payment accepting AI API provider;Razorpay AI API",Commercial,/,P0
+India INR Dedicated Guide,AI API provider in India,"UPI AI API gateway;buy AI credits with UPI;AI API without international credit card",Commercial / Informational,/ai-api-india,P0
+Free AI Models,free AI models API,"free AI API;1M free tokens daily;free LLM API India;free AI provider",Commercial / Transactional,/free-ai-models,P0
+DeepSeek V4.1 1214 Launch,deepseek-v4.1-flash-1214-free,"DeepSeek V4.1 Flash 1214 API;1M context DeepSeek API;₹1 DeepSeek monthly launch offer",Transactional,/models/deepseek-v4.1-flash-1214-free,P0
+DeepSeek V4.1 Flash Free,deepseek-v4.1-flash API,"Free DeepSeek V4.1 Flash;DeepSeek tool calling API;DeepSeek 1M daily free",Transactional,/models/deepseek-v4.1-flash,P0
+Pricing & Bundles,ProRouter pricing INR,"₹1 AI wallet recharge;Text Combo 4 ₹100;Text Combo 10 ₹300;INR token billing",Commercial / Transactional,/pricing,P0
+OpenRouter Alternative,OpenRouter alternative India,"ProRouter vs OpenRouter;OpenRouter UPI alternative;₹1 vs $5 minimum recharge",Commercial / Comparison,/compare/openrouter,P0
+Model Directory,AI model directory,"compare AI token prices;LLM context window directory;reasoning tool calling models",Commercial / Exploratory,/models,P0
+Side-by-Side Comparison,compare AI models pricing,"DeepSeek vs Qwen3.8 vs GPT-OSS;side-by-side LLM specs",Commercial,/compare,P1
+Cost Estimation,AI API cost calculator INR,"monthly LLM token calculator;INR USD token spend estimator",Transactional,/pricing-calculator,P1
+Coding & Agent APIs,AI API for coding agents,"coding models API;Cline API;Roo Code API;Cursor custom OpenAI URL",Commercial / Developer,/coding-models,P1
+OpenCode & Claude Code,AI API for OpenCode,"opencode.json ProRouter;Claude Code ANTHROPIC_BASE_URL",Informational / Tutorial,/integrations/opencode,P1
+Live Playground,free AI playground online,"test DeepSeek V4.1 online;stream LLM responses",Product / Interactive,/chat,P1
+Provider Availability,AI inference provider status,"model availability;data retention disclosure",Informational,/providers,P1
+API Documentation,ProRouter /v1/chat/completions,"OpenAI Python Node SDK;Anthropic /v1/messages docs",Informational,/docs,P1
+Benchmarks & Rankings,AI model benchmarks,"model popularity rankings;capability verification",Informational,/model-benchmarks,P2
+About & Contact,About ProRouter,"ProRouter support;Razorpay billing help",Trust / Entity,/about,P2
