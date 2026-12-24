@@ -116,6 +116,7 @@ export interface BackendModel {
   provider:
   | "tokenrouter"
   | "packet"
+  | "sandbase"
   | "100milionseek"
   | "cantrustai"
   | "ovh-kepler"

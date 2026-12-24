@@ -21,10 +21,12 @@ export const MODEL_ALIASES: Record<string, string> = {
   // DeepSeek
   "deepseek-v4.1-flash-1214-free": "deepseek-v4.1-flash-1214-free",
   "deepseek/deepseek-v4.1-flash-1214-free": "deepseek-v4.1-flash-1214-free",
+  "deepseek/deepseek-v4.1-flash-1214:free": "deepseek-v4.1-flash-1214-free",
   "deepseek-ai-deepseek-v4-1-flash-1214": "deepseek-v4.1-flash-1214-free",
   "deepseek-v4.1-flash-1017": "deepseek-v4.1-flash-1017",
   "deepseek-ai/deepseek-v4.1-flash-1017": "deepseek-v4.1-flash-1017",
   "deepseek-ai/deepseek-v4.1-flash": "deepseek-v4.1-flash-1017",
+  "deepseek/deepseek-v4.1-flash:free": "deepseek-v4.1-flash",
   "deepseek-v4.1-flash": "deepseek-v4.1-flash",
   "deepseek-v4-pro-0813": "deepseek-v4-pro-0813",
   "deepseek-v4-pro": "deepseek-v4-pro-0813",
@@ -35,6 +37,9 @@ export const MODEL_ALIASES: Record<string, string> = {
   "qwen3.8-27b": "qwen3.8-27b",
   "qwen-3.8-27b": "qwen3.8-27b",
   "qwen3.8": "qwen3.8-27b",
+  "qwen2.5-1.5b-instruct": "qwen2.5-1.5b-instruct",
+  "qwen-qwen2-5-1-5b-instruct": "qwen2.5-1.5b-instruct",
+  "qwen/qwen2.5-1.5b-instruct": "qwen2.5-1.5b-instruct",
   "qwen3-coder-next": "qwen3-coder-next",
   "qwen-coder": "qwen3-coder-next",
   "qwen": "qwen3.8-27b",
@@ -543,6 +548,7 @@ const REQUIRES_API_KEY = new Set([
   "100milionseek",
   "tokenrouter",
   "packet",
+  "sandbase",
 ]);
 
 const credentialCursor = new Map<string, number>();
@@ -636,6 +642,9 @@ export async function getCandidateKeyPool(candidate: RouteCandidate): Promise<st
     if (raw) envPool = raw.split(/[\s,;\n]+/).map((k) => k.trim()).filter(Boolean);
   } else if (candidate.providerSlug === "packet") {
     const raw = process.env.PROVIDER_PACKET_API_KEY?.trim();
+    if (raw) envPool = raw.split(/[\s,;\n]+/).map((k) => k.trim()).filter(Boolean);
+  } else if (candidate.providerSlug === "sandbase") {
+    const raw = process.env.PROVIDER_SANDBASE_API_KEY?.trim();
     if (raw) envPool = raw.split(/[\s,;\n]+/).map((k) => k.trim()).filter(Boolean);
   } else if (ENV_KEY_MAP[candidate.providerSlug]) {
     envPool = [ENV_KEY_MAP[candidate.providerSlug]!];
@@ -734,6 +743,12 @@ export async function getAdapter(candidate: RouteCandidate, apiKeyOverride?: str
         .map((k) => k.trim())
         .filter(Boolean);
       apiKey = pool[0] || apiKey;
+    } else if (candidate.providerSlug === "sandbase") {
+      const pool = (process.env.PROVIDER_SANDBASE_API_KEY || "")
+        .split(/[\s,;\n]+/)
+        .map((k) => k.trim())
+        .filter(Boolean);
+      apiKey = pool[0] || apiKey;
     } else if (!apiKey) {
       apiKey = ENV_KEY_MAP[candidate.providerSlug];
     }
@@ -758,6 +773,8 @@ export async function getAdapter(candidate: RouteCandidate, apiKeyOverride?: str
     endpointUrl = process.env.PROVIDER_TOKENROUTER_BASE_URL;
   } else if (candidate.providerSlug === "packet" && process.env.PROVIDER_PACKET_BASE_URL) {
     endpointUrl = process.env.PROVIDER_PACKET_BASE_URL;
+  } else if (candidate.providerSlug === "sandbase" && process.env.PROVIDER_SANDBASE_BASE_URL) {
+    endpointUrl = process.env.PROVIDER_SANDBASE_BASE_URL;
   } else if (candidate.providerSlug === "aihorde" && process.env.PROVIDER_AIHORDE_BASE_URL) {
     endpointUrl = process.env.PROVIDER_AIHORDE_BASE_URL;
   } else if (candidate.providerSlug === "openai") {

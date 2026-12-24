@@ -654,10 +654,20 @@ export async function seedDatabase(closeAtEnd = false): Promise<void> {
       name: "Packet AI",
       endpointUrl: process.env.PROVIDER_PACKET_BASE_URL || "https://api.packet.ai/v1",
       adapterType: "openai",
-      priority: isVitest ? 62 : 2,
+      priority: isVitest ? 63 : 3,
       region: "global",
       capabilities: ["chat", "tool_calls", "reasoning", "structured"],
-      description: "Verified DeepSeek-V4.1-Flash-1214 fallback gateway (deepseek-ai-deepseek-v4-1-flash-1214).",
+      description: "Verified DeepSeek-V4.1-Flash-1214 & Qwen2.5-1.5B-Instruct fallback gateway.",
+    },
+    {
+      slug: "sandbase",
+      name: "SandBase AI",
+      endpointUrl: process.env.PROVIDER_SANDBASE_BASE_URL || "https://api.sandbase.ai/v1",
+      adapterType: "openai",
+      priority: isVitest ? 62 : 2,
+      region: "global",
+      capabilities: ["chat", "tool_calls", "vision", "reasoning", "structured"],
+      description: "Verified DeepSeek V4.1 Flash & 1214 fallback gateway (deepseek/deepseek-v4.1-flash:free & deepseek/deepseek-v4.1-flash-1214:free).",
     },
     {
       slug: "100milionseek",
@@ -773,8 +783,8 @@ export async function seedDatabase(closeAtEnd = false): Promise<void> {
   }
 
   const activeSlugs = process.env.VITEST
-    ? ["tokenrouter", "packet", "100milionseek", "ovh-kepler", "cantrustai", "blockrun", "aihorde", "prorouter-gateway", "freemodels", "requesty", "groq", "openrouter", "nabh", "openai"]
-    : ["tokenrouter", "packet", "100milionseek", "ovh-kepler", "cantrustai", "blockrun", "aihorde"];
+    ? ["tokenrouter", "packet", "sandbase", "100milionseek", "ovh-kepler", "cantrustai", "blockrun", "aihorde", "prorouter-gateway", "freemodels", "requesty", "groq", "openrouter", "nabh", "openai"]
+    : ["tokenrouter", "packet", "sandbase", "100milionseek", "ovh-kepler", "cantrustai", "blockrun", "aihorde"];
 
   for (const slug of activeSlugs) {
     await db
@@ -789,9 +799,10 @@ export async function seedDatabase(closeAtEnd = false): Promise<void> {
   if (!process.env.VITEST) {
     const priorityMap: Record<string, number> = {
       tokenrouter: 1,
-      packet: 2,
-      "100milionseek": 3,
-      cantrustai: 4,
+      sandbase: 2,
+      packet: 3,
+      "100milionseek": 4,
+      cantrustai: 5,
       "ovh-kepler": 6,
     };
     for (const [slug, priority] of Object.entries(priorityMap)) {
@@ -818,6 +829,7 @@ export async function seedDatabase(closeAtEnd = false): Promise<void> {
     aihorde: splitKeys(process.env.PROVIDER_AIHORDE_API_KEY || "0000000000"),
     tokenrouter: splitKeys(process.env.PROVIDER_TOKENROUTER_API_KEY),
     packet: splitKeys(process.env.PROVIDER_PACKET_API_KEY),
+    sandbase: splitKeys(process.env.PROVIDER_SANDBASE_API_KEY),
     "100milionseek": splitKeys(process.env.PROVIDER_100MILIONSEEK_API_KEY),
     cantrustai: splitKeys(process.env.PROVIDER_CANTRUST_API_KEY),
     "ovh-kepler": splitKeys(process.env.PROVIDER_OVH_API_KEY),
@@ -1628,9 +1640,10 @@ export async function seedDatabase(closeAtEnd = false): Promise<void> {
         popularity: 99,
         links: [
           { provider: "tokenrouter", providerModelId: "deepseek/deepseek-v4.1-flash-1214-free", priority: 1 },
-          { provider: "packet", providerModelId: "deepseek-ai-deepseek-v4-1-flash-1214", priority: 2 },
-          { provider: "100milionseek", providerModelId: "deepseek-v4.1-flash-free", priority: 3 },
-          { provider: "cantrustai", providerModelId: "deepseek/deepseek-v4.1-flash", priority: 4 },
+          { provider: "sandbase", providerModelId: "deepseek/deepseek-v4.1-flash-1214:free", priority: 2 },
+          { provider: "packet", providerModelId: "deepseek-ai-deepseek-v4-1-flash-1214", priority: 3 },
+          { provider: "100milionseek", providerModelId: "deepseek-v4.1-flash-free", priority: 4 },
+          { provider: "cantrustai", providerModelId: "deepseek/deepseek-v4.1-flash", priority: 5 },
           { provider: "ovh-kepler", providerModelId: "DeepSeek-V4.1-Flash-1017", priority: 6 },
         ],
       },
@@ -1653,9 +1666,10 @@ export async function seedDatabase(closeAtEnd = false): Promise<void> {
         popularity: 98,
         links: [
           { provider: "tokenrouter", providerModelId: "deepseek/deepseek-v4.1-flash-1214-free", priority: 1 },
-          { provider: "packet", providerModelId: "deepseek-ai-deepseek-v4-1-flash-1214", priority: 2 },
-          { provider: "100milionseek", providerModelId: "deepseek-v4.1-flash-free", priority: 3 },
-          { provider: "cantrustai", providerModelId: "deepseek/deepseek-v4.1-flash", priority: 4 },
+          { provider: "sandbase", providerModelId: "deepseek/deepseek-v4.1-flash:free", priority: 2 },
+          { provider: "packet", providerModelId: "deepseek-ai-deepseek-v4-1-flash-1214", priority: 3 },
+          { provider: "100milionseek", providerModelId: "deepseek-v4.1-flash-free", priority: 4 },
+          { provider: "cantrustai", providerModelId: "deepseek/deepseek-v4.1-flash", priority: 5 },
           { provider: "ovh-kepler", providerModelId: "DeepSeek-V4.1-Flash-1017", priority: 6 },
           { provider: "prorouter-gateway", providerModelId: "deepseek-ai/DeepSeek-V4.1-Flash-1017", priority: 10 },
         ],
@@ -1680,6 +1694,28 @@ export async function seedDatabase(closeAtEnd = false): Promise<void> {
         links: [
           { provider: "ovh-kepler", providerModelId: "Qwen3.8-27B", priority: 5 },
           { provider: "groq", providerModelId: "qwen/qwen3.8-27b", priority: 10 },
+        ],
+      },
+      {
+        slug: "qwen2.5-1.5b-instruct",
+        canonicalId: "Qwen/Qwen2.5-1.5B-Instruct",
+        name: "Qwen2.5-1.5B-Instruct",
+        description:
+          "Qwen2.5-1.5B-Instruct is a compact, tool-capable instruct model with a 32K context window.",
+        isFree: true,
+        contextWindow: 32_768,
+        maxOutputTokens: 8_192,
+        input: 500,
+        output: 1500,
+        toolCalls: true,
+        reasoning: false,
+        vision: false,
+        structured: true,
+        rank: 11,
+        popularity: 70,
+        links: [
+          { provider: "packet", providerModelId: "qwen-qwen2-5-1-5b-instruct", priority: 2 },
+          { provider: "ovh-kepler", providerModelId: "Qwen3.8-27B", priority: 25 },
         ],
       },
       {
@@ -1967,7 +2003,7 @@ export async function seedDatabase(closeAtEnd = false): Promise<void> {
   await db
     .update(models)
     .set({ status: "disabled" })
-    .where(notInArray(models.slug, [...VERIFIED_CATALOG_MODELS, "deepseek-v4.1-flash-1214-free"]));
+    .where(notInArray(models.slug, [...VERIFIED_CATALOG_MODELS, "deepseek-v4.1-flash-1214-free", "qwen2.5-1.5b-instruct"]));
 
   // Remove deceptive catch-all aliases that mapped frontier names to DeepSeek.
   await db.delete(modelAliases);
