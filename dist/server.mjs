@@ -11931,7 +11931,8 @@ async function catalogRoutes(app) {
     const db2 = await getDb();
     const now = /* @__PURE__ */ new Date();
     const startOfUtcDay = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
-    const [[todayStats], [allTimeStats], [userCountRow]] = await Promise.all([
+    const fifteenMinutesAgo = new Date(now.getTime() - 15 * 60 * 1e3);
+    const [[todayStats], [allTimeStats], [liveStats], [userCountRow]] = await Promise.all([
       db2.select({
         requests: sql9`count(*)::int`,
         inputTokens: sql9`coalesce(sum(${requests.inputTokens}), 0)::bigint`,
@@ -11946,6 +11947,10 @@ async function catalogRoutes(app) {
         totalTokens: sql9`coalesce(sum(${requests.totalTokens}), 0)::bigint`,
         activeUsers: sql9`count(distinct ${requests.userId})::int`
       }).from(requests),
+      db2.select({
+        requestsLast15m: sql9`count(*)::int`,
+        activeNow: sql9`count(distinct ${requests.userId})::int`
+      }).from(requests).where(gte3(requests.createdAt, fifteenMinutesAgo)),
       db2.select({ n: sql9`count(*)::int` }).from(users)
     ]);
     return {
@@ -11962,6 +11967,10 @@ async function catalogRoutes(app) {
         outputTokens: Number(allTimeStats?.outputTokens ?? 0),
         totalTokens: Number(allTimeStats?.totalTokens ?? 0),
         totalUsers: Math.max(Number(userCountRow?.n ?? 0), Number(allTimeStats?.activeUsers ?? 0))
+      },
+      live: {
+        activeNow: Number(liveStats?.activeNow ?? 0),
+        requestsLast15m: Number(liveStats?.requestsLast15m ?? 0)
       },
       updatedAt: now.toISOString()
     };

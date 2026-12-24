@@ -341,8 +341,9 @@ export async function catalogRoutes(app: FastifyInstance) {
     const db = await getDb();
     const now = new Date();
     const startOfUtcDay = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+    const fifteenMinutesAgo = new Date(now.getTime() - 15 * 60 * 1000);
 
-    const [[todayStats], [allTimeStats], [userCountRow]] = await Promise.all([
+    const [[todayStats], [allTimeStats], [liveStats], [userCountRow]] = await Promise.all([
       db
         .select({
           requests: sql<number>`count(*)::int`,
@@ -362,6 +363,13 @@ export async function catalogRoutes(app: FastifyInstance) {
           activeUsers: sql<number>`count(distinct ${requests.userId})::int`,
         })
         .from(requests),
+      db
+        .select({
+          requestsLast15m: sql<number>`count(*)::int`,
+          activeNow: sql<number>`count(distinct ${requests.userId})::int`,
+        })
+        .from(requests)
+        .where(gte(requests.createdAt, fifteenMinutesAgo)),
       db.select({ n: sql<number>`count(*)::int` }).from(users),
     ]);
 
@@ -379,6 +387,10 @@ export async function catalogRoutes(app: FastifyInstance) {
         outputTokens: Number(allTimeStats?.outputTokens ?? 0),
         totalTokens: Number(allTimeStats?.totalTokens ?? 0),
         totalUsers: Math.max(Number(userCountRow?.n ?? 0), Number(allTimeStats?.activeUsers ?? 0)),
+      },
+      live: {
+        activeNow: Number(liveStats?.activeNow ?? 0),
+        requestsLast15m: Number(liveStats?.requestsLast15m ?? 0),
       },
       updatedAt: now.toISOString(),
     };

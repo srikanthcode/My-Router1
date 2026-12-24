@@ -44,6 +44,10 @@ export interface PlatformStats {
     totalTokens: number;
     totalUsers: number;
   };
+  live?: {
+    activeNow: number;
+    requestsLast15m: number;
+  };
   updatedAt: string;
 }
 
@@ -488,12 +492,15 @@ export function getPlatformStats(registeredUserCount = 0): PlatformStats {
   const store = getStore();
   const now = new Date();
   const todayDateStr = now.toISOString().slice(0, 10);
+  const fifteenMinutesAgoMs = now.getTime() - 15 * 60 * 1000;
 
   let todayReqs = 0;
   let todayIn = 0;
   let todayOut = 0;
   let todayTotal = 0;
   const todayActors = new Set<string>();
+  const liveActors = new Set<string>();
+  let requestsLast15m = 0;
 
   let allIn = 0;
   let allOut = 0;
@@ -514,6 +521,11 @@ export function getPlatformStats(registeredUserCount = 0): PlatformStats {
       todayTotal += r.totalTokens || 0;
       todayActors.add(actor);
     }
+    const createdMs = Date.parse(r.createdAt);
+    if (!Number.isNaN(createdMs) && createdMs >= fifteenMinutesAgoMs) {
+      requestsLast15m += 1;
+      liveActors.add(actor);
+    }
   }
 
   return {
@@ -530,6 +542,10 @@ export function getPlatformStats(registeredUserCount = 0): PlatformStats {
       outputTokens: allOut,
       totalTokens: allTotal,
       totalUsers: Math.max(registeredUserCount, allActors.size),
+    },
+    live: {
+      activeNow: liveActors.size,
+      requestsLast15m,
     },
     updatedAt: now.toISOString(),
   };

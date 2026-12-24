@@ -3,7 +3,9 @@ import type { Metadata } from "next";
 import { ArrowRight, ArrowUpRight, CheckCircle2, FileText, KeyRound, ShieldCheck, Terminal } from "lucide-react";
 import { PublicNav } from "@/components/PublicNav";
 import { Footer } from "@/components/Footer";
+import { LiveNetworkStats } from "@/components/LiveNetworkStats";
 import { CopyButton } from "@/components/ui";
+import type { PlatformStats } from "@/lib/telemetry-store";
 import {
   compactNumber,
   DEFAULT_MODELS,
@@ -121,9 +123,10 @@ function CodePanel({ label, code }: { label: string; code: string }) {
 }
 
 export default async function LandingPage() {
-  const [modelsRes, plansRes] = await Promise.all([
+  const [modelsRes, plansRes, initialStats] = await Promise.all([
     fetchJson<{ items: ModelSummary[] }>("/models?limit=12&sort=popularity"),
     fetchJson<PlansApiResponse>("/plans"),
+    fetchJson<PlatformStats>("/public/stats"),
   ]);
 
   const rawModels = modelsRes?.items && modelsRes.items.length > 0 ? modelsRes.items : DEFAULT_MODELS;
@@ -217,6 +220,8 @@ export default async function LandingPage() {
           </div>
         </div>
       </section>
+
+      <LiveNetworkStats initialStats={initialStats} />
 
       {/* ── Model Discovery Preview Table ────────────────────── */}
       <section className="border-b border-line bg-ink2">
