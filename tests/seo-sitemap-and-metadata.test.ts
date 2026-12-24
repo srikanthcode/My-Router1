@@ -111,4 +111,23 @@ describe("ProRouter Technical SEO: robots, sitemap, metadata & model detail", ()
     expect(indiaSource).toContain("INR");
     expect(indiaSource).toContain("UPI");
   });
+
+  it("uses unified Cobalt brand logo/icons and professional SERP metadata without legacy green or stale model copy", () => {
+    const iconSvg = fs.readFileSync(path.resolve("apps/web/app/icon.svg"), "utf8");
+    expect(iconSvg).not.toContain("#22c55e");
+    expect(iconSvg).not.toContain("#052e16");
+    expect(iconSvg).toContain("#2B64EB");
+
+    expect(fs.existsSync(path.resolve("apps/web/app/apple-icon.tsx"))).toBe(true);
+    expect(fs.existsSync(path.resolve("apps/web/app/opengraph-image.tsx"))).toBe(true);
+    expect(fs.existsSync(path.resolve("apps/web/app/manifest.ts"))).toBe(true);
+
+    const homeSource = fs.readFileSync(path.resolve("apps/web/app/page.tsx"), "utf8");
+    expect(homeSource).not.toContain("#1 Unified");
+    expect(homeSource).not.toContain("Kimi K2.7");
+    expect(homeSource).toContain("Unified AI API Gateway (INR, UPI & Free Models)");
+
+    const chatLayout = fs.readFileSync(path.resolve("apps/web/app/chat/layout.tsx"), "utf8");
+    expect(chatLayout).not.toContain("Kimi K2.7");
+  });
 });

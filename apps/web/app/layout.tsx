@@ -20,11 +20,11 @@ const jetbrainsMono = JetBrains_Mono({
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
   title: {
-    default: "ProRouter — Affordable AI API Gateway & Free DeepSeek V4.1 Models (INR & UPI)",
+    default: "ProRouter — Unified AI API Gateway (INR, UPI & Free Models)",
     template: "%s | ProRouter",
   },
   description:
-    "Unified OpenAI-compatible AI API gateway built for Indian & global developers. Pay in Indian Rupees (INR) via UPI & Razorpay from ₹1, access free AI models (1M tokens/day), and unlock 1M-context DeepSeek V4.1 Flash 1214 (deepseek-v4.1-flash-1214-free).",
+    "Unified OpenAI-compatible AI API gateway with native INR UPI billing via Razorpay, 1M free daily tokens, and 1M-context DeepSeek V4.1 Flash 1214 access.",
   keywords: [
     "ProRouter",
     "AI API India",
@@ -39,29 +39,33 @@ export const metadata: Metadata = {
     "OpenAI compatible API India",
     "affordable LLM API",
   ],
+  icons: {
+    icon: [{ url: "/icon.svg", type: "image/svg+xml" }],
+    apple: [{ url: "/apple-icon", sizes: "180x180", type: "image/png" }],
+  },
   openGraph: {
-    title: "ProRouter — AI API Gateway with INR UPI Billing & Free AI Models",
+    title: "ProRouter — Unified AI API Gateway (INR, UPI & Free Models)",
     description:
-      "Pay in INR via UPI from ₹1 or start with 1M free tokens/day. Access DeepSeek V4.1 Flash 1214 (1M context), Qwen3.8 27B, and GPT-OSS via one OpenAI-compatible API.",
+      "Unified OpenAI-compatible AI API gateway with native INR UPI billing via Razorpay, 1M free daily tokens, and 1M-context DeepSeek V4.1 Flash 1214 access.",
     url: SITE_URL,
     siteName: "ProRouter",
     locale: "en_IN",
     type: "website",
     images: [
       {
-        url: "/icon.svg",
-        width: 512,
-        height: 512,
+        url: "/opengraph-image",
+        width: 1200,
+        height: 630,
         alt: "ProRouter — Unified AI API Gateway",
       },
     ],
   },
   twitter: {
-    card: "summary",
-    title: "ProRouter — AI API Gateway with INR UPI Billing & Free AI Models",
+    card: "summary_large_image",
+    title: "ProRouter — Unified AI API Gateway (INR, UPI & Free Models)",
     description:
-      "Access free AI models (1M tokens/day), 1M-context DeepSeek V4.1 Flash 1214, and INR UPI payments via one unified OpenAI-compatible API.",
-    images: ["/icon.svg"],
+      "Unified OpenAI-compatible AI API gateway with native INR UPI billing via Razorpay, 1M free daily tokens, and 1M-context DeepSeek V4.1 Flash 1214 access.",
+    images: ["/opengraph-image"],
   },
   robots: DEFAULT_INDEXABLE_ROBOTS,
   category: "technology",
@@ -96,7 +100,7 @@ const organizationJsonLd = {
   "@id": `${SITE_URL}/#organization`,
   name: "ProRouter",
   url: SITE_URL,
-  logo: `${SITE_URL}/icon.svg`,
+  logo: `${SITE_URL}/apple-icon`,
   description:
     "ProRouter is a unified OpenAI- and Anthropic-compatible AI API gateway supporting INR (Razorpay UPI, RuPay, cards, NetBanking) and USD billing, free daily AI models, and coding agent routing.",
   areaServed: ["IN", "Worldwide"],

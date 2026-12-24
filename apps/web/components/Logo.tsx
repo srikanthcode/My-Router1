@@ -2,7 +2,7 @@ import Link from "next/link";
 import { cx } from "@/lib/api";
 
 /**
- * ProRouter brand mark — geometric routing symbol in controlled Cobalt accent.
+ * ProRouter brand mark — geometric P+R routing symbol in Cobalt brand accent.
  */
 export function Logo({
   size = 26,
@@ -25,14 +25,24 @@ export function Logo({
         <rect
           width="32"
           height="32"
-          rx="7"
+          rx="8"
           className="fill-accent transition-colors duration-150 group-hover:fill-accent2"
         />
-        <g stroke="var(--color-accent-ink)" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" fill="none">
-          <path d="M11 23V9" />
-          <path d="M11 9h5.2a4.3 4.3 0 0 1 0 8.6H11" />
-          <circle cx="21.5" cy="21.5" r="2" fill="var(--color-accent-ink)" stroke="none" />
+        <rect
+          x="0.75"
+          y="0.75"
+          width="30.5"
+          height="30.5"
+          rx="7.25"
+          stroke="#FFFFFF"
+          strokeOpacity="0.16"
+          strokeWidth="1.5"
+        />
+        <g stroke="var(--color-accent-ink)" strokeWidth="2.75" strokeLinecap="round" strokeLinejoin="round" fill="none">
+          <path d="M10 23.5V8.5h5.8a4.6 4.6 0 0 1 0 9.2H10" />
+          <path d="M16 17.9l4.2 3.6" />
         </g>
+        <circle cx="22" cy="23" r="2.35" fill="var(--color-accent-ink)" />
       </svg>
       {wordmark && (
         <span className="text-[15px] font-semibold tracking-tight text-fg">

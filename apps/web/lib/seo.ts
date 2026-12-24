@@ -94,9 +94,9 @@ export function buildPageMetadata(input: PageSeoInput): Metadata {
       type: input.type ?? "website",
       images: [
         {
-          url: "/icon.svg",
-          width: 512,
-          height: 512,
+          url: "/opengraph-image",
+          width: 1200,
+          height: 630,
           alt: `${SITE_NAME} — Unified AI API Gateway & Model Router`,
         },
       ],
@@ -105,7 +105,7 @@ export function buildPageMetadata(input: PageSeoInput): Metadata {
       card: "summary_large_image",
       title: input.openGraphTitle ?? (input.absoluteTitle ? input.title : fullTitle),
       description: input.description,
-      images: ["/icon.svg"],
+      images: ["/opengraph-image"],
     },
   };
 }
