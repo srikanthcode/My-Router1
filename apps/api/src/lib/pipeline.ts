@@ -40,19 +40,34 @@ export const MODEL_ALIASES: Record<string, string> = {
   "qwen2.5-1.5b-instruct": "qwen2.5-1.5b-instruct",
   "qwen-qwen2-5-1-5b-instruct": "qwen2.5-1.5b-instruct",
   "qwen/qwen2.5-1.5b-instruct": "qwen2.5-1.5b-instruct",
+  "qwen4-max": "qwen4-max",
+  "alibaba/qwen4-max": "qwen4-max",
+  "qwen4-35b-a3b": "qwen4-35b-a3b",
+  "alibaba/qwen4-35b-a3b": "qwen4-35b-a3b",
+  "qwen3.7-plus": "qwen3.7-plus",
+  "alibaba/qwen3.7-plus": "qwen3.7-plus",
+  "qwen3.7-flash": "qwen3.7-flash",
+  "alibaba/qwen3.7-flash": "qwen3.7-flash",
   "qwen3-coder-next": "qwen3-coder-next",
   "qwen-coder": "qwen3-coder-next",
   "qwen": "qwen3.8-27b",
 
   // GLM
+  "glm-5.4": "glm-5.4",
+  "z-ai/glm-5.4": "glm-5.4",
   "glm-5.3": "glm-5.3",
+  "z-ai/glm-5.3": "glm-5.3",
   "glm5.3": "glm-5.3",
   "glm-5.3-flash": "glm-5.3-flash",
+  "z-ai/glm-5.3-flash": "glm-5.3-flash",
   "glm5.3-flash": "glm-5.3-flash",
   "glm": "glm-5.3",
 
   // Kimi
+  "kimi-k3.1-pro": "kimi-k3.1-pro",
+  "moonshotai/kimi-k3.1-pro": "kimi-k3.1-pro",
   "kimi-k3": "kimi-k3",
+  "moonshotai/kimi-k3": "kimi-k3",
   "kimi-3": "kimi-k3",
   "kimi3": "kimi-k3",
   "kimik3": "kimi-k3",
@@ -68,9 +83,16 @@ export const MODEL_ALIASES: Record<string, string> = {
   "mimo": "mimo-v2.6-pro",
 
   // MiniMax
+  "minimax-m4": "minimax-m4",
+  "minimax/minimax-m4": "minimax-m4",
   "minimax-m3.1-flash": "minimax-m3.1-flash",
+  "minimax/minimax-m3.1-flash": "minimax-m3.1-flash",
   "minimax-flash": "minimax-m3.1-flash",
   "minimax": "minimax-m3.1-flash",
+
+  // StepFun
+  "step-5": "step-5",
+  "stepfun/step-5": "step-5",
 
   // Devstral
   "devstral-24b": "devstral-24b",
@@ -89,6 +111,10 @@ export const MODEL_ALIASES: Record<string, string> = {
   "claude-opus-4-5": "claude-opus",
   "claude-3-opus": "claude-opus",
   "claude-3-opus-latest": "claude-opus",
+  "claude-opus-5.5": "claude-opus-5.5",
+  "anthropic/claude-opus-5.5": "claude-opus-5.5",
+  "claude-sonnet-5.5": "claude-sonnet-5.5",
+  "anthropic/claude-sonnet-5.5": "claude-sonnet-5.5",
   "claude-opus-5": "claude-haiku-5.5",
   "claude-haiku-5.5": "claude-haiku-5.5",
   "claude-haiku": "claude-haiku-5.5",
@@ -98,6 +124,8 @@ export const MODEL_ALIASES: Record<string, string> = {
   "claude": "claude-sonnet",
 
   // Gemini
+  "gemini-4-carbon": "gemini-4-carbon",
+  "google/gemini-4-carbon": "gemini-4-carbon",
   "gemini-pro": "gemini-pro",
   "gemini-1.5-pro": "gemini-pro",
   "gemini-2.0-flash": "gemini-pro",
@@ -119,9 +147,12 @@ export const MODEL_ALIASES: Record<string, string> = {
   "gpt-4o": "gpt-4o",
   "openai/gpt-4o": "gpt-4o",
   "gpt-4": "gpt-4o",
+  "gpt-6.2-sol": "gpt-6.2-sol",
+  "openai/gpt-6.2-sol": "gpt-6.2-sol",
   "gpt-6.1-sol": "gpt-6.1-sol",
   "gpt-6.1-terra": "gpt-6.1-terra",
   "gpt-6-luna": "gpt-6-luna",
+  "openai/gpt-6-luna": "gpt-6-luna",
   // Requesty 6 models aliases
   "mistral/leanstral-1-5": "leanstral-1-5",
   "leanstral-1-5": "leanstral-1-5",
@@ -164,6 +195,11 @@ export async function resolveModelInput(input: string): Promise<{ auto: boolean;
       "requesty",
       "nabh",
       "groq",
+      "sandbase",
+      "packet",
+      "tokenrouter",
+      "100milionseek",
+      "cantrustai",
       "local-stub",
       "freemodels",
     ]);
