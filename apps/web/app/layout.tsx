@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import { Inter, JetBrains_Mono } from "next/font/google";
 import "./globals.css";
 import { ToastProvider } from "@/components/ui";
+import { LaunchOfferModal } from "@/components/LaunchOfferModal";
 import { DEFAULT_INDEXABLE_ROBOTS, SITE_URL } from "@/lib/seo";
 
 const inter = Inter({
@@ -150,7 +151,10 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         />
       </head>
       <body className="min-h-screen antialiased">
-        <ToastProvider>{children}</ToastProvider>
+        <ToastProvider>
+          {children}
+          <LaunchOfferModal />
+        </ToastProvider>
       </body>
     </html>
   );

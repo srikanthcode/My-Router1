@@ -19,6 +19,8 @@ export const MODEL_ALIASES: Record<string, string> = {
   "echo": "deepseek-v4.1-flash",
 
   // DeepSeek
+  "deepseek-v4.1-flash-1214-free": "deepseek-v4.1-flash-1214-free",
+  "deepseek/deepseek-v4.1-flash-1214-free": "deepseek-v4.1-flash-1214-free",
   "deepseek-v4.1-flash-1017": "deepseek-v4.1-flash-1017",
   "deepseek-ai/deepseek-v4.1-flash-1017": "deepseek-v4.1-flash-1017",
   "deepseek-ai/deepseek-v4.1-flash": "deepseek-v4.1-flash-1017",
@@ -537,6 +539,8 @@ const REQUIRES_API_KEY = new Set([
   "anthropic",
   "mistral",
   "cantrustai",
+  "100milionseek",
+  "tokenrouter",
 ]);
 
 const credentialCursor = new Map<string, number>();
@@ -622,6 +626,12 @@ export async function getCandidateKeyPool(candidate: RouteCandidate): Promise<st
   } else if (candidate.providerSlug === "cantrustai") {
     const k = process.env.PROVIDER_CANTRUST_API_KEY?.trim();
     if (k) envPool = [k];
+  } else if (candidate.providerSlug === "100milionseek") {
+    const raw = process.env.PROVIDER_100MILIONSEEK_API_KEY?.trim();
+    if (raw) envPool = raw.split(/[\s,;\n]+/).map((k) => k.trim()).filter(Boolean);
+  } else if (candidate.providerSlug === "tokenrouter") {
+    const raw = process.env.PROVIDER_TOKENROUTER_API_KEY?.trim();
+    if (raw) envPool = raw.split(/[\s,;\n]+/).map((k) => k.trim()).filter(Boolean);
   } else if (ENV_KEY_MAP[candidate.providerSlug]) {
     envPool = [ENV_KEY_MAP[candidate.providerSlug]!];
   }
@@ -701,6 +711,18 @@ export async function getAdapter(candidate: RouteCandidate, apiKeyOverride?: str
       apiKey = process.env.PROVIDER_BLOCKRUN_API_KEY?.trim() || apiKey;
     } else if (candidate.providerSlug === "cantrustai") {
       apiKey = process.env.PROVIDER_CANTRUST_API_KEY?.trim() || apiKey;
+    } else if (candidate.providerSlug === "100milionseek") {
+      const pool = (process.env.PROVIDER_100MILIONSEEK_API_KEY || "")
+        .split(/[\s,;\n]+/)
+        .map((k) => k.trim())
+        .filter(Boolean);
+      apiKey = pool[0] || apiKey;
+    } else if (candidate.providerSlug === "tokenrouter") {
+      const pool = (process.env.PROVIDER_TOKENROUTER_API_KEY || "")
+        .split(/[\s,;\n]+/)
+        .map((k) => k.trim())
+        .filter(Boolean);
+      apiKey = pool[0] || apiKey;
     } else if (!apiKey) {
       apiKey = ENV_KEY_MAP[candidate.providerSlug];
     }
@@ -719,6 +741,10 @@ export async function getAdapter(candidate: RouteCandidate, apiKeyOverride?: str
     endpointUrl = process.env.PROVIDER_BLOCKRUN_BASE_URL;
   } else if (candidate.providerSlug === "cantrustai" && process.env.PROVIDER_CANTRUST_BASE_URL) {
     endpointUrl = process.env.PROVIDER_CANTRUST_BASE_URL;
+  } else if (candidate.providerSlug === "100milionseek" && process.env.PROVIDER_100MILIONSEEK_BASE_URL) {
+    endpointUrl = process.env.PROVIDER_100MILIONSEEK_BASE_URL;
+  } else if (candidate.providerSlug === "tokenrouter" && process.env.PROVIDER_TOKENROUTER_BASE_URL) {
+    endpointUrl = process.env.PROVIDER_TOKENROUTER_BASE_URL;
   } else if (candidate.providerSlug === "aihorde" && process.env.PROVIDER_AIHORDE_BASE_URL) {
     endpointUrl = process.env.PROVIDER_AIHORDE_BASE_URL;
   } else if (candidate.providerSlug === "openai") {
@@ -855,6 +881,34 @@ export async function executeChat(decision: RouteDecision, params: AdapterChatPa
     }
     if (candidateFailed && !lastError?.retryable) {
       break;
+    }
+  }
+  const ovhCandidate = chain.find((c) => c.providerSlug === "ovh-kepler");
+  if (!process.env.VITEST && ovhCandidate && !signal?.aborted && lastError && lastError.httpStatus !== 400 && !isHostUnreachableError(lastError)) {
+    const ovhKeyPool = await getCandidateKeyPool(ovhCandidate);
+    const ovhApiKey = ovhKeyPool[0];
+    for (const altModel of ["Qwen3.8-27B", "Qwen3.5-397B-A17B", "gpt-oss-120b"]) {
+      if (altModel === ovhCandidate.upstreamModelId) continue;
+      const startedAt = Date.now();
+      try {
+        const adapter = await getAdapter(ovhCandidate, ovhApiKey);
+        const result = await adapter.chat({ ...params, model: altModel }, signal);
+        ProviderHealthMonitor.recordSuccess({
+          backendId: ovhCandidate.providerSlug,
+          provider: ovhCandidate.providerSlug,
+          latencyMs: Date.now() - startedAt,
+        });
+        attempts.push({ providerId: ovhCandidate.providerId, providerSlug: ovhCandidate.providerSlug, providerModelId: altModel, status: "success", httpStatus: 200, latencyMs: Date.now() - startedAt, error: null });
+        return { ...result, providerSlug: ovhCandidate.providerSlug, providerId: ovhCandidate.providerId, providerModelId: altModel, attempts };
+      } catch (err) {
+        if (signal?.aborted) {
+          throw new ProviderError(ovhCandidate.providerSlug, "client_aborted", "Client disconnected", 499, false);
+        }
+        const pErr = err instanceof ProviderError ? err : new ProviderError(ovhCandidate.providerSlug, "unknown", (err as Error).message, 500);
+        lastError = pErr;
+        attempts.push({ providerId: ovhCandidate.providerId, providerSlug: ovhCandidate.providerSlug, providerModelId: altModel, status: "failed", httpStatus: pErr.httpStatus || null, latencyMs: Date.now() - startedAt, retryReason: pErr.code, error: pErr.message });
+        if (isHostUnreachableError(pErr)) break;
+      }
     }
   }
   const finalErr = lastError ?? new ProviderError("unknown", "no_provider", "No provider available", 503);
@@ -1007,6 +1061,68 @@ export async function* streamChat(
     }
     if (candidateFailed && !lastError?.retryable) {
       break;
+    }
+  }
+  const ovhCandidate = chain.find((c) => c.providerSlug === "ovh-kepler");
+  if (!process.env.VITEST && !started && ovhCandidate && !signal?.aborted && lastError && lastError.httpStatus !== 400 && !isHostUnreachableError(lastError)) {
+    const ovhKeyPool = await getCandidateKeyPool(ovhCandidate);
+    const ovhApiKey = ovhKeyPool[0];
+    for (const altModel of ["Qwen3.8-27B", "Qwen3.5-397B-A17B", "gpt-oss-120b"]) {
+      if (altModel === ovhCandidate.upstreamModelId) continue;
+      let omitStreamOptions = Boolean(params.omitStreamOptions);
+      for (let sAttempt = 0; sAttempt < 2; sAttempt++) {
+        const startedAt = Date.now();
+        try {
+          const adapter = await getAdapter(ovhCandidate, ovhApiKey);
+          const iterator = adapter.chatStream(
+            { ...params, model: altModel, includeUsage: !omitStreamOptions, omitStreamOptions },
+            signal,
+          )[Symbol.asyncIterator]();
+          while (true) {
+            const { value, done } = await iterator.next();
+            if (done) break;
+            if (value.type === "usage") {
+              usage = value.usage;
+              usageSource = value.usageSource;
+            }
+            if (value.type === "done") finishReason = value.finishReason;
+            if ((value.type === "delta" || value.type === "tool_call_delta" || value.type === "reasoning_delta") && !started) {
+              started = true;
+            }
+            onMeta?.(value);
+            yield value;
+          }
+          ProviderHealthMonitor.recordSuccess({
+            backendId: ovhCandidate.providerSlug,
+            provider: ovhCandidate.providerSlug,
+            latencyMs: Date.now() - startedAt,
+          });
+          attempts.push({ providerId: ovhCandidate.providerId, providerSlug: ovhCandidate.providerSlug, providerModelId: altModel, status: "success", httpStatus: 200, latencyMs: Date.now() - startedAt, error: null });
+          return { providerSlug: ovhCandidate.providerSlug, providerId: ovhCandidate.providerId, providerModelId: altModel, usage, usageSource, finishReason, attempts };
+        } catch (err) {
+          if (signal?.aborted) {
+            throw new ProviderError(ovhCandidate.providerSlug, "client_aborted", "Client disconnected", 499, false);
+          }
+          const pErr = err instanceof ProviderError ? err : new ProviderError(ovhCandidate.providerSlug, "unknown", (err as Error).message, 500);
+          const lowerMsg = (pErr.message || "").toLowerCase();
+          const isStreamOptionsReject =
+            !omitStreamOptions &&
+            pErr.httpStatus === 400 &&
+            (lowerMsg.includes("stream_options") || lowerMsg.includes("include_usage"));
+          lastError = pErr;
+          attempts.push({ providerId: ovhCandidate.providerId, providerSlug: ovhCandidate.providerSlug, providerModelId: altModel, status: "failed", httpStatus: pErr.httpStatus || null, latencyMs: Date.now() - startedAt, retryReason: pErr.code, error: pErr.message });
+          if (started) {
+            yield { type: "done", finishReason: "error" };
+            throw pErr;
+          }
+          if (isStreamOptionsReject) {
+            omitStreamOptions = true;
+            continue;
+          }
+          break;
+        }
+      }
+      if (isHostUnreachableError(lastError)) break;
     }
   }
   const finalErr = lastError ?? new ProviderError("unknown", "no_provider", "No provider available", 503);

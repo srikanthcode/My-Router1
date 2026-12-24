@@ -23,6 +23,57 @@ export interface WebModelEntry {
 
 export const MODEL_PROFILES_500: ModelSummary[] = [
   {
+    "id": "deepseek-v4.1-flash-1214-free",
+    "slug": "deepseek-v4.1-flash-1214-free",
+    "canonicalModelId": "deepseek-v4.1-flash-1214-free",
+    "name": "deepseek-v4.1-flash-1214-free",
+    "category": "coding",
+    "categoryLabel": "Coding & Agentic",
+    "description": "High-speed text, coding, reasoning, and tool-calling model routed via ProRouter with a 262.1K context window and 1M daily free tokens.",
+    "providerName": "ProRouter",
+    "providerSlug": "prorouter",
+    "type": "chat",
+    "status": "active",
+    "isFree": true,
+    "pricingStatus": "approved",
+    "pricing": {
+      "inputPerMillion": 1785,
+      "outputPerMillion": 3485,
+      "cachedInputPerMillion": 850,
+      "currency": "INR"
+    },
+    "customerPricingUsd": {
+      "inputPerMillion": 0.21,
+      "outputPerMillion": 0.41,
+      "cachedInputPerMillion": 0.1
+    },
+    "upstreamCostUsd": {
+      "inputPerMillion": 0,
+      "outputPerMillion": 0,
+      "cachedInputPerMillion": 0
+    },
+    "capabilities": {
+      "modalities": [
+        "text"
+      ],
+      "streaming": true,
+      "toolCalls": true,
+      "structuredOutputs": true,
+      "reasoning": true,
+      "vision": false,
+      "imageGeneration": false,
+      "audio": false,
+      "jsonMode": true
+    },
+    "contextWindow": 262144,
+    "maxOutputTokens": 65536,
+    "rank": 1,
+    "popularity": 10000,
+    "rating": 99,
+    "latencyMs": 160,
+    "available": true
+  },
+  {
     "id": "deepseek-v4.1-flash",
     "slug": "deepseek-v4.1-flash",
     "canonicalModelId": "deepseek-v4.1-flash",

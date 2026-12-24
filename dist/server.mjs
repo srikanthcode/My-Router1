@@ -516,7 +516,7 @@ function resolveDailyFreeEligibleId(identifier, configuredModels = DAILY_FREE_EL
   if (clean.includes("qwen-2.5-coder") || clean.includes("qwen2.5-coder") || clean.includes("deepseek-v4-pro") || clean.includes("deepseek-r1") || clean.includes("deepseek-v3")) {
     return null;
   }
-  if ((clean === "deepseek-v4.1-flash" || clean === "deepseek-v4.1-flash-1017" || clean === "deepseek-ai/deepseek-v4.1-flash-1017" || clean === "deepseek-ai/deepseek-v4.1-flash" || clean === "prorouter/deepseek-v4.1-flash") && configuredModels.some((m) => m.trim().toLowerCase() === "deepseek-v4.1-flash")) {
+  if ((clean === "deepseek-v4.1-flash" || clean === "deepseek-v4.1-flash-1214-free" || clean === "deepseek/deepseek-v4.1-flash-1214-free" || clean === "prorouter/deepseek-v4.1-flash-1214-free" || clean === "deepseek-v4.1-flash-1017" || clean === "deepseek-ai/deepseek-v4.1-flash-1017" || clean === "deepseek-ai/deepseek-v4.1-flash" || clean === "prorouter/deepseek-v4.1-flash") && configuredModels.some((m) => m.trim().toLowerCase() === "deepseek-v4.1-flash")) {
     return "deepseek-v4.1-flash";
   }
   if ((clean === "qwen3.8-27b" || clean === "qwen-3.8-27b" || clean === "qwen/qwen3.8-27b" || clean === "groq/qwen3.8-27b" || clean === "qwen3.2-27b" || clean === "qwen-3.2-27b" || clean === "qwen/qwen3.2-27b") && configuredModels.some((m) => m.trim().toLowerCase() === "qwen3.8-27b")) {
@@ -1852,7 +1852,7 @@ var emailLog = pgTable6(
 import { MongoClient } from "mongodb";
 
 // packages/database/src/seed.ts
-import { and, eq, notInArray } from "drizzle-orm";
+import { and, eq, inArray, notInArray } from "drizzle-orm";
 
 // packages/database/src/catalog-aliases.ts
 var PRICING_TIER_SEEDS = [
@@ -2384,6 +2384,40 @@ async function seedDatabase(closeAtEnd = false) {
         "Manual renewal \u2014 no automatic charge"
       ]
     },
+    // Launch promotional pass (30-day ₹1 deepseek-v4.1-flash-1214-free access; inactive in public /plans table)
+    {
+      slug: "deepseek-launch-1",
+      name: "deepseek-v4.1-flash-1214-free Launch Pass",
+      tagline: "ProRouter Launch Offer \u2014 \u20B91 for 30-day deepseek-v4.1-flash-1214-free access.",
+      pricePaise: 100,
+      period: "30 days",
+      durationDays: 30,
+      monthlyAllowancePaise: 0,
+      monthlyTokenLimit: null,
+      billingMode: "legacy_pass",
+      freeRpm: 60,
+      freeRph: 1500,
+      freeRpd: 2e4,
+      concurrency: 8,
+      queuePriority: 1,
+      sortOrder: 998,
+      active: false,
+      eligibleModels: ["deepseek-v4.1-flash-1214-free", "deepseek-v4.1-flash"],
+      fairUsePolicy: {
+        rpmLimit: 60,
+        concurrencyLimit: 8,
+        dailySoftTokenCap: 25e6,
+        maxContextTokens: 262144,
+        maxOutputTokens: 65536,
+        policySummary: "ProRouter Launch Offer: \u20B91 for 30-day unlimited monthly deepseek-v4.1-flash-1214-free access under fair-use safeguards (60 RPM, 8 concurrent streams)."
+      },
+      features: [
+        "\u20B91 one-time launch offer for 30 days",
+        "Unlimited monthly access to deepseek-v4.1-flash-1214-free under fair-use guardrails",
+        "262.1K context \xB7 Tools \xB7 Reasoning \xB7 Streaming",
+        "Manual renewal \u2014 no automatic charge"
+      ]
+    },
     // Legacy pass preserved inactive for new signups without revoking existing subscribers
     {
       slug: "pro-unlimited",
@@ -2509,6 +2543,26 @@ async function seedDatabase(closeAtEnd = false) {
       description: "Verified consolidated inference cluster (Qwen3.5-397B, GPT-OSS-120B, Llama-3.3-70B, Qwen2.5-VL-72B, DeepSeek-V4.1-Flash, Qwen3.8-27B)."
     },
     {
+      slug: "tokenrouter",
+      name: "TokenRouter",
+      endpointUrl: process.env.PROVIDER_TOKENROUTER_BASE_URL || "https://api.tokenrouter.com/v1",
+      adapterType: "openai",
+      priority: isVitest ? 61 : 1,
+      region: "global",
+      capabilities: ["chat", "tool_calls", "reasoning", "structured"],
+      description: "Verified DeepSeek V4.1 Flash gateway (deepseek/deepseek-v4.1-flash-1214-free)."
+    },
+    {
+      slug: "100milionseek",
+      name: "100MilionSeek",
+      endpointUrl: process.env.PROVIDER_100MILIONSEEK_BASE_URL || "https://100milionseek.top/v1",
+      adapterType: "openai",
+      priority: isVitest ? 62 : 2,
+      region: "global",
+      capabilities: ["chat", "tool_calls", "reasoning", "structured"],
+      description: "Verified DeepSeek V4.1 Flash free gateway (deepseek-v4.1-flash-free)."
+    },
+    {
       slug: "cantrustai",
       name: "CantrustAI Free Pool",
       endpointUrl: process.env.PROVIDER_CANTRUST_BASE_URL || "https://api.cantrustai.xyz/v1",
@@ -2603,9 +2657,11 @@ async function seedDatabase(closeAtEnd = false) {
       updatedAt: /* @__PURE__ */ new Date()
     }).where(eq(providers.id, freemodelsRow.id));
   }
-  const activeSlugs = process.env.VITEST ? ["ovh-kepler", "cantrustai", "blockrun", "aihorde", "prorouter-gateway", "freemodels", "requesty", "groq", "openrouter", "nabh", "openai"] : ["ovh-kepler", "cantrustai", "blockrun", "aihorde"];
+  const activeSlugs = process.env.VITEST ? ["tokenrouter", "100milionseek", "ovh-kepler", "cantrustai", "blockrun", "aihorde", "prorouter-gateway", "freemodels", "requesty", "groq", "openrouter", "nabh", "openai"] : ["tokenrouter", "100milionseek", "ovh-kepler", "cantrustai", "blockrun", "aihorde"];
   for (const slug2 of activeSlugs) {
-    await db2.update(providers).set({ status: "active" }).where(and(eq(providers.slug, slug2), eq(providers.status, "unknown")));
+    await db2.update(providers).set({ status: "active" }).where(
+      process.env.VITEST ? and(eq(providers.slug, slug2), eq(providers.status, "unknown")) : and(eq(providers.slug, slug2), inArray(providers.status, ["unknown", "degraded"]))
+    );
   }
   if (!process.env.VITEST) {
     for (const deadSlug of ["groq", "nabh", "requesty", "openrouter", "freemodels"]) {
@@ -2618,6 +2674,10 @@ async function seedDatabase(closeAtEnd = false) {
   const splitKeys = (raw) => raw ? raw.split(/[\s,;\n]+/).map((k) => k.trim()).filter(Boolean) : [];
   const envPoolsFor = {
     aihorde: splitKeys(process.env.PROVIDER_AIHORDE_API_KEY || "0000000000"),
+    tokenrouter: splitKeys(process.env.PROVIDER_TOKENROUTER_API_KEY),
+    "100milionseek": splitKeys(process.env.PROVIDER_100MILIONSEEK_API_KEY),
+    cantrustai: splitKeys(process.env.PROVIDER_CANTRUST_API_KEY),
+    "ovh-kepler": splitKeys(process.env.PROVIDER_OVH_API_KEY),
     "prorouter-gateway": splitKeys(process.env.PROVIDER_PROROUTER_GATEWAY_API_KEY),
     requesty: splitKeys(process.env.PROVIDER_REQUESTY_API_KEY),
     openrouter: splitKeys(process.env.PROVIDER_OPENROUTER_API_KEY),
@@ -3337,6 +3397,29 @@ async function seedDatabase(closeAtEnd = false) {
   }
   const verifiedModelSpecs = [
     {
+      slug: "deepseek-v4.1-flash-1214-free",
+      canonicalId: "deepseek/deepseek-v4.1-flash-1214-free",
+      name: "deepseek-v4.1-flash-1214-free",
+      description: "deepseek-v4.1-flash-1214-free is a fast, tool-capable text model with a 262.1K context window, native reasoning, and streaming support.",
+      isFree: true,
+      contextWindow: 262144,
+      maxOutputTokens: 65536,
+      input: 1760,
+      output: 3520,
+      toolCalls: true,
+      reasoning: true,
+      vision: false,
+      structured: true,
+      rank: 1,
+      popularity: 99,
+      links: [
+        { provider: "tokenrouter", providerModelId: "deepseek/deepseek-v4.1-flash-1214-free", priority: 1 },
+        { provider: "100milionseek", providerModelId: "deepseek-v4.1-flash-free", priority: 2 },
+        { provider: "cantrustai", providerModelId: "deepseek/deepseek-v4.1-flash", priority: 3 },
+        { provider: "ovh-kepler", providerModelId: "DeepSeek-V4.1-Flash-1017", priority: 5 }
+      ]
+    },
+    {
       slug: "deepseek-v4.1-flash",
       canonicalId: "deepseek-ai/DeepSeek-V4.1-Flash-1017",
       name: "DeepSeek V4.1 Flash",
@@ -3353,7 +3436,9 @@ async function seedDatabase(closeAtEnd = false) {
       rank: 1,
       popularity: 98,
       links: [
-        { provider: "cantrustai", providerModelId: "deepseek/deepseek-v4.1-flash", priority: 2 },
+        { provider: "tokenrouter", providerModelId: "deepseek/deepseek-v4.1-flash-1214-free", priority: 1 },
+        { provider: "100milionseek", providerModelId: "deepseek-v4.1-flash-free", priority: 2 },
+        { provider: "cantrustai", providerModelId: "deepseek/deepseek-v4.1-flash", priority: 3 },
         { provider: "ovh-kepler", providerModelId: "DeepSeek-V4.1-Flash-1017", priority: 5 },
         { provider: "prorouter-gateway", providerModelId: "deepseek-ai/DeepSeek-V4.1-Flash-1017", priority: 10 }
       ]
@@ -3395,7 +3480,10 @@ async function seedDatabase(closeAtEnd = false) {
       structured: true,
       rank: 3,
       popularity: 88,
-      links: [{ provider: "cantrustai", providerModelId: "z-ai/glm-5.3-flash", priority: 2 }]
+      links: [
+        { provider: "cantrustai", providerModelId: "z-ai/glm-5.3-flash", priority: 2 },
+        { provider: "ovh-kepler", providerModelId: "Qwen3.8-27B", priority: 25 }
+      ]
     },
     {
       slug: "gpt-oss-20b",
@@ -3455,7 +3543,10 @@ async function seedDatabase(closeAtEnd = false) {
       structured: true,
       rank: 6,
       popularity: 84,
-      links: [{ provider: "cantrustai", providerModelId: "anthropic/claude-haiku-5.5", priority: 2 }]
+      links: [
+        { provider: "cantrustai", providerModelId: "anthropic/claude-haiku-5.5", priority: 2 },
+        { provider: "ovh-kepler", providerModelId: "Qwen3.5-397B-A17B", priority: 25 }
+      ]
     },
     {
       slug: "gpt-6-luna",
@@ -3473,7 +3564,10 @@ async function seedDatabase(closeAtEnd = false) {
       structured: true,
       rank: 7,
       popularity: 80,
-      links: [{ provider: "cantrustai", providerModelId: "openai/gpt-6-luna", priority: 2 }]
+      links: [
+        { provider: "cantrustai", providerModelId: "openai/gpt-6-luna", priority: 2 },
+        { provider: "ovh-kepler", providerModelId: "gpt-oss-120b", priority: 25 }
+      ]
     },
     {
       slug: "mimo-v2.6-flash",
@@ -3491,7 +3585,10 @@ async function seedDatabase(closeAtEnd = false) {
       structured: true,
       rank: 8,
       popularity: 78,
-      links: [{ provider: "cantrustai", providerModelId: "xiaomi/mimo-v2.6-flash", priority: 2 }]
+      links: [
+        { provider: "cantrustai", providerModelId: "xiaomi/mimo-v2.6-flash", priority: 2 },
+        { provider: "ovh-kepler", providerModelId: "Qwen3.8-27B", priority: 25 }
+      ]
     },
     {
       slug: "qwen3.6-27b",
@@ -3618,7 +3715,7 @@ async function seedDatabase(closeAtEnd = false) {
       });
     }
   }
-  await db2.update(models).set({ status: "disabled" }).where(notInArray(models.slug, [...VERIFIED_CATALOG_MODELS]));
+  await db2.update(models).set({ status: "disabled" }).where(notInArray(models.slug, [...VERIFIED_CATALOG_MODELS, "deepseek-v4.1-flash-1214-free"]));
   await db2.delete(modelAliases);
   console.log(`[prorouter] Verified catalog ready: ${verifiedModelSpecs.length} models; ${VERIFIED_CATALOG_MODELS.length} public.`);
   await db2.insert(astraCampaigns).values({
@@ -6302,7 +6399,7 @@ async function releaseDailyFreeTokens(params) {
 }
 
 // apps/api/src/lib/subscription.ts
-var LEGACY_UNLIMITED_SLUGS = /* @__PURE__ */ new Set(["pro-unlimited", "ultra"]);
+var LEGACY_UNLIMITED_SLUGS = /* @__PURE__ */ new Set(["pro-unlimited", "ultra", "deepseek-launch-1"]);
 function parseModelList(raw, fallback) {
   const parsed = Array.isArray(raw) ? raw.map((m) => String(m).trim().toLowerCase()).filter(Boolean) : typeof raw === "string" ? raw.split(",").map((m) => m.trim().toLowerCase()).filter(Boolean) : [];
   return parsed.length > 0 ? parsed : [...fallback];
@@ -6818,8 +6915,15 @@ async function createProCheckoutOrder(params) {
   const requestedSlug = (params.planSlug || "text-combo-4").trim().toLowerCase();
   const planRows = await db2.select().from(plans).where(eq7(plans.slug, requestedSlug));
   const plan = planRows[0];
-  if (!plan || !plan.active) {
+  const isLaunchOfferPlan = requestedSlug === "deepseek-launch-1";
+  if (!plan || !plan.active && !isLaunchOfferPlan) {
     throw new ApiError("not_found", `Subscription plan '${requestedSlug}' not found or unavailable.`);
+  }
+  if (isLaunchOfferPlan) {
+    const activeSub = await getActiveSubscriptionState(params.userId);
+    if (activeSub.hasSubscription && activeSub.planSlug === "deepseek-launch-1") {
+      throw new ApiError("invalid_request", "Your \u20B91 DeepSeek V4.1 Flash Launch Pass is already active for this month.");
+    }
   }
   if (plan.isCustom) {
     throw new ApiError("invalid_request", "Business plan uses custom invoicing. Submit a Business inquiry instead.");
@@ -8049,7 +8153,61 @@ var VERIFIED_BACKEND_MODELS = {
     supportsVision: false,
     supportsReasoning: false
   },
-  // ── Consolidated Verified Working Backends: CantrustAI Free Pool ──
+  // ── Consolidated Verified Working Backends: TokenRouter, 100MilionSeek & CantrustAI Free Pools ──
+  "tokenrouter/deepseek/deepseek-v4.1-flash-1214-free": {
+    id: "tokenrouter/deepseek/deepseek-v4.1-flash-1214-free",
+    name: "DeepSeek V4.1 Flash 1214 Free (TokenRouter)",
+    provider: "tokenrouter",
+    upstreamModelId: "deepseek/deepseek-v4.1-flash-1214-free",
+    tier: "powerful",
+    contextWindow: 262144,
+    maxOutputTokens: 65536,
+    capabilities: makeCaps({
+      reasoning: "supported",
+      deep_reasoning: "supported",
+      coding: "supported",
+      agentic_coding: "supported",
+      tool_calling: "supported",
+      function_calling: "supported",
+      long_context: "supported",
+      low_latency: "supported"
+    }),
+    verified: true,
+    healthStatus: "active",
+    isFree: true,
+    costPaisePerMillion: { input: 0, output: 0 },
+    supportsNativeTools: true,
+    supportsStreamingTools: true,
+    supportsVision: false,
+    supportsReasoning: true
+  },
+  "100milionseek/deepseek-v4.1-flash-free": {
+    id: "100milionseek/deepseek-v4.1-flash-free",
+    name: "DeepSeek V4.1 Flash Free (100MilionSeek)",
+    provider: "100milionseek",
+    upstreamModelId: "deepseek-v4.1-flash-free",
+    tier: "powerful",
+    contextWindow: 198e3,
+    maxOutputTokens: 65536,
+    capabilities: makeCaps({
+      reasoning: "supported",
+      deep_reasoning: "supported",
+      coding: "supported",
+      agentic_coding: "supported",
+      tool_calling: "supported",
+      function_calling: "supported",
+      long_context: "supported",
+      low_latency: "supported"
+    }),
+    verified: true,
+    healthStatus: "active",
+    isFree: true,
+    costPaisePerMillion: { input: 0, output: 0 },
+    supportsNativeTools: true,
+    supportsStreamingTools: true,
+    supportsVision: false,
+    supportsReasoning: true
+  },
   "cantrustai/deepseek/deepseek-v4.1-flash": {
     id: "cantrustai/deepseek/deepseek-v4.1-flash",
     name: "DeepSeek V4.1 Flash (CantrustAI)",
@@ -8892,6 +9050,43 @@ var BackendModelRegistry = class {
 // packages/routing/src/model-alias-registry.ts
 var CURATED_MODELS = [
   {
+    slug: "deepseek-v4.1-flash-1214-free",
+    name: "deepseek-v4.1-flash-1214-free",
+    displayName: "deepseek-v4.1-flash-1214-free",
+    family: "DeepSeek",
+    category: "coding",
+    categoryLabel: "Coding & Agentic",
+    description: "Fast text, coding, reasoning, and tool-calling model with a 262.1K context window and 1,000,000 daily free tokens.",
+    contextWindow: 262144,
+    maxOutputTokens: 65536,
+    backendTarget: "tokenrouter/deepseek/deepseek-v4.1-flash-1214-free",
+    fallbackChain: [
+      "tokenrouter/deepseek/deepseek-v4.1-flash-1214-free",
+      "100milionseek/deepseek-v4.1-flash-free",
+      "cantrustai/deepseek/deepseek-v4.1-flash",
+      "ovh-kepler/DeepSeek-V4.1-Flash-1017",
+      "ovh-kepler/Qwen3.8-27B",
+      "ovh-kepler/Qwen3.5-397B-A17B"
+    ],
+    isFree: true,
+    freeDailyTokens: 1e6,
+    aliases: [
+      "deepseek/deepseek-v4.1-flash-1214-free",
+      "prorouter/deepseek-v4.1-flash-1214-free",
+      "tokenrouter/deepseek/deepseek-v4.1-flash-1214-free"
+    ],
+    recommendedForAgents: true,
+    supportsNativeTools: true,
+    supportsStreamingTools: true,
+    supportsVision: false,
+    supportsReasoning: true,
+    pricing: {
+      inr: { prompt: 1761, completion: 3521, cachedPrompt: 880 },
+      usd: { prompt: 0.21, completion: 0.41, cachedPrompt: 0.1 },
+      freeDailyTokens: 1e6
+    }
+  },
+  {
     slug: "deepseek-v4.1-flash",
     name: "DeepSeek V4.1 Flash",
     displayName: "DeepSeek V4.1 Flash",
@@ -8901,8 +9096,10 @@ var CURATED_MODELS = [
     description: "Coding-focused DeepSeek V4.1 Flash snapshot with native tool calling, reasoning, and a 262K context window.",
     contextWindow: 262144,
     maxOutputTokens: 128e3,
-    backendTarget: "cantrustai/deepseek/deepseek-v4.1-flash",
+    backendTarget: "tokenrouter/deepseek/deepseek-v4.1-flash-1214-free",
     fallbackChain: [
+      "tokenrouter/deepseek/deepseek-v4.1-flash-1214-free",
+      "100milionseek/deepseek-v4.1-flash-free",
       "cantrustai/deepseek/deepseek-v4.1-flash",
       "ovh-kepler/DeepSeek-V4.1-Flash-1017",
       "blockrun/nvidia/nemotron-3.5-lightning",
@@ -13824,6 +14021,8 @@ var MODEL_ALIASES = {
   "pr-echo": "deepseek-v4.1-flash",
   "echo": "deepseek-v4.1-flash",
   // DeepSeek
+  "deepseek-v4.1-flash-1214-free": "deepseek-v4.1-flash-1214-free",
+  "deepseek/deepseek-v4.1-flash-1214-free": "deepseek-v4.1-flash-1214-free",
   "deepseek-v4.1-flash-1017": "deepseek-v4.1-flash-1017",
   "deepseek-ai/deepseek-v4.1-flash-1017": "deepseek-v4.1-flash-1017",
   "deepseek-ai/deepseek-v4.1-flash": "deepseek-v4.1-flash-1017",
@@ -14240,7 +14439,9 @@ var REQUIRES_API_KEY = /* @__PURE__ */ new Set([
   "openai",
   "anthropic",
   "mistral",
-  "cantrustai"
+  "cantrustai",
+  "100milionseek",
+  "tokenrouter"
 ]);
 var credentialCursor = /* @__PURE__ */ new Map();
 var pipelineKeyCooldownMap = /* @__PURE__ */ new Map();
@@ -14308,6 +14509,12 @@ async function getCandidateKeyPool(candidate) {
   } else if (candidate.providerSlug === "cantrustai") {
     const k = process.env.PROVIDER_CANTRUST_API_KEY?.trim();
     if (k) envPool = [k];
+  } else if (candidate.providerSlug === "100milionseek") {
+    const raw = process.env.PROVIDER_100MILIONSEEK_API_KEY?.trim();
+    if (raw) envPool = raw.split(/[\s,;\n]+/).map((k) => k.trim()).filter(Boolean);
+  } else if (candidate.providerSlug === "tokenrouter") {
+    const raw = process.env.PROVIDER_TOKENROUTER_API_KEY?.trim();
+    if (raw) envPool = raw.split(/[\s,;\n]+/).map((k) => k.trim()).filter(Boolean);
   } else if (ENV_KEY_MAP[candidate.providerSlug]) {
     envPool = [ENV_KEY_MAP[candidate.providerSlug]];
   }
@@ -14381,6 +14588,12 @@ async function getAdapter(candidate, apiKeyOverride) {
       apiKey = process.env.PROVIDER_BLOCKRUN_API_KEY?.trim() || apiKey;
     } else if (candidate.providerSlug === "cantrustai") {
       apiKey = process.env.PROVIDER_CANTRUST_API_KEY?.trim() || apiKey;
+    } else if (candidate.providerSlug === "100milionseek") {
+      const pool2 = (process.env.PROVIDER_100MILIONSEEK_API_KEY || "").split(/[\s,;\n]+/).map((k) => k.trim()).filter(Boolean);
+      apiKey = pool2[0] || apiKey;
+    } else if (candidate.providerSlug === "tokenrouter") {
+      const pool2 = (process.env.PROVIDER_TOKENROUTER_API_KEY || "").split(/[\s,;\n]+/).map((k) => k.trim()).filter(Boolean);
+      apiKey = pool2[0] || apiKey;
     } else if (!apiKey) {
       apiKey = ENV_KEY_MAP[candidate.providerSlug];
     }
@@ -14396,6 +14609,10 @@ async function getAdapter(candidate, apiKeyOverride) {
     endpointUrl = process.env.PROVIDER_BLOCKRUN_BASE_URL;
   } else if (candidate.providerSlug === "cantrustai" && process.env.PROVIDER_CANTRUST_BASE_URL) {
     endpointUrl = process.env.PROVIDER_CANTRUST_BASE_URL;
+  } else if (candidate.providerSlug === "100milionseek" && process.env.PROVIDER_100MILIONSEEK_BASE_URL) {
+    endpointUrl = process.env.PROVIDER_100MILIONSEEK_BASE_URL;
+  } else if (candidate.providerSlug === "tokenrouter" && process.env.PROVIDER_TOKENROUTER_BASE_URL) {
+    endpointUrl = process.env.PROVIDER_TOKENROUTER_BASE_URL;
   } else if (candidate.providerSlug === "aihorde" && process.env.PROVIDER_AIHORDE_BASE_URL) {
     endpointUrl = process.env.PROVIDER_AIHORDE_BASE_URL;
   } else if (candidate.providerSlug === "openai") {
@@ -14485,6 +14702,34 @@ async function executeChat(decision, params, signal) {
     }
     if (candidateFailed && !lastError?.retryable) {
       break;
+    }
+  }
+  const ovhCandidate = chain.find((c) => c.providerSlug === "ovh-kepler");
+  if (!process.env.VITEST && ovhCandidate && !signal?.aborted && lastError && lastError.httpStatus !== 400 && !isHostUnreachableError(lastError)) {
+    const ovhKeyPool = await getCandidateKeyPool(ovhCandidate);
+    const ovhApiKey = ovhKeyPool[0];
+    for (const altModel of ["Qwen3.8-27B", "Qwen3.5-397B-A17B", "gpt-oss-120b"]) {
+      if (altModel === ovhCandidate.upstreamModelId) continue;
+      const startedAt = Date.now();
+      try {
+        const adapter = await getAdapter(ovhCandidate, ovhApiKey);
+        const result = await adapter.chat({ ...params, model: altModel }, signal);
+        ProviderHealthMonitor.recordSuccess({
+          backendId: ovhCandidate.providerSlug,
+          provider: ovhCandidate.providerSlug,
+          latencyMs: Date.now() - startedAt
+        });
+        attempts.push({ providerId: ovhCandidate.providerId, providerSlug: ovhCandidate.providerSlug, providerModelId: altModel, status: "success", httpStatus: 200, latencyMs: Date.now() - startedAt, error: null });
+        return { ...result, providerSlug: ovhCandidate.providerSlug, providerId: ovhCandidate.providerId, providerModelId: altModel, attempts };
+      } catch (err) {
+        if (signal?.aborted) {
+          throw new ProviderError(ovhCandidate.providerSlug, "client_aborted", "Client disconnected", 499, false);
+        }
+        const pErr = err instanceof ProviderError ? err : new ProviderError(ovhCandidate.providerSlug, "unknown", err.message, 500);
+        lastError = pErr;
+        attempts.push({ providerId: ovhCandidate.providerId, providerSlug: ovhCandidate.providerSlug, providerModelId: altModel, status: "failed", httpStatus: pErr.httpStatus || null, latencyMs: Date.now() - startedAt, retryReason: pErr.code, error: pErr.message });
+        if (isHostUnreachableError(pErr)) break;
+      }
     }
   }
   const finalErr = lastError ?? new ProviderError("unknown", "no_provider", "No provider available", 503);
@@ -14590,6 +14835,65 @@ async function* streamChat(decision, params, onMeta, signal) {
     }
     if (candidateFailed && !lastError?.retryable) {
       break;
+    }
+  }
+  const ovhCandidate = chain.find((c) => c.providerSlug === "ovh-kepler");
+  if (!process.env.VITEST && !started && ovhCandidate && !signal?.aborted && lastError && lastError.httpStatus !== 400 && !isHostUnreachableError(lastError)) {
+    const ovhKeyPool = await getCandidateKeyPool(ovhCandidate);
+    const ovhApiKey = ovhKeyPool[0];
+    for (const altModel of ["Qwen3.8-27B", "Qwen3.5-397B-A17B", "gpt-oss-120b"]) {
+      if (altModel === ovhCandidate.upstreamModelId) continue;
+      let omitStreamOptions = Boolean(params.omitStreamOptions);
+      for (let sAttempt = 0; sAttempt < 2; sAttempt++) {
+        const startedAt = Date.now();
+        try {
+          const adapter = await getAdapter(ovhCandidate, ovhApiKey);
+          const iterator = adapter.chatStream(
+            { ...params, model: altModel, includeUsage: !omitStreamOptions, omitStreamOptions },
+            signal
+          )[Symbol.asyncIterator]();
+          while (true) {
+            const { value, done } = await iterator.next();
+            if (done) break;
+            if (value.type === "usage") {
+              usage = value.usage;
+              usageSource = value.usageSource;
+            }
+            if (value.type === "done") finishReason = value.finishReason;
+            if ((value.type === "delta" || value.type === "tool_call_delta" || value.type === "reasoning_delta") && !started) {
+              started = true;
+            }
+            onMeta?.(value);
+            yield value;
+          }
+          ProviderHealthMonitor.recordSuccess({
+            backendId: ovhCandidate.providerSlug,
+            provider: ovhCandidate.providerSlug,
+            latencyMs: Date.now() - startedAt
+          });
+          attempts.push({ providerId: ovhCandidate.providerId, providerSlug: ovhCandidate.providerSlug, providerModelId: altModel, status: "success", httpStatus: 200, latencyMs: Date.now() - startedAt, error: null });
+          return { providerSlug: ovhCandidate.providerSlug, providerId: ovhCandidate.providerId, providerModelId: altModel, usage, usageSource, finishReason, attempts };
+        } catch (err) {
+          if (signal?.aborted) {
+            throw new ProviderError(ovhCandidate.providerSlug, "client_aborted", "Client disconnected", 499, false);
+          }
+          const pErr = err instanceof ProviderError ? err : new ProviderError(ovhCandidate.providerSlug, "unknown", err.message, 500);
+          const lowerMsg = (pErr.message || "").toLowerCase();
+          const isStreamOptionsReject = !omitStreamOptions && pErr.httpStatus === 400 && (lowerMsg.includes("stream_options") || lowerMsg.includes("include_usage"));
+          lastError = pErr;
+          attempts.push({ providerId: ovhCandidate.providerId, providerSlug: ovhCandidate.providerSlug, providerModelId: altModel, status: "failed", httpStatus: pErr.httpStatus || null, latencyMs: Date.now() - startedAt, retryReason: pErr.code, error: pErr.message });
+          if (started) {
+            yield { type: "done", finishReason: "error" };
+            throw pErr;
+          }
+          if (isStreamOptionsReject) {
+            omitStreamOptions = true;
+            continue;
+          }
+          break;
+        }
+      }
+      if (isHostUnreachableError(lastError)) break;
     }
   }
   const finalErr = lastError ?? new ProviderError("unknown", "no_provider", "No provider available", 503);
@@ -14943,7 +15247,7 @@ async function callQwenOrchestrator(opts) {
   const fetchFn = opts.fetchImpl ?? globalThis.fetch;
   const release = await qwenSemaphore.acquire(opts.signal);
   try {
-    const maxRetries = 2;
+    const maxRetries = opts.maxRetries ?? 2;
     let lastErr = null;
     for (let attempt = 0; attempt <= maxRetries; attempt++) {
       const timeoutSignal = AbortSignal.timeout(cfg.timeoutMs);
@@ -15082,13 +15386,15 @@ async function orchestrateBeforeExecution(params) {
         content: buildUntrustedContextBlock(fitted.messages)
       }
     ];
+    const runtimeOverrides = !params.configOverrides && cfg.fallbackDirect ? { timeoutMs: Math.min(cfg.timeoutMs, 6e3) } : params.configOverrides;
     const plan = await callQwenOrchestrator({
       messages: plannerMessages,
       maxTokens: 256,
       temperature: 0.2,
       disableThinking: true,
+      maxRetries: !params.configOverrides && cfg.fallbackDirect ? 0 : void 0,
       signal: params.signal,
-      configOverrides: params.configOverrides,
+      configOverrides: runtimeOverrides,
       fetchImpl: params.fetchImpl
     });
     const guidance = plan.content.trim();
@@ -15143,6 +15449,8 @@ async function validateExecutionOutput(params) {
   try {
     const lastUser = [...params.userMessages].reverse().find((m) => m.role === "user");
     const userText = typeof lastUser?.content === "string" ? lastUser.content.slice(0, 1500) : "";
+    const cfg = getOrchestratorConfig(params.configOverrides);
+    const runtimeOverrides = !params.configOverrides && cfg.fallbackDirect ? { timeoutMs: Math.min(cfg.timeoutMs, 6e3) } : params.configOverrides;
     const res = await callQwenOrchestrator({
       messages: [
         {
@@ -15160,8 +15468,9 @@ Model (${params.executionModel}) Output: ${trimmed.slice(0, 2e3)}
       maxTokens: 96,
       temperature: 0.1,
       disableThinking: true,
+      maxRetries: !params.configOverrides && cfg.fallbackDirect ? 0 : void 0,
       signal: params.signal,
-      configOverrides: params.configOverrides,
+      configOverrides: runtimeOverrides,
       fetchImpl: params.fetchImpl
     });
     const match = res.content.match(/\{[\s\S]*\}/);
@@ -15954,7 +16263,7 @@ async function chatRoutes(app) {
           clearInterval(heartbeatTimer);
           const retryCount = await recordFailedAttempts(err);
           const aborted = abortController.signal.aborted;
-          const message = aborted ? "Client disconnected" : err instanceof ApiError ? err.message : "Upstream provider error.";
+          const message = aborted ? "Client disconnected" : err instanceof Error && err.message ? err.message : "Upstream provider error.";
           if (!aborted) {
             write({ error: { code: "provider_error", message, request_id: requestId } });
           }
@@ -16035,7 +16344,7 @@ async function chatRoutes(app) {
       } catch (err) {
         const retryCount = await recordFailedAttempts(err);
         const aborted = abortController.signal.aborted;
-        const apiErr = err instanceof ApiError ? err : new ApiError("provider_error", aborted ? "Client disconnected" : "Upstream provider error.");
+        const apiErr = err instanceof ApiError ? err : new ApiError("provider_error", aborted ? "Client disconnected" : err instanceof Error && err.message ? err.message : "Upstream provider error.");
         if (sseStarted) {
           try {
             reply.raw.write(`data: ${JSON.stringify({ error: apiErr.toBody(requestId).error })}
@@ -16619,7 +16928,7 @@ var messagesRoutes = async (app) => {
         } catch (err) {
           const retryCount = await recordFailedAttempts(err);
           const aborted = abortController.signal.aborted;
-          const message = aborted ? "Client disconnected" : err instanceof Error ? err.message : "Upstream provider error.";
+          const message = aborted ? "Client disconnected" : err instanceof Error && err.message ? err.message : "Upstream provider error.";
           await finalize({
             usage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 },
             usageSource: "none",
@@ -17027,7 +17336,7 @@ data: ${JSON.stringify(data)}
         clearInterval(heartbeatTimer);
         const retryCount = await recordFailedAttempts(err);
         const aborted = abortController.signal.aborted;
-        const message = aborted ? "Client disconnected" : err instanceof ApiError ? err.message : err instanceof Error ? err.message : "Upstream provider error.";
+        const message = aborted ? "Client disconnected" : err instanceof Error && err.message ? err.message : "Upstream provider error.";
         if (!aborted) {
           try {
             sendEvent("error", { type: "error", error: { type: "api_error", message } });
@@ -17056,7 +17365,7 @@ data: ${JSON.stringify(data)}
       if (!sseStarted && decision) {
         const retryCount = err?.attempts?.length ? Math.max(0, err.attempts.length - 1) : 0;
         const aborted = abortController.signal.aborted;
-        const message = aborted ? "Client disconnected" : err instanceof Error ? err.message : "Upstream provider error.";
+        const message = aborted ? "Client disconnected" : err instanceof Error && err.message ? err.message : "Upstream provider error.";
         await db2.update(requests).set({
           status: "error",
           httpStatus: aborted ? 499 : err instanceof ApiError ? err.status : 502,

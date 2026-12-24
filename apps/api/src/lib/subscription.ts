@@ -78,7 +78,7 @@ export interface ActiveSubscriptionInfo {
   fairUsePolicy: ProFairUsePolicy;
 }
 
-const LEGACY_UNLIMITED_SLUGS = new Set(["pro-unlimited", "ultra"]);
+const LEGACY_UNLIMITED_SLUGS = new Set(["pro-unlimited", "ultra", "deepseek-launch-1"]);
 
 function parseModelList(raw: unknown, fallback: readonly string[]): string[] {
   const parsed = Array.isArray(raw)
@@ -953,8 +953,15 @@ export async function createProCheckoutOrder(params: {
   const requestedSlug = (params.planSlug || "text-combo-4").trim().toLowerCase();
   const planRows = await db.select().from(plans).where(eq(plans.slug, requestedSlug));
   const plan = planRows[0];
-  if (!plan || !plan.active) {
+  const isLaunchOfferPlan = requestedSlug === "deepseek-launch-1";
+  if (!plan || (!plan.active && !isLaunchOfferPlan)) {
     throw new ApiError("not_found", `Subscription plan '${requestedSlug}' not found or unavailable.`);
+  }
+  if (isLaunchOfferPlan) {
+    const activeSub = await getActiveSubscriptionState(params.userId);
+    if (activeSub.hasSubscription && activeSub.planSlug === "deepseek-launch-1") {
+      throw new ApiError("invalid_request", "Your ₹1 DeepSeek V4.1 Flash Launch Pass is already active for this month.");
+    }
   }
   if (plan.isCustom) {
     throw new ApiError("invalid_request", "Business plan uses custom invoicing. Submit a Business inquiry instead.");

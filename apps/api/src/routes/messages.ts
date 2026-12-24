@@ -433,7 +433,7 @@ export const messagesRoutes: FastifyPluginAsync = async (app) => {
               lastUsedAt: new Date(),
             })
             .where(eq(apiKeys.id, auth.apiKey.id))
-            .catch(() => {});
+            .catch(() => { });
         }
 
         if (params.errorCode) {
@@ -494,7 +494,7 @@ export const messagesRoutes: FastifyPluginAsync = async (app) => {
         } catch (err) {
           const retryCount = await recordFailedAttempts(err);
           const aborted = abortController.signal.aborted;
-          const message = aborted ? "Client disconnected" : err instanceof Error ? err.message : "Upstream provider error.";
+          const message = aborted ? "Client disconnected" : err instanceof Error && err.message ? err.message : "Upstream provider error.";
           await finalize({
             usage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 },
             usageSource: "none",
@@ -506,7 +506,7 @@ export const messagesRoutes: FastifyPluginAsync = async (app) => {
             errorMessage: message,
             httpStatus: aborted ? 499 : 502,
             status: "error",
-          }).catch(() => {});
+          }).catch(() => { });
           throw err instanceof ApiError ? err : new ApiError("provider_unavailable", message);
         }
         for (const [i, a] of result.attempts.entries()) {
@@ -936,11 +936,9 @@ export const messagesRoutes: FastifyPluginAsync = async (app) => {
         const aborted = abortController.signal.aborted;
         const message = aborted
           ? "Client disconnected"
-          : err instanceof ApiError
+          : err instanceof Error && err.message
             ? err.message
-            : err instanceof Error
-              ? err.message
-              : "Upstream provider error.";
+            : "Upstream provider error.";
         if (!aborted) {
           try {
             sendEvent("error", { type: "error", error: { type: "api_error", message } });
@@ -959,7 +957,7 @@ export const messagesRoutes: FastifyPluginAsync = async (app) => {
           errorMessage: message,
           httpStatus: aborted ? 499 : 502,
           status: "error",
-        }).catch(() => {});
+        }).catch(() => { });
         try {
           res.end();
         } catch {
@@ -972,7 +970,7 @@ export const messagesRoutes: FastifyPluginAsync = async (app) => {
           ? Math.max(0, (err as { attempts: unknown[] }).attempts.length - 1)
           : 0;
         const aborted = abortController.signal.aborted;
-        const message = aborted ? "Client disconnected" : err instanceof Error ? err.message : "Upstream provider error.";
+        const message = aborted ? "Client disconnected" : err instanceof Error && err.message ? err.message : "Upstream provider error.";
         await db.update(requests).set({
           status: "error",
           httpStatus: aborted ? 499 : err instanceof ApiError ? err.status : 502,

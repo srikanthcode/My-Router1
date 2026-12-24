@@ -735,6 +735,63 @@ function SubscriptionsContent() {
         </Card>
       )}
 
+      {(!sub?.hasSubscription || sub?.planSlug === "free" || requestedPlan === "deepseek-launch-1") && sub?.planSlug !== "deepseek-launch-1" && (
+        <Card className="flex flex-wrap items-center justify-between gap-4 border-accent/40 bg-panel p-4 text-xs shadow-sm">
+          <div className="space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <Badge tone="accent">Launch Offer</Badge>
+              <span className="text-sm font-semibold text-fg">
+                deepseek-v4.1-flash-1214-free — ₹1 for this month
+              </span>
+            </div>
+            <p className="max-w-2xl text-mut">
+              Activate 30-day unlimited monthly access to <span className="font-mono text-fg">deepseek-v4.1-flash-1214-free</span>{" "}
+              (262.1K context, tool calling, reasoning, streaming) for a one-time ₹1 Razorpay payment under standard fair-use guardrails (60 RPM, 8 concurrent streams).
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {currency === "USD" ? (
+              <Button size="sm" onClick={() => setCurrency("INR")}>
+                Switch to INR to Claim ₹1 Offer
+              </Button>
+            ) : (
+              <Button
+                size="sm"
+                loading={busyPlanSlug === "deepseek-launch-1"}
+                disabled={Boolean(busyPlanSlug) || blockingSubPayment}
+                onClick={() =>
+                  void checkoutPlan({
+                    id: "deepseek-launch-1",
+                    slug: "deepseek-launch-1",
+                    name: "deepseek-v4.1-flash-1214-free Launch Pass",
+                    tagline: "30-day monthly access to deepseek-v4.1-flash-1214-free for ₹1.",
+                    pricePaise: 100,
+                    currency: "INR",
+                    priceFormatted: "₹1",
+                    period: "30 days",
+                    durationDays: 30,
+                    billingMode: "legacy_pass",
+                    features: [
+                      "30-day deepseek-v4.1-flash-1214-free access",
+                      "262.1K context · Tools · Reasoning · Stream",
+                    ],
+                    freeRpm: 60,
+                    freeRph: 1500,
+                    freeRpd: 20000,
+                    concurrency: 8,
+                    queuePriority: 1,
+                    sortOrder: 998,
+                    eligibleModels: ["deepseek-v4.1-flash-1214-free", "deepseek-v4.1-flash"],
+                  })
+                }
+              >
+                Pay ₹1 & Unlock Now
+              </Button>
+            )}
+          </div>
+        </Card>
+      )}
+
       {isLegacyPassBookmark && (
         <Card className="flex flex-wrap items-center justify-between gap-3 border-accent/40 bg-accent/5 p-4 text-xs text-fg">
           <div>

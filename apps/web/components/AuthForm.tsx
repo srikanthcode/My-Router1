@@ -72,7 +72,16 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
       } catch {
         /* ignore */
       }
-      router.push("/dashboard");
+      let nextTarget = "/dashboard";
+      try {
+        const rawNext = new URLSearchParams(window.location.search).get("next") || "";
+        if (rawNext.startsWith("/") && !rawNext.startsWith("//")) {
+          nextTarget = rawNext;
+        }
+      } catch {
+        /* ignore */
+      }
+      router.push(nextTarget);
       router.refresh();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Something went wrong. Please try again.");

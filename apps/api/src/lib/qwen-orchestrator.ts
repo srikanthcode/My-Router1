@@ -299,6 +299,7 @@ export interface QwenChatCallOptions {
   maxTokens?: number;
   temperature?: number;
   disableThinking?: boolean;
+  maxRetries?: number;
   signal?: AbortSignal;
   configOverrides?: Partial<QwenOrchestratorConfig>;
   fetchImpl?: typeof globalThis.fetch;
@@ -328,7 +329,7 @@ export async function callQwenOrchestrator(opts: QwenChatCallOptions): Promise<Q
   const release = await qwenSemaphore.acquire(opts.signal);
 
   try {
-    const maxRetries = 2;
+    const maxRetries = opts.maxRetries ?? 2;
     let lastErr: Error | null = null;
 
     for (let attempt = 0; attempt <= maxRetries; attempt++) {
@@ -506,13 +507,19 @@ export async function orchestrateBeforeExecution(params: {
       },
     ];
 
+    const runtimeOverrides: Partial<QwenOrchestratorConfig> | undefined =
+      !params.configOverrides && cfg.fallbackDirect
+        ? { timeoutMs: Math.min(cfg.timeoutMs, 6_000) }
+        : params.configOverrides;
+
     const plan = await callQwenOrchestrator({
       messages: plannerMessages,
       maxTokens: 256,
       temperature: 0.2,
       disableThinking: true,
+      maxRetries: !params.configOverrides && cfg.fallbackDirect ? 0 : undefined,
       signal: params.signal,
-      configOverrides: params.configOverrides,
+      configOverrides: runtimeOverrides,
       fetchImpl: params.fetchImpl,
     });
 
@@ -584,6 +591,12 @@ export async function validateExecutionOutput(params: {
     const lastUser = [...params.userMessages].reverse().find((m) => m.role === "user");
     const userText = typeof lastUser?.content === "string" ? lastUser.content.slice(0, 1500) : "";
 
+    const cfg = getOrchestratorConfig(params.configOverrides);
+    const runtimeOverrides: Partial<QwenOrchestratorConfig> | undefined =
+      !params.configOverrides && cfg.fallbackDirect
+        ? { timeoutMs: Math.min(cfg.timeoutMs, 6_000) }
+        : params.configOverrides;
+
     const res = await callQwenOrchestrator({
       messages: [
         {
@@ -599,8 +612,9 @@ export async function validateExecutionOutput(params: {
       maxTokens: 96,
       temperature: 0.1,
       disableThinking: true,
+      maxRetries: !params.configOverrides && cfg.fallbackDirect ? 0 : undefined,
       signal: params.signal,
-      configOverrides: params.configOverrides,
+      configOverrides: runtimeOverrides,
       fetchImpl: params.fetchImpl,
     });
 

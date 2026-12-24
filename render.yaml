@@ -56,6 +56,34 @@ services:
         sync: false
       - key: ANTHROPIC_API_KEY
         sync: false
+      - key: PROVIDER_OVH_BASE_URL
+        value: https://oai.endpoints.kepler.ai.cloud.ovh.net/v1
+      - key: PROVIDER_CANTRUST_BASE_URL
+        value: https://api.cantrustai.xyz/v1
+      - key: PROVIDER_CANTRUST_API_KEY
+        sync: false
+      - key: PROVIDER_100MILIONSEEK_BASE_URL
+        value: https://100milionseek.top/v1
+      - key: PROVIDER_100MILIONSEEK_API_KEY
+        sync: false
+      - key: PROVIDER_TOKENROUTER_BASE_URL
+        value: https://api.tokenrouter.com/v1
+      - key: PROVIDER_TOKENROUTER_API_KEY
+        sync: false
+      - key: QWEN_ORCHESTRATOR_ENABLED
+        value: "true"
+      - key: QWEN_ORCHESTRATOR_BASE_URL
+        value: https://cheapllm.shop/v1
+      - key: QWEN_ORCHESTRATOR_API_KEY
+        sync: false
+      - key: QWEN_ORCHESTRATOR_MODEL
+        value: qwen4-35b-a3b
+      - key: QWEN_ORCHESTRATOR_MODE
+        value: hybrid
+      - key: QWEN_ORCHESTRATOR_TIMEOUT
+        value: "8000"
+      - key: QWEN_ORCHESTRATOR_FALLBACK_DIRECT
+        value: "true"
 
   # Unattended webhook-free Razorpay recovery scheduler (runs even when web service is idle)
   - type: cron

@@ -48,6 +48,44 @@ export interface CuratedModelEntry {
 
 export const CURATED_MODELS: CuratedModelEntry[] = [
   {
+    slug: "deepseek-v4.1-flash-1214-free",
+    name: "deepseek-v4.1-flash-1214-free",
+    displayName: "deepseek-v4.1-flash-1214-free",
+    family: "DeepSeek",
+    category: "coding",
+    categoryLabel: "Coding & Agentic",
+    description:
+      "Fast text, coding, reasoning, and tool-calling model with a 262.1K context window and 1,000,000 daily free tokens.",
+    contextWindow: 262144,
+    maxOutputTokens: 65536,
+    backendTarget: "tokenrouter/deepseek/deepseek-v4.1-flash-1214-free",
+    fallbackChain: [
+      "tokenrouter/deepseek/deepseek-v4.1-flash-1214-free",
+      "100milionseek/deepseek-v4.1-flash-free",
+      "cantrustai/deepseek/deepseek-v4.1-flash",
+      "ovh-kepler/DeepSeek-V4.1-Flash-1017",
+      "ovh-kepler/Qwen3.8-27B",
+      "ovh-kepler/Qwen3.5-397B-A17B",
+    ],
+    isFree: true,
+    freeDailyTokens: 1_000_000,
+    aliases: [
+      "deepseek/deepseek-v4.1-flash-1214-free",
+      "prorouter/deepseek-v4.1-flash-1214-free",
+      "tokenrouter/deepseek/deepseek-v4.1-flash-1214-free",
+    ],
+    recommendedForAgents: true,
+    supportsNativeTools: true,
+    supportsStreamingTools: true,
+    supportsVision: false,
+    supportsReasoning: true,
+    pricing: {
+      inr: { prompt: 1761, completion: 3521, cachedPrompt: 880 },
+      usd: { prompt: 0.21, completion: 0.41, cachedPrompt: 0.1 },
+      freeDailyTokens: 1_000_000,
+    },
+  },
+  {
     slug: "deepseek-v4.1-flash",
     name: "DeepSeek V4.1 Flash",
     displayName: "DeepSeek V4.1 Flash",
@@ -58,8 +96,10 @@ export const CURATED_MODELS: CuratedModelEntry[] = [
       "Coding-focused DeepSeek V4.1 Flash snapshot with native tool calling, reasoning, and a 262K context window.",
     contextWindow: 262144,
     maxOutputTokens: 128000,
-    backendTarget: "cantrustai/deepseek/deepseek-v4.1-flash",
+    backendTarget: "tokenrouter/deepseek/deepseek-v4.1-flash-1214-free",
     fallbackChain: [
+      "tokenrouter/deepseek/deepseek-v4.1-flash-1214-free",
+      "100milionseek/deepseek-v4.1-flash-free",
       "cantrustai/deepseek/deepseek-v4.1-flash",
       "ovh-kepler/DeepSeek-V4.1-Flash-1017",
       "blockrun/nvidia/nemotron-3.5-lightning",

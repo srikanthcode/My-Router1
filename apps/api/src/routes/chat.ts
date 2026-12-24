@@ -924,7 +924,7 @@ export async function chatRoutes(app: FastifyInstance) {
           const aborted = abortController.signal.aborted;
           const message = aborted
             ? "Client disconnected"
-            : err instanceof ApiError
+            : err instanceof Error && err.message
               ? err.message
               : "Upstream provider error.";
           if (!aborted) {
@@ -1012,7 +1012,7 @@ export async function chatRoutes(app: FastifyInstance) {
         const aborted = abortController.signal.aborted;
         const apiErr = err instanceof ApiError
           ? err
-          : new ApiError("provider_error", aborted ? "Client disconnected" : "Upstream provider error.");
+          : new ApiError("provider_error", aborted ? "Client disconnected" : (err instanceof Error && err.message ? err.message : "Upstream provider error."));
         if (sseStarted) {
           try {
             reply.raw.write(`data: ${JSON.stringify({ error: apiErr.toBody(requestId).error })}\n\n`);

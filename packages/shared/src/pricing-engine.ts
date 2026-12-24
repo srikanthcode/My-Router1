@@ -237,6 +237,8 @@ export type PromotionalCanonicalModel = DailyFreeEligibleModel;
 
 export const PROMOTIONAL_48H_MODELS = new Set<string>([
   "deepseek-v4.1-flash",
+  "deepseek-v4.1-flash-1214-free",
+  "deepseek/deepseek-v4.1-flash-1214-free",
   "deepseek-v4.1-flash-1017",
   "qwen3.8-27b",
   "qwen/qwen3.8-27b",
@@ -281,6 +283,9 @@ export function resolveDailyFreeEligibleId(
   if (
     (
       clean === "deepseek-v4.1-flash" ||
+      clean === "deepseek-v4.1-flash-1214-free" ||
+      clean === "deepseek/deepseek-v4.1-flash-1214-free" ||
+      clean === "prorouter/deepseek-v4.1-flash-1214-free" ||
       clean === "deepseek-v4.1-flash-1017" ||
       clean === "deepseek-ai/deepseek-v4.1-flash-1017" ||
       clean === "deepseek-ai/deepseek-v4.1-flash" ||

@@ -312,7 +312,7 @@ export default function ChatPage() {
     }
     return cats;
   }, [filteredModels]);
-  const [model, setModel] = useState("deepseek-v4.1-flash");
+  const [model, setModel] = useState("deepseek-v4.1-flash-1214-free");
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState("");
   const [streaming, setStreaming] = useState(false);
@@ -552,7 +552,11 @@ export default function ChatPage() {
 
         if (!res.ok || !res.body) {
           const json = await res.json().catch(() => null);
-          const message = json?.error?.message ?? `Request failed with status ${res.status}`;
+          const rawMsg = json?.error?.message ?? `Request failed with status ${res.status}`;
+          const message =
+            res.status === 401
+              ? "Please sign in or enter a ProRouter API key in the right panel to chat."
+              : rawMsg;
           if (res.status === 402 || json?.error?.code === "free_playground_limit_reached") {
             setShowUpgradeModal(true);
           }
@@ -680,7 +684,7 @@ export default function ChatPage() {
         setStreaming(false);
       }
     },
-    [apiKey, freeUsed, input, isPayAsYouGo, messages, selectedModelMeta, streaming, toast]
+    [apiKey, executionMode, freeUsed, input, isPayAsYouGo, messages, orchestratorEnabled, selectedModelMeta, streaming, toast]
   );
 
   const curlSnippet = useMemo(() => {
@@ -876,13 +880,14 @@ export default function ChatPage() {
                       </div>
                       <div className="flex flex-wrap justify-center gap-1.5">
                         {[
-                          { name: "DeepSeek V4.1 Flash", slug: "deepseek-v4.1-flash" },
-                          { name: "Qwen3.8-27B", slug: "qwen3.8-27b" },
-                          { name: "Claude Sonnet", slug: "claude-sonnet" },
-                          { name: "GPT-4o", slug: "gpt-4o" },
-                          { name: "Kimi K2.7 Code", slug: "kimi-k2.7-code" },
-                          { name: "Qwen 2.5 Coder", slug: "qwen-2.5-coder-32b-instruct" },
-                          { name: "Llama 3.3 70B", slug: "meta-llama/llama-3.3-70b-instruct" },
+                          { name: "deepseek-v4.1-flash-1214-free", slug: "deepseek-v4.1-flash-1214-free" },
+                          { name: "Qwen3.8 27B", slug: "qwen3.8-27b" },
+                          { name: "GLM-5.3 Flash", slug: "glm-5.3-flash" },
+                          { name: "GPT-OSS 20B", slug: "gpt-oss-20b" },
+                          { name: "GPT-OSS 120B", slug: "gpt-oss-120b" },
+                          { name: "Claude Haiku 5.5", slug: "claude-haiku-5.5" },
+                          { name: "Qwen3.6 27B", slug: "qwen3.6-27b" },
+                          { name: "Mistral Small 3.2", slug: "mistral-small-3.2" },
                         ].map((item) => (
                           <button
                             key={item.slug}
@@ -963,10 +968,18 @@ export default function ChatPage() {
 
             {/* Error Banner */}
             {error && (
-              <div className="mx-2.5 mb-2 flex items-center justify-between rounded-md border border-bad/30 bg-bad/10 px-2.5 py-1 text-[11px] text-bad">
-                <div className="flex items-center gap-1.5">
+              <div className="mx-2.5 mb-2 flex items-center justify-between gap-2 rounded-md border border-bad/30 bg-bad/10 px-2.5 py-1.5 text-[11px] text-bad">
+                <div className="flex flex-wrap items-center gap-1.5">
                   <Info className="size-3 shrink-0" />
                   <span>{error}</span>
+                  {error.toLowerCase().includes("sign in") && (
+                    <Link
+                      href="/login"
+                      className="ml-1 inline-flex items-center rounded border border-bad/40 bg-bad/15 px-1.5 py-0.5 text-[10px] font-semibold text-fg hover:bg-bad/25"
+                    >
+                      Sign in
+                    </Link>
+                  )}
                 </div>
                 <button
                   onClick={() => setError(null)}
