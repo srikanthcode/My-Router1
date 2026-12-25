@@ -39020,6 +39020,15 @@ async function chatRoutes(app) {
             reply.raw.write(`data: ${JSON.stringify({ error: apiErr.toBody(requestId).error })}
 
 `);
+            reply.raw.write(`data: ${JSON.stringify({
+              id: `chatcmpl-${requestId}`,
+              object: "chat.completion.chunk",
+              created: Math.floor(Date.now() / 1e3),
+              model: body.model || slug2,
+              choices: [{ index: 0, delta: {}, finish_reason: "stop" }]
+            })}
+
+`);
             reply.raw.write("data: [DONE]\n\n");
             reply.raw.end();
           } catch {

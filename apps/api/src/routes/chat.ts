@@ -1016,6 +1016,13 @@ export async function chatRoutes(app: FastifyInstance) {
         if (sseStarted) {
           try {
             reply.raw.write(`data: ${JSON.stringify({ error: apiErr.toBody(requestId).error })}\n\n`);
+            reply.raw.write(`data: ${JSON.stringify({
+              id: `chatcmpl-${requestId}`,
+              object: "chat.completion.chunk",
+              created: Math.floor(Date.now() / 1000),
+              model: body.model || slug,
+              choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
+            })}\n\n`);
             reply.raw.write("data: [DONE]\n\n");
             reply.raw.end();
           } catch {
