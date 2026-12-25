@@ -400,6 +400,7 @@ export async function seedDatabase(closeAtEnd = false): Promise<void> {
         },
         features: [
           `₹${TEXT_COMBO_4_PRICE_PAISE / 100}/month · ₹${TEXT_COMBO_4_ALLOWANCE_PAISE / 100} included metered usage allowance`,
+          "4 verified text models: DeepSeek V4.1 Flash, Qwen3.8 27B, GLM-5.3 Flash, GPT-OSS 20B",
           "4 ProRouter models: Atlas Chat, Axiom Reasoner, Forge Coder, Bolt Flash",
           "Unified API, API key management, streaming where supported",
           "Coding assistance, Playground and usage analytics",
@@ -433,6 +434,7 @@ export async function seedDatabase(closeAtEnd = false): Promise<void> {
         features: [
           `₹${TEXT_COMBO_10_PRICE_PAISE / 100}/month · ₹${TEXT_COMBO_10_ALLOWANCE_PAISE / 100} included metered usage allowance`,
           "Everything in Text Combo 4, plus 6 more verified text models",
+          "Includes Claude Haiku 5.5, GPT-6 Luna, GPT-OSS 120B and MiMo V2.6 Flash routes",
           "Includes Euclid Math, Quill Prose, Beacon Research, Sentinel Code, Polyglot & Sovereign",
           "Reasoning and tool-calling models where supported by the route",
           "40 RPM · 6 concurrent streams · advanced usage analytics",

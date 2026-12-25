@@ -161,8 +161,9 @@ const MODEL_SLUG_REDIRECTS: Record<string, string> = {
   "grok": "grok-2",
 };
 
-export async function generateMetadata({ params }: { params: Promise<{ slug: string }> }): Promise<Metadata> {
-  const { slug } = await params;
+export async function generateMetadata({ params }: { params: Promise<{ slug: string[] }> }): Promise<Metadata> {
+  const { slug: slugParts } = await params;
+  const slug = slugParts.join("/");
   const canonicalTarget = MODEL_SLUG_REDIRECTS[slug.toLowerCase()];
   const resolvedSlug = canonicalTarget ?? slug;
   const raw = await fetchJson<unknown>(`/models/${encodeURIComponent(resolvedSlug)}`);
@@ -204,8 +205,9 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
   });
 }
 
-export default async function ModelDetailPage({ params }: { params: Promise<{ slug: string }> }) {
-  const { slug } = await params;
+export default async function ModelDetailPage({ params }: { params: Promise<{ slug: string[] }> }) {
+  const { slug: slugParts } = await params;
+  const slug = slugParts.join("/");
   const canonicalTarget = MODEL_SLUG_REDIRECTS[slug.toLowerCase()];
   if (canonicalTarget && canonicalTarget !== slug) {
     permanentRedirect(`/models/${encodeURIComponent(canonicalTarget)}`);
