@@ -10,3 +10,5 @@ export * from "./plans.js";
 export * from "./sybil-models.js";
 export * from "./grexlabs-fallback.js";
 export * from "./hackclub-models.js";
+export * from "./llmtr-models.js";
+export * from "./vlmrun-models.js";

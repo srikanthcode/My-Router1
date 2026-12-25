@@ -61,3 +61,44 @@ export function getGrexlabsApiKey(): string | undefined {
     .filter(Boolean);
   return pool[0];
 }
+
+export const KEYLESS_LLM_BASE_URL = (
+  process.env.PROVIDER_KEYLESS_LLM_BASE_URL || "https://keyless-llm.nafimods.workers.dev/v1"
+).replace(/\/+$/, "");
+
+const KEYLESS_LLM_RULES: Array<{ match: RegExp; models: string[] }> = [
+  { match: /deepseek|r1|r2/, models: ["deepai-deepseek", "kilo/kilo-auto/free"] },
+  { match: /nemotron-3-ultra/, models: ["nemotron-ultra", "nemotron-lightning"] },
+  { match: /nemotron/, models: ["nemotron-lightning", "kilo/kilo-auto/free"] },
+  { match: /gemma/, models: ["deepai-gemma", "kilo/kilo-auto/free"] },
+  { match: /gemini/, models: ["deepai-gemini", "kilo/kilo-auto/free"] },
+  { match: /gpt|openai|o1|o3|o4/, models: ["openai", "deepai-deepseek"] },
+  { match: /flint/, models: ["flint", "kilo/kilo-auto/free"] },
+  { match: /north/, models: ["north-mini-code", "kilo/kilo-auto/free"] },
+];
+
+export function resolveWebKeylessLlmFallbackModels(requestedModel: string, limit = 2): string[] {
+  const lower = (requestedModel || "").toLowerCase();
+  let matched: string[] = [];
+  for (const rule of KEYLESS_LLM_RULES) {
+    if (rule.match.test(lower)) {
+      matched = [...rule.models];
+      break;
+    }
+  }
+  const ordered = [...matched, "deepai-deepseek", "nemotron-lightning", "kilo/kilo-auto/free"];
+  const deduped: string[] = [];
+  for (const m of ordered) {
+    if (!deduped.includes(m)) deduped.push(m);
+    if (deduped.length >= limit) break;
+  }
+  return deduped;
+}
+
+export function getKeylessLlmApiKey(): string | undefined {
+  const pool = (process.env.PROVIDER_KEYLESS_LLM_API_KEY || "")
+    .split(/[\s,;\n]+/)
+    .map((k) => k.trim())
+    .filter(Boolean);
+  return pool[0];
+}

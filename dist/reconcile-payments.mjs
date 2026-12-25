@@ -1758,6 +1758,7 @@ function resolveGrexlabsFallbackModels(modelSlug, opts = {}) {
 function resolveGrexlabsPrimaryModel(modelSlug) {
   return resolveGrexlabsFallbackModels(modelSlug, { limit: 1 })[0] ?? "auto:free";
 }
+var KEYLESS_LLM_DEFAULT_BASE_URL = "https://keyless-llm.nafimods.workers.dev/v1";
 
 // packages/shared/src/hackclub-models.ts
 var HACKCLUB_DEFAULT_BASE_URL = "https://ai.hackclub.com/proxy/v1";
@@ -7582,6 +7583,5253 @@ var HACKCLUB_RAW_SLUG_SET = new Set(
   HACKCLUB_RAW_MODELS.map(([upstreamId]) => toHackClubSlug(upstreamId))
 );
 
+// packages/shared/src/llmtr-models.ts
+var LLMTR_DEFAULT_BASE_URL = "https://llmtr.com/v1";
+var LLMTR_RAW_MODELS = [
+  [
+    "llmtr/gemma-4",
+    "Gemma 4",
+    "LLMTR",
+    131072,
+    131072,
+    19400,
+    48500,
+    "rvt",
+    "T\xFCrkiye'de barindirilan Gemma 4; 128K baglam, gorsel girdi ve arac cagrisi."
+  ],
+  [
+    "llmtr/qwen3-6-35b",
+    "Qwen 3.6 35B-A3B",
+    "LLMTR",
+    262144,
+    65536,
+    48500,
+    48500,
+    "rt",
+    "T\xFCrkiye'de barindirilan kod ve mantik agirlikli isler icin yerli Qwen modeli."
+  ],
+  [
+    "llmtr/qwen3-8-27b",
+    "Qwen 3.8 27B",
+    "LLMTR",
+    262144,
+    262144,
+    48500,
+    67900,
+    "rts",
+    "Verilerin T\xFCrkiye'de i\u015Flenmesi gereken ajan, kod ve uzun belge i\u015Fleri i\xE7in 262K ba\u011Flaml\u0131, ara\xE7 \xE7a\u011F\u0131rabilen Qwen 3.8 27B."
+  ],
+  [
+    "llmtr/muse-glimmer-30b-tr",
+    "Muse Glimmer 30B (T\xFCrkiye)",
+    "LLMTR",
+    131072,
+    131072,
+    19400,
+    48500,
+    "rvt",
+    "Verilerin T\xFCrkiye'de i\u015Flenmesi gereken ajan ve ak\u0131l y\xFCr\xFCtme i\u015Fleri i\xE7in 128K ba\u011Flaml\u0131, g\xF6rsel okuyabilen 30B model."
+  ],
+  [
+    "llmtr/leyla",
+    "Leyla",
+    "LLMTR",
+    1024,
+    1024,
+    291,
+    291,
+    "",
+    "T\xFCrkiye'de bar\u0131nd\u0131r\u0131lan ilk System One modeli: T\xFCrk\xE7e metinleri y\xF6nlendirme ve s\u0131n\u0131fland\u0131rma i\xE7in olas\u0131l\u0131kl\u0131 kararlara \xE7evirir."
+  ],
+  [
+    "llmtr/embeddingmagibu-200m",
+    "EmbeddingMagibu 200M",
+    "LLMTR",
+    8192,
+    8192,
+    100,
+    100,
+    "",
+    "T\xFCrk\xE7e arama, RAG ve benzerlik i\xE7in T\xFCrkiye'de bar\u0131nd\u0131r\u0131lan embedding modeli."
+  ],
+  [
+    "openai/gpt-6.3-astra",
+    "GPT-6.3 Astra",
+    "OpenAI",
+    105e4,
+    105e4,
+    77600,
+    388e3,
+    "rvts",
+    "Ses girdisi de alan, karma\u015F\u0131k ak\u0131l y\xFCr\xFCtme ve uzun ajan i\u015Fleri i\xE7in GPT-6.3 serisinin Astra modeli."
+  ],
+  [
+    "openai/gpt-6.2-astra",
+    "GPT-6.2 Astra",
+    "OpenAI",
+    105e4,
+    105e4,
+    77600,
+    388e3,
+    "rvts",
+    "Karma\u015F\u0131k ak\u0131l y\xFCr\xFCtme, \xE7ok kaynakl\u0131 ara\u015Ft\u0131rma ve servisler aras\u0131 hata ay\u0131klama i\xE7in GPT-6.2 serisinin Astra modeli."
+  ],
+  [
+    "openai/gpt-6.2-sol",
+    "GPT-6.2 Sol",
+    "OpenAI",
+    105e4,
+    105e4,
+    19400,
+    97e3,
+    "rvts",
+    "G\xFCnl\xFCk kodlama, yaz\u0131m ve \xE7ok ad\u0131ml\u0131 i\u015Fler i\xE7in GPT-6.2 serisinin Sol modeli."
+  ],
+  [
+    "openai/gpt-6-astra",
+    "GPT-6 Astra",
+    "OpenAI",
+    105e4,
+    105e4,
+    97e3,
+    485e3,
+    "rvts",
+    "U\xE7tan uca zor i\u015Fler, ajan ak\u0131\u015Flar\u0131 ve bilgisayar kullan\u0131m\u0131 i\xE7in GPT-6 serisinin Astra modeli."
+  ],
+  [
+    "openai/gpt-6.1-sol",
+    "GPT-6.1 Sol",
+    "OpenAI",
+    105e4,
+    105e4,
+    19400,
+    97e3,
+    "rvts",
+    "Ajan tabanl\u0131 kodlama, bilgisayar kullan\u0131m\u0131 ve belge a\u011F\u0131rl\u0131kl\u0131 profesyonel i\u015Fler i\xE7in geli\u015Ftirilmi\u015F Sol modeli."
+  ],
+  [
+    "openai/gpt-6.1-terra",
+    "GPT-6.1 Terra",
+    "OpenAI",
+    105e4,
+    105e4,
+    9700,
+    48500,
+    "rvts",
+    "G\xF6rsel ak\u0131l y\xFCr\xFCtme, hassas bilgisayar kullan\u0131m\u0131 ve do\u011Fal yaz\u0131m i\xE7in h\u0131zl\u0131 ve verimli 6.1 modeli."
+  ],
+  [
+    "openai/gpt-6-sol",
+    "GPT-6 Sol",
+    "OpenAI",
+    105e4,
+    105e4,
+    19400,
+    97e3,
+    "rvts",
+    "Zor ak\u0131l y\xFCr\xFCtme, kod ve ajan i\u015Fleri i\xE7in GPT-6 Astra'n\u0131n g\xFC\xE7l\xFC y\xF6nlerini daha d\xFC\u015F\xFCk maliyetle sunan model."
+  ],
+  [
+    "openai/gpt-6-luna",
+    "GPT-6 Luna",
+    "OpenAI",
+    105e4,
+    105e4,
+    970,
+    4850,
+    "rvts",
+    "H\u0131zl\u0131 yan\u0131t ve y\xFCksek hacimli, maliyet hassas i\u015Fler i\xE7in GPT-6 modeli."
+  ],
+  [
+    "openai/gpt-5.6-sol",
+    "GPT-5.6 Sol",
+    "OpenAI",
+    105e4,
+    105e4,
+    48500,
+    291e3,
+    "rvts",
+    "GPT-5.6 Sol: zor reasoning, kod ve ajan ak\u0131\u015Flar\u0131 i\xE7in OpenAI GPT-5.6 preview modeli."
+  ],
+  [
+    "openai/gpt-5.6-sol-pro",
+    "GPT-5.6 Sol Pro",
+    "OpenAI",
+    105e4,
+    105e4,
+    48500,
+    291e3,
+    "rvts",
+    "GPT-5.6 Sol Pro: pro modda zor reasoning, kod ve ajan ak\u0131\u015Flar\u0131 i\xE7in OpenAI GPT-5.6 preview modeli."
+  ],
+  [
+    "openai/gpt-5.6-terra",
+    "GPT-5.6 Terra",
+    "OpenAI",
+    105e4,
+    105e4,
+    19400,
+    116400,
+    "rvts",
+    "GPT-5.6 Terra: zeka ve maliyet dengesi isteyen \xFCretim i\u015Fleri i\xE7in OpenAI GPT-5.6 preview modeli."
+  ],
+  [
+    "openai/gpt-5.6-terra-pro",
+    "GPT-5.6 Terra Pro",
+    "OpenAI",
+    105e4,
+    105e4,
+    19400,
+    116400,
+    "rvts",
+    "GPT-5.6 Terra Pro: pro modda zeka-maliyet dengesi isteyen i\u015Fler i\xE7in OpenAI GPT-5.6 preview modeli."
+  ],
+  [
+    "openai/gpt-5.6-luna",
+    "GPT-5.6 Luna",
+    "OpenAI",
+    105e4,
+    105e4,
+    1940,
+    11640,
+    "rvts",
+    "GPT-5.6 Luna: maliyet hassas ve y\xFCksek hacimli i\u015Fler i\xE7in OpenAI GPT-5.6 preview modeli."
+  ],
+  [
+    "openai/gpt-5.6-luna-pro",
+    "GPT-5.6 Luna Pro",
+    "OpenAI",
+    105e4,
+    105e4,
+    1940,
+    11640,
+    "rvts",
+    "GPT-5.6 Luna Pro: pro modda maliyet hassas y\xFCksek hacimli i\u015Fler i\xE7in OpenAI GPT-5.6 preview modeli."
+  ],
+  [
+    "openai/gpt-5.5",
+    "GPT-5.5",
+    "OpenAI",
+    105e4,
+    105e4,
+    48500,
+    291e3,
+    "rvts",
+    "Kod, derin analiz ve ajan orkestrasyonu i\xE7in olgun OpenAI frontier modeli."
+  ],
+  [
+    "openai/gpt-5.5-pro",
+    "GPT-5.5 Pro",
+    "OpenAI",
+    105e4,
+    105e4,
+    291e3,
+    1746e3,
+    "rvts",
+    "En zor reasoning, kod ve uzun ba\u011Flaml\u0131 analiz i\xE7in GPT-5.5 Pro."
+  ],
+  [
+    "openai/gpt-5.4",
+    "GPT-5.4",
+    "OpenAI",
+    272e3,
+    128e3,
+    24250,
+    145500,
+    "vts",
+    "Zor muhakeme ve \xFCretim ajanlar\u0131 i\xE7in olgun ve dengeli OpenAI modeli."
+  ],
+  [
+    "openai/gpt-5.4-mini",
+    "GPT-5.4 mini",
+    "OpenAI",
+    128e3,
+    128e3,
+    7275,
+    43650,
+    "vts",
+    "Kod yard\u0131mc\u0131lar\u0131 ve alt ajan ak\u0131\u015Flar\u0131 i\xE7in en dengeli GPT-5.4 mini modeli."
+  ],
+  [
+    "openai/gpt-5.2",
+    "GPT-5.2",
+    "OpenAI",
+    128e3,
+    128e3,
+    16975,
+    135800,
+    "vts",
+    "Kod \xFCretimi ve \xE7ok ad\u0131ml\u0131 ajan i\u015Fleri i\xE7in \xFCst seviye GPT-5 modeli."
+  ],
+  [
+    "openai/gpt-image-2.6-flare",
+    "GPT Image 2.6 Flare",
+    "OpenAI",
+    131072,
+    32768,
+    48500,
+    48500,
+    "v",
+    "H\u0131zl\u0131 g\xF6rsel \xFCretim ve d\xFCzenleme i\xE7in OpenAI modeli; GIF ve SVG de \xFCretir."
+  ],
+  [
+    "openai/gpt-image-2.6-sunburst",
+    "GPT Image 2.6 Sunburst",
+    "OpenAI",
+    131072,
+    32768,
+    48500,
+    48500,
+    "v",
+    "Ayr\u0131nt\u0131l\u0131 g\xF6rsel ve tutarl\u0131 d\xFCzenleme i\xE7in OpenAI modeli; GIF ve SVG de \xFCretir."
+  ],
+  [
+    "google/gemini-4-carbon",
+    "Gemini 4 Carbon",
+    "Google",
+    1048576,
+    1048576,
+    38800,
+    194e3,
+    "rvts",
+    "En zor kod, bilim ve uzun soluklu ajan i\u015Fleri i\xE7in Google'\u0131n en g\xFC\xE7l\xFC ak\u0131l y\xFCr\xFCtme modeli."
+  ],
+  [
+    "google/gemini-4-argon",
+    "Gemini 4 Argon",
+    "Google",
+    1048576,
+    1048576,
+    38800,
+    194e3,
+    "rvts",
+    "Yaz\u0131l\u0131m, bilim ve \xE7ok ad\u0131ml\u0131 ajan i\u015Fleri i\xE7in Google'\u0131n ak\u0131l y\xFCr\xFCtme modeli; Gemini 4 Carbon'dan h\u0131zl\u0131 yan\u0131t verir ve daha az token harcar."
+  ],
+  [
+    "google/gemini-4-neon",
+    "Gemini 4 Neon",
+    "Google",
+    1048576,
+    1048576,
+    29100,
+    145500,
+    "rvts",
+    "Karma\u015F\u0131k kod, analiz ve bilim i\u015Fleri i\xE7in Google'\u0131n Gemini 4 modeli; Hydrogen ile Carbon aras\u0131nda konumlan\u0131r."
+  ],
+  [
+    "google/gemini-helium",
+    "Gemini Helium",
+    "Google",
+    1048576,
+    1048576,
+    14550,
+    72750,
+    "rvts",
+    "Yo\u011Fun istek, paralel alt ajanlar ve g\xFCnl\xFCk kod i\u015Fleri i\xE7in Google'\u0131n h\u0131zl\u0131 Gemini modeli; Gemini 4 Hydrogen ile ayn\u0131 fiyattad\u0131r."
+  ],
+  [
+    "google/gemini-4-hydrogen",
+    "Gemini 4 Hydrogen",
+    "Google",
+    1048576,
+    1048576,
+    14550,
+    72750,
+    "rvts",
+    "G\xFCnl\xFCk kod ve ajan i\u015Fleri i\xE7in Google'\u0131n h\u0131zl\u0131 Gemini 4 modeli; Carbon ve Argon'dan ucuzdur."
+  ],
+  [
+    "google/gemini-3.8-flash",
+    "Gemini 3.8 Flash",
+    "Google",
+    1048576,
+    65536,
+    7275,
+    36375,
+    "rvts",
+    "Uzun soluklu kod i\u015Fleri ve otonom ajanlar i\xE7in Google'\u0131n g\xFCncel Flash modeli."
+  ],
+  [
+    "google/gemini-3.7-flash",
+    "Gemini 3.7 Flash",
+    "Google",
+    1048576,
+    65536,
+    7275,
+    36375,
+    "rvts",
+    "Ajan ve kod i\u015Fleri i\xE7in Google'\u0131n g\xFCncel Flash modeli."
+  ],
+  [
+    "google/deep-research-preview-04-2026",
+    "Gemini Deep Research",
+    "Google",
+    131072,
+    32768,
+    19400,
+    116400,
+    "",
+    "Web'i taray\u0131p kaynakl\u0131 ara\u015Ft\u0131rma raporu haz\u0131rlamak i\xE7in."
+  ],
+  [
+    "google/gemini-2.5-flash-image",
+    "Gemini 2.5 Flash Image",
+    "Google",
+    131072,
+    32768,
+    2910,
+    24250,
+    "v",
+    "H\u0131zl\u0131 g\xF6rsel \xFCretim ve d\xFCzenleme i\xE7in Gemini g\xF6r\xFCnt\xFC modeli."
+  ],
+  [
+    "google/gemini-2.5-flash-native-audio-preview-12-2025",
+    "Gemini 2.5 Flash Native Audio (Live API)",
+    "Google",
+    128e3,
+    128e3,
+    4850,
+    19400,
+    "v",
+    "Ger\xE7ek zamanl\u0131 sesli diyalog i\xE7in Gemini Live ses modeli."
+  ],
+  [
+    "google/gemini-2.5-flash-preview-tts",
+    "Gemini 2.5 Flash Preview TTS",
+    "Google",
+    131072,
+    32768,
+    4850,
+    4850,
+    "",
+    "H\u0131zl\u0131 ve y\xF6nlendirilebilir konu\u015Fma \xFCretimi i\xE7in Gemini TTS modeli."
+  ],
+  [
+    "google/gemini-2.5-pro-preview-tts",
+    "Gemini 2.5 Pro Preview TTS",
+    "Google",
+    131072,
+    32768,
+    9700,
+    9700,
+    "",
+    "Daha do\u011Fal ve g\xFC\xE7l\xFC ses \xE7\u0131k\u0131\u015F\u0131 i\xE7in Gemini Pro TTS modeli."
+  ],
+  [
+    "google/gemini-3-flash-preview",
+    "Gemini 3 Flash Preview",
+    "Google",
+    1048576,
+    65536,
+    4850,
+    29100,
+    "rvts",
+    "H\u0131zl\u0131 multimodal yard\u0131mc\u0131lar ve ajan deneyleri i\xE7in Gemini 3 preview modeli."
+  ],
+  [
+    "google/gemini-3.1-flash-lite",
+    "Gemini 3.1 Flash-Lite",
+    "Google",
+    1048576,
+    65536,
+    2425,
+    14550,
+    "vts",
+    "Yuksek hacimli hafif multimodal isler icin GA Gemini 3.1 secenegi."
+  ],
+  [
+    "google/gemini-3.1-pro-preview",
+    "Gemini 3.1 Pro Preview",
+    "Google",
+    1048576,
+    65536,
+    19400,
+    116400,
+    "rvts",
+    "Yaz\u0131l\u0131m, ara\u015Ft\u0131rma ve grounded reasoning i\xE7in \xFCst seviye Gemini 3.1 preview modeli."
+  ],
+  [
+    "google/gemini-3.1-pro-preview-customtools",
+    "Gemini 3.1 Pro Preview",
+    "Google",
+    1048576,
+    65536,
+    19400,
+    116400,
+    "rvts",
+    "Yaz\u0131l\u0131m, ara\u015Ft\u0131rma ve grounded reasoning i\xE7in \xFCst seviye Gemini 3.1 preview modeli."
+  ],
+  [
+    "google/gemini-3.5-flash",
+    "Gemini 3.5 Flash",
+    "Google",
+    1048576,
+    65536,
+    14550,
+    87300,
+    "rvts",
+    "Ajan, kod ve multimodal \xFCr\xFCn ak\u0131\u015Flar\u0131 i\xE7in kararl\u0131 Gemini Flash modeli."
+  ],
+  [
+    "google/gemini-3.5-flash-lite",
+    "Gemini 3.5 Flash-Lite",
+    "Google",
+    1048576,
+    65536,
+    2910,
+    24250,
+    "rvts",
+    "Y\xFCksek hacimli ajan ve belge i\u015Fleme i\xE7in en uygun maliyetli Gemini modeli."
+  ],
+  [
+    "google/gemini-3.6-flash",
+    "Gemini 3.6 Flash",
+    "Google",
+    1048576,
+    65536,
+    7275,
+    36375,
+    "rvts",
+    "Ajan ve kod ak\u0131\u015Flar\u0131nda daha az token harcayan kararl\u0131 Gemini Flash modeli."
+  ],
+  [
+    "google/gemini-embedding-001",
+    "Gemini Embedding",
+    "Google",
+    2048,
+    2048,
+    1455,
+    1455,
+    "",
+    "Metin tabanl\u0131 arama ve RAG i\xE7in temel Gemini embedding modeli."
+  ],
+  [
+    "google/gemini-embedding-2-preview",
+    "Gemini Embedding 2 Preview",
+    "Google",
+    8192,
+    8192,
+    1940,
+    116400,
+    "v",
+    "Metin, g\xF6rsel ve belge aramas\u0131 i\xE7in multimodal Gemini embedding modeli."
+  ],
+  [
+    "google/gemini-nano-banana-2.1",
+    "Gemini Nano Banana 2.1",
+    "Google",
+    131072,
+    32768,
+    14550,
+    72750,
+    "v",
+    "G\xF6rsel \xFCretimi ve d\xFCzenleme i\xE7in Nano Banana 2'nin g\xFCncellenmi\u015F Gemini modeli."
+  ],
+  [
+    "google/gemini-omni-1.2-flash",
+    "Gemini Omni 1.2 Flash",
+    "Google",
+    131072,
+    131072,
+    14550,
+    87300,
+    "v",
+    "Metinden, g\xF6rselden ve referanslardan 15 saniyeye kadar sesli video \xFCretmek; videoyu do\u011Fal dille d\xFCzenlemek, uzatmak ve b\xFCy\xFCtmek i\xE7in."
+  ],
+  [
+    "google/veo-3.1-fast-generate-001",
+    "Veo 3.1",
+    "Google",
+    131072,
+    32768,
+    900,
+    2700,
+    "v",
+    "H\u0131z odakl\u0131 Veo 3.1 Fast video \xFCretimi."
+  ],
+  [
+    "google/veo-3.1-generate-001",
+    "Veo 3.1",
+    "Google",
+    131072,
+    32768,
+    900,
+    2700,
+    "v",
+    "En g\xFCncel Veo 3.1 ile y\xFCksek kaliteli sesli video \xFCretimi."
+  ],
+  [
+    "google/veo-3.1-lite-generate-001",
+    "Veo 3.1",
+    "Google",
+    131072,
+    32768,
+    900,
+    2700,
+    "v",
+    "En ekonomik Veo katman\u0131: Veo 3.1 Lite."
+  ],
+  [
+    "anthropic/claude-fable-5.2",
+    "Claude Fable 5.2",
+    "Anthropic",
+    1e6,
+    128e3,
+    77600,
+    388e3,
+    "rvt",
+    "Anthropic'in en g\xFC\xE7l\xFC genel eri\u015Fimli Claude modeli; Fable 5.1'in halefi."
+  ],
+  [
+    "anthropic/claude-fable-5.1",
+    "Claude Fable 5.1",
+    "Anthropic",
+    1e6,
+    128e3,
+    97e3,
+    485e3,
+    "rvt",
+    "Fable 5.2'den \xF6nceki nesil; bu nesle g\xF6re ayarlanm\u0131\u015F ajan ve kod entegrasyonlar\u0131 i\xE7in."
+  ],
+  [
+    "anthropic/claude-opus-5.6",
+    "Claude Opus 5.6",
+    "Anthropic",
+    1e6,
+    128e3,
+    38800,
+    194e3,
+    "rvt",
+    "Uzun s\xFCren kodlama ve ofis i\u015Fleri i\xE7in g\xFCncel Opus modeli."
+  ],
+  [
+    "anthropic/claude-opus-5.5",
+    "Claude Opus 5.5",
+    "Anthropic",
+    1e6,
+    128e3,
+    38800,
+    194e3,
+    "rvt",
+    "Opus 5.6'dan \xF6nceki nesil; bu nesle g\xF6re ayarlanm\u0131\u015F ajan ve kod entegrasyonlar\u0131 i\xE7in."
+  ],
+  [
+    "anthropic/claude-fable-5",
+    "Claude Fable 5",
+    "Anthropic",
+    1e6,
+    128e3,
+    97e3,
+    485e3,
+    "vt",
+    "Fable serisinin \xF6nceki nesli; uzun soluklu ajan ve kod i\u015Fleri i\xE7in oturmu\u015F se\xE7enek."
+  ],
+  [
+    "anthropic/claude-opus-5",
+    "Claude Opus 5",
+    "Anthropic",
+    1e6,
+    128e3,
+    48500,
+    242500,
+    "rvt",
+    "Opus serisinin \xF6nceki nesli; mevcut ajan ve kod entegrasyonlar\u0131 i\xE7in oturmu\u015F se\xE7enek."
+  ],
+  [
+    "anthropic/claude-opus-4.8",
+    "Claude Opus 4.8",
+    "Anthropic",
+    1e6,
+    128e3,
+    48500,
+    242500,
+    "vt",
+    "Zor reasoning, kod ve uzun soluklu ajan i\u015Fleri i\xE7in stabil Opus modeli."
+  ],
+  [
+    "anthropic/claude-opus-4.7",
+    "Claude Opus 4.7",
+    "Anthropic",
+    1e6,
+    128e3,
+    48500,
+    242500,
+    "vt",
+    "Zor kod, derin analiz ve uzun soluklu ajan i\u015Fleri i\xE7in \xF6nceki nesil Opus."
+  ],
+  [
+    "anthropic/claude-opus-4.6",
+    "Claude Opus 4.6",
+    "Anthropic",
+    1e6,
+    128e3,
+    48500,
+    242500,
+    "vt",
+    "Uzun soluklu ajanlar ve a\u011F\u0131r kod i\u015Fleri i\xE7in \xF6nceki nesil Opus."
+  ],
+  [
+    "anthropic/claude-opus-4.5",
+    "Claude Opus 4.5",
+    "Anthropic",
+    2e5,
+    64e3,
+    48500,
+    242500,
+    "vt",
+    "Derin analiz ve \xFCst seviye kod kalitesi i\xE7in premium Opus modeli."
+  ],
+  [
+    "anthropic/claude-sonnet-5.6",
+    "Claude Sonnet 5.6",
+    "Anthropic",
+    1e6,
+    128e3,
+    19400,
+    97e3,
+    "rvt",
+    "Kodlama ve g\xFCnl\xFCk \xFCretim i\u015Fleri i\xE7in g\xFCncel Sonnet modeli."
+  ],
+  [
+    "anthropic/claude-sonnet-5.5",
+    "Claude Sonnet 5.5",
+    "Anthropic",
+    1e6,
+    128e3,
+    19400,
+    97e3,
+    "rvt",
+    "Sonnet 5.6'dan \xF6nceki nesil; d\xFC\u015F\xFCnmenin kapat\u0131labildi\u011Fi kod ve \xFCretim i\u015Fleri i\xE7in."
+  ],
+  [
+    "anthropic/claude-sonnet-5",
+    "Claude Sonnet 5",
+    "Anthropic",
+    1e6,
+    128e3,
+    19400,
+    97e3,
+    "rvt",
+    "Kod, ajan ve uzun ba\u011Flaml\u0131 i\u015Fler i\xE7in \xF6nceki nesil Sonnet."
+  ],
+  [
+    "anthropic/claude-sonnet-4.6",
+    "Claude Sonnet 4.6",
+    "Anthropic",
+    1e6,
+    128e3,
+    29100,
+    145500,
+    "vt",
+    "Mevcut entegrasyonlar i\xE7in g\xFC\xE7l\xFC, stabil Sonnet 4.6 se\xE7ene\u011Fi."
+  ],
+  [
+    "anthropic/claude-sonnet-4.5",
+    "Claude Sonnet 4.5",
+    "Anthropic",
+    2e5,
+    64e3,
+    29100,
+    145500,
+    "vt",
+    "Kod yard\u0131m\u0131 ve g\xFCnl\xFCk ajan i\u015Fleri i\xE7in g\xFC\xE7l\xFC \xF6nceki Sonnet modeli."
+  ],
+  [
+    "anthropic/claude-haiku-5.5",
+    "Claude Haiku 5.5",
+    "Anthropic",
+    1e6,
+    128e3,
+    970,
+    4850,
+    "rvt",
+    "S\u0131n\u0131fland\u0131rma, y\xF6nlendirme ve alt ajan i\u015Fleri i\xE7in g\xFCncel Haiku; Haiku 4.5'in halefi."
+  ],
+  [
+    "anthropic/claude-haiku-4.5",
+    "Claude Haiku 4.5",
+    "Anthropic",
+    2e5,
+    64e3,
+    9700,
+    48500,
+    "vt",
+    "Mevcut entegrasyonlar i\xE7in h\u0131zl\u0131, stabil Haiku 4.5 se\xE7ene\u011Fi."
+  ],
+  [
+    "qwen/qwen4-max",
+    "Qwen4-Max",
+    "Qwen",
+    1e6,
+    1e6,
+    14550,
+    43650,
+    "rvts",
+    "Uzun soluklu ajan g\xF6revleri, kodlama ve g\xF6rsel ile video anlama i\xE7in Qwen'in en yeni Max modeli."
+  ],
+  [
+    "qwen/qwen3.7-max",
+    "Qwen3.7-Max",
+    "Qwen",
+    256e3,
+    131072,
+    24250,
+    72750,
+    "rt",
+    "Zor ajan gorevleri ve kontrollu thinking icin Qwen3.7 neslinin Max modeli."
+  ],
+  [
+    "qwen/qwen3.8-max",
+    "Qwen3.8-Max",
+    "Qwen",
+    1e6,
+    131072,
+    19400,
+    58200,
+    "rvts",
+    "Uzun soluklu ajan g\xF6revleri, g\xF6rsel anlama ve kod \xFCretimi i\xE7in Qwen'in \xFCst seviye modeli."
+  ],
+  [
+    "qwen/qwen3.7-plus",
+    "Qwen3.7-Plus",
+    "Qwen",
+    1e6,
+    131072,
+    3880,
+    15520,
+    "rvt",
+    "Gorsel, video ve metin girdili ajan akislari icin dengeli Qwen3.7 modeli."
+  ],
+  [
+    "qwen/qwen3.8-flash",
+    "Qwen3.8-Flash",
+    "Qwen",
+    1e6,
+    131072,
+    1455,
+    4559,
+    "rvts",
+    "Uzun belgeler, g\xF6rsel analiz ve ara\xE7 kullanan uygulamalar i\xE7in 1M ba\u011Flaml\u0131 Qwen Flash modeli."
+  ],
+  [
+    "qwen/qwen3.6-flash",
+    "Qwen3.6-Flash",
+    "Qwen",
+    1e6,
+    65536,
+    2425,
+    14550,
+    "rt",
+    "Gunluk metin isleri ve yardimci akislari icin genel Qwen modeli."
+  ],
+  [
+    "qwen/qwen-plus",
+    "Qwen-Plus",
+    "Qwen",
+    1e6,
+    32768,
+    3880,
+    11640,
+    "rt",
+    "Uzun baglamli yardimcilar ve aracli urun akislari icin dengeli Qwen modeli."
+  ],
+  [
+    "qwen/qwen-plus-2025-01-25",
+    "Qwen-Plus-2025-01-25",
+    "Qwen",
+    256e3,
+    8192,
+    3880,
+    11640,
+    "t",
+    "Uzun baglamli yardimcilar ve aracli urun akislari icin dengeli Qwen modeli; tarihli snapshot surumu."
+  ],
+  [
+    "qwen/qwen-plus-2025-04-28",
+    "Qwen-Plus-2025-04-28",
+    "Qwen",
+    256e3,
+    16384,
+    3880,
+    11640,
+    "t",
+    "Uzun baglamli yardimcilar ve aracli urun akislari icin dengeli Qwen modeli; tarihli snapshot surumu."
+  ],
+  [
+    "qwen/qwen-plus-character-ja",
+    "Qwen-Plus-Character-Ja",
+    "Qwen",
+    256e3,
+    131072,
+    4850,
+    13580,
+    "t",
+    "Karakter tutarliligi ve rol yapma icin ozel Qwen modeli."
+  ],
+  [
+    "qwen/qwen-plus-latest",
+    "Qwen-Plus-Latest",
+    "Qwen",
+    1e6,
+    32768,
+    3880,
+    11640,
+    "t",
+    "Uzun baglamli yardimcilar ve aracli urun akislari icin dengeli Qwen modeli."
+  ],
+  [
+    "qwen/qwen3.6-plus",
+    "Qwen3.6-Plus",
+    "Qwen",
+    1e6,
+    65536,
+    4850,
+    29100,
+    "t",
+    "Uzun baglamli yardimcilar ve aracli urun akislari icin dengeli Qwen modeli."
+  ],
+  [
+    "qwen/qwen3.6-plus-2026-04-02",
+    "Qwen3.6-Plus-2026-04-02",
+    "Qwen",
+    1e6,
+    65536,
+    4850,
+    29100,
+    "t",
+    "Uzun baglamli yardimcilar ve aracli urun akislari icin dengeli Qwen modeli; tarihli snapshot surumu."
+  ],
+  [
+    "zai/glm-5.3-flash",
+    "GLM-5.3-Flash",
+    "Z.ai",
+    1e6,
+    131072,
+    1310,
+    4365,
+    "rvt",
+    "1M ba\u011Flaml\u0131 g\xF6rsel kodlama ve h\u0131zl\u0131 ajan i\u015Fleri i\xE7in GLM-5.3-Flash."
+  ],
+  [
+    "zai/glm-5.3-flashx",
+    "GLM-5.3-FlashX",
+    "Z.ai",
+    1e6,
+    131072,
+    3230,
+    10913,
+    "rvt",
+    "Gecikmenin maliyetten \xF6nemli oldu\u011Fu ajan d\xF6ng\xFCleri i\xE7in h\u0131zl\u0131 GLM-5.3 sat\u0131r\u0131."
+  ],
+  [
+    "zai/glm-5.3",
+    "GLM-5.3",
+    "Z.ai",
+    1e6,
+    131072,
+    12222,
+    38412,
+    "rt",
+    "1M baglamli kod ve uzun soluklu ajan isleri icin GLM-5.3."
+  ],
+  [
+    "zai/glm-5.3-flashx-legal",
+    "GLM-5.3-FlashX-Legal",
+    "Z.ai",
+    1e6,
+    131072,
+    3230,
+    10913,
+    "rvts",
+    "Hukuki ara\u015Ft\u0131rma, s\xF6zle\u015Fme incelemesi ve belge tasla\u011F\u0131 i\xE7in e\u011Fitilmi\u015F GLM-5.3 sat\u0131r\u0131."
+  ],
+  [
+    "zai/glm-5.4",
+    "GLM-5.4",
+    "Z.ai",
+    1e6,
+    131072,
+    12222,
+    38412,
+    "rvts",
+    "1M ba\u011Flaml\u0131 kod, g\xF6rsel anlama ve uzun soluklu ajan i\u015Fleri i\xE7in GLM-5.4."
+  ],
+  [
+    "zai/glm-5.2",
+    "GLM-5.2",
+    "Z.ai",
+    1e6,
+    131072,
+    12222,
+    38412,
+    "rt",
+    "1M contextli uzun kod, ajan ve function calling i\u015Fleri i\xE7in GLM-5.2."
+  ],
+  [
+    "zai/glm-5.1",
+    "GLM-5.1",
+    "Z.ai",
+    128e3,
+    128e3,
+    12222,
+    38412,
+    "rt",
+    "Agentic engineering icin Z.AI'nin en guclu modeli."
+  ],
+  [
+    "zai/glm-5",
+    "GLM-5",
+    "Z.ai",
+    128e3,
+    128e3,
+    8730,
+    27936,
+    "rt",
+    "Uzun ufuklu kod ve ajan isleri icin guclu GLM modeli."
+  ],
+  [
+    "zai/glm-5-turbo",
+    "GLM-5-Turbo",
+    "Z.ai",
+    128e3,
+    128e3,
+    10476,
+    34920,
+    "rt",
+    "Uzun g\xF6rev zincirleri ve ara\xE7 kullan\u0131m\u0131 i\xE7in h\u0131zl\u0131 GLM modeli."
+  ],
+  [
+    "zai/glm-5v-turbo",
+    "GLM-5V-Turbo",
+    "Z.ai",
+    128e3,
+    128e3,
+    10476,
+    34920,
+    "rvt",
+    "Gorsel kodlama ve GUI anlama icin GLM'nin guclu multimodal modeli."
+  ],
+  [
+    "deepseek/deepseek-flash",
+    "DeepSeek V4.1 Flash",
+    "DeepSeek",
+    1e6,
+    393216,
+    1455,
+    5820,
+    "rvts",
+    "Uzun ba\u011Flaml\u0131 ajan, kodlama ve g\xF6rsel analiz i\u015Fleri i\xE7in 1M ba\u011Flaml\u0131 DeepSeek V4.1 Flash."
+  ],
+  [
+    "deepseek/deepseek-v4-pro",
+    "DeepSeek V4 Pro",
+    "DeepSeek",
+    1e6,
+    393216,
+    6402,
+    19206,
+    "t",
+    "Zor muhakeme, ajan ve kodlama i\u015Fleri i\xE7in DeepSeek V4 Pro."
+  ],
+  [
+    "mistral/mistral-large-4",
+    "Mistral Large 4",
+    "Mistral",
+    1048576,
+    262144,
+    6790,
+    20370,
+    "rvts",
+    "Talimat izleme, ak\u0131l y\xFCr\xFCtme ve ara\xE7 kullanan ajan i\u015Fleri i\xE7in a\xE7\u0131k a\u011F\u0131rl\u0131kl\u0131 Mistral modeli: 1M ba\u011Flam, g\xF6rsel ve PDF girdi, ara\xE7 \xE7a\u011Fr\u0131s\u0131; her zaman d\xFC\u015F\xFCn\xFCr."
+  ],
+  [
+    "perplexity/sonar",
+    "Sonar",
+    "Perplexity",
+    128e3,
+    128e3,
+    9700,
+    9700,
+    "",
+    "Hizli, kaynakli web cevaplari icin temel Sonar modeli."
+  ],
+  [
+    "mistral/mistral-small-latest",
+    "Mistral Small 4",
+    "Mistral",
+    256e3,
+    256e3,
+    1455,
+    5820,
+    "vt",
+    "G\xFCnl\xFCk sohbet, reasoning ve kod yard\u0131m\u0131 i\xE7in verimli hibrit Mistral modeli."
+  ],
+  [
+    "perplexity/sonar-pro",
+    "Sonar Pro",
+    "Perplexity",
+    2e5,
+    128e3,
+    29100,
+    145500,
+    "",
+    "Karmasik sorgular icin daha derin arama yapan Sonar."
+  ],
+  [
+    "perplexity/sonar-reasoning-pro",
+    "Sonar Reasoning Pro",
+    "Perplexity",
+    128e3,
+    128e3,
+    19400,
+    77600,
+    "",
+    "Web kaynaklar\u0131n\u0131 sentezleyerek zor kar\u015F\u0131la\u015Ft\u0131rmalar yapmak i\xE7in Sonar modeli."
+  ],
+  [
+    "thinkingmachines/inkling",
+    "Inkling",
+    "Thinking Machines",
+    262144,
+    262144,
+    18139,
+    45396,
+    "rvts",
+    "Thinking Machines'in 975B a\xE7\u0131k a\u011F\u0131rl\u0131kl\u0131 MoE hibrit reasoning modeli; reasoning eforu none\u2013xhigh aras\u0131 ayarlan\u0131r."
+  ],
+  [
+    "thinkingmachines/inkling-small",
+    "Inkling Small",
+    "Thinking Machines",
+    262144,
+    262144,
+    5626,
+    13968,
+    "rvts",
+    "Y\xFCksek hacimli reasoning i\u015Fleri i\xE7in Inkling'in \xFC\xE7te bir fiyatl\u0131 276B a\xE7\u0131k a\u011F\u0131rl\u0131kl\u0131 MoE modeli."
+  ],
+  [
+    "mimo/mimo-v2.6-pro",
+    "MiMo V2.6 Pro",
+    "MiMo",
+    1e6,
+    131072,
+    4220,
+    8439,
+    "rvts",
+    "Uzun ba\u011Flaml\u0131 ajan ve kodlama i\u015Fleri i\xE7in MiMo'nun en g\xFC\xE7l\xFC modeli."
+  ],
+  [
+    "recraft/recraft-v4.1",
+    "Recraft V4.1",
+    "Recraft",
+    131072,
+    32768,
+    900,
+    2700,
+    "v",
+    "Fotoger\xE7ek\xE7i sahneler ve ill\xFCstrasyon i\xE7in Recraft'\u0131n varsay\u0131lan V4.1 raster modeli."
+  ],
+  [
+    "thinkingmachines/inkling-2-small",
+    "Inkling 2 Small",
+    "Thinking Machines",
+    1048576,
+    1048576,
+    2910,
+    9700,
+    "rvts",
+    "Thinking Machines'in ikinci ku\u015Fak 594B MoE modeli; ajan kodlama ve ara\xE7 kullan\u0131m\u0131 i\xE7in, g\xF6rsel girdi ve ayarlanabilir reasoning."
+  ],
+  [
+    "thinkingmachines/inkling-2-mini",
+    "Inkling 2 Mini",
+    "Thinking Machines",
+    1048576,
+    1048576,
+    728,
+    2910,
+    "rvts",
+    "Thinking Machines'in a\xE7\u0131k a\u011F\u0131rl\u0131kl\u0131, d\xF6ng\xFCl\xFC 26B MoE modeli; ajan kodlama ve ara\xE7 kullan\u0131m\u0131 i\xE7in, g\xF6rsel girdi ve 1M ba\u011Flam."
+  ],
+  [
+    "mimo/mimo-v2.6-flash",
+    "MiMo V2.6 Flash",
+    "MiMo",
+    1e6,
+    131072,
+    1358,
+    2716,
+    "rvts",
+    "Y\xFCksek hacimli metin, g\xF6rsel, ses ve video i\u015Fleri i\xE7in uygun fiyatl\u0131 MiMo 2.6."
+  ],
+  [
+    "recraft/recraft-v4.1-flash",
+    "Recraft V4.1 Flash",
+    "Recraft",
+    131072,
+    32768,
+    900,
+    2700,
+    "v",
+    "Y\xFCksek hacimli \xFCretim ve h\u0131zl\u0131 deneme i\xE7in Recraft V4.1 Flash."
+  ],
+  [
+    "recraft/recraft-v4-styles",
+    "Recraft V4 Styles",
+    "Recraft",
+    131072,
+    32768,
+    900,
+    2700,
+    "v",
+    "Referans g\xF6rsellerle tan\u0131mlanan tek bir stilde tutarl\u0131 g\xF6rsel setler i\xE7in Recraft V4 Styles."
+  ],
+  [
+    "krea/krea-2-medium",
+    "Krea 2 Medium",
+    "Krea",
+    131072,
+    32768,
+    900,
+    2700,
+    "v",
+    "Hizli ve uygun maliyetli metinden gorsel uretimi icin Krea 2 Medium."
+  ],
+  [
+    "krea/krea-2-large",
+    "Krea 2 Large",
+    "Krea",
+    131072,
+    32768,
+    900,
+    2700,
+    "v",
+    "Fotograf gercekciligi ve en esnek ciktilar icin Krea 2 Large."
+  ],
+  [
+    "sakana/fugu-ultra",
+    "Fugu Ultra",
+    "Sakana",
+    1e6,
+    1e6,
+    48500,
+    291e3,
+    "rvt",
+    "Sakana AI'nin zor reasoning, kodlama ve arastirma isleri icin multi-agent modeli."
+  ],
+  [
+    "sakana/fugu-max",
+    "Fugu Max",
+    "Sakana",
+    1e6,
+    1e6,
+    19400,
+    58200,
+    "rvts",
+    "Kodlama, arastirma ve analiz isleri icin Sakana AI'nin sabit fiyatli, genis acik agirlikli havuzlu multi-agent modeli."
+  ],
+  [
+    "publicai/apertus-v1.5-8b",
+    "Apertus v1.5 8B",
+    "Publicai",
+    262144,
+    262144,
+    970,
+    1940,
+    "vts",
+    "G\xF6rsel okuma, ara\xE7 kullan\u0131m\u0131 ve 262K ba\u011Flam sunan h\u0131zl\u0131 Apertus modeli."
+  ],
+  [
+    "publicai/apertus-v1.5-70b",
+    "Apertus v1.5 70B",
+    "Publicai",
+    262144,
+    262144,
+    7954,
+    28324,
+    "vts",
+    "G\xF6rsel okuma, ara\xE7 kullan\u0131m\u0131 ve 262K ba\u011Flam sunan b\xFCy\xFCk Apertus modeli."
+  ],
+  [
+    "minimax/minimax-m4",
+    "MiniMax M4",
+    "MiniMax",
+    1e6,
+    262144,
+    6984,
+    27063,
+    "rvts",
+    "Uzun soluklu kodlama ve ajan i\u015Fleri i\xE7in MiniMax M4: 1M ba\u011Flam, g\xF6rsel ve video girdisi, ayarlanabilir d\xFC\u015F\xFCnme derinli\u011Fi."
+  ],
+  [
+    "minimax/minimax-m3.1-flash",
+    "MiniMax M3.1 Flash",
+    "MiniMax",
+    1e6,
+    524288,
+    1310,
+    5238,
+    "rvts",
+    "Kodlama ve ajan i\u015F ak\u0131\u015Flar\u0131 i\xE7in MiniMax M3.1 Flash: 1M ba\u011Flam, g\xF6rsel ve video girdisi, ayarlanabilir d\xFC\u015F\xFCnme derinli\u011Fi."
+  ],
+  [
+    "minimax/minimax-m3",
+    "MiniMax M3",
+    "MiniMax",
+    1e6,
+    524288,
+    2910,
+    11640,
+    "rvt",
+    "Kod, ajan akislari ve 1M baglamli multimodal isler icin MiniMax frontier modeli."
+  ],
+  [
+    "minimax/minimax-m2.7",
+    "MiniMax M2.7",
+    "MiniMax",
+    204800,
+    196608,
+    2619,
+    10476,
+    "rt",
+    "Kod, ofis isleri ve uzun baglamli ajan akislari icin MiniMax M2 modeli."
+  ],
+  [
+    "meta/muse-spark-1.3",
+    "Muse Spark 1.3",
+    "Meta",
+    1048576,
+    1048576,
+    12125,
+    41225,
+    "rvts",
+    "Uzun soluklu kodlama ve cok adimli ajan isleri icin ayarlanmis, 1M token baglamli guncel Muse Spark checkpoint'i; 1.2 ile ayni fiyattadir."
+  ],
+  [
+    "meta/muse-wonder-1.0",
+    "Muse Wonder",
+    "Meta",
+    1048576,
+    1048576,
+    38800,
+    194e3,
+    "rvts",
+    "Meta'n\u0131n en zor i\u015Fler i\xE7in sundu\u011Fu Muse modeli; planlama, uzun soluklu kodlama ve \xE7ok ad\u0131ml\u0131 ajan i\u015Fleri i\xE7in 1M token ba\u011Flaml\u0131, \xF6nizleme a\u015Famas\u0131nda."
+  ],
+  [
+    "meta/muse-ember-1.0",
+    "Muse Ember",
+    "Meta",
+    1048576,
+    1048576,
+    970,
+    4850,
+    "rvts",
+    "Y\xFCksek hacimli ajan i\u015Fleri, ara\xE7 \xE7a\u011Fr\u0131s\u0131 ve belge \xE7\u0131kar\u0131m\u0131 i\xE7in Meta'n\u0131n k\xFC\xE7\xFCk ve ekonomik Muse modeli; 1M token ba\u011Flam, g\xF6rsel, video ve PDF okur."
+  ],
+  [
+    "meta/muse-glimmer-1.5-30b",
+    "Muse Glimmer 1.5 30B",
+    "Meta",
+    1048576,
+    943718,
+    2910,
+    11640,
+    "rvts",
+    "Metin, g\xF6rsel ve videoyla \xE7al\u0131\u015Fan ajanlar i\xE7in 1M ba\u011Flaml\u0131 a\xE7\u0131k a\u011F\u0131rl\u0131kl\u0131 model."
+  ],
+  [
+    "meta/muse-glimmer-30b",
+    "Muse Glimmer 30B",
+    "Meta",
+    131072,
+    131072,
+    3395,
+    14550,
+    "rvts",
+    "Uzun soluklu ajan akislari icin ayarlanmis, 131K baglamli acik agirlikli reasoning modeli; yeni surumu Muse Glimmer 1.5 30B."
+  ],
+  [
+    "meta/muse-image-1.0",
+    "Muse Image",
+    "Meta",
+    131072,
+    32768,
+    900,
+    2700,
+    "v",
+    "Metinden gorsel uretimi icin kullanilan, render etmeden once guncel referanslara bakabilen model."
+  ],
+  [
+    "nvidia/nemotron-3-ultra-550b-a55b",
+    "Nemotron 3 Ultra 550B A55B",
+    "NVIDIA",
+    1e6,
+    1e6,
+    900,
+    2700,
+    "ts",
+    "Zor reasoning ve ajan g\xF6revleri i\xE7in g\xFCnl\xFCk kotayla \xFCcretsiz sunulan en b\xFCy\xFCk Nemotron modeli."
+  ],
+  [
+    "moonshot/kimi-k3.1-pro",
+    "Kimi K3.1 Pro",
+    "Moonshot",
+    1048576,
+    1048576,
+    19400,
+    97e3,
+    "rvts",
+    "Uzun soluklu kodlama ve ajan i\u015Fleri i\xE7in 1M ba\u011Flaml\u0131 Kimi amiral gemisi; low, high ve max d\xFC\u015F\xFCnme seviyeleri."
+  ],
+  [
+    "moonshot/kimi-k3",
+    "Kimi K3",
+    "Moonshot",
+    1048576,
+    1048576,
+    29100,
+    145500,
+    "rvts",
+    "Uzun ba\u011Flaml\u0131 analiz ve g\xF6rsel anlama i\xE7in \xF6nceki nesil 1M ba\u011Flaml\u0131 Kimi amiral gemisi; d\xFC\u015F\xFCnme kapat\u0131labilir."
+  ],
+  [
+    "stepfun/step-5",
+    "Step 5",
+    "StepFun",
+    1024e3,
+    1024e3,
+    9700,
+    26190,
+    "rvts",
+    "Ajan isleri, yazilim gelistirme ve uzun belge analizi icin 1M baglamli, gorsel ve video girdili StepFun amiral gemisi modeli."
+  ],
+  [
+    "moonshot/kimi-k2.7-code",
+    "Kimi K2.7 Code",
+    "Moonshot",
+    262144,
+    262144,
+    9215,
+    38800,
+    "rvtcs",
+    "Kod ajanlar\u0131, uzun ba\u011Flam ve ara\xE7l\u0131 teknik i\u015Fler i\xE7in Kimi K2 ailesinin kod modeli."
+  ],
+  [
+    "stepfun/step-5-preview",
+    "Step 5 Preview",
+    "StepFun",
+    1024e3,
+    1024e3,
+    9700,
+    26190,
+    "rvts",
+    "Ajan isleri, yazilim gelistirme ve uzun belge analizi icin 1M baglamli, gorsel ve video girdili StepFun modeli."
+  ],
+  [
+    "moonshot/kimi-k2.6",
+    "Kimi K2.6",
+    "Moonshot",
+    256e3,
+    256e3,
+    9215,
+    38800,
+    "rvts",
+    "Uzun ba\u011Flaml\u0131 ara\u015Ft\u0131rma ve ara\xE7l\u0131 multimodal i\u015Fler i\xE7in Kimi K2 ailesinin genel ama\xE7l\u0131 modeli."
+  ],
+  [
+    "stepfun/step-3.7-flash",
+    "Step 3.7 Flash",
+    "StepFun",
+    256e3,
+    256e3,
+    1940,
+    11155,
+    "rvts",
+    "Gorsel ve video girdili agent, kod ve reasoning isleri icin StepFun modeli."
+  ],
+  [
+    "aion-labs/aion-3.5",
+    "Aion 3.5",
+    "Aion Labs",
+    262144,
+    262144,
+    29100,
+    58200,
+    "rt",
+    "Uzun kurgu, roleplay ve karakter odakl\u0131 diyaloglar i\xE7in 256K ba\u011Flaml\u0131 AionLabs modeli."
+  ],
+  [
+    "aion-labs/aion-3.5-mini",
+    "Aion 3.5 Mini",
+    "Aion Labs",
+    262144,
+    262144,
+    6790,
+    13580,
+    "rt",
+    "Y\xFCksek hacimli roleplay ve kurgu ak\u0131\u015Flar\u0131 i\xE7in 256K ba\u011Flaml\u0131, ekonomik Aion 3.5 modeli."
+  ],
+  [
+    "xai/grok-4.7",
+    "Grok 4.7",
+    "xAI",
+    5e5,
+    5e5,
+    19400,
+    58200,
+    "rvts",
+    "Kod, ajanlar ve bilgi i\u015Fleri i\xE7in xAI'nin en yetenekli Grok modeli."
+  ],
+  [
+    "xai/grok-4.6",
+    "Grok 4.6",
+    "xAI",
+    5e5,
+    5e5,
+    19400,
+    58200,
+    "rvts",
+    "Kod, ajanlar ve bilgi i\u015Fleri i\xE7in \xF6nceki nesil Grok modeli."
+  ],
+  [
+    "xai/grok-4.5",
+    "Grok 4.5",
+    "xAI",
+    5e5,
+    5e5,
+    19400,
+    58200,
+    "rvts",
+    "Kod, ajanlar ve bilgi i\u015Fleri i\xE7in \xF6nceki nesil Grok modeli."
+  ],
+  [
+    "xai/grok-4.3",
+    "Grok 4.3",
+    "xAI",
+    1e6,
+    1e6,
+    12125,
+    24250,
+    "t",
+    "Uzun ba\u011Flaml\u0131 analiz ve kod i\xE7in g\xFC\xE7l\xFC Grok modeli."
+  ],
+  [
+    "xai/grok-imagine-video-1.5-lite",
+    "Grok Imagine Video 1.5 Lite",
+    "xAI",
+    131072,
+    32768,
+    900,
+    2700,
+    "v",
+    "Metinden ve g\xF6rselden sesli video i\xE7in d\xFC\u015F\xFCk maliyetli Grok Imagine modeli."
+  ],
+  [
+    "xai/grok-imagine-video-1.5",
+    "Grok Imagine Video 1.5",
+    "xAI",
+    131072,
+    32768,
+    900,
+    2700,
+    "v",
+    "Sesli, metinden ve g\xF6rselden videoya \xFCretim i\xE7in Grok Imagine 1.5 modeli."
+  ],
+  [
+    "voyageai/voyage-4-large",
+    "Voyage 4 Large",
+    "Voyage AI",
+    32e3,
+    32e3,
+    1164,
+    1164,
+    "",
+    "Voyage 4 ailesinin en y\xFCksek do\u011Fruluklu genel ama\xE7l\u0131 embedding modeli."
+  ],
+  [
+    "voyageai/voyage-4",
+    "Voyage 4",
+    "Voyage AI",
+    32e3,
+    32e3,
+    582,
+    582,
+    "",
+    "Do\u011Fruluk ile maliyet aras\u0131nda dengeli genel ama\xE7l\u0131 embedding modeli."
+  ],
+  [
+    "voyageai/voyage-code-4",
+    "Voyage Code 4",
+    "Voyage AI",
+    32e3,
+    32e3,
+    1164,
+    1164,
+    "c",
+    "Kodlama ajanlar\u0131 i\xE7in e\u011Fitilmi\u015F yeni nesil kod embedding modeli."
+  ],
+  [
+    "voyageai/voyage-code-3",
+    "Voyage Code 3",
+    "Voyage AI",
+    32e3,
+    32e3,
+    1746,
+    1746,
+    "c",
+    "Kod arama ve depo indeksleme i\xE7in \xF6zelle\u015Fmi\u015F embedding modeli."
+  ],
+  [
+    "voyageai/voyage-context-4",
+    "Voyage Context 4",
+    "Voyage AI",
+    32e3,
+    32e3,
+    1746,
+    1746,
+    "",
+    "Par\xE7alar\u0131 ait olduklar\u0131 dok\xFCman\u0131n ba\u011Flam\u0131yla birlikte vekt\xF6rle\u015Ftirir."
+  ],
+  [
+    "voyageai/voyage-multimodal-3.5",
+    "Voyage Multimodal 3.5",
+    "Voyage AI",
+    32e3,
+    32e3,
+    1164,
+    1164,
+    "v",
+    "Metin ve g\xF6rseli tek bir vekt\xF6r uzay\u0131nda birle\u015Ftiren embedding modeli."
+  ],
+  [
+    "voyageai/rerank-3",
+    "Voyage Rerank 3",
+    "Voyage AI",
+    32e3,
+    32e3,
+    485,
+    485,
+    "",
+    "Arama ve RAG sonu\xE7lar\u0131n\u0131 en y\xFCksek do\u011Frulukla yeniden s\u0131ralamak i\xE7in Voyage reranker'\u0131."
+  ],
+  [
+    "voyageai/rerank-2.5",
+    "Voyage Rerank 2.5",
+    "Voyage AI",
+    32768,
+    32768,
+    485,
+    485,
+    "",
+    "Retrieval sonu\xE7lar\u0131n\u0131 alaka d\xFCzeyine g\xF6re yeniden s\u0131ralayan model."
+  ],
+  [
+    "upstage/solar-pro4",
+    "Solar Pro 4",
+    "Upstage",
+    524288,
+    131072,
+    1455,
+    5820,
+    "rts",
+    "Ajan islerine ayarlanmis amiral gemisi; 524K baglam, 128K cikti, yedi kademeli ayarlanabilir dusunme ve arac cagrisi."
+  ],
+  [
+    "upstage/solar-mini4",
+    "Solar Mini 4",
+    "Upstage",
+    524288,
+    524288,
+    485,
+    1940,
+    "rts",
+    "Yuksek hacimli ajan isleri icin kompakt Solar; 524K baglam, yedi kademeli dusunme, arac cagrisi ve yapilandirilmis cikti."
+  ],
+  [
+    "upstage/solar-mini-4-5",
+    "Solar Mini 4.5 Preview",
+    "Upstage",
+    524288,
+    524288,
+    485,
+    1940,
+    "rts",
+    "Ajan isleri icin yeni kompakt Solar'in erken erisim surumu: 35B/3B aktif, 524K baglam, yedi kademeli dusunme, arac cagrisi ve yapilandirilmis cikti."
+  ],
+  [
+    "gemma/gemma-4-26b-a4b-it",
+    "Gemma 4 26B A4B",
+    "Google",
+    131072,
+    131072,
+    407,
+    2134,
+    "rvts",
+    "Google'in acik agirlikli Gemma 4 MoE modeli: 131K baglam, yerel arac cagrisi, acilabilir reasoning ve JSON Schema cikti."
+  ],
+  [
+    "gemma/gemma-4-31b-it",
+    "Gemma 4 31B",
+    "Google",
+    262144,
+    262144,
+    1940,
+    3880,
+    "rvts",
+    "Buyuk baglam penceresi isteyen sohbet, kodlama ve arac kullanan asistan akislari icin 262K baglamli Gemma 4 yogun (dense) model."
+  ],
+  [
+    "cohere/embed-v5.0-pro",
+    "Cohere Embed 5 Pro",
+    "Cohere",
+    128e3,
+    128e3,
+    1164,
+    1164,
+    "v",
+    "Metin, g\xF6rsel ve ikisini birlikte ta\u015F\u0131yan girdiler i\xE7in Cohere'in en isabetli embedding modeli."
+  ],
+  [
+    "cohere/rerank-v5.0-pro",
+    "Cohere Rerank 5 Pro",
+    "Cohere",
+    32768,
+    32768,
+    485,
+    485,
+    "",
+    "Karma\u015F\u0131k sorgular ve uzun dok\xFCmanlar i\xE7in Cohere'in en isabetli reranker modeli."
+  ],
+  [
+    "llmtr/nanbeige4-2-3b",
+    "Nanbeige4.2 3B",
+    "LLMTR",
+    32768,
+    32768,
+    9700,
+    29100,
+    "rt",
+    "K\u0131sa \xF6zetleme, s\u0131n\u0131fland\u0131rma ve az ad\u0131ml\u0131 ara\xE7 \xE7a\u011F\u0131rma i\u015Fleri i\xE7in T\xFCrkiye'de bar\u0131nd\u0131r\u0131lan k\xFC\xE7\xFCk 3B model."
+  ],
+  [
+    "llmtr/leyla-english",
+    "Leyla English",
+    "LLMTR",
+    1024,
+    1024,
+    291,
+    291,
+    "",
+    "Leyla'n\u0131n yaln\u0131zca \u0130ngilizce metin i\xE7in daha b\xFCy\xFCk modelli, T\xFCrkiye'de bar\u0131nd\u0131r\u0131lan System One s\xFCr\xFCm\xFC."
+  ],
+  [
+    "llmtr/leyla-typed-decisions",
+    "Leyla Typed Decisions",
+    "LLMTR",
+    1024,
+    1024,
+    291,
+    291,
+    "",
+    "Fatura, g\xFCvenlik olay\u0131, m\xFC\u015Fteri hizmetleri ve agent trace kararlar\u0131 i\xE7in \u0130ngilizce, T\xFCrkiye'de bar\u0131nd\u0131r\u0131lan System One s\xFCr\xFCm\xFC."
+  ],
+  [
+    "openai/gpt-5.4-nano",
+    "GPT-5.4 nano",
+    "OpenAI",
+    128e3,
+    128e3,
+    1940,
+    12125,
+    "vts",
+    "Mevcut GPT-5.4 nano entegrasyonlar\u0131 i\xE7in; 1 Nisan 2027'ye kadar GPT-6 Luna'ya ge\xE7in."
+  ],
+  [
+    "openai/gpt-5.1",
+    "GPT-5.1",
+    "OpenAI",
+    128e3,
+    128e3,
+    12125,
+    97e3,
+    "vts",
+    "Mevcut GPT-5.1 entegrasyonlar\u0131 i\xE7in; 1 Nisan 2027'ye kadar GPT-6 Sol'a ge\xE7in."
+  ],
+  [
+    "openai/gpt-4.1",
+    "GPT-4.1",
+    "OpenAI",
+    128e3,
+    32768,
+    19400,
+    77600,
+    "vts",
+    "Mevcut GPT-4.1 entegrasyonlar\u0131 i\xE7in; 14 Ocak 2027'ye kadar GPT-6 Luna'ya ge\xE7in."
+  ],
+  [
+    "openai/gpt-4.1-mini",
+    "GPT-4.1 mini",
+    "OpenAI",
+    128e3,
+    32768,
+    3880,
+    15520,
+    "vts",
+    "Mevcut GPT-4.1 mini entegrasyonlar\u0131 i\xE7in; 14 Ocak 2027'ye kadar GPT-6 Luna'ya ge\xE7in."
+  ],
+  [
+    "openai/gpt-4o",
+    "GPT-4o",
+    "OpenAI",
+    128e3,
+    16384,
+    24250,
+    97e3,
+    "vts",
+    "Mevcut GPT-4o entegrasyonlar\u0131 i\xE7in; 14 Ocak 2027'ye kadar GPT-6 Luna'ya ge\xE7in."
+  ],
+  [
+    "openai/gpt-4o-mini",
+    "GPT-4o mini",
+    "OpenAI",
+    128e3,
+    16384,
+    1455,
+    5820,
+    "vts",
+    "Mevcut GPT-4o mini entegrasyonlar\u0131 i\xE7in; 14 Ocak 2027'ye kadar GPT-6 Luna'ya ge\xE7in."
+  ],
+  [
+    "openai/gpt-5.3-codex",
+    "GPT-5.3-Codex",
+    "OpenAI",
+    4e5,
+    4e5,
+    16975,
+    135800,
+    "rvtcs",
+    "Mevcut GPT-5.3 Codex entegrasyonlar\u0131 i\xE7in; 1 Nisan 2027'ye kadar GPT-6 Sol'a ge\xE7in."
+  ],
+  [
+    "openai/gpt-image-2",
+    "GPT Image 2",
+    "OpenAI",
+    131072,
+    32768,
+    48500,
+    48500,
+    "v",
+    "Mevcut GPT Image 2 entegrasyonlar\u0131 i\xE7in; 10 \u015Eubat 2027'ye kadar GPT Image 2.6 Sunburst'e ge\xE7in."
+  ],
+  [
+    "openai/gpt-oss-safeguard-20b",
+    "GPT-OSS Safeguard 20B",
+    "OpenAI",
+    131072,
+    65536,
+    900,
+    2700,
+    "rts",
+    "Icerik siniflandirma ve politika denetimi icin egitilmis, kademeli dusunme seviyeli ucretsiz OpenAI acik agirlikli modeli."
+  ],
+  [
+    "openai/gpt-oss-120b-unmetered",
+    "GPT-OSS 120B",
+    "OpenAI",
+    131072,
+    32768,
+    359,
+    1649,
+    "rts",
+    "Genel sohbet, kod yard\u0131m\u0131, function calling ve JSON \xE7\u0131kt\u0131 gerektiren ak\u0131\u015Flar i\xE7in OpenAI'nin a\xE7\u0131k a\u011F\u0131rl\u0131kl\u0131 modeli."
+  ],
+  [
+    "openai/gpt-oss-20b-unmetered",
+    "GPT-OSS 20B",
+    "OpenAI",
+    131072,
+    131072,
+    291,
+    1358,
+    "rts",
+    "G\xFCnl\xFCk kotas\u0131 olmayan, kulland\u0131k\xE7a \xF6denen; h\u0131zl\u0131 sohbet, function calling ve JSON \xE7\u0131kt\u0131 gerektiren hafif otomasyon ak\u0131\u015Flar\u0131 i\xE7in OpenAI'nin a\xE7\u0131k a\u011F\u0131rl\u0131kl\u0131 k\xFC\xE7\xFCk modeli."
+  ],
+  [
+    "openai/text-embedding-3-large",
+    "text-embedding-3-large",
+    "OpenAI",
+    8192,
+    8192,
+    1261,
+    1261,
+    "",
+    "Metinleri arama, k\xFCmeleme ve \xF6neri sistemleri i\xE7in en fazla 3072 boyutlu vekt\xF6re d\xF6n\xFC\u015Ft\xFCren OpenAI'nin en yetenekli embedding modeli."
+  ],
+  [
+    "openai/text-embedding-3-small",
+    "text-embedding-3-small",
+    "OpenAI",
+    8192,
+    8192,
+    194,
+    194,
+    "",
+    "Metinleri arama, k\xFCmeleme ve \xF6neri sistemleri i\xE7in en fazla 1536 boyutlu vekt\xF6re d\xF6n\xFC\u015Ft\xFCren embedding modeli."
+  ],
+  [
+    "openai/text-embedding-ada-002",
+    "text-embedding-ada-002",
+    "OpenAI",
+    8192,
+    8192,
+    970,
+    970,
+    "",
+    "Metinleri arama, k\xFCmeleme ve \xF6neri sistemleri i\xE7in 1536 boyutlu vekt\xF6re d\xF6n\xFC\u015Ft\xFCren OpenAI embedding modeli."
+  ],
+  [
+    "google/gemini-2.5-computer-use-preview-10-2025",
+    "Gemini 2.5 Computer Use Preview",
+    "Google",
+    1048576,
+    1048576,
+    12125,
+    97e3,
+    "",
+    "Taray\u0131c\u0131 ve aray\xFCz otomasyonu i\xE7in Gemini computer-use modeli."
+  ],
+  [
+    "google/gemini-3-pro-image",
+    "Gemini 3 Pro Image",
+    "Google",
+    65536,
+    65536,
+    19400,
+    116400,
+    "v",
+    "Karma\u015F\u0131k d\xFCzenleme ve yarat\u0131c\u0131 kontrol i\xE7in \xFCst seviye Gemini g\xF6r\xFCnt\xFC modeli."
+  ],
+  [
+    "google/gemini-3.1-flash-image",
+    "Gemini 3.1 Flash Image",
+    "Google",
+    131072,
+    131072,
+    4850,
+    29100,
+    "v",
+    "Daha h\u0131zl\u0131 ve eri\u015Filebilir g\xF6rsel \xFCretim i\xE7in Gemini image modeli."
+  ],
+  [
+    "google/gemini-3.1-flash-live-preview",
+    "Gemini 3.1 Flash Live Preview",
+    "Google",
+    128e3,
+    128e3,
+    7275,
+    43650,
+    "v",
+    "Ger\xE7ek zamanl\u0131 sesli konu\u015Fma i\xE7in d\xFC\u015F\xFCk gecikmeli Gemini Live modeli."
+  ],
+  [
+    "google/lyria-3-clip-preview",
+    "Lyria 3 Clip",
+    "Google",
+    131072,
+    32768,
+    900,
+    2700,
+    "v",
+    "Metinden ya da g\xF6rselden 30 saniyelik m\xFCzik klibi \xFCretmek i\xE7in."
+  ],
+  [
+    "google/lyria-3-pro-preview",
+    "Lyria 3 Pro",
+    "Google",
+    131072,
+    32768,
+    900,
+    2700,
+    "v",
+    "Metinden ya da g\xF6rselden tam uzunlukta \u015Fark\u0131 \xFCretmek i\xE7in."
+  ],
+  [
+    "google/gemini-nano-banana-3",
+    "Gemini Nano Banana 3",
+    "Google",
+    131072,
+    65536,
+    14550,
+    72750,
+    "v",
+    "G\xF6rsel \xFCretimi ve referans g\xF6rsel d\xFCzenleme i\xE7in Google modeli; 1K'dan 8K'ya \xE7\u0131kt\u0131 ve saydam arka plan."
+  ],
+  [
+    "google/lyria-4",
+    "Lyria 4",
+    "Google",
+    131072,
+    32768,
+    900,
+    2700,
+    "",
+    "Metinden ve isterseniz vokalsiz bir referans kay\u0131ttan 5 dakikaya kadar tam \u015Fark\u0131 \xFCretmek i\xE7in Google'\u0131n m\xFCzik modeli."
+  ],
+  [
+    "google/gemini-decision-2",
+    "Gemini Decision 2",
+    "Google",
+    262144,
+    262144,
+    970,
+    970,
+    "v",
+    "S\u0131n\u0131fland\u0131rma, y\xF6nlendirme ve denetim i\xE7in metin, g\xF6rsel, ses, video ve PDF \xFCzerinde evet/hay\u0131r, se\xE7im ve puan sorular\u0131n\u0131 olas\u0131l\u0131kla yan\u0131tlayan Google karar modeli."
+  ],
+  [
+    "google/gemini-decision-1",
+    "Gemini Decision 1",
+    "Google",
+    262144,
+    262144,
+    970,
+    970,
+    "v",
+    "S\u0131n\u0131fland\u0131rma, y\xF6nlendirme ve denetim i\xE7in metin, g\xF6rsel, ses, video ve PDF \xFCzerinde evet/hay\u0131r, se\xE7im ve puan sorular\u0131n\u0131 olas\u0131l\u0131kla yan\u0131tlayan Google karar modeli."
+  ],
+  [
+    "qwen/qwen-flash",
+    "Qwen-Flash",
+    "Qwen",
+    1e6,
+    32768,
+    485,
+    3880,
+    "",
+    "Gunluk sohbet ve yuksek hacimli yardimcilar icin hizli Qwen modeli."
+  ],
+  [
+    "qwen/qwen-flash-2025-07-28",
+    "Qwen-Flash-2025-07-28",
+    "Qwen",
+    1e6,
+    32768,
+    485,
+    3880,
+    "",
+    "Gunluk sohbet ve yuksek hacimli yardimcilar icin hizli Qwen modeli; tarihli snapshot surumu."
+  ],
+  [
+    "qwen/qwen-mt-flash",
+    "Qwen-Mt-Flash",
+    "Qwen",
+    256e3,
+    32768,
+    1552,
+    4753,
+    "",
+    "\xC7ok dilli \xE7eviri ve lokalizasyon i\xE7in Qwen modeli."
+  ],
+  [
+    "qwen/qwen-mt-plus",
+    "Qwen-Mt-Plus",
+    "Qwen",
+    256e3,
+    32768,
+    23862,
+    71489,
+    "t",
+    "\xC7ok dilli \xE7eviri ve lokalizasyon i\xE7in Qwen modeli."
+  ],
+  [
+    "qwen/qwen3.6-35b-a3b",
+    "Qwen3.6 35B-A3B",
+    "Qwen",
+    262144,
+    262144,
+    679,
+    6790,
+    "rvts",
+    "Gorsel ve metni birlikte isleyen uzun baglamli isler icin acik agirlikli Qwen3.6 MoE modeli: 262K baglam, yerel arac cagrisi, varsayilan acik reasoning ve JSON Schema cikti."
+  ],
+  [
+    "qwen/qwen4-35b-a3b",
+    "Qwen4-35B-A3B",
+    "Qwen",
+    1048576,
+    32768,
+    582,
+    3492,
+    "rvts",
+    "Uzun soluklu ajan i\u015Fleri ve kodlama i\xE7in Qwen4 serisinden a\xE7\u0131k a\u011F\u0131rl\u0131kl\u0131 bir MoE modeli: 1M ba\u011Flam, g\xF6rsel ve video girdisi, ara\xE7 \xE7a\u011Fr\u0131s\u0131 ve a\xE7\u0131l\u0131p kapanan d\xFC\u015F\xFCnme."
+  ],
+  [
+    "qwen/qwen-vl-ocr",
+    "Qwen-Vl-Ocr",
+    "Qwen",
+    256e3,
+    8192,
+    679,
+    1552,
+    "v",
+    "OCR ve belge okuma icin ozel Qwen modeli."
+  ],
+  [
+    "qwen/qwen-vl-ocr-2025-11-20",
+    "Qwen-Vl-Ocr-2025-11-20",
+    "Qwen",
+    256e3,
+    8192,
+    679,
+    1552,
+    "v",
+    "OCR ve belge okuma icin ozel Qwen modeli; tarihli snapshot surumu."
+  ],
+  [
+    "qwen/qwen3-coder-flash",
+    "Qwen3-Coder-Flash",
+    "Qwen",
+    1e6,
+    65536,
+    2910,
+    14550,
+    "tc",
+    "Editor yardimi ve hizli duzeltmeler icin hafif Qwen Coder modeli."
+  ],
+  [
+    "qwen/qwen3-coder-flash-2025-07-28",
+    "Qwen3-Coder-Flash-2025-07-28",
+    "Qwen",
+    1e6,
+    65536,
+    2910,
+    14550,
+    "tc",
+    "Editor yardimi ve hizli duzeltmeler icin hafif Qwen Coder modeli; tarihli snapshot surumu."
+  ],
+  [
+    "qwen/qwen3-vl-235b-a22b-instruct",
+    "Qwen3-VL-235B-A22B-Instruct",
+    "Qwen",
+    262144,
+    262144,
+    1940,
+    8536,
+    "vts",
+    "Belge, ekran g\xF6r\xFCnt\xFCs\xFC ve OCR i\u015Fleri i\xE7in g\xF6rsel girdi kabul eden b\xFCy\xFCk Qwen3-VL modeli; ara\xE7 \xE7a\u011Fr\u0131s\u0131 ve JSON \xE7\u0131kt\u0131 destekler."
+  ],
+  [
+    "qwen/qwen3-vl-plus",
+    "Qwen3-Vl-Plus",
+    "Qwen",
+    256e3,
+    32768,
+    1940,
+    15520,
+    "vt",
+    "Zor belge sentezi ve gorsel reasoning icin ust seviye Qwen VL modeli."
+  ],
+  [
+    "qwen/qwen3.5-122b-a10b",
+    "Qwen3.5-122B-A10b",
+    "Qwen",
+    256e3,
+    65536,
+    3880,
+    31040,
+    "",
+    "Genel sohbet, ozetleme ve yardimci akislar icin temel Qwen modeli."
+  ],
+  [
+    "qwen/qwen3.5-27b",
+    "Qwen3.5-27B",
+    "Qwen",
+    256e3,
+    65536,
+    2910,
+    23280,
+    "",
+    "Genel sohbet, ozetleme ve yardimci akislar icin temel Qwen modeli."
+  ],
+  [
+    "qwen/qwen3.5-35b-a3b",
+    "Qwen3.5-35B-A3b",
+    "Qwen",
+    256e3,
+    65536,
+    2425,
+    19400,
+    "",
+    "Genel sohbet, ozetleme ve yardimci akislar icin temel Qwen modeli."
+  ],
+  [
+    "qwen/qwen3.5-397b-a17b",
+    "Qwen3.5-397B-A17b",
+    "Qwen",
+    256e3,
+    65536,
+    5820,
+    34920,
+    "vt",
+    "Genel sohbet, ozetleme ve yardimci akislar icin temel Qwen modeli."
+  ],
+  [
+    "qwen/qwen3.5-flash",
+    "Qwen3.5-Flash",
+    "Qwen",
+    256e3,
+    65536,
+    970,
+    3880,
+    "",
+    "Gunluk sohbet ve yuksek hacimli yardimcilar icin hizli Qwen modeli."
+  ],
+  [
+    "qwen/qwen3.5-flash-2026-02-23",
+    "Qwen3.5-Flash-2026-02-23",
+    "Qwen",
+    256e3,
+    65536,
+    970,
+    3880,
+    "",
+    "Gunluk sohbet ve yuksek hacimli yardimcilar icin hizli Qwen modeli; tarihli snapshot surumu."
+  ],
+  [
+    "qwen/qwen3.5-plus",
+    "Qwen3.5-Plus",
+    "Qwen",
+    1e6,
+    65536,
+    3880,
+    23280,
+    "t",
+    "Uzun baglamli yardimcilar ve aracli urun akislari icin dengeli Qwen modeli."
+  ],
+  [
+    "qwen/qwen3.5-plus-2026-02-15",
+    "Qwen3.5-Plus-2026-02-15",
+    "Qwen",
+    1e6,
+    65536,
+    3880,
+    23280,
+    "t",
+    "Uzun baglamli yardimcilar ve aracli urun akislari icin dengeli Qwen modeli; tarihli snapshot surumu."
+  ],
+  [
+    "qwen/qwen3-reranker-8b",
+    "Qwen3 Reranker 8B",
+    "Qwen",
+    32768,
+    32768,
+    485,
+    485,
+    "",
+    "Bir sorguyla aday dokumanlari birlikte okuyup alaka puani ureten yeniden siralama modeli."
+  ],
+  [
+    "alibaba/qwen-image-2.1-pro",
+    "Qwen-Image-2.1-Pro",
+    "Alibaba",
+    131072,
+    32768,
+    900,
+    2700,
+    "v",
+    "Metinden gorsel uretimi ve referans gorselle duzenleme icin Qwen-Image 2.1 serisinin yuksek kaliteli modeli."
+  ],
+  [
+    "alibaba/qwen-image-2.1-turbo",
+    "Qwen-Image-2.1-Turbo",
+    "Alibaba",
+    131072,
+    32768,
+    900,
+    2700,
+    "v",
+    "Metinden gorsel uretimi ve referans gorselle duzenleme icin Qwen-Image 2.1 serisinin hizli ve dusuk maliyetli modeli."
+  ],
+  [
+    "alibaba/wan3.0-video-prime",
+    "Wan3.0-Video-Prime",
+    "Alibaba",
+    131072,
+    32768,
+    900,
+    2700,
+    "v",
+    "Metin ve referans medyadan hizli video uretimi icin Alibaba modeli."
+  ],
+  [
+    "alibaba/happyhorse-1.0-t2v",
+    "HappyHorse-1.0-T2V",
+    "Alibaba",
+    131072,
+    32768,
+    900,
+    2700,
+    "v",
+    "Metinden kisa video uretimi icin Alibaba modeli."
+  ],
+  [
+    "zai/glm-4.7",
+    "GLM-4.7",
+    "Z.ai",
+    128e3,
+    128e3,
+    5820,
+    21340,
+    "rt",
+    "Kod \xFCretimi, prototipleme ve aray\xFCz i\u015Fleri i\xE7in g\xFC\xE7lendirilmi\u015F GLM modeli."
+  ],
+  [
+    "zai/glm-4.7-flashx",
+    "GLM-4.7-FlashX",
+    "Z.ai",
+    128e3,
+    128e3,
+    679,
+    3880,
+    "rt",
+    "Hafif kod yard\u0131m\u0131 ve h\u0131zl\u0131 \xFCr\xFCn entegrasyonlar\u0131 i\xE7in GLM-4.7 FlashX."
+  ],
+  [
+    "zai/glm-4.6",
+    "GLM-4.6",
+    "Z.ai",
+    128e3,
+    128e3,
+    5820,
+    21340,
+    "rt",
+    "G\xFCnl\xFCk sohbet, analiz ve yard\u0131mc\u0131 ak\u0131\u015Flar i\xE7in oturmu\u015F GLM modeli."
+  ],
+  [
+    "zai/glm-4.5",
+    "GLM-4.5",
+    "Z.ai",
+    128e3,
+    128e3,
+    5820,
+    21340,
+    "rt",
+    "Ara\xE7 \xE7a\u011Fr\u0131lar\u0131 ve yaz\u0131l\u0131m ajanlar\u0131 i\xE7in reasoning odakl\u0131 GLM modeli."
+  ],
+  [
+    "zai/glm-4.5-x",
+    "GLM-4.5-X",
+    "Z.ai",
+    96e3,
+    96e3,
+    21340,
+    86330,
+    "rt",
+    "Daha yuksek performans ve hiz isteyenler icin GLM-4.5-X."
+  ],
+  [
+    "zai/glm-4.5-air",
+    "GLM-4.5-Air",
+    "Z.ai",
+    128e3,
+    98304,
+    1940,
+    10670,
+    "rt",
+    "Kod, reasoning ve ara\xE7 kullan\u0131m\u0131 i\xE7in hafif GLM-4.5 agent modeli."
+  ],
+  [
+    "zai/glm-4.5-airx",
+    "GLM-4.5-AirX",
+    "Z.ai",
+    128e3,
+    98304,
+    10670,
+    43650,
+    "rt",
+    "Dengeli hiz ve kalite icin GLM-4.5-AirX."
+  ],
+  [
+    "zai/glm-4-32b-0414-128k",
+    "GLM-4-32B-0414-128K",
+    "Z.ai",
+    128e3,
+    128e3,
+    970,
+    970,
+    "t",
+    "Basit sohbet ve temel \xF6zetleme i\xE7in en ekonomik GLM modellerinden biri."
+  ],
+  [
+    "zai/glm-4.6v",
+    "GLM-4.6V",
+    "Z.ai",
+    128e3,
+    32768,
+    2910,
+    8730,
+    "rvt",
+    "Gorsel anlama icin dengeli Z.AI vision modeli."
+  ],
+  [
+    "zai/glm-ocr",
+    "GLM-OCR",
+    "Z.ai",
+    32e3,
+    32e3,
+    291,
+    291,
+    "v",
+    "Belge ve gorsellerden metin cikarmak icin odakli GLM OCR modeli."
+  ],
+  [
+    "zai/glm-4.6v-flashx",
+    "GLM-4.6V-FlashX",
+    "Z.ai",
+    128e3,
+    32768,
+    388,
+    3880,
+    "rvt",
+    "Gorsel isler icin dusuk maliyetli FlashX secenegi."
+  ],
+  [
+    "zai/glm-4.5v",
+    "GLM-4.5V",
+    "Z.ai",
+    128e3,
+    16384,
+    5820,
+    17460,
+    "rvt",
+    "Image, video ve GUI gorevleri icin guclu reasoning odakli vision modeli."
+  ],
+  [
+    "deepseek/deepseek-v4.1-flash-1017",
+    "DeepSeek V4.1 Flash 1017",
+    "DeepSeek",
+    1048576,
+    1048576,
+    1940,
+    5820,
+    "vts",
+    "Uzun ba\u011Flaml\u0131 kodlama, ajan ve g\xF6rsel analiz i\u015Fleri i\xE7in 17 Ekim 2026 s\xFCr\xFCm\xFCne sabit DeepSeek V4.1 Flash; fiyat her saat ayn\u0131."
+  ],
+  [
+    "deepseek/deepseek-v4-pro-0813",
+    "DeepSeek V4 Pro 0813",
+    "DeepSeek",
+    1048576,
+    393216,
+    12804,
+    38412,
+    "ts",
+    "1M baglam ve 384K'ya kadar cikti sunan fp8 hassasiyetli DeepSeek-V4-Pro surumu."
+  ],
+  [
+    "mistral/mistral-large-latest",
+    "Mistral Large 3",
+    "Mistral",
+    256e3,
+    256e3,
+    4850,
+    14550,
+    "vt",
+    "Genel \xFCr\xFCn yard\u0131mc\u0131lar\u0131 ve g\xF6rsel fark\u0131ndal\u0131k i\xE7in b\xFCy\xFCk Mistral modeli; 30 Nisan 2027'ye kadar Mistral Large 4'e ge\xE7in."
+  ],
+  [
+    "mistral/mistral-medium-latest",
+    "Mistral Medium 3.5",
+    "Mistral",
+    262144,
+    262144,
+    14550,
+    72750,
+    "vts",
+    "Ajan ve kod i\u015Fleri i\xE7in multimodal Mistral modeli; 30 Nisan 2027'ye kadar Mistral Large 4'e ge\xE7in."
+  ],
+  [
+    "perplexity/sonar-deep-research",
+    "Sonar Deep Research",
+    "Perplexity",
+    128e3,
+    128e3,
+    19400,
+    77600,
+    "",
+    "Otonom arastirma ve kapsamli raporlar icin Sonar modeli."
+  ],
+  [
+    "perplexity/pplx-embed-v2-context-0.6b",
+    "PPLX Embed v2 Context 0.6B",
+    "Perplexity",
+    32768,
+    32768,
+    194,
+    194,
+    "v",
+    "Arama i\xE7in sorgular\u0131, dok\xFCmanlar\u0131, dok\xFCman par\xE7alar\u0131n\u0131 ve g\xF6rselleri tek bir vekt\xF6r uzay\u0131na yerle\u015Ftirir; v2 ailesinin h\u0131zl\u0131 modeli."
+  ],
+  [
+    "perplexity/pplx-embed-v2-context-9b",
+    "PPLX Embed v2 Context 9B",
+    "Perplexity",
+    32768,
+    32768,
+    1164,
+    1164,
+    "v",
+    "Arama i\xE7in sorgular\u0131, dok\xFCmanlar\u0131, dok\xFCman par\xE7alar\u0131n\u0131 ve g\xF6rselleri tek bir vekt\xF6r uzay\u0131na yerle\u015Ftirir; v2 ailesinin daha y\xFCksek kaliteli modeli."
+  ],
+  [
+    "perplexity/pplx-embed-v1-0.6b",
+    "PPLX Embed v1 0.6B",
+    "Perplexity",
+    32768,
+    32768,
+    100,
+    100,
+    "",
+    "Bagimsiz metinler icin uygun maliyetli standart embedding modeli."
+  ],
+  [
+    "perplexity/pplx-embed-v1-4b",
+    "PPLX Embed v1 4B",
+    "Perplexity",
+    32768,
+    32768,
+    291,
+    291,
+    "",
+    "Daha do\u011Fru semantik arama ve RAG i\xE7in y\xFCksek kaliteli embedding modeli."
+  ],
+  [
+    "perplexity/pplx-embed-context-v1-0.6b",
+    "PPLX Embed Context v1 0.6B",
+    "Perplexity",
+    32768,
+    32768,
+    100,
+    100,
+    "",
+    "Dokuman chunk'lari icin baglam farkindali embedding modeli."
+  ],
+  [
+    "mistral/codestral-latest",
+    "Codestral",
+    "Mistral",
+    128e3,
+    128e3,
+    2910,
+    8730,
+    "tc",
+    "Kod tamamlama ve FIM isleri icin saf kod modeli."
+  ],
+  [
+    "perplexity/pplx-decider-v1.3",
+    "PPLX Decider v1.3",
+    "Perplexity",
+    262144,
+    262144,
+    194,
+    194,
+    "v",
+    "Y\xF6nlendirme, s\u0131n\u0131fland\u0131rma ve metinden bilgi \xE7\u0131karma i\xE7in System One modeli: metin ve g\xF6rsel hakk\u0131ndaki tiplenmi\u015F sorulara olas\u0131l\u0131k, locate sorular\u0131na metindeki birebir par\xE7alar."
+  ],
+  [
+    "perplexity/pplx-embed-context-v1-4b",
+    "PPLX Embed Context v1 4B",
+    "Perplexity",
+    32768,
+    32768,
+    485,
+    485,
+    "",
+    "Belge tabanli retrieval icin yuksek kaliteli baglamsal embedding."
+  ],
+  [
+    "perplexity/pplx-decider-flash-v1.3",
+    "PPLX Decider Flash v1.3",
+    "Perplexity",
+    262144,
+    262144,
+    100,
+    100,
+    "v",
+    "Y\xFCksek hacimli y\xF6nlendirme, etiketleme ve filtreleme i\xE7in d\xFC\u015F\xFCk fiyatl\u0131 System One modeli: tiplenmi\u015F sorulara olas\u0131l\u0131k, locate sorular\u0131na metindeki birebir par\xE7alar."
+  ],
+  [
+    "perplexity/pplx-decider-v1.1-27b",
+    "PPLX Decider v1.1 27B",
+    "Perplexity",
+    262144,
+    262144,
+    194,
+    194,
+    "v",
+    "Bu kimli\u011Fi zaten g\xF6nderen entegrasyonlar i\xE7in System One karar modeli: metin ve g\xF6rsel hakk\u0131ndaki tiplenmi\u015F sorulara y\xF6nlendirme ve s\u0131n\u0131fland\u0131rma i\xE7in olas\u0131l\u0131k d\xF6nd\xFCr\xFCr."
+  ],
+  [
+    "perplexity/pplx-decider-v1-27b",
+    "PPLX Decider v1 27B",
+    "Perplexity",
+    262144,
+    262144,
+    194,
+    194,
+    "v",
+    "Bu kimli\u011Fi zaten g\xF6nderen entegrasyonlar i\xE7in System One karar modeli: metin ve g\xF6rsel hakk\u0131ndaki tiplenmi\u015F sorulara y\xF6nlendirme ve s\u0131n\u0131fland\u0131rma i\xE7in olas\u0131l\u0131k d\xF6nd\xFCr\xFCr."
+  ],
+  [
+    "mistral/ministral-14b-latest",
+    "Ministral 3 14B",
+    "Mistral",
+    128e3,
+    128e3,
+    1940,
+    1940,
+    "vt",
+    "Kenar veya ozel dagitimlar icin guclu Ministral modeli."
+  ],
+  [
+    "mistral/ministral-8b-latest",
+    "Ministral 3 8B",
+    "Mistral",
+    128e3,
+    128e3,
+    1455,
+    1455,
+    "vt",
+    "Edge yard\u0131mc\u0131lar\u0131 ve d\xFC\u015F\xFCk kaynakl\u0131 otomasyonlar i\xE7in orta boy Ministral modeli."
+  ],
+  [
+    "mistral/ministral-3b-latest",
+    "Ministral 3 3B",
+    "Mistral",
+    128e3,
+    128e3,
+    970,
+    970,
+    "vt",
+    "Hafif dagitimlar icin en kucuk Ministral secenegi."
+  ],
+  [
+    "mistral/voxtral-small-latest",
+    "Voxtral Small",
+    "Mistral",
+    32768,
+    32768,
+    970,
+    3880,
+    "t",
+    "Transkripsiyon ve sesli yard\u0131mc\u0131lar i\xE7in Mistral'in g\xFC\xE7l\xFC ses modeli."
+  ],
+  [
+    "mimo/mimo-v2.6-pro-ultraspeed",
+    "MiMo V2.6 Pro UltraSpeed",
+    "MiMo",
+    1e6,
+    131072,
+    42195,
+    84390,
+    "rvts",
+    "Gecikmeye duyarl\u0131 i\u015Fler i\xE7in MiMo 2.6 Pro'nun h\u0131zl\u0131 s\xFCr\xFCm\xFC."
+  ],
+  [
+    "recraft/recraft-v4.1-vector",
+    "Recraft V4.1 Vector",
+    "Recraft",
+    131072,
+    32768,
+    900,
+    2700,
+    "v",
+    "D\xFCzenlenebilir SVG logo, tipografi ve ill\xFCstrasyon i\xE7in Recraft V4.1 Vector."
+  ],
+  [
+    "recraft/recraft-v4.1-pro",
+    "Recraft V4.1 Pro",
+    "Recraft",
+    131072,
+    32768,
+    900,
+    2700,
+    "v",
+    "Bask\u0131ya haz\u0131r 2K raster g\xF6rseller i\xE7in Recraft V4.1 Pro."
+  ],
+  [
+    "thinkingmachines/inkling-2-mini-free",
+    "Inkling 2 Mini (\xDCcretsiz)",
+    "Thinking Machines",
+    65536,
+    65536,
+    900,
+    2700,
+    "rvts",
+    "Thinking Machines Inkling 2 Mini'nin \xFCcretsiz s\xFCr\xFCm\xFC; ajan kodlama ve ara\xE7 kullan\u0131m\u0131 i\xE7in, g\xF6rsel girdi ve 64K ba\u011Flam."
+  ],
+  [
+    "mimo/mimo-v2.6-flash-mopd",
+    "MiMo V2.6 Flash MOPD",
+    "MiMo",
+    262144,
+    32768,
+    4850,
+    9700,
+    "rvts",
+    "Ajan kullan\u0131m\u0131 i\xE7in Xiaomi'nin MiMo V2.6 Flash modelinin, tekrarlanan ara\xE7 \xE7a\u011Fr\u0131lar\u0131n\u0131 azaltan g\xFCncel s\xFCr\xFCm\xFC: 256K ba\u011Flam, g\xF6rsel ve ses girdisi, ara\xE7 \xE7a\u011Fr\u0131s\u0131."
+  ],
+  [
+    "recraft/recraft-v4.1-pro-vector",
+    "Recraft V4.1 Pro Vector",
+    "Recraft",
+    131072,
+    32768,
+    900,
+    2700,
+    "v",
+    "Teslim kalitesinde SVG tasar\u0131m \xE7\u0131kt\u0131s\u0131 i\xE7in Recraft V4.1 Pro Vector."
+  ],
+  [
+    "recraft/recraft-v4.1-utility",
+    "Recraft V4.1 Utility",
+    "Recraft",
+    131072,
+    32768,
+    900,
+    2700,
+    "v",
+    "Mockup ve \xFCr\xFCn listeleme foto\u011Fraflar\u0131 i\xE7in \xF6ng\xF6r\xFClebilir Recraft V4.1 Utility."
+  ],
+  [
+    "recraft/recraft-v4.1-utility-vector",
+    "Recraft V4.1 Utility Vector",
+    "Recraft",
+    131072,
+    32768,
+    900,
+    2700,
+    "v",
+    "Sade ve tutarl\u0131 SVG ikon ve grafikler i\xE7in Recraft V4.1 Utility Vector."
+  ],
+  [
+    "recraft/recraft-v4.1-utility-pro",
+    "Recraft V4.1 Utility Pro",
+    "Recraft",
+    131072,
+    32768,
+    900,
+    2700,
+    "v",
+    "2K \xE7\xF6z\xFCn\xFCrl\xFCkte tutarl\u0131 \xFCr\xFCn ve mockup g\xF6rselleri i\xE7in Recraft V4.1 Utility Pro."
+  ],
+  [
+    "recraft/recraft-v4.1-utility-pro-vector",
+    "Recraft V4.1 Utility Pro Vector",
+    "Recraft",
+    131072,
+    32768,
+    900,
+    2700,
+    "v",
+    "Detayl\u0131 ve \xF6ng\xF6r\xFClebilir SVG \xE7\u0131kt\u0131s\u0131 i\xE7in Recraft V4.1 Utility Pro Vector."
+  ],
+  [
+    "recraft/recraft-v4",
+    "Recraft V4",
+    "Recraft",
+    131072,
+    32768,
+    900,
+    2700,
+    "v",
+    "Marka g\xF6rselleri ve \xFCr\xFCn sahneleri i\xE7in Recraft V4 raster modeli."
+  ],
+  [
+    "recraft/recraft-v4-vector",
+    "Recraft V4 Vector",
+    "Recraft",
+    131072,
+    32768,
+    900,
+    2700,
+    "v",
+    "Vector logo, ikon ve ill\xFCstrasyon i\xE7in Recraft V4 Vector."
+  ],
+  [
+    "recraft/recraft-v4-pro",
+    "Recraft V4 Pro",
+    "Recraft",
+    131072,
+    32768,
+    900,
+    2700,
+    "v",
+    "Premium kampanya kreatifi ve detayl\u0131 sahneler i\xE7in Recraft V4 Pro."
+  ],
+  [
+    "recraft/recraft-v4-pro-vector",
+    "Recraft V4 Pro Vector",
+    "Recraft",
+    131072,
+    32768,
+    900,
+    2700,
+    "v",
+    "En y\xFCksek kontroll\xFC vector \xFCretim i\xE7in Recraft V4 Pro Vector."
+  ],
+  [
+    "recraft/recraft-v4-styles-vector",
+    "Recraft V4 Styles Vector",
+    "Recraft",
+    131072,
+    32768,
+    900,
+    2700,
+    "v",
+    "Referans stile ba\u011Fl\u0131 SVG logo ve ill\xFCstrasyon setleri i\xE7in Recraft V4 Styles Vector."
+  ],
+  [
+    "recraft/recraft-v4-styles-pro",
+    "Recraft V4 Styles Pro",
+    "Recraft",
+    131072,
+    32768,
+    900,
+    2700,
+    "v",
+    "Referans stile ba\u011Fl\u0131, bask\u0131ya haz\u0131r 2K g\xF6rseller i\xE7in Recraft V4 Styles Pro."
+  ],
+  [
+    "recraft/recraft-v4-styles-pro-vector",
+    "Recraft V4 Styles Pro Vector",
+    "Recraft",
+    131072,
+    32768,
+    900,
+    2700,
+    "v",
+    "Referans stile ba\u011Fl\u0131 en detayl\u0131 SVG \xE7\u0131kt\u0131s\u0131 i\xE7in Recraft V4 Styles Pro Vector."
+  ],
+  [
+    "recraft/recraft-v3",
+    "Recraft V3",
+    "Recraft",
+    131072,
+    32768,
+    900,
+    2700,
+    "v",
+    "Eri\u015Filebilir g\xF6rsel \xFCretim ve olgun davran\u0131\u015F i\xE7in \xF6nceki Recraft raster modeli."
+  ],
+  [
+    "recraft/recraft-v3-vector",
+    "Recraft V3 Vector",
+    "Recraft",
+    131072,
+    32768,
+    900,
+    2700,
+    "v",
+    "\xD6nceki nesil vector \xFCretim i\xE7in Recraft modeli."
+  ],
+  [
+    "sakana/sakana-namazu",
+    "Sakana Namazu",
+    "Sakana",
+    262144,
+    262144,
+    18430,
+    58200,
+    "rvts",
+    "Japonca i\u015F metinleri ve Japonya ba\u011Flam\u0131 i\xE7in Sakana AI'nin g\xF6rsel kabul eden, d\xFC\u015F\xFCnen modeli."
+  ],
+  [
+    "publicai/apertus-8b-instruct",
+    "Apertus 8B Instruct",
+    "Publicai",
+    65536,
+    65536,
+    970,
+    1940,
+    "t",
+    "Genel sohbet, ozetleme ve hafif otomasyon icin Apertus 8B modeli."
+  ],
+  [
+    "publicai/apertus-70b-instruct",
+    "Apertus 70B Instruct",
+    "Publicai",
+    65536,
+    65536,
+    7954,
+    28324,
+    "ts",
+    "Genel metin uretimi, analiz ve yapilandirilmis cikti icin Apertus 70B."
+  ],
+  [
+    "minimax/minimax-m2.7-highspeed",
+    "MiniMax M2.7 Highspeed",
+    "MiniMax",
+    204800,
+    196608,
+    5238,
+    20952,
+    "rt",
+    "Daha dusuk gecikmeli kod ve ajan isleri icin MiniMax M2.7 varyanti."
+  ],
+  [
+    "minimax/minimax-m2.5",
+    "MiniMax M2.5",
+    "MiniMax",
+    204800,
+    196608,
+    2619,
+    10476,
+    "rt",
+    "Kod uretimi ve refactor isleri icin dengeli MiniMax M2 modeli."
+  ],
+  [
+    "minimax/minimax-m2.5-highspeed",
+    "MiniMax M2.5 Highspeed",
+    "MiniMax",
+    204800,
+    196608,
+    5238,
+    20952,
+    "rt",
+    "Hiz oncelikli kod yardimi ve refactor icin MiniMax M2.5 varyanti."
+  ],
+  [
+    "minimax/minimax-h3",
+    "MiniMax H3",
+    "MiniMax",
+    131072,
+    32768,
+    900,
+    2700,
+    "v",
+    "Metin, ilk/son kare ve referans gorsel girdilerinden 2K video uretimi icin MiniMax modeli."
+  ],
+  [
+    "minimax/minimax-h3-max",
+    "MiniMax H3 Max",
+    "MiniMax",
+    131072,
+    32768,
+    900,
+    2700,
+    "v",
+    "Hizli metinden video ve gorselden video uretimi icin MiniMax H3 varyanti."
+  ],
+  [
+    "minimax/minimax-h3-image",
+    "MiniMax H3 Image",
+    "MiniMax",
+    131072,
+    32768,
+    20079,
+    20079,
+    "v",
+    "Metinden g\xF6rsel \xFCretimi ve 1-16 referans g\xF6rselle d\xFCzenleme i\xE7in MiniMax modeli; 4K'ya kadar \xE7\u0131kt\u0131."
+  ],
+  [
+    "minimax/minimax-h3-image-highspeed",
+    "MiniMax H3 Image Highspeed",
+    "MiniMax",
+    131072,
+    32768,
+    20079,
+    20079,
+    "v",
+    "Daha h\u0131zl\u0131 g\xF6rsel \xFCretimi ve d\xFCzenleme i\xE7in MiniMax H3 Image s\xFCr\xFCm\xFC; ayn\u0131 parametreler, daha y\xFCksek token fiyat\u0131."
+  ],
+  [
+    "meta/muse-spark-1.2",
+    "Muse Spark 1.2",
+    "Meta",
+    1048576,
+    1048576,
+    12125,
+    41225,
+    "rvts",
+    "1M token baglamli, kodlama ve ajan akislari icin ayarlanmis reasoning modeli; gorsel, video ve PDF okur."
+  ],
+  [
+    "meta/muse-spark-1.1",
+    "Muse Spark 1.1",
+    "Meta",
+    1048576,
+    1048576,
+    12125,
+    41225,
+    "rvts",
+    "Muse Spark ailesinin onceki checkpoint'i; 1.2 ile ayni 1M baglam, multimodal girdi ve arac cagrisi, ayni fiyat."
+  ],
+  [
+    "meta/muse-spark-open",
+    "Muse Spark Open",
+    "Meta",
+    1048576,
+    1048576,
+    12125,
+    41225,
+    "rvts",
+    "Meta'n\u0131n ajan kodlama ve ara\xE7 kullan\u0131m\u0131 i\xE7in e\u011Fitti\u011Fi, 1M token ba\u011Flaml\u0131 a\xE7\u0131k a\u011F\u0131rl\u0131kl\u0131 reasoning modeli; g\xF6rsel, video ve ses okur."
+  ],
+  [
+    "nvidia/nemotron-3.5-super-vl-free",
+    "Nemotron 3.5 Super VL (\xDCcretsiz)",
+    "NVIDIA",
+    1e6,
+    1e6,
+    900,
+    2700,
+    "rvts",
+    "G\xF6rsel ve video anlama i\xE7in g\xFCnl\xFCk kotayla \xFCcretsiz NVIDIA Nemotron 3.5 Super VL: 1M ba\u011Flam ve ara\xE7 \xE7a\u011Fr\u0131s\u0131."
+  ],
+  [
+    "nvidia/nemotron-3.5-super-vl",
+    "Nemotron 3.5 Super VL",
+    "NVIDIA",
+    262144,
+    262144,
+    1455,
+    4850,
+    "rvts",
+    "G\xF6rsel ve video anlamas\u0131 gereken uygulamalar ve ajan ak\u0131\u015Flar\u0131 i\xE7in NVIDIA MoE modeli: 262K ba\u011Flam, ara\xE7 \xE7a\u011Fr\u0131s\u0131, JSON Schema \xE7\u0131kt\u0131 ve kapat\u0131labilir d\xFC\u015F\xFCnme."
+  ],
+  [
+    "nvidia/nemotron-3-ultra-550b-a55b-262k",
+    "Nemotron 3 Ultra 550B A55B 262K",
+    "NVIDIA",
+    262144,
+    262144,
+    4850,
+    21340,
+    "rts",
+    "Uzun baglamli reasoning, arac cagrisi ve ajan akislari icin 262K baglamli, prompt cache indirimli Nemotron Ultra."
+  ],
+  [
+    "moonshot/kimi-k3.1-pro-highspeed",
+    "Kimi K3.1 Pro Highspeed",
+    "Moonshot",
+    1048576,
+    1048576,
+    38800,
+    194e3,
+    "rvts",
+    "Bekleme s\xFCresinin \xF6nemli oldu\u011Fu etkile\u015Fimli i\u015Fler i\xE7in Kimi K3.1 Pro'nun daha h\u0131zl\u0131 s\xFCr\xFCm\xFC; ayn\u0131 1M ba\u011Flam, daha y\xFCksek token fiyat\u0131."
+  ],
+  [
+    "stepfun/step-3.5-flash",
+    "Step 3.5 Flash",
+    "StepFun",
+    256e3,
+    256e3,
+    970,
+    2910,
+    "ts",
+    "Uzun baglamli, metin odakli StepFun chat ve reasoning modeli."
+  ],
+  [
+    "stepfun/step-3.5-flash-2603",
+    "Step 3.5 Flash 2603",
+    "StepFun",
+    256e3,
+    256e3,
+    970,
+    2910,
+    "rts",
+    "Metin analizi, kod ve kontrollu reasoning icin Step 3.5 Flash varyanti."
+  ],
+  [
+    "aion-labs/aion-3.0",
+    "Aion 3.0",
+    "Aion Labs",
+    131072,
+    131072,
+    29100,
+    58200,
+    "t",
+    "Uzun kurgu, roleplay ve karakter odakli diyaloglar icin AionLabs modeli."
+  ],
+  [
+    "aion-labs/aion-3.0-mini",
+    "Aion 3.0 Mini",
+    "Aion Labs",
+    131072,
+    131072,
+    6790,
+    13580,
+    "t",
+    "Yuksek hacimli roleplay ve kurgu akislari icin ekonomik Aion 3 modeli."
+  ],
+  [
+    "aion-labs/aion-2.0",
+    "Aion 2.0",
+    "Aion Labs",
+    131072,
+    131072,
+    7760,
+    15520,
+    "rt",
+    "Kontrollu reasoning ile roleplay ve hikaye uretimi icin Aion modeli."
+  ],
+  [
+    "aion-labs/aion-rp-llama-3.1-8b",
+    "Aion-RP 1.0 (8B)",
+    "Aion Labs",
+    32768,
+    32768,
+    7760,
+    15520,
+    "t",
+    "Kisa ve orta uzunlukta roleplay sohbetleri icin Llama 3.1 8B tabanli model."
+  ],
+  [
+    "tencent/hy4-preview",
+    "Hy4 Preview",
+    "Tencent",
+    262144,
+    262144,
+    8090,
+    24260,
+    "rts",
+    "Kod ajanlari, uzun dokuman analizi ve cok adimli arac akislari icin 262K baglamli onizleme modeli. Varsayilan olarak dusunur."
+  ],
+  [
+    "tencent/hy3",
+    "Hy3",
+    "Tencent",
+    196608,
+    196608,
+    1358,
+    5626,
+    "rts",
+    "295B MoE (token ba\u015F\u0131na ~21B aktif); kod ajanlar\u0131, uzun dok\xFCman analizi ve ara\xE7 ak\u0131\u015Flar\u0131 i\xE7in. D\xFC\u015F\xFCnme varsay\u0131lan kapal\u0131."
+  ],
+  [
+    "tencent/hy-mt2-lite",
+    "Hy-MT2 Lite",
+    "Tencent",
+    8192,
+    4096,
+    427,
+    1717,
+    "",
+    "Hafif belge ve mesaj \xE7evirisi i\xE7in 1.8B parametreli model; 33 dil ve 5 leh\xE7e \xE7ifti destekler. Yaln\u0131zca metin."
+  ],
+  [
+    "tencent/hy-mt2-plus",
+    "Hy-MT2 Plus",
+    "Tencent",
+    8192,
+    4096,
+    718,
+    2862,
+    "",
+    "Profesyonel dok\xFCman \xE7evirisi i\xE7in 7B parametreli model; 33 dil ve 5 leh\xE7e \xE7ifti destekler. Yaln\u0131zca metin."
+  ],
+  [
+    "tencent/hy-mt2-pro",
+    "Hy-MT2 Pro",
+    "Tencent",
+    8192,
+    4096,
+    718,
+    2862,
+    "",
+    "Kurumsal \xF6l\xE7ekli, karma\u015F\u0131k metin \xE7evirisi i\xE7in 30B-A3B MoE mimarili amiral model; 33 dil ve 5 leh\xE7e \xE7ifti destekler. Yaln\u0131zca metin."
+  ],
+  [
+    "xai/grok-4.20-multi-agent",
+    "Grok 4.20 Multi-Agent",
+    "xAI",
+    2e6,
+    2e6,
+    12125,
+    24250,
+    "r",
+    "Ara\u015Ft\u0131rma ak\u0131\u015Flar\u0131 i\xE7in \xE7ok ajanl\u0131 Grok modeli."
+  ],
+  [
+    "xai/grok-4.20-0309-reasoning",
+    "Grok 4.20 Reasoning 0309",
+    "xAI",
+    2e6,
+    2e6,
+    12125,
+    24250,
+    "t",
+    "Derin d\xFC\u015F\xFCnme gerektiren i\u015Fler i\xE7in Grok reasoning modeli."
+  ],
+  [
+    "xai/grok-4.20-0309-non-reasoning",
+    "Grok 4.20 Non-Reasoning 0309",
+    "xAI",
+    2e6,
+    2e6,
+    12125,
+    24250,
+    "t",
+    "H\u0131zl\u0131 genel metin i\u015Fleri i\xE7in Grok varyant\u0131."
+  ],
+  [
+    "xai/grok-imagine-image-2.0",
+    "Grok Imagine Image 2.0",
+    "xAI",
+    131072,
+    32768,
+    900,
+    2700,
+    "v",
+    "Kalite ve \xE7\xF6z\xFCn\xFCrl\xFCk se\xE7erek g\xF6rsel \xFCretim ve d\xFCzenleme i\xE7in Grok Imagine modeli."
+  ],
+  [
+    "xai/grok-imagine-image",
+    "Grok Imagine Image",
+    "xAI",
+    131072,
+    32768,
+    900,
+    2700,
+    "v",
+    "G\xFCnl\xFCk g\xF6rsel \xFCretim ve d\xFCzenleme i\xE7in Grok Imagine modeli."
+  ],
+  [
+    "xai/grok-imagine-video",
+    "Grok Imagine Video",
+    "xAI",
+    131072,
+    32768,
+    900,
+    2700,
+    "v",
+    "Prompt tabanl\u0131 video \xFCretimi i\xE7in Grok Imagine modeli."
+  ],
+  [
+    "xai/grok-voice-tts",
+    "Grok Voice TTS",
+    "xAI",
+    1e5,
+    1e5,
+    900,
+    2700,
+    "",
+    "Metinden sese d\xF6n\xFC\u015F\xFCm i\xE7in Grok Voice modeli."
+  ],
+  [
+    "xai/grok-voice-stt",
+    "Grok Voice STT",
+    "xAI",
+    131072,
+    32768,
+    900,
+    2700,
+    "",
+    "Ses dosyalar\u0131n\u0131 metne \xE7evirmek i\xE7in Grok Voice modeli."
+  ],
+  [
+    "perceptron/perceptron-mk1.5",
+    "Perceptron Mk1.5",
+    "Perceptron",
+    36864,
+    8192,
+    1455,
+    14550,
+    "rvts",
+    "G\xF6rsel, video ve ses anlama; zaman damgas\u0131, nesne i\u015Faretleme ve ara\xE7 \xE7a\u011Fr\u0131s\u0131 i\xE7in Perceptron modeli."
+  ],
+  [
+    "perceptron/perceptron-mk1",
+    "Perceptron Mk1",
+    "Perceptron",
+    32768,
+    8192,
+    1455,
+    14550,
+    "rv",
+    "Gorsel ve video anlama icin Perceptron vision-language modeli."
+  ],
+  [
+    "inclusionai/ling-3.0-flash",
+    "Ling 3.0 Flash",
+    "InclusionAI",
+    262144,
+    32768,
+    582,
+    1746,
+    "rt",
+    "124B MoE (token basina ~5.1B aktif); varsayilan olarak dusunur, arac cagrisi ve prompt cache destekler, 256K baglam sunar."
+  ],
+  [
+    "inclusionai/lingsante-3.1-air-vl",
+    "LingSante 3.1 Air VL",
+    "InclusionAI",
+    131072,
+    32768,
+    582,
+    1746,
+    "rvts",
+    "G\xF6r\xFCnt\xFCleme raporu ve foto\u011Fraftan sa\u011Fl\u0131k sorular\u0131 i\xE7in t\u0131bbi g\xF6rsel-dil modeli: 128K ba\u011Flam ve ara\xE7 \xE7a\u011Fr\u0131s\u0131."
+  ],
+  [
+    "inclusionai/ling-3.2-air",
+    "Ling 3.2 Air",
+    "InclusionAI",
+    262144,
+    32768,
+    4850,
+    9700,
+    "rvts",
+    "G\xF6rsel ve video yorumlayan, ara\xE7 \xE7a\u011F\u0131ran ajan i\u015F ak\u0131\u015Flar\u0131 i\xE7in InclusionAI'\u0131n a\xE7\u0131k a\u011F\u0131rl\u0131kl\u0131 modeli: 256K ba\u011Flam, JSON Schema ve a\xE7\u0131l\u0131p kapanan d\xFC\u015F\xFCnme."
+  ],
+  [
+    "voyageai/voyage-4-lite",
+    "Voyage 4 Lite",
+    "Voyage AI",
+    32e3,
+    32e3,
+    194,
+    194,
+    "",
+    "Y\xFCksek hacimli indeksleme i\xE7in en ekonomik Voyage embedding modeli."
+  ],
+  [
+    "voyageai/voyage-finance-2",
+    "Voyage Finance 2",
+    "Voyage AI",
+    32e3,
+    32e3,
+    1164,
+    1164,
+    "",
+    "Finans metinleri i\xE7in alan \xF6zelinde e\u011Fitilmi\u015F embedding modeli."
+  ],
+  [
+    "voyageai/voyage-law-2",
+    "Voyage Law 2",
+    "Voyage AI",
+    16e3,
+    16e3,
+    1164,
+    1164,
+    "",
+    "Hukuki metinler i\xE7in alan \xF6zelinde e\u011Fitilmi\u015F embedding modeli."
+  ],
+  [
+    "voyageai/rerank-3-lite",
+    "Voyage Rerank 3 Lite",
+    "Voyage AI",
+    32e3,
+    32e3,
+    194,
+    194,
+    "",
+    "Gecikmeye duyarl\u0131 ve y\xFCksek hacimli i\u015Fler i\xE7in h\u0131zl\u0131 reranker."
+  ],
+  [
+    "voyageai/rerank-2.5-lite",
+    "Voyage Rerank 2.5 Lite",
+    "Voyage AI",
+    32768,
+    32768,
+    194,
+    194,
+    "",
+    "Y\xFCksek hacimli yeniden s\u0131ralama i\xE7in ekonomik reranker."
+  ],
+  [
+    "upstage/solar-decide",
+    "Solar Decide",
+    "Upstage",
+    524288,
+    524288,
+    970,
+    970,
+    "",
+    "Yonlendirme, siniflandirma ve politika kontrolu icin serbest metin yerine tiplenmis karar donduren System One modeli."
+  ],
+  [
+    "inception/mercury-3",
+    "Mercury 3",
+    "Inception",
+    1e6,
+    131072,
+    1940,
+    6790,
+    "rts",
+    "Ajanlar ve d\xFC\u015F\xFCk gecikmeli sohbet i\xE7in dif\xFCzyon tabanl\u0131 model; 1M ba\u011Flam, ara\xE7 \xE7a\u011Fr\u0131s\u0131, yap\u0131sal \xE7\u0131kt\u0131, prompt cache."
+  ],
+  [
+    "liquid/lfm3-1.7b-free",
+    "LFM3-1.7B (\xDCcretsiz)",
+    "Liquid",
+    128e3,
+    128e3,
+    900,
+    2700,
+    "rts",
+    "H\u0131zl\u0131 agent'lar, ara\xE7 \xE7a\u011Fr\u0131s\u0131 ve g\xFCnl\xFCk sohbet i\xE7in; 30 Aral\u0131k 2026 23:59'a (TS\u0130) kadar \xFCcretsiz."
+  ],
+  [
+    "liquid/lfm3-1.7b",
+    "LFM3-1.7B",
+    "Liquid",
+    128e3,
+    128e3,
+    776,
+    1940,
+    "rts",
+    "H\u0131zl\u0131 agent'lar, ara\xE7 \xE7a\u011Fr\u0131s\u0131 ve g\xFCnl\xFCk sohbet i\xE7in Liquid AI'nin 1,7B dil modeli."
+  ],
+  [
+    "liquid/d1.3-ultra",
+    "d1.3-ultra",
+    "Liquid",
+    65536,
+    65536,
+    407,
+    407,
+    "v",
+    "Metin, g\xF6rsel ve ses \xFCzerinde y\xF6nlendirme, s\u0131n\u0131fland\u0131rma ve kontrol i\xE7in Liquid AI karar modeli: serbest metin yerine olas\u0131l\u0131kl\u0131, tiplenmi\u015F karar d\xF6nd\xFCr\xFCr."
+  ],
+  [
+    "liquid/d1-ultra",
+    "d1-ultra",
+    "Liquid",
+    32768,
+    32768,
+    407,
+    407,
+    "v",
+    "Y\xF6nlendirme, s\u0131n\u0131fland\u0131rma ve g\xF6rsel kontrol\xFC i\xE7in Liquid AI'nin \xF6nceki karar modeli: serbest metin yerine olas\u0131l\u0131kl\u0131, tiplenmi\u015F karar d\xF6nd\xFCr\xFCr."
+  ],
+  [
+    "liquid/lfm-2.5-24b-a2b",
+    "LFM2.5-24B-A2B",
+    "Liquid",
+    128e3,
+    8192,
+    485,
+    6790,
+    "rts",
+    "Ara\xE7 \xE7a\u011F\u0131ran agent'lar ve \xE7ok ad\u0131ml\u0131 g\xF6revler i\xE7in her zaman d\xFC\u015F\xFCnen 24B MoE dil modeli."
+  ],
+  [
+    "greenpt/glm-5.3-eu",
+    "GLM-5.3",
+    "Greenpt",
+    1e6,
+    1e6,
+    13140,
+    52561,
+    "rts",
+    "Genel ama\xE7l\u0131 sohbet, ara\xE7 \xE7a\u011Fr\u0131s\u0131 ve uzun belge i\u015Fleyen 1M ba\u011Flaml\u0131 ak\u0131l y\xFCr\xFCtme modeli."
+  ],
+  [
+    "greenpt/glm-5.3-flash-eu",
+    "GLM-5.3 Flash",
+    "Greenpt",
+    1e6,
+    1e6,
+    1314,
+    5256,
+    "rvts",
+    "Y\xFCksek hacimli sohbet ve g\xF6rsel okuma i\xE7in bu sa\u011Flay\u0131c\u0131n\u0131n en ucuz ak\u0131l y\xFCr\xFCten modeli."
+  ],
+  [
+    "greenpt/green-l",
+    "Green L",
+    "Greenpt",
+    128e3,
+    32768,
+    2986,
+    9557,
+    "vt",
+    "Haz\u0131r asistan \xFCslubuyla sohbet ve g\xF6rsel okuma i\xE7in sa\u011Flay\u0131c\u0131n\u0131n kendi 128K ba\u011Flaml\u0131 modeli."
+  ],
+  [
+    "greenpt/green-l-raw",
+    "Green L Raw",
+    "Greenpt",
+    128e3,
+    32768,
+    2986,
+    9557,
+    "vts",
+    "Kendi sistem y\xF6nergenizi yazaca\u011F\u0131n\u0131z uygulamalar i\xE7in y\xF6nergesiz, g\xF6rsel okuyan 128K ba\u011Flaml\u0131 model."
+  ],
+  [
+    "greenpt/green-r",
+    "Green R",
+    "Greenpt",
+    128e3,
+    32768,
+    4181,
+    11348,
+    "rt",
+    "Ad\u0131m ad\u0131m ak\u0131l y\xFCr\xFCtme isteyen i\u015Fler i\xE7in sa\u011Flay\u0131c\u0131n\u0131n kendi 128K ba\u011Flaml\u0131 muhakeme sat\u0131r\u0131."
+  ],
+  [
+    "greenpt/green-r-raw",
+    "Green R Raw",
+    "Greenpt",
+    128e3,
+    32768,
+    4181,
+    11348,
+    "rt",
+    "Kendi y\xF6nergesini yazan muhakeme uygulamalar\u0131 i\xE7in y\xF6nergesiz 128K ba\u011Flaml\u0131 ak\u0131l y\xFCr\xFCtme sat\u0131r\u0131."
+  ],
+  [
+    "greenpt/minimax-m3-eu",
+    "MiniMax M3",
+    "Greenpt",
+    1e6,
+    1e6,
+    5256,
+    26281,
+    "rvts",
+    "Uzun belge, g\xF6rsel okuma ve ara\xE7 \xE7a\u011Fr\u0131s\u0131 i\xE7eren ajan i\u015Fleri i\xE7in 1M ba\u011Flaml\u0131, cache destekli ak\u0131l y\xFCr\xFCtme modeli."
+  ],
+  [
+    "greenpt/deepseek-v4.1-flash-1017-eu",
+    "DeepSeek V4.1 Flash 1017",
+    "Greenpt",
+    1e6,
+    1e6,
+    4300,
+    17321,
+    "rvts",
+    "DeepSeek V4.1 Flash'\u0131n 17 Ekim 2026 s\xFCr\xFCm\xFC: 1M ba\u011Flam, g\xF6rsel girdi, cache ve \u015Femal\u0131 JSON \xE7\u0131kt\u0131."
+  ],
+  [
+    "greenpt/kimi-k3.1-pro-eu",
+    "Kimi K3.1 Pro",
+    "Greenpt",
+    1e6,
+    1e6,
+    25803,
+    129014,
+    "rvts",
+    "Uzun belge, kodlama ve g\xF6rsel i\xE7eren ajan i\u015Fleri i\xE7in 1M ba\u011Flaml\u0131 ak\u0131l y\xFCr\xFCtme modeli; d\xFC\u015F\xFCnme seviyesi se\xE7ilebilir."
+  ],
+  [
+    "greenpt/deepseek-v4.1-flash-1214",
+    "DeepSeek V4.1 Flash 1214",
+    "Greenpt",
+    1e6,
+    1e6,
+    4062,
+    16007,
+    "rvts",
+    "DeepSeek V4.1 Flash'\u0131n 14 Aral\u0131k 2026 s\xFCr\xFCm\xFC: 1M ba\u011Flam, g\xF6rsel girdi, ara\xE7 \xE7a\u011Fr\u0131s\u0131, cache ve \u015Femal\u0131 JSON \xE7\u0131kt\u0131."
+  ],
+  [
+    "greenpt/glm-5.4-eu",
+    "GLM-5.4",
+    "Greenpt",
+    1e6,
+    1e6,
+    14335,
+    47186,
+    "rvts",
+    "Zor kodlama, ajan ve uzun belge i\u015Fleri i\xE7in 1M ba\u011Flaml\u0131, g\xF6rsel okuyan GLM modeli; ara\xE7 \xE7a\u011Fr\u0131s\u0131 ve cache destekli."
+  ],
+  [
+    "greenpt/gemma4",
+    "Gemma 4",
+    "Greenpt",
+    256e3,
+    32768,
+    5973,
+    17919,
+    "rvt",
+    "G\xF6rsel okuma ve genel sohbet i\xE7in 256K ba\u011Flaml\u0131 a\xE7\u0131k a\u011F\u0131rl\u0131kl\u0131 Gemma 4 sat\u0131r\u0131."
+  ],
+  [
+    "greenpt/gpt-oss-120b-eu",
+    "GPT-OSS 120B",
+    "Greenpt",
+    128e3,
+    32768,
+    2389,
+    8362,
+    "rt",
+    "Ucuz metin \xFCretimi ve ara\xE7 \xE7a\u011Fr\u0131s\u0131 i\xE7in 128K ba\u011Flaml\u0131 a\xE7\u0131k a\u011F\u0131rl\u0131kl\u0131 model."
+  ],
+  [
+    "greenpt/qwen3.6-35b-a3b-eu",
+    "Qwen3.6 35B A3B",
+    "Greenpt",
+    256e3,
+    32768,
+    3584,
+    21502,
+    "rvt",
+    "G\xF6rsel okuma ve \xE7ok dilli metin i\u015Fleri i\xE7in 256K ba\u011Flaml\u0131 seyrek uzman (MoE) modeli."
+  ],
+  [
+    "greenpt/qwen3.5-397b-a17b-eu",
+    "Qwen3.5 397B A17B",
+    "Greenpt",
+    25e4,
+    16384,
+    8362,
+    51964,
+    "rvt",
+    "Zor muhakeme ve g\xF6rsel okuma i\u015Fleri i\xE7in 250K ba\u011Flaml\u0131 b\xFCy\xFCk seyrek uzman modeli."
+  ],
+  [
+    "greenpt/qwen3-235b-a22b-instruct-2507",
+    "Qwen3 235B A22B Instruct",
+    "Greenpt",
+    25e4,
+    16384,
+    10751,
+    32254,
+    "t",
+    "Ak\u0131l y\xFCr\xFCtme token'\u0131 harcamadan do\u011Frudan yan\u0131t isteyen i\u015Fler i\xE7in 250K ba\u011Flaml\u0131 talimat modeli."
+  ],
+  [
+    "greenpt/mistral-medium-3.5-128b",
+    "Mistral Medium 3.5 128B",
+    "Greenpt",
+    18e4,
+    16384,
+    21502,
+    107512,
+    "vt",
+    "Ayr\u0131nt\u0131l\u0131 g\xF6rsel a\xE7\u0131klama ve titiz metin i\u015Fleri i\xE7in 180K ba\u011Flaml\u0131 Mistral Medium sat\u0131r\u0131."
+  ],
+  [
+    "greenpt/mistral-small-3.2-24b-instruct-2506",
+    "Mistral Small 3.2 24B",
+    "Greenpt",
+    128e3,
+    32768,
+    2389,
+    4778,
+    "vts",
+    "Ucuz g\xF6rsel a\xE7\u0131klama, \u015Fema zorlamal\u0131 JSON ve y\xFCksek hacimli sohbet i\xE7in 128K ba\u011Flaml\u0131 model."
+  ],
+  [
+    "greenpt/llama-3.3-70b-instruct-eu",
+    "Llama 3.3 70B Instruct",
+    "Greenpt",
+    128e3,
+    16384,
+    13140,
+    13140,
+    "t",
+    "Yerle\u015Fik a\xE7\u0131k a\u011F\u0131rl\u0131kl\u0131 davran\u0131\u015F isteyen uygulamalar i\xE7in 128K ba\u011Flaml\u0131 Llama 3.3 sat\u0131r\u0131."
+  ],
+  [
+    "greenpt/deepseek-v4.1-flash-1214-honey",
+    "DeepSeek V4.1 Flash 1214 Honey",
+    "Greenpt",
+    1e6,
+    1e6,
+    4062,
+    16007,
+    "rvts",
+    "K\u0131sa ve eksiksiz yaz\u0131l\u0131m yan\u0131tlar\u0131 i\xE7in Honey y\xF6nergesiyle \xE7al\u0131\u015Fan DeepSeek V4.1 Flash 1214; g\xF6rsel girdi, ara\xE7 \xE7a\u011Fr\u0131s\u0131, cache."
+  ],
+  [
+    "greenpt/glm-5.3-honey",
+    "GLM-5.3 Honey",
+    "Greenpt",
+    1e6,
+    1e6,
+    13140,
+    52561,
+    "rts",
+    "K\u0131sa ve eksiksiz yaz\u0131l\u0131m yan\u0131tlar\u0131 i\xE7in Honey y\xF6nergesiyle \xE7al\u0131\u015Fan GLM-5.3; 1M ba\u011Flam, ara\xE7 \xE7a\u011Fr\u0131s\u0131, cache; yaln\u0131zca metin."
+  ],
+  [
+    "greenpt/glm-5.3-flash-honey",
+    "GLM-5.3 Flash Honey",
+    "Greenpt",
+    1e6,
+    1e6,
+    1314,
+    5256,
+    "rvts",
+    "K\u0131sa ve eksiksiz yaz\u0131l\u0131m yan\u0131tlar\u0131 i\xE7in Honey y\xF6nergesiyle \xE7al\u0131\u015Fan GLM-5.3 Flash; g\xF6rsel girdi, ara\xE7 \xE7a\u011Fr\u0131s\u0131, cache, d\xFC\u015F\xFCk fiyat."
+  ],
+  [
+    "greenpt/kimi-k3.1-pro-honey",
+    "Kimi K3.1 Pro Honey",
+    "Greenpt",
+    1e6,
+    1e6,
+    25803,
+    129014,
+    "rvts",
+    "K\u0131sa ve eksiksiz yaz\u0131l\u0131m yan\u0131tlar\u0131 i\xE7in Honey y\xF6nergesiyle \xE7al\u0131\u015Fan Kimi K3.1 Pro; 1M ba\u011Flam, g\xF6rsel girdi, d\xFC\u015F\xFCnme seviyesi se\xE7ilebilir."
+  ],
+  [
+    "greenpt/green-embedding",
+    "Green Embedding",
+    "Greenpt",
+    32e3,
+    32e3,
+    2389,
+    2389,
+    "",
+    "Avrupa'da bar\u0131nd\u0131r\u0131lan arama ve belge getirme y\u0131\u011F\u0131nlar\u0131 i\xE7in 2560 boyutlu embedding modeli."
+  ],
+  [
+    "greenpt/qwen3-embedding-8b",
+    "Qwen3 Embedding 8B",
+    "Greenpt",
+    32e3,
+    32e3,
+    2986,
+    2986,
+    "",
+    "\xC7ok dilli belge getirme i\xE7in 4096 boyutlu embedding modeli; sa\u011Flay\u0131c\u0131n\u0131n en y\xFCksek boyutlu sat\u0131r\u0131."
+  ],
+  [
+    "greenpt/bge-multilingual-gemma2",
+    "BGE Multilingual Gemma 2",
+    "Greenpt",
+    8e3,
+    8e3,
+    1314,
+    1314,
+    "",
+    "B\xFCy\xFCk koleksiyonlar\u0131 d\xFC\u015F\xFCk maliyetle vekt\xF6rle\u015Ftiren i\u015Fler i\xE7in 3584 boyutlu \xE7ok dilli embedding modeli."
+  ],
+  [
+    "greenpt/green-rerank",
+    "Green Rerank",
+    "Greenpt",
+    32e3,
+    32e3,
+    1433,
+    1433,
+    "",
+    "Arama sonu\xE7lar\u0131n\u0131 alaka s\u0131ras\u0131na dizen i\u015Fler i\xE7in Avrupa'da bar\u0131nd\u0131r\u0131lan yeniden s\u0131ralama modeli."
+  ],
+  [
+    "greenpt/metis",
+    "Metis",
+    "Greenpt",
+    32768,
+    32768,
+    1433,
+    1433,
+    "",
+    "Y\xF6nlendirme, s\u0131n\u0131fland\u0131rma ve onay kararlar\u0131 i\xE7in serbest metin yerine olas\u0131l\u0131kl\u0131, tiplenmi\u015F yan\u0131t d\xF6nd\xFCren System One modeli."
+  ],
+  [
+    "typesafe/jev-1.14.0",
+    "Jev 1.14",
+    "Typesafe",
+    32e3,
+    32e3,
+    407,
+    407,
+    "v",
+    "Y\xF6nlendirme, s\u0131n\u0131fland\u0131rma ve g\xF6rsel kontrol\xFC i\xE7in TypeSafe'in en yeni System One modeli: serbest metin yerine tiplenmi\u015F karar d\xF6nd\xFCr\xFCr, Box sorusuyla g\xF6rseldeki nesnenin yerini bulur."
+  ],
+  [
+    "typesafe/jev",
+    "Jev 1.13",
+    "Typesafe",
+    32e3,
+    32e3,
+    407,
+    407,
+    "v",
+    "Jev 1.13'e sabitlenmi\u015F TypeSafe System One modeli: y\xF6nlendirme ve s\u0131n\u0131fland\u0131rma i\xE7in tiplenmi\u015F karar; bu s\xFCr\xFCme g\xF6re ayarlanm\u0131\u015F entegrasyonlar i\xE7in."
+  ],
+  [
+    "prismml/ternary-bonsai-2-27b",
+    "Ternary Bonsai 2 27B",
+    "Prismml",
+    262144,
+    262144,
+    728,
+    4850,
+    "rvts",
+    "Kodlama, g\xF6rsel anlama ve ara\xE7 kullanan ajan i\u015Fleri i\xE7in Qwen3.8 27B'nin \xFC\xE7l\xFC a\u011F\u0131rl\u0131kl\u0131 s\u0131k\u0131\u015Ft\u0131r\u0131lm\u0131\u015F s\xFCr\xFCm\xFC: 262K ba\u011Flam, zorunlu tool_choice dahil ara\xE7 \xE7a\u011Fr\u0131s\u0131, varsay\u0131lan a\xE7\u0131k reasoning."
+  ],
+  [
+    "evren/gemma-4-31b",
+    "Gemma 4 31B",
+    "Evren",
+    256e3,
+    256e3,
+    900,
+    2700,
+    "v",
+    "G\xF6rsel anlama ve belge okuma i\xE7in 30,7 milyar parametreli yo\u011Fun model: 256K ba\u011Flam, metin ve g\xF6rsel girdi, kendi EVREN anahtar\u0131n\u0131zla \xE7al\u0131\u015F\u0131r."
+  ],
+  [
+    "evren/qwen3.8-flash-next",
+    "Qwen3.8 Flash Next",
+    "Evren",
+    256e3,
+    256e3,
+    900,
+    2700,
+    "v",
+    "Y\xFCksek hacimli sohbet ve uzun ba\u011Flam ajan g\xF6revleri i\xE7in 180 milyar parametreli MoE model: 256K ba\u011Flam, kendi EVREN anahtar\u0131n\u0131zla \xE7al\u0131\u015F\u0131r."
+  ],
+  [
+    "evren/glm-5.3-fp8",
+    "GLM-5.3",
+    "Evren",
+    512e3,
+    512e3,
+    900,
+    2700,
+    "r",
+    "Derin ak\u0131l y\xFCr\xFCtme ve \xE7ok ad\u0131ml\u0131 ajan d\xF6ng\xFCleri i\xE7in 753 milyar parametreli amiral MoE model: 512K ba\u011Flam, kendi EVREN anahtar\u0131n\u0131zla \xE7al\u0131\u015F\u0131r."
+  ],
+  [
+    "evren/qwen3-vl-30b",
+    "Qwen3 VL 30B",
+    "Evren",
+    256e3,
+    256e3,
+    900,
+    2700,
+    "v",
+    "Video analizi ve kare bazl\u0131 olay \xE7\u0131kar\u0131m\u0131 i\xE7in 30 milyar parametreli MoE model: 256K ba\u011Flam, kendi EVREN anahtar\u0131n\u0131zla \xE7al\u0131\u015F\u0131r."
+  ],
+  [
+    "evren/deepseek-v4.1-flash-tr",
+    "DeepSeek V4.1 Flash",
+    "Evren",
+    1048576,
+    1048576,
+    900,
+    2700,
+    "rvts",
+    "Kod ve ajan i\u015Fleri i\xE7in 763 milyar parametreli MoE model: 1M ba\u011Flam, g\xF6rsel girdi, ara\xE7 \xE7a\u011Fr\u0131s\u0131 ve kapat\u0131labilir d\xFC\u015F\xFCnme, kendi EVREN anahtar\u0131n\u0131zla \xE7al\u0131\u015F\u0131r."
+  ],
+  [
+    "fastino/gliner2.5-multi-v1",
+    "GLiNER 2.5 Multilingual",
+    "Fastino",
+    4096,
+    4096,
+    291,
+    291,
+    "",
+    "Metinden varl\u0131k, s\u0131n\u0131fland\u0131rma etiketi, alan ve ili\u015Fki \xE7\u0131karmak i\xE7in \xE7ok dilli model; sonucu g\xF6nderdi\u011Finiz \u015Femaya g\xF6re JSON olarak d\xF6nd\xFCr\xFCr."
+  ],
+  [
+    "fastino/glide",
+    "GLiDE",
+    "Fastino",
+    65536,
+    65536,
+    388,
+    388,
+    "",
+    "Y\xF6nlendirme, s\u0131n\u0131fland\u0131rma ve onay kararlar\u0131 i\xE7in serbest metin yerine olas\u0131l\u0131kl\u0131, tiplenmi\u015F karar d\xF6nd\xFCren System One modeli."
+  ],
+  [
+    "together/tev1-4b-experimental",
+    "Tev1 4B Experimental",
+    "Together",
+    32768,
+    1024,
+    407,
+    407,
+    "",
+    "Destek talebi y\xF6nlendirme ve s\u0131n\u0131fland\u0131rma gibi karar i\u015Fleri i\xE7in deneysel model: A-X harfli 2-24 se\xE7enekten birini se\xE7ip yaln\u0131zca harfini d\xF6nd\xFCr\xFCr; yan\u0131t en fazla 8 token, \xE7\u0131kt\u0131 \xFCcretsiz."
+  ],
+  [
+    "apodex/apodex-1.1",
+    "Apodex 1.1",
+    "Apodex",
+    262144,
+    32768,
+    2328,
+    23280,
+    "rvts",
+    "Karma\u015F\u0131k ak\u0131l y\xFCr\xFCtme ve uzun belgeler i\xE7in 397B amiral model; 262K ba\u011Flam, g\xF6rsel girdi, ara\xE7 \xE7a\u011Fr\u0131s\u0131, prompt cache."
+  ],
+  [
+    "apodex/apodex-1.1-mini",
+    "Apodex 1.1 Mini",
+    "Apodex",
+    262144,
+    32768,
+    776,
+    7760,
+    "rvts",
+    "Y\xFCksek hacimli s\u0131n\u0131fland\u0131rma, \xE7\u0131kar\u0131m ve taslak i\xE7in d\xFC\u015F\xFCk maliyetli 35B model; 262K ba\u011Flam, g\xF6rsel girdi, ara\xE7 \xE7a\u011Fr\u0131s\u0131."
+  ],
+  [
+    "tensorx/kimi-k3-tensorx",
+    "Kimi K3",
+    "Tensorx",
+    1048576,
+    1048576,
+    29100,
+    145500,
+    "rvt",
+    "Uzun belge analizi ve g\xF6rsel okuma i\xE7in 1M ba\u011Flaml\u0131 ak\u0131l y\xFCr\xFCtme modeli; ara\xE7 \xE7a\u011Fr\u0131s\u0131 destekli."
+  ],
+  [
+    "tensorx/glm-5.3-tensorx",
+    "GLM-5.3",
+    "Tensorx",
+    1048576,
+    1048576,
+    16975,
+    43650,
+    "rt",
+    "Genel ama\xE7l\u0131 sohbet, ara\xE7 \xE7a\u011Fr\u0131s\u0131 ve uzun belge i\u015Fleri i\xE7in 1M ba\u011Flaml\u0131 ak\u0131l y\xFCr\xFCtme modeli."
+  ],
+  [
+    "tensorx/glm-5.3-flash-tensorx",
+    "GLM-5.3 Flash",
+    "Tensorx",
+    1048576,
+    1048576,
+    1940,
+    4850,
+    "rvt",
+    "G\xF6rsel i\xE7eren ve y\xFCksek hacimli i\u015Fler i\xE7in 1M ba\u011Flaml\u0131, d\xFC\u015F\xFCk maliyetli ak\u0131l y\xFCr\xFCtme modeli."
+  ],
+  [
+    "tensorx/deepseek-v4.1-flash-tensorx",
+    "DeepSeek V4.1 Flash",
+    "Tensorx",
+    1048576,
+    1048576,
+    4850,
+    14550,
+    "vt",
+    "Uzun belge ve g\xF6rsel i\xE7eren i\u015Fler i\xE7in 1M ba\u011Flaml\u0131, d\xFC\u015F\xFCk maliyetli model; ara\xE7 \xE7a\u011Fr\u0131s\u0131 destekli."
+  ],
+  [
+    "tensorx/deepseek-v4-flash-0731-tensorx",
+    "DeepSeek V4 Flash 0731",
+    "Tensorx",
+    1048576,
+    1048576,
+    2425,
+    2910,
+    "t",
+    "Uzun metin i\u015Fleri ve d\xFC\u015F\xFCk \xE7\u0131kt\u0131 maliyeti i\xE7in 1M ba\u011Flaml\u0131 model; ara\xE7 \xE7a\u011Fr\u0131s\u0131 destekli."
+  ],
+  [
+    "tensorx/qwen3-embedding-8b-tensorx",
+    "Qwen3 Embedding 8B",
+    "Tensorx",
+    40960,
+    40960,
+    194,
+    194,
+    "",
+    "\xC7ok dilli belge getirme ve anlamsal arama i\xE7in 4096 boyutlu embedding modeli."
+  ],
+  [
+    "tensorx/deepseek-v4.1-flash-1017-tensorx",
+    "DeepSeek V4.1 Flash 1017",
+    "Tensorx",
+    1048576,
+    1048576,
+    4850,
+    14550,
+    "vt",
+    "Uzun belge, kodlama ve g\xF6rsel i\xE7eren i\u015Fler i\xE7in DeepSeek V4.1 Flash'\u0131n 17 Ekim 2026 s\xFCr\xFCm\xFC; ara\xE7 \xE7a\u011Fr\u0131s\u0131 ve cache destekli."
+  ],
+  [
+    "tensorx/kimi-k3.1-pro-tensorx",
+    "Kimi K3.1 Pro",
+    "Tensorx",
+    1048576,
+    1048576,
+    29100,
+    145500,
+    "rvt",
+    "Zor ak\u0131l y\xFCr\xFCtme, kodlama ve uzun belge i\u015Fleri i\xE7in 1M ba\u011Flaml\u0131, g\xF6rsel okuyan Kimi modeli; ara\xE7 \xE7a\u011Fr\u0131s\u0131 ve cache destekli."
+  ],
+  [
+    "tensorx/deepseek-v4.1-flash-1214-tensorx",
+    "DeepSeek V4.1 Flash 1214",
+    "Tensorx",
+    1048576,
+    1048576,
+    3201,
+    12804,
+    "vt",
+    "Uzun s\xFCren ajan i\u015Fleri, kodlama ve g\xF6rsel i\xE7eren istekler i\xE7in DeepSeek V4.1 Flash'\u0131n 14 Aral\u0131k 2026 s\xFCr\xFCm\xFC; ara\xE7 \xE7a\u011Fr\u0131s\u0131 ve cache destekli."
+  ],
+  [
+    "tensorx/qwen4-35b-a3b-tensorx",
+    "Qwen4-35B-A3B",
+    "Tensorx",
+    1048576,
+    1048576,
+    582,
+    3492,
+    "vt",
+    "Ajan i\u015Fleri, kodlama ve g\xF6rsel i\xE7eren istekler i\xE7in a\xE7\u0131k a\u011F\u0131rl\u0131kl\u0131 Qwen4-35B-A3B; 1M ba\u011Flam, ara\xE7 \xE7a\u011Fr\u0131s\u0131 ve cache destekli."
+  ],
+  [
+    "tensorx/clef-tensorx",
+    "Clef",
+    "Tensorx",
+    16384,
+    16384,
+    2328,
+    2328,
+    "",
+    "Y\xF6nlendirme, s\u0131n\u0131fland\u0131rma ve onay kararlar\u0131 i\xE7in serbest metin yerine olas\u0131l\u0131kl\u0131, tiplenmi\u015F yan\u0131t d\xF6nd\xFCren System One modeli."
+  ],
+  [
+    "tensorx/clef-flash-tensorx",
+    "Clef Flash",
+    "Tensorx",
+    16384,
+    16384,
+    873,
+    873,
+    "",
+    "Y\xFCksek hacimli y\xF6nlendirme ve s\u0131n\u0131fland\u0131rma i\xE7in Clef'in daha k\xFC\xE7\xFCk ve daha ucuz s\xFCr\xFCm\xFC; olas\u0131l\u0131kl\u0131, tiplenmi\u015F yan\u0131tlar."
+  ],
+  [
+    "tensorx/glm-5.4-tensorx",
+    "GLM-5.4",
+    "Tensorx",
+    1048576,
+    1048576,
+    13580,
+    42680,
+    "rvt",
+    "Zor kodlama, ajan ve uzun belge i\u015Fleri i\xE7in 1M ba\u011Flaml\u0131, g\xF6rsel okuyan GLM modeli; ara\xE7 \xE7a\u011Fr\u0131s\u0131 ve cache destekli."
+  ],
+  [
+    "tensorx/clef-2-tensorx",
+    "Clef 2",
+    "Tensorx",
+    16384,
+    16384,
+    2328,
+    2328,
+    "v",
+    "Metin, JSON ve g\xF6rsel \xFCzerinde y\xF6nlendirme, s\u0131n\u0131fland\u0131rma ve onay kararlar\u0131 i\xE7in olas\u0131l\u0131kl\u0131, tiplenmi\u015F yan\u0131t d\xF6nd\xFCren karar modeli."
+  ],
+  [
+    "tensorx/nemotron-3.5-decision-8b-tensorx",
+    "Nemotron 3.5 Decision 8B",
+    "Tensorx",
+    131072,
+    131072,
+    485,
+    485,
+    "",
+    "Uzun metin ve JSON \xFCzerinde d\xFC\u015F\xFCk maliyetli y\xF6nlendirme ve s\u0131n\u0131fland\u0131rma i\xE7in 131K ba\u011Flaml\u0131 karar modeli; olas\u0131l\u0131kl\u0131, tiplenmi\u015F yan\u0131tlar."
+  ],
+  [
+    "nace/drex-max-v2",
+    "Drex Max v2",
+    "Nace",
+    262144,
+    262144,
+    340,
+    340,
+    "v",
+    "S\u0131n\u0131fland\u0131rma, y\xF6nlendirme, fatura ve g\xF6rsel kontrol\xFC i\xE7in metin ve g\xF6rsel \xFCzerinde tiplenmi\u015F karar d\xF6nd\xFCren Nace karar modeli; 262K istek."
+  ],
+  [
+    "yandex/alice-ai-llm",
+    "Alice AI LLM",
+    "Yandex",
+    131072,
+    131072,
+    39754,
+    95410,
+    "ts",
+    "Sohbet asistanlar\u0131 ve bilgi taban\u0131ndan yan\u0131t \xFCretme i\xE7in 131K ba\u011Flaml\u0131 Yandex modeli; ara\xE7 \xE7a\u011Fr\u0131s\u0131 destekli."
+  ],
+  [
+    "yandex/alice-ai-llm-flash",
+    "Alice AI LLM Flash",
+    "Yandex",
+    65536,
+    65536,
+    7951,
+    15902,
+    "ts",
+    "Ajan senaryolar\u0131 ve ara\xE7 kullanan asistanlar i\xE7in h\u0131zl\u0131, d\xFC\u015F\xFCk maliyetli Yandex modeli; 64K ba\u011Flam."
+  ],
+  [
+    "yandex/yandexgpt-5.1-pro",
+    "YandexGPT 5.1 Pro",
+    "Yandex",
+    32768,
+    32768,
+    63607,
+    63607,
+    "ts",
+    "Kurumsal metin i\u015Fleri ve belge analizi i\xE7in 32K ba\u011Flaml\u0131 YandexGPT Pro s\xFCr\xFCm\xFC; ara\xE7 \xE7a\u011Fr\u0131s\u0131 destekli."
+  ],
+  [
+    "yandex/yandexgpt-5-pro",
+    "YandexGPT 5 Pro",
+    "Yandex",
+    32768,
+    32768,
+    95410,
+    95410,
+    "ts",
+    "Kurumsal ve ara\u015Ft\u0131rma odakl\u0131 metin i\u015Fleri i\xE7in 32K ba\u011Flaml\u0131 YandexGPT 5 Pro; ara\xE7 \xE7a\u011Fr\u0131s\u0131 destekli."
+  ],
+  [
+    "heabsy/qwen3.8-27b-heabsy",
+    "Qwen3.8 27B",
+    "Heabsy",
+    1048576,
+    1048576,
+    9700,
+    29100,
+    "rts",
+    "Sohbet, ara\xE7 \xE7a\u011Fr\u0131s\u0131 ve uzun metin i\u015Fleri i\xE7in orta boy Qwen3.8 27B; 1M ba\u011Flam."
+  ],
+  [
+    "heabsy/qwen3.8-27b-heabsy-free",
+    "Qwen3.8 27B (\xDCcretsiz)",
+    "Heabsy",
+    1048576,
+    1048576,
+    900,
+    2700,
+    "rts",
+    "Sohbet, ara\xE7 \xE7a\u011Fr\u0131s\u0131 ve uzun metin i\xE7in Qwen3.8 27B; 30 Aral\u0131k 2026 07:31'e (TS\u0130) kadar \xFCcretsiz, 1M ba\u011Flam."
+  ],
+  [
+    "heabsy/mimo-v2.6-flash-heabsy",
+    "MiMo V2.6 Flash",
+    "Heabsy",
+    1048576,
+    1048576,
+    4619,
+    13857,
+    "rvts",
+    "G\xF6rsel girdili sohbet ve ajan i\u015Fleri i\xE7in Xiaomi MiMo V2.6 Flash; 1M ba\u011Flam, ara\xE7 \xE7a\u011Fr\u0131s\u0131 destekli."
+  ],
+  [
+    "heabsy/qwen3.8-27b-fable-heabsy",
+    "Qwen3.8 27B Fable",
+    "Heabsy",
+    524288,
+    524288,
+    1940,
+    13580,
+    "rts",
+    "Qwen3.8 27B'nin ince ayarl\u0131 s\xFCr\xFCm\xFC; sohbet, ara\xE7 \xE7a\u011Fr\u0131s\u0131 ve JSON \xE7\u0131kt\u0131s\u0131 i\xE7in, 512K ba\u011Flam."
+  ],
+  [
+    "moondream/moondream3.1-9b-a2b",
+    "Moondream 3.1",
+    "Moondream",
+    32e3,
+    32e3,
+    2910,
+    24250,
+    "rv",
+    "G\xF6rsel soru-cevap, g\xF6rsel a\xE7\u0131klama, OCR ve g\xF6rsel ak\u0131l y\xFCr\xFCtme i\xE7in Moondream'in k\xFC\xE7\xFCk vision-language modeli; metin ve g\xF6rsel girdi, 32K ba\u011Flam."
+  ],
+  [
+    "moondream/moondream3-preview",
+    "Moondream 3 Preview",
+    "Moondream",
+    32e3,
+    32e3,
+    2910,
+    24250,
+    "rv",
+    "Moondream 3'\xFCn \xF6nizleme s\xFCr\xFCm\xFC: g\xF6rsel soru-cevap, g\xF6rsel a\xE7\u0131klama, OCR ve g\xF6rsel ak\u0131l y\xFCr\xFCtme i\xE7in vision-language modeli; 32K ba\u011Flam."
+  ],
+  [
+    "elorian/glimpse",
+    "Glimpse",
+    "Elorian",
+    22e4,
+    22e4,
+    5820,
+    29100,
+    "rv",
+    "G\xF6rsel ve video hakk\u0131ndaki sorular i\xE7in Elorian'\u0131n ak\u0131l y\xFCr\xFCtme ajan\u0131: gerekti\u011Finde kod \xE7al\u0131\u015Ft\u0131r\u0131r ve web'de arar."
+  ],
+  [
+    "engy/kimi-k3-engy",
+    "Kimi K3",
+    "Engy",
+    1113088,
+    1113088,
+    18915,
+    94575,
+    "rvt",
+    "Uzun belge analizi ve g\xF6rsel okuma i\xE7in 1M ba\u011Flaml\u0131 ak\u0131l y\xFCr\xFCtme modeli; ara\xE7 \xE7a\u011Fr\u0131s\u0131 destekli."
+  ],
+  [
+    "engy/deepseek-v4.1-flash-1017-engy",
+    "DeepSeek V4.1 Flash 1017",
+    "Engy",
+    1048576,
+    1048576,
+    582,
+    2328,
+    "rvt",
+    "Uzun belge, kodlama ve g\xF6rsel i\xE7eren i\u015Fler i\xE7in DeepSeek V4.1 Flash'\u0131n 17 Ekim 2026 s\xFCr\xFCm\xFC; ara\xE7 \xE7a\u011Fr\u0131s\u0131 ve cache destekli."
+  ],
+  [
+    "baseten/bison-1",
+    "Bison-1",
+    "Baseten",
+    131072,
+    131072,
+    970,
+    970,
+    "v",
+    "S\u0131n\u0131fland\u0131rma, y\xF6nlendirme ve puanlama i\xE7in metin ve g\xF6rsel \xFCzerinde olas\u0131l\u0131kl\u0131, tiplenmi\u015F karar d\xF6nd\xFCren, 131.072 token ba\u011Flaml\u0131 Base Labs karar modeli (31B)."
+  ],
+  [
+    "baseten/groundhog-1",
+    "Groundhog-1",
+    "Baseten",
+    131072,
+    131072,
+    340,
+    340,
+    "v",
+    "Uzun metin ve g\xF6rsel \xFCzerinde s\u0131n\u0131fland\u0131rma, y\xF6nlendirme ve puanlama i\xE7in olas\u0131l\u0131kl\u0131, tiplenmi\u015F karar d\xF6nd\xFCren, 131.072 token ba\u011Flaml\u0131 Base Labs MoE karar modeli (26B)."
+  ],
+  [
+    "baseten/mammoth-1",
+    "Mammoth-1",
+    "Baseten",
+    16384,
+    16384,
+    970,
+    970,
+    "v",
+    "S\u0131n\u0131fland\u0131rma, y\xF6nlendirme ve puanlama i\xE7in metin ve g\xF6rsel \xFCzerinde olas\u0131l\u0131kl\u0131, tiplenmi\u015F karar d\xF6nd\xFCren Base Labs karar modeli (27B)."
+  ],
+  [
+    "baseten/elephant-1",
+    "Elephant-1",
+    "Baseten",
+    16384,
+    16384,
+    340,
+    340,
+    "v",
+    "S\u0131n\u0131fland\u0131rma, y\xF6nlendirme ve puanlama i\xE7in metin ve g\xF6rsel \xFCzerinde olas\u0131l\u0131kl\u0131, tiplenmi\u015F karar d\xF6nd\xFCren daha k\xFC\xE7\xFCk Base Labs karar modeli (9B)."
+  ],
+  [
+    "baseten/joey-1",
+    "Joey-1",
+    "Baseten",
+    16384,
+    16384,
+    100,
+    100,
+    "v",
+    "S\u0131n\u0131fland\u0131rma, y\xF6nlendirme ve puanlama i\xE7in metin ve g\xF6rsel \xFCzerinde tiplenmi\u015F karar d\xF6nd\xFCren, Base Labs'in en k\xFC\xE7\xFCk ve en d\xFC\u015F\xFCk fiyatl\u0131 karar modeli (2B)."
+  ],
+  [
+    "abliteration/abliterated-model-large-v2",
+    "Abliterated Large v2",
+    "Abliteration",
+    1e6,
+    999990,
+    29100,
+    48500,
+    "rts",
+    "Daha az ret gerektiren i\u015Fler i\xE7in 1M ba\u011Flaml\u0131 ak\u0131l y\xFCr\xFCtme modeli; ara\xE7 \xE7a\u011Fr\u0131s\u0131 ve low/high/max d\xFC\u015F\xFCnme seviyeleri."
+  ],
+  [
+    "abliteration/abliterated-model-large",
+    "Abliterated Large",
+    "Abliteration",
+    1e6,
+    999990,
+    29100,
+    48500,
+    "rts",
+    "Daha az ret gerektiren i\u015Fler i\xE7in 1M ba\u011Flaml\u0131 ak\u0131l y\xFCr\xFCtme modeli; Abliterated Large v2'nin \xF6nceki s\xFCr\xFCm\xFC."
+  ],
+  [
+    "giotto/giotto-alto",
+    "Giotto Alto",
+    "Giotto",
+    512e3,
+    512e3,
+    25086,
+    125431,
+    "rvt",
+    "Giotto.ai'nin ak\u0131l y\xFCr\xFCten modeli: metin ve g\xF6rsel okur, fonksiyon ara\xE7lar\u0131n\u0131 \xE7a\u011F\u0131r\u0131r, 512K ba\u011Flamla \xE7al\u0131\u015F\u0131r."
+  ],
+  [
+    "marscompute/mimo-v2.6-flash-marscompute",
+    "MiMo V2.6 Flash",
+    "Marscompute",
+    1e6,
+    1e6,
+    1455,
+    2910,
+    "",
+    "Xiaomi'nin sohbet ve kodlama i\xE7in h\u0131zl\u0131 MiMo modeli; yakla\u015F\u0131k 1M token ba\u011Flam, d\xFC\u015F\xFCnme kapal\u0131."
+  ],
+  [
+    "marscompute/qwen-sea-lion-v4.5-27b",
+    "Qwen-SEA-LION-v4.5-27B-IT",
+    "Marscompute",
+    8192,
+    8192,
+    5820,
+    34920,
+    "",
+    "AI Singapore'un G\xFCneydo\u011Fu Asya dilleri i\xE7in Qwen3.6-27B tabanl\u0131 talimat modeli."
+  ],
+  [
+    "deep-principle/hydrogen-1.0",
+    "Hydrogen-1.0",
+    "Deep Principle",
+    1e6,
+    1e6,
+    13580,
+    36860,
+    "rts",
+    "Deep Principle'\u0131n kimya, malzeme bilimi ve ya\u015Fam bilimleri i\xE7in GLM-5.3 tabanl\u0131, ak\u0131l y\xFCr\xFCten modeli; 1M token ba\u011Flam."
+  ],
+  [
+    "hume/audio-decision-model",
+    "Audio Decision Model",
+    "Hume",
+    131072,
+    32768,
+    4559,
+    4559,
+    "",
+    "Sesli asistan testi, TTS de\u011Ferlendirmesi ve \xE7a\u011Fr\u0131 analizi i\xE7in ses kayd\u0131 hakk\u0131ndaki sorulara olas\u0131l\u0131kla yan\u0131t veren Hume karar modeli; MP3/WAV, 5 sn-5 dk."
+  ],
+  [
+    "cohere/embed-v5.0-fast",
+    "Cohere Embed 5 Fast",
+    "Cohere",
+    128e3,
+    128e3,
+    776,
+    776,
+    "v",
+    "D\xFC\u015F\xFCk gecikmeli arama ve ajan d\xF6ng\xFCleri i\xE7in h\u0131zl\u0131 Embed 5 modeli."
+  ],
+  [
+    "cohere/rerank-v5.0-fast",
+    "Cohere Rerank 5 Fast",
+    "Cohere",
+    32768,
+    32768,
+    194,
+    194,
+    "",
+    "Y\xFCksek hacimli arama i\xE7in d\xFC\u015F\xFCk gecikmeli Rerank 5 modeli."
+  ],
+  [
+    "morph/reflex",
+    "Reflex",
+    "Morph",
+    65536,
+    65536,
+    407,
+    407,
+    "v",
+    "S\u0131n\u0131fland\u0131rma, y\xF6nlendirme ve puanlama i\xE7in metin, JSON ve g\xF6rsel \xFCzerinde olas\u0131l\u0131kl\u0131, tiplenmi\u015F karar d\xF6nd\xFCren Morph karar modeli."
+  ],
+  [
+    "openrouter/auto",
+    "Auto Router",
+    "OpenRouter",
+    2e6,
+    2e6,
+    900,
+    2700,
+    "vt",
+    "OpenRouter'\u0131n uygulamalar, sohbet ve ajanlar i\xE7in her iste\u011Fe model se\xE7en genel ama\xE7l\u0131 router'\u0131."
+  ],
+  [
+    "openrouter/auto-code",
+    "Auto Code",
+    "OpenRouter",
+    2e6,
+    2e6,
+    900,
+    2700,
+    "tc",
+    "OpenRouter'\u0131n kodlama ajanlar\u0131 i\xE7in ba\u015Far\u0131 oran\u0131, s\xFCre ve maliyete g\xF6re model se\xE7en router'\u0131."
+  ],
+  [
+    "parallel/parallel-free",
+    "Parallel (\xDCcretsiz)",
+    "Parallel",
+    2e4,
+    2e4,
+    900,
+    2700,
+    "rs",
+    "Soruyu canl\u0131 web'de ara\u015Ft\u0131r\u0131p kaynak g\xF6stererek yan\u0131tlamak i\xE7in; 4 Ocak 2027 23:59'a (TS\u0130) kadar \xFCcretsiz."
+  ],
+  [
+    "parallel/parallel",
+    "Parallel",
+    "Parallel",
+    2e4,
+    2e4,
+    900,
+    2700,
+    "rs",
+    "Soruyu canl\u0131 web'de ara\u015Ft\u0131r\u0131p kaynak g\xF6stererek yan\u0131tlamak i\xE7in; istek ba\u015F\u0131na fiyat, \xFC\xE7 derinlik."
+  ],
+  [
+    "parallel/search-free",
+    "Parallel Search (\xDCcretsiz)",
+    "Parallel",
+    131072,
+    32768,
+    900,
+    2700,
+    "",
+    "Ajanlar ve uygulamalar i\xE7in web aramas\u0131; s\u0131ral\u0131 adresler ve al\u0131nt\u0131lar d\xF6ner, 4 Ocak 2027 23:59'a (TS\u0130) kadar \xFCcretsiz."
+  ],
+  [
+    "parallel/search",
+    "Parallel Search",
+    "Parallel",
+    131072,
+    32768,
+    900,
+    2700,
+    "",
+    "Ajanlar ve uygulamalar i\xE7in web aramas\u0131; s\u0131ral\u0131 adresler ve al\u0131nt\u0131lar d\xF6ner, istek ba\u015F\u0131na fiyat."
+  ],
+  [
+    "169pi/alpie-core",
+    "Alpie Core",
+    "169pi",
+    65e3,
+    16384,
+    1455,
+    3880,
+    "r",
+    "169Pi'nin 4-bit kuantize, ak\u0131l y\xFCr\xFCten 32B modeli; matematik, kod ve \xE7ok ad\u0131ml\u0131 mant\u0131k g\xF6revleri i\xE7in. 65.000 token ba\u011Flam."
+  ],
+  [
+    "ricursive/ripple-65b-preview",
+    "Ripple 65B Preview",
+    "Ricursive",
+    131072,
+    131072,
+    1940,
+    5820,
+    "rts",
+    "Ajan tabanl\u0131 kodlama i\xE7in Ricursive Intelligence'\u0131n 65B yo\u011Fun modeli: 131K ba\u011Flam, ara\xE7 \xE7a\u011Fr\u0131s\u0131, JSON Schema \xE7\u0131kt\u0131 ve gerekti\u011Finde d\xFC\u015F\xFCnme."
+  ],
+  [
+    "empero/kojo",
+    "Kojo",
+    "Empero",
+    1e6,
+    1e6,
+    1940,
+    12125,
+    "rvt",
+    "G\xFCncel bilgi ve \xE7ok ad\u0131ml\u0131 i\u015Fler i\xE7in Almanya merkezli Empero'nun ak\u0131l y\xFCr\xFCten modeli: web aramas\u0131, 1M ba\u011Flam, ara\xE7 \xE7a\u011Fr\u0131s\u0131 ve g\xF6rsel girdi."
+  ],
+  [
+    "creekside/qwen3.8-27b-creekside",
+    "Qwen3.8 27B",
+    "Creekside",
+    1048576,
+    1048576,
+    1358,
+    16975,
+    "rvts",
+    "Kodlama ajanlar\u0131, uzun istemler ve g\xF6rsel i\xE7eren sohbet i\xE7in Qwen3.8 27B; 1M ba\u011Flam, iste\u011Fe ba\u011Fl\u0131 d\xFC\u015F\xFCnme."
+  ],
+  [
+    "creekside/qwen3.6-35b-a3b-creekside",
+    "Qwen3.6 35B A3B",
+    "Creekside",
+    1048576,
+    1048576,
+    679,
+    6451,
+    "rvts",
+    "Y\xFCksek hacimli sohbet, veri \xE7\u0131karma ve ara\xE7 kullanan i\u015Fler i\xE7in h\u0131zl\u0131 Qwen3.6 35B A3B; 1M ba\u011Flam."
+  ],
+  [
+    "creekside/gemma-4-31b-it-creekside",
+    "Gemma 4 31B",
+    "Creekside",
+    262144,
+    262144,
+    1164,
+    3492,
+    "rvts",
+    "G\xF6rsel i\xE7eren sohbet ve metin i\u015Fleri i\xE7in Google'\u0131n Gemma 4 31B modeli; 262K ba\u011Flam, iste\u011Fe ba\u011Fl\u0131 d\xFC\u015F\xFCnme."
+  ],
+  [
+    "creekside/muse-glimmer-30b-creekside",
+    "Muse Glimmer 30B",
+    "Creekside",
+    131072,
+    131072,
+    2716,
+    10670,
+    "rvts",
+    "G\xF6rsel okuyan ajanlar ve kodlama i\xE7in Meta'n\u0131n Muse Glimmer 30B modeli; her yan\u0131ttan \xF6nce d\xFC\u015F\xFCn\xFCr."
+  ],
+  [
+    "reka/reka-edge-2603",
+    "Reka Edge 2603",
+    "Reka",
+    16384,
+    16384,
+    970,
+    970,
+    "vts",
+    "G\xF6rsel ve video anlama, nesne tespiti ve ara\xE7 \xE7a\u011Fr\u0131s\u0131 i\xE7in Reka Edge 2603; 16K ba\u011Flam."
+  ],
+  [
+    "reka/reka-flash-3",
+    "Reka Flash 3",
+    "Reka",
+    65536,
+    65536,
+    970,
+    1940,
+    "rs",
+    "Metin \xFCzerinde ak\u0131l y\xFCr\xFCtme i\u015Fleri i\xE7in Reka Flash 3; her yan\u0131ttan \xF6nce d\xFC\u015F\xFCn\xFCr, 64K ba\u011Flam."
+  ],
+  [
+    "radixark/daisyrose-27b",
+    "DaisyRose 27B",
+    "Radixark",
+    262144,
+    262144,
+    1940,
+    24250,
+    "rvts",
+    "Ajan tabanl\u0131 kodlama i\xE7in RadixArk'\u0131n Qwen3.8 27B tabanl\u0131 d\xFC\u015F\xFCnme modeli: 262K ba\u011Flam, g\xF6rsel girdi, ara\xE7 \xE7a\u011Fr\u0131s\u0131 ve ayarlanabilir d\xFC\u015F\xFCnme."
+  ],
+  [
+    "nousresearch/arete-27b",
+    "Arete 27B",
+    "Nous Research",
+    32768,
+    32768,
+    15520,
+    116400,
+    "rvts",
+    "Siyasi a\xE7\u0131dan hassas konularda kaynaklara dayal\u0131 yan\u0131t i\xE7in Nous Research'\xFCn Qwen3.8 27B tabanl\u0131 d\xFC\u015F\xFCnme modeli: g\xF6rsel girdi, ara\xE7 \xE7a\u011Fr\u0131s\u0131, 32K ba\u011Flam."
+  ],
+  [
+    "taan/music-v1",
+    "Taan Music v1",
+    "Taan",
+    131072,
+    32768,
+    900,
+    2700,
+    "",
+    "Metinden, senaryodan ya da MIDI dosyas\u0131ndan m\xFCzik \xFCretmek ve \xFCretilen par\xE7ay\u0131 yaz\u0131l\u0131 bir talimatla d\xFCzenlemek i\xE7in Taan'\u0131n m\xFCzik modeli."
+  ],
+  [
+    "saanora/clara-1",
+    "Clara",
+    "Saanora",
+    16384,
+    16384,
+    970,
+    970,
+    "",
+    "Kay\u0131tlar hakk\u0131nda tipli sorulara olas\u0131l\u0131kla yan\u0131t veren, \u0130ngilizce metin i\xE7in karar modeli."
+  ],
+  [
+    "saanora/mark-1x-27b",
+    "Mark 1x-27B",
+    "Saanora",
+    262144,
+    262144,
+    970,
+    5820,
+    "rvts",
+    "Sohbet, matematik ve kod i\xE7in metin ve g\xF6rsel okuyan, ak\u0131l y\xFCr\xFCten model."
+  ],
+  [
+    "amazon/ergo",
+    "Ergo",
+    "Amazon",
+    262144,
+    32768,
+    9700,
+    29100,
+    "rs",
+    "Amazon'un yaz\u0131l\u0131m m\xFChendisli\u011Fi i\xE7in geli\u015Ftirdi\u011Fi a\xE7\u0131k a\u011F\u0131rl\u0131kl\u0131 model: 256K ba\u011Flam, JSON Schema \xE7\u0131kt\u0131 ve a\xE7\u0131l\u0131p kapanan d\xFC\u015F\xFCnme. Yaln\u0131zca metin girdisi."
+  ],
+  [
+    "subq/savant-1.4",
+    "Savant 1.4",
+    "Subq",
+    4194304,
+    4194304,
+    970,
+    4850,
+    "rvts",
+    "\xC7ok uzun belge ve kod tabanlar\u0131n\u0131 tek istekte okumak i\xE7in SubQ'nun d\xFC\u015F\xFCnen modeli."
+  ],
+  [
+    "subq/snap-1.3",
+    "Snap 1.3",
+    "Subq",
+    393216,
+    393216,
+    388,
+    388,
+    "v",
+    "Metin, JSON ve g\xF6rseller \xFCzerinde y\xF6nlendirme, etiketleme ve puanlama i\xE7in SubQ karar modeli."
+  ],
+  [
+    "cloudflare/clef-2",
+    "Clef 2",
+    "Cloudflare",
+    65536,
+    65536,
+    2328,
+    2328,
+    "v",
+    "S\u0131n\u0131fland\u0131rma ve y\xF6nlendirme i\xE7in Cloudflare karar modeli: metin, JSON ve g\xF6rselde se\xE7im, puan ve evet/hay\u0131r olas\u0131l\u0131\u011F\u0131; 65K ba\u011Flam."
+  ],
+  [
+    "juice/juice-1",
+    "Juice 1",
+    "Juice",
+    32e3,
+    32e3,
+    38800,
+    213400,
+    "rv",
+    "A\xE7\u0131l\u0131\u015F sayfas\u0131 ve tan\u0131t\u0131m sitesi gibi tek sayfal\u0131k web siteleri i\xE7in; tarifinizden g\xF6rselleriyle birlikte haz\u0131r bir HTML dosyas\u0131 \xFCretir."
+  ],
+  [
+    "diagens/imed-6-thoth",
+    "iMed-6 Thoth",
+    "Diagens",
+    131072,
+    131072,
+    93013,
+    249755,
+    "rvts",
+    "T\u0131bbi g\xF6r\xFCnt\xFC betimleme, rapor tasla\u011F\u0131 ve uzmanl\u0131k sorular\u0131 \xFCzerine ara\u015Ft\u0131rma i\xE7in DIAGENS'in d\xFC\u015F\xFCnen modeli; te\u015Fhis i\xE7in de\u011Fildir."
+  ],
+  [
+    "diagens/imed-6-aegis",
+    "iMed-6 Aegis",
+    "Diagens",
+    131072,
+    131072,
+    66438,
+    178394,
+    "rvts",
+    "T\u0131bbi metin ve g\xF6rseller \xFCzerinde ara\u015Ft\u0131rma ve e\u011Fitim sorular\u0131 i\xE7in DIAGENS'in k\xFC\xE7\xFCk modeli; te\u015Fhis i\xE7in de\u011Fildir."
+  ],
+  [
+    "prime-intellect/intellect-4",
+    "INTELLECT-4",
+    "Prime Intellect",
+    1048576,
+    1048576,
+    970,
+    3880,
+    "rts",
+    "Prime Intellect'in uzun s\xFCren ajan i\u015Fleri, kodlama ve ara\xE7 \xE7a\u011F\u0131rma i\xE7in a\xE7\u0131k a\u011F\u0131rl\u0131kl\u0131 modeli; her yan\u0131tta d\xFC\u015F\xFCn\xFCr, 1M ba\u011Flam."
+  ],
+  [
+    "sybil/north-alpha-1",
+    "North Alpha 1",
+    "Sybil",
+    262144,
+    262144,
+    900,
+    2700,
+    "rvs",
+    "Sohbet, ak\u0131l y\xFCr\xFCtme ve g\xF6rsellerle ilgili sorular i\xE7in Sybil'in Qwen3.5 9B tabanl\u0131, d\xFC\u015F\xFCnen 9B modeli; 256K ba\u011Flam. \xD6nizleme s\xFCresince \xFCcretsiz."
+  ],
+  [
+    "inworld/inworld-tts-2",
+    "Inworld TTS-2",
+    "Inworld",
+    4e3,
+    4e3,
+    900,
+    2700,
+    "",
+    "Tonunu yaz\u0131yla tarif edebildi\u011Finiz T\xFCrk\xE7e ve \xE7ok dilli seslendirme i\xE7in."
+  ],
+  [
+    "inworld/inworld-tts-2-flash",
+    "Inworld TTS-2 Flash",
+    "Inworld",
+    4e3,
+    4e3,
+    900,
+    2700,
+    "",
+    "Canl\u0131 konu\u015Fma uygulamalar\u0131 i\xE7in h\u0131zl\u0131 seslendirme modeli."
+  ],
+  [
+    "inworld/inworld-stt-1.5",
+    "Inworld STT 1.5",
+    "Inworld",
+    131072,
+    32768,
+    900,
+    2700,
+    "",
+    "Ses kay\u0131tlar\u0131n\u0131 T\xFCrk\xE7e dahil 30 dilde yaz\u0131ya d\xF6kmek i\xE7in."
+  ],
+  [
+    "mureka/mureka-9.6",
+    "Mureka V9.6",
+    "Mureka",
+    131072,
+    32768,
+    900,
+    2700,
+    "",
+    "\u015Eark\u0131 s\xF6z\xFCnden ya da k\u0131sa bir tariften vokalli \u015Fark\u0131 ve enstr\xFCmantal m\xFCzik \xFCretmek i\xE7in Mureka'n\u0131n m\xFCzik modeli."
+  ],
+  [
+    "mureka/mureka-9.5",
+    "Mureka V9.5",
+    "Mureka",
+    131072,
+    32768,
+    900,
+    2700,
+    "",
+    "\u015Eark\u0131 s\xF6z\xFCnden ya da k\u0131sa bir tariften vokalli \u015Fark\u0131 ve enstr\xFCmantal m\xFCzik \xFCretmek i\xE7in Mureka'n\u0131n m\xFCzik modeli."
+  ],
+  [
+    "mureka/mureka-9",
+    "Mureka V9",
+    "Mureka",
+    131072,
+    32768,
+    900,
+    2700,
+    "",
+    "\u015Eark\u0131 s\xF6z\xFCnden ya da k\u0131sa bir tariften vokalli \u015Fark\u0131 ve enstr\xFCmantal m\xFCzik \xFCretmek i\xE7in Mureka'n\u0131n m\xFCzik modeli."
+  ],
+  [
+    "mureka/mureka-8",
+    "Mureka V8",
+    "Mureka",
+    131072,
+    32768,
+    900,
+    2700,
+    "",
+    "\u015Eark\u0131 s\xF6z\xFCnden ya da k\u0131sa bir tariften vokalli \u015Fark\u0131 ve enstr\xFCmantal m\xFCzik \xFCretmek i\xE7in Mureka'n\u0131n m\xFCzik modeli."
+  ],
+  [
+    "mureka/mureka-o2",
+    "Mureka O2",
+    "Mureka",
+    131072,
+    32768,
+    900,
+    2700,
+    "",
+    "\u015Eark\u0131 s\xF6z\xFCnden ya da k\u0131sa bir tariften vokalli \u015Fark\u0131 \xFCretmek i\xE7in Mureka'n\u0131n m\xFCzik modeli."
+  ],
+  [
+    "mureka/mureka-7.6",
+    "Mureka V7.6",
+    "Mureka",
+    131072,
+    32768,
+    900,
+    2700,
+    "",
+    "\u015Eark\u0131 s\xF6z\xFCnden ya da k\u0131sa bir tariften vokalli \u015Fark\u0131 ve enstr\xFCmantal m\xFCzik \xFCretmek i\xE7in Mureka'n\u0131n m\xFCzik modeli."
+  ]
+];
+function toLlmtrSlug(upstreamId) {
+  const base = upstreamId.includes("/") ? upstreamId.split("/").slice(1).join("-") : upstreamId;
+  return base.toLowerCase().replace(/[^a-z0-9._-]+/g, "-");
+}
+function buildLlmtrDatabaseSpecs(existingSlugs) {
+  const seen = new Set(Array.from(existingSlugs).map((s) => s.toLowerCase()));
+  const specs = [];
+  LLMTR_RAW_MODELS.forEach(([upstreamId, displayName, family, ctx, maxOut, inPaise, outPaise, tags, desc4], idx) => {
+    const slug = toLlmtrSlug(upstreamId);
+    if (seen.has(slug)) return;
+    seen.add(slug);
+    const hasR = tags.includes("r");
+    const hasV = tags.includes("v");
+    const hasT = tags.includes("t");
+    const hasS = tags.includes("s");
+    specs.push({
+      slug,
+      canonicalId: upstreamId,
+      name: displayName,
+      description: desc4 || `${displayName} by ${family} via ProRouter unified API.`,
+      isFree: false,
+      contextWindow: ctx,
+      maxOutputTokens: maxOut,
+      input: inPaise,
+      output: outPaise,
+      toolCalls: hasT,
+      reasoning: hasR,
+      vision: hasV,
+      structured: hasS || hasT,
+      rank: 700 + idx,
+      popularity: Math.max(500, 3500 - idx * 6),
+      links: [
+        { provider: "llmtr", providerModelId: upstreamId, priority: 19 },
+        { provider: "grexlabs", providerModelId: resolveGrexlabsPrimaryModel(slug), priority: 25 }
+      ]
+    });
+  });
+  return specs;
+}
+
+// packages/shared/src/vlmrun-models.ts
+var VLMRUN_DEFAULT_BASE_URL = "https://gateway.vlm.run/v1/openai";
+var VLMRUN_RAW_MODELS = [
+  [
+    "google/gemini-3.5-flash-lite",
+    "Gemini 3.5 Flash Lite",
+    "Google",
+    1048576,
+    262144,
+    2910,
+    24250,
+    "vts",
+    "Fastest and cheapest Gemini tier. Multimodal chat; emits no reasoning tokens."
+  ],
+  [
+    "google/gemini-3.7-flash",
+    "Gemini 3.7 Flash",
+    "Google",
+    1048576,
+    262144,
+    7275,
+    36375,
+    "rvts",
+    "Newest Gemini Flash tier with extended reasoning. Multimodal chat + native video."
+  ],
+  [
+    "google/gemini-3.8-flash",
+    "Gemini 3.8 Flash",
+    "Google",
+    1048576,
+    262144,
+    7275,
+    36375,
+    "rvts",
+    "Newest Gemini Flash tier. Multimodal chat with reasoning, native video and whole-PDF reads."
+  ],
+  [
+    "google/gemini-4-argon",
+    "Gemini 4 Argon",
+    "Google",
+    1048576,
+    262144,
+    19400,
+    97e3,
+    "rvts",
+    "Google's flagship reasoning model for coding, math, science and multi-step agents. Multimodal chat."
+  ],
+  [
+    "google/gemini-4-carbon",
+    "Gemini 4 Carbon",
+    "Google",
+    1048576,
+    262144,
+    19400,
+    97e3,
+    "rvts",
+    "Google's frontier reasoning model for coding, cybersecurity and long-horizon agents. Multimodal chat."
+  ],
+  [
+    "google/gemini-robotics-er-2-preview",
+    "Gemini Robotics-ER 2 (preview)",
+    "Google",
+    131072,
+    32768,
+    9700,
+    48500,
+    "rvts",
+    "Embodied-reasoning VLM for robotics. Text, multi-image, and native video."
+  ],
+  [
+    "moonshotai/kimi-k3",
+    "Kimi K3",
+    "Moonshot",
+    262144,
+    65536,
+    29100,
+    145500,
+    "rvts",
+    "Moonshot Kimi K3. Text, multi-image, and native video."
+  ],
+  [
+    "minimax/minimax-m3",
+    "MiniMax M3",
+    "MiniMax",
+    1048576,
+    262144,
+    2910,
+    11640,
+    "rvts",
+    "MiniMax M3. Text, multi-image, and native video. Reasoning model."
+  ],
+  [
+    "meta/muse-glimmer-30b",
+    "Muse Glimmer 30B",
+    "Meta",
+    131072,
+    32768,
+    3395,
+    14550,
+    "rvts",
+    "Meta Muse Glimmer 30B. Text, multi-image, and native video."
+  ],
+  [
+    "meta/muse-spark-1.2",
+    "Muse Spark 1.2",
+    "Meta",
+    1048576,
+    262144,
+    12125,
+    41225,
+    "rvts",
+    "Meta Muse Spark 1.2. Text, multi-image, and native video. Reasoning model."
+  ],
+  [
+    "google/diffusiongemma-26b-a4b-it",
+    "DiffusionGemma 26B-A4B",
+    "Google",
+    81920,
+    20480,
+    3395,
+    14550,
+    "rvt",
+    "Block-diffusion Gemma 4 26B-A4B: chat over text and up to 8 images, and System One typed decisions on POST /typesafe/v1/systemone."
+  ],
+  [
+    "rednote-hilab/dots.mocr",
+    "dots.mocr",
+    "RedNote",
+    24576,
+    16384,
+    1940,
+    3880,
+    "vs",
+    "Multilingual document layout parsing and markdown OCR."
+  ],
+  [
+    "google/embeddinggemma-2",
+    "EmbeddingGemma 2",
+    "Google",
+    8192,
+    2048,
+    175,
+    175,
+    "vs",
+    "Multimodal embedding model: text, image and video in one 768-dimensional space, truncatable to 512, 256 or 128."
+  ],
+  [
+    "microsoft/florence-2-base-ft",
+    "Florence-2 Base FT",
+    "Microsoft",
+    131072,
+    32768,
+    900,
+    2700,
+    "vs",
+    "Vision foundation model for captioning, OCR, detection, and region tasks."
+  ],
+  [
+    "google/gemma4-26b-a4b-it",
+    "Gemma 4 26B-A4B Instruct",
+    "Google",
+    81920,
+    20480,
+    970,
+    2910,
+    "vts",
+    "Google Gemma 4 26B MoE (4B active), instruction-tuned. Text, up to 64 images, or one video per request."
+  ],
+  [
+    "google/gemma4-e2b-it",
+    "Gemma 4 E2B Instruct",
+    "Google",
+    131072,
+    32768,
+    900,
+    2700,
+    "vs",
+    "Google Gemma 4 E2B for live video and audio; a reply to your prompt for each frame read, and a transcript of the audio as it is spoken (Nemotron streaming ASR). Also served as vlm-run/live-preview."
+  ],
+  [
+    "ibm-granite/granite-docling-v2-2b",
+    "Granite Docling V2 2B",
+    "IBM",
+    32768,
+    16384,
+    970,
+    1940,
+    "vs",
+    "IBM Granite Docling V2 (2B): page to Markdown with HTML tables; `parse` for each element's box, type and text, `layout` for boxes and types only; `ocr`, `table` or `formula` for just that content."
+  ],
+  [
+    "ibm-granite/granite-docling-v2-500m",
+    "Granite Docling V2 500M",
+    "IBM",
+    32768,
+    16384,
+    970,
+    1940,
+    "vs",
+    "IBM Granite Docling V2 (500M): page to Markdown with HTML tables; `parse` for each element's box, type and text, `layout` for boxes and types only; `ocr`, `table` or `formula` for just that content."
+  ],
+  [
+    "geopavlakos/hamer",
+    "HaMeR",
+    "Academic",
+    131072,
+    32768,
+    900,
+    2700,
+    "vs",
+    "3D hand mesh recovery (ViT-H, MANO) on an image, tracked across a video, or on live video; RF-DETR and ViTPose+ find the hands."
+  ],
+  [
+    "thinkingmachines/inkling-2-mini",
+    "Inkling 2 Mini",
+    "Thinking Machines",
+    262144,
+    16384,
+    728,
+    2910,
+    "rvts",
+    "Thinking Machines Inkling 2 Mini, a 26B looped MoE reasoning model. Text and up to 64 images per request."
+  ],
+  [
+    "lightonai/lightonocr-3-4b",
+    "LightOnOCR 3 4B",
+    "LightOn AI",
+    16384,
+    4096,
+    1940,
+    4850,
+    "vs",
+    "LightOnOCR-3-4B: page to Markdown, or `grounding` for every block with its label and box, charts as HTML tables and images described."
+  ],
+  [
+    "nvidia/nemotron-3.5-parse",
+    "Nemotron 3.5 Parse",
+    "NVIDIA",
+    16384,
+    8744,
+    970,
+    1940,
+    "vs",
+    "Nemotron 3.5 Parse (0.6B): page to Markdown with HTML tables, `layout` for every block's class and box, or `parse` for both with each block's text."
+  ],
+  [
+    "paddlepaddle/paddleocr-vl-1.8",
+    "PaddleOCR-VL 1.8",
+    "PaddlePaddle",
+    16384,
+    4096,
+    1455,
+    3395,
+    "vs",
+    "PaddleOCR-VL-1.8 for OCR, tables, formulas, and charts."
+  ],
+  [
+    "nvidia/parakeet-tdt-0.6b-v3",
+    "Parakeet TDT 0.6B v3",
+    "NVIDIA",
+    131072,
+    32768,
+    161699,
+    161699,
+    "vs",
+    "NeMo Parakeet speech-to-text transcription."
+  ],
+  [
+    "paddleocr/pp-ocrv6",
+    "PP-OCRv6",
+    "PaddleOCR",
+    131072,
+    32768,
+    194,
+    3880,
+    "vs",
+    "PaddleOCR PP-OCRv6 medium text detection and recognition, GPU end to end; scene OCR JSONL on image chat; text returns plain text; document_url fan-out via text; a video_url reads every sampled frame (ocr, detect)."
+  ],
+  [
+    "qwen/qwen3-vl-embedding-2b",
+    "Qwen3-VL Embedding 2B",
+    "Qwen",
+    8192,
+    4096,
+    194,
+    194,
+    "vs",
+    "Multimodal embedding model for text, image, and video inputs."
+  ],
+  [
+    "qwen/qwen3.5-0.8b",
+    "Qwen3.5 0.8B",
+    "Qwen",
+    81920,
+    4096,
+    776,
+    1455,
+    "vs",
+    "Multimodal chat model with up to 64 images or one video per request."
+  ],
+  [
+    "qwen/qwen3.8-27b",
+    "Qwen3.8 27B",
+    "Qwen",
+    262144,
+    32e3,
+    3395,
+    24735,
+    "rvts",
+    "Reasoning-capable multimodal chat model with a 256k on-cluster context window and up to 64 images or one video per request."
+  ],
+  [
+    "qwen/qwen4-35b-a3b",
+    "Qwen4 35B A3B",
+    "Qwen",
+    262144,
+    32e3,
+    1455,
+    10670,
+    "rvts",
+    "Reasoning-capable multimodal MoE chat model (3B active) with a 262k context window, up to 64 images, or one native video per request."
+  ],
+  [
+    "roboflow/rfdetr-large",
+    "RF-DETR Large",
+    "Roboflow",
+    131072,
+    32768,
+    900,
+    2700,
+    "vs",
+    "RF-DETR Large COCO object detection on images, live video, or tracked across a video; boxes, labels and scores per frame."
+  ],
+  [
+    "roboflow/rfdetr-seg-large",
+    "RF-DETR Seg Large",
+    "Roboflow",
+    131072,
+    32768,
+    900,
+    2700,
+    "vs",
+    "RF-DETR Seg Large COCO instance segmentation on images, live video, or tracked across a video; instances and a label map per frame."
+  ],
+  [
+    "facebook/sam3.1",
+    "SAM 3.1",
+    "Meta",
+    131072,
+    32768,
+    900,
+    2700,
+    "vs",
+    "SAM 3.1: instance masks from text, exemplar boxes or clicks on an image or a live video stream; Object Multiplex video tracking."
+  ],
+  [
+    "usyd-community/vitpose-plus-large",
+    "ViTPose Plus Large",
+    "USyd Community",
+    131072,
+    32768,
+    900,
+    2700,
+    "vs",
+    "2D human pose estimation (ViT-L, 434M); RF-DETR person boxes, COCO 17 keypoints per person, on an image or tracked across a video."
+  ],
+  [
+    "vlm-run/ocr:auto",
+    "OCR Auto",
+    "VLM Run",
+    131072,
+    32768,
+    900,
+    2700,
+    "vs",
+    "Routes each method to its best OCR engine: ocr and redact to PP-OCRv6, markdown to a fast CPU parser (Nemotron Parse on error), layout to Nemotron Parse (dots.mocr on error)."
+  ]
+];
+function toVlmRunSlug(upstreamId) {
+  const base = upstreamId.includes("/") ? upstreamId.split("/").slice(1).join("-") : upstreamId;
+  return base.toLowerCase().replace(/[^a-z0-9._-]+/g, "-");
+}
+function buildVlmRunDatabaseSpecs(existingSlugs) {
+  const seen = new Set(Array.from(existingSlugs).map((s) => s.toLowerCase()));
+  const specs = [];
+  VLMRUN_RAW_MODELS.forEach(([upstreamId, displayName, family, ctx, maxOut, inPaise, outPaise, tags, desc4], idx) => {
+    const slug = toVlmRunSlug(upstreamId);
+    if (seen.has(slug)) return;
+    seen.add(slug);
+    const hasR = tags.includes("r");
+    const hasV = tags.includes("v");
+    const hasT = tags.includes("t");
+    const hasS = tags.includes("s");
+    specs.push({
+      slug,
+      canonicalId: upstreamId,
+      name: displayName,
+      description: desc4 || `${displayName} by ${family} via ProRouter unified API.`,
+      isFree: false,
+      contextWindow: ctx,
+      maxOutputTokens: maxOut,
+      input: inPaise,
+      output: outPaise,
+      toolCalls: hasT,
+      reasoning: hasR,
+      vision: hasV,
+      structured: hasS || hasT,
+      rank: 960 + idx,
+      popularity: Math.max(400, 1900 - idx * 12),
+      links: [
+        { provider: "vlmrun", providerModelId: upstreamId, priority: 21 },
+        { provider: "grexlabs", providerModelId: resolveGrexlabsPrimaryModel(slug), priority: 26 }
+      ]
+    });
+  });
+  return specs;
+}
+
 // packages/database/src/mongo/client.ts
 import { MongoClient } from "mongodb";
 
@@ -8361,6 +13609,16 @@ async function seedDatabase(closeAtEnd = false) {
       description: "GrexLabs OpenAI-compatible free-tier fallback gateway (auto:free, DeepSeek, Kimi K4, GLM-5.3, Gemma 4, Nemotron, Llama 4)."
     },
     {
+      slug: "keyless-llm",
+      name: "Keyless LLM Worker Fallback",
+      endpointUrl: process.env.PROVIDER_KEYLESS_LLM_BASE_URL || KEYLESS_LLM_DEFAULT_BASE_URL,
+      adapterType: "openai",
+      priority: isVitest ? 76 : 23,
+      region: "global",
+      capabilities: ["chat", "reasoning"],
+      description: "Keyless multi-model Worker fallback cluster (kilo-auto/free, deepai-deepseek, nemotron-lightning, flint, or-free)."
+    },
+    {
       slug: "hackclub",
       name: "HackClub AI Proxy",
       endpointUrl: process.env.PROVIDER_HACKCLUB_BASE_URL || HACKCLUB_DEFAULT_BASE_URL,
@@ -8369,6 +13627,26 @@ async function seedDatabase(closeAtEnd = false) {
       region: "global",
       capabilities: ["chat", "tool_calls", "vision", "reasoning", "structured"],
       description: "HackClub AI Proxy unified OpenAI-compatible 520-model catalog."
+    },
+    {
+      slug: "llmtr",
+      name: "LLMTR AI",
+      endpointUrl: process.env.PROVIDER_LLMTR_BASE_URL || LLMTR_DEFAULT_BASE_URL,
+      adapterType: "openai",
+      priority: isVitest ? 73 : 19,
+      region: "global",
+      capabilities: ["chat", "tool_calls", "vision", "reasoning", "structured"],
+      description: "LLMTR OpenAI-compatible 435-model fallback & catalog gateway."
+    },
+    {
+      slug: "vlmrun",
+      name: "VLM Run Gateway",
+      endpointUrl: process.env.PROVIDER_VLMRUN_BASE_URL || VLMRUN_DEFAULT_BASE_URL,
+      adapterType: "openai",
+      priority: isVitest ? 74 : 21,
+      region: "global",
+      capabilities: ["chat", "tool_calls", "vision", "reasoning", "structured"],
+      description: "VLM Run OpenAI-compatible multimodal & OCR gateway fallback (34 models)."
     },
     {
       slug: "100milionseek",
@@ -8475,7 +13753,7 @@ async function seedDatabase(closeAtEnd = false) {
       updatedAt: /* @__PURE__ */ new Date()
     }).where(eq(providers.id, freemodelsRow.id));
   }
-  const activeSlugs = process.env.VITEST ? ["tokenrouter", "packet", "sandbase", "sybil", "hackclub", "grexlabs", "100milionseek", "ovh-kepler", "cantrustai", "blockrun", "aihorde", "prorouter-gateway", "freemodels", "requesty", "groq", "openrouter", "nabh", "openai"] : ["tokenrouter", "packet", "sandbase", "sybil", "hackclub", "grexlabs", "100milionseek", "ovh-kepler", "cantrustai", "blockrun", "aihorde"];
+  const activeSlugs = process.env.VITEST ? ["tokenrouter", "packet", "sandbase", "sybil", "hackclub", "llmtr", "vlmrun", "grexlabs", "keyless-llm", "100milionseek", "ovh-kepler", "cantrustai", "blockrun", "aihorde", "prorouter-gateway", "freemodels", "requesty", "groq", "openrouter", "nabh", "openai"] : ["tokenrouter", "packet", "sandbase", "sybil", "hackclub", "llmtr", "vlmrun", "grexlabs", "keyless-llm", "100milionseek", "ovh-kepler", "cantrustai", "blockrun", "aihorde"];
   for (const slug of activeSlugs) {
     await db2.update(providers).set({ status: "active" }).where(
       process.env.VITEST ? and(eq(providers.slug, slug), eq(providers.status, "unknown")) : and(eq(providers.slug, slug), inArray(providers.status, ["unknown", "degraded"]))
@@ -8490,7 +13768,9 @@ async function seedDatabase(closeAtEnd = false) {
       cantrustai: 5,
       "ovh-kepler": 6,
       grexlabs: 18,
-      hackclub: 20
+      llmtr: 19,
+      hackclub: 20,
+      vlmrun: 21
     };
     for (const [slug, priority] of Object.entries(priorityMap)) {
       await db2.update(providers).set({ priority }).where(eq(providers.slug, slug));
@@ -8510,6 +13790,8 @@ async function seedDatabase(closeAtEnd = false) {
     sandbase: splitKeys(process.env.PROVIDER_SANDBASE_API_KEY),
     sybil: splitKeys(process.env.PROVIDER_SYBIL_API_KEY),
     hackclub: splitKeys(process.env.PROVIDER_HACKCLUB_API_KEY),
+    llmtr: splitKeys(process.env.PROVIDER_LLMTR_API_KEY),
+    vlmrun: splitKeys(process.env.PROVIDER_VLMRUN_API_KEY),
     grexlabs: splitKeys(process.env.PROVIDER_GREXLABS_API_KEY),
     "100milionseek": splitKeys(process.env.PROVIDER_100MILIONSEEK_API_KEY),
     cantrustai: splitKeys(process.env.PROVIDER_CANTRUST_API_KEY),
@@ -9147,6 +14429,16 @@ async function seedDatabase(closeAtEnd = false) {
       links: [{ provider: "requesty", providerModelId: "novita/ling-3.1-flash", priority: 10 }, { provider: "prorouter-gateway", providerModelId: "deepseek-ai/DeepSeek-V4.1-Flash-1017", priority: 50 }]
     }
   ];
+  const llmtrModelBySlug = /* @__PURE__ */ new Map();
+  for (const [upstreamId] of LLMTR_RAW_MODELS) {
+    const ltSlug = toLlmtrSlug(upstreamId);
+    if (!llmtrModelBySlug.has(ltSlug)) llmtrModelBySlug.set(ltSlug, upstreamId);
+  }
+  const vlmrunModelBySlug = /* @__PURE__ */ new Map();
+  for (const [upstreamId] of VLMRUN_RAW_MODELS) {
+    const vrSlug = toVlmRunSlug(upstreamId);
+    if (!vlmrunModelBySlug.has(vrSlug)) vlmrunModelBySlug.set(vrSlug, upstreamId);
+  }
   for (const m of catalog) {
     const providerRow = providerBySlug.get(m.provider);
     const [inserted] = await db2.insert(models).values({
@@ -9209,7 +14501,7 @@ async function seedDatabase(closeAtEnd = false) {
         queuePriority: 5
       }).onConflictDoNothing({ target: modelLimits.modelId });
     }
-    const catalogLinks = m.links.some((l) => l.provider === "grexlabs") ? m.links : [
+    const catalogLinks = m.links.some((l) => l.provider === "grexlabs") ? [...m.links] : [
       ...m.links,
       {
         provider: "grexlabs",
@@ -9217,6 +14509,14 @@ async function seedDatabase(closeAtEnd = false) {
         priority: isVitest ? 75 : 22
       }
     ];
+    const catalogLlmtrId = llmtrModelBySlug.get(m.slug.toLowerCase());
+    if (catalogLlmtrId && !catalogLinks.some((l) => l.provider === "llmtr")) {
+      catalogLinks.push({ provider: "llmtr", providerModelId: catalogLlmtrId, priority: isVitest ? 73 : 19 });
+    }
+    const catalogVlmId = vlmrunModelBySlug.get(m.slug.toLowerCase());
+    if (catalogVlmId && !catalogLinks.some((l) => l.provider === "vlmrun")) {
+      catalogLinks.push({ provider: "vlmrun", providerModelId: catalogVlmId, priority: isVitest ? 74 : 21 });
+    }
     for (const link of catalogLinks) {
       const linkProvider = providerBySlug.get(link.provider);
       if (!linkProvider) continue;
@@ -9788,6 +15088,28 @@ async function seedDatabase(closeAtEnd = false) {
     ...verifiedModelSpecs.map((v) => v.slug.toLowerCase())
   ]);
   verifiedModelSpecs.push(...buildHackClubDatabaseSpecs(preHackClubSlugs));
+  for (const spec of verifiedModelSpecs) {
+    const ltId = llmtrModelBySlug.get(spec.slug.toLowerCase());
+    if (ltId && !spec.links.some((l) => l.provider === "llmtr")) {
+      spec.links.push({ provider: "llmtr", providerModelId: ltId, priority: isVitest ? 73 : 19 });
+    }
+  }
+  const preLlmtrSlugs = /* @__PURE__ */ new Set([
+    ...catalog.map((c) => c.slug.toLowerCase()),
+    ...verifiedModelSpecs.map((v) => v.slug.toLowerCase())
+  ]);
+  verifiedModelSpecs.push(...buildLlmtrDatabaseSpecs(preLlmtrSlugs));
+  for (const spec of verifiedModelSpecs) {
+    const vrId = vlmrunModelBySlug.get(spec.slug.toLowerCase());
+    if (vrId && !spec.links.some((l) => l.provider === "vlmrun")) {
+      spec.links.push({ provider: "vlmrun", providerModelId: vrId, priority: isVitest ? 74 : 21 });
+    }
+  }
+  const preVlmRunSlugs = /* @__PURE__ */ new Set([
+    ...catalog.map((c) => c.slug.toLowerCase()),
+    ...verifiedModelSpecs.map((v) => v.slug.toLowerCase())
+  ]);
+  verifiedModelSpecs.push(...buildVlmRunDatabaseSpecs(preVlmRunSlugs));
   for (const spec of verifiedModelSpecs) {
     const providerRow = providerBySlug.get(spec.links[0].provider) ?? null;
     await db2.insert(models).values({

@@ -14,8 +14,11 @@ import { CodingIntentDetector, isAgentOrStructuredRequest } from "@/lib/coding-i
 import { normalizeWebResponsesPayload, wrapChatSseAsResponsesSse } from "@/lib/responses-compat";
 import {
   getGrexlabsApiKey,
+  getKeylessLlmApiKey,
   GREXLABS_BASE_URL,
+  KEYLESS_LLM_BASE_URL,
   resolveWebGrexlabsFallbackModels,
+  resolveWebKeylessLlmFallbackModels,
 } from "@/lib/grexlabs-fallback";
 
 export const dynamic = "force-dynamic";
@@ -553,8 +556,10 @@ export interface ModelEntry {
 
 import { ALL_MODELS_500, MODEL_PROFILES_500 } from "@/lib/model-profiles-data";
 import { HACKCLUB_FRONTEND_MODELS } from "@/lib/hackclub-catalog";
+import { LLMTR_FRONTEND_MODELS } from "@/lib/llmtr-catalog";
+import { VLMRUN_FRONTEND_MODELS } from "@/lib/vlmrun-catalog";
 
-const HACKCLUB_LEGACY_ENTRIES: ModelEntry[] = HACKCLUB_FRONTEND_MODELS.map((m) => ({
+const EXTERNAL_CATALOG_ENTRIES: ModelEntry[] = [...HACKCLUB_FRONTEND_MODELS, ...LLMTR_FRONTEND_MODELS, ...VLMRUN_FRONTEND_MODELS].map((m) => ({
   id: m.slug,
   name: m.name,
   object: "model",
@@ -570,7 +575,7 @@ const HACKCLUB_LEGACY_ENTRIES: ModelEntry[] = HACKCLUB_FRONTEND_MODELS.map((m) =
 
 const RAW_LEGACY_COMPAT_MODELS: ModelEntry[] = [
   ...ALL_MODELS_500,
-  ...HACKCLUB_LEGACY_ENTRIES,
+  ...EXTERNAL_CATALOG_ENTRIES,
   // ── 1. Official Pro Router Tiered Models (Routed to FreeModels Pro) ──
   {
     id: "pr-echo",
@@ -1989,29 +1994,47 @@ async function streamGateway(
     } catch { }
   }
 
-  // ── Engine 4: GrexLabs Keyless Free-Pool Rescue Fallback ──
-  if (!process.env.VITEST && process.env.PROVIDER_GREXLABS_ENABLED !== "false") {
-    const grexKey = getGrexlabsApiKey();
-    const grexModels = resolveWebGrexlabsFallbackModels(requestedRawModel, hasTools, 2);
-    for (const grexModel of grexModels) {
-      if (clientSignal?.aborted) break;
-      try {
-        const headers: Record<string, string> = { "Content-Type": "application/json" };
-        if (grexKey) headers.Authorization = `Bearer ${grexKey}`;
-        const grexRes = await fetchWithHeaderTimeout(
-          `${GREXLABS_BASE_URL}/chat/completions`,
-          {
-            method: "POST",
-            headers,
-            body: JSON.stringify(buildUpstreamOpenAiBody(payload, effectiveMessages, grexModel, true)),
-          },
-          20_000,
-          clientSignal,
-        );
-        if (await forwardOpenAiStream(grexRes, grexModel, 15_000, "grexlabs")) {
-          return;
-        }
-      } catch { }
+  // ── Engine 4: Keyless Free-Pool Rescue Fallbacks (GrexLabs -> Keyless-LLM) ──
+  if (!process.env.VITEST) {
+    const rescuePools = [
+      ...(process.env.PROVIDER_GREXLABS_ENABLED === "false"
+        ? []
+        : [{
+          tag: "grexlabs",
+          baseUrl: GREXLABS_BASE_URL,
+          apiKey: getGrexlabsApiKey(),
+          models: resolveWebGrexlabsFallbackModels(requestedRawModel, hasTools, 2),
+        }]),
+      ...(process.env.PROVIDER_KEYLESS_LLM_ENABLED === "false"
+        ? []
+        : [{
+          tag: "keyless-llm",
+          baseUrl: KEYLESS_LLM_BASE_URL,
+          apiKey: getKeylessLlmApiKey(),
+          models: resolveWebKeylessLlmFallbackModels(requestedRawModel, 2),
+        }]),
+    ];
+    for (const pool of rescuePools) {
+      for (const rescueModel of pool.models) {
+        if (clientSignal?.aborted) break;
+        try {
+          const headers: Record<string, string> = { "Content-Type": "application/json" };
+          if (pool.apiKey) headers.Authorization = `Bearer ${pool.apiKey}`;
+          const rescueRes = await fetchWithHeaderTimeout(
+            `${pool.baseUrl}/chat/completions`,
+            {
+              method: "POST",
+              headers,
+              body: JSON.stringify(buildUpstreamOpenAiBody(payload, effectiveMessages, rescueModel, true)),
+            },
+            20_000,
+            clientSignal,
+          );
+          if (await forwardOpenAiStream(rescueRes, rescueModel, 15_000, pool.tag)) {
+            return;
+          }
+        } catch { }
+      }
     }
   }
 
@@ -2078,8 +2101,8 @@ export function getCallerCredential(req: NextRequest): {
   const hasSession = Boolean(sessionToken);
   const hasValidSession = Boolean(
     sessionToken &&
-      sessionToken.length >= 32 &&
-      (/^[A-Za-z0-9_-]{32,128}$/.test(sessionToken) || /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(sessionToken)),
+    sessionToken.length >= 32 &&
+    (/^[A-Za-z0-9_-]{32,128}$/.test(sessionToken) || /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(sessionToken)),
   );
   return { apiKey, hasSession, hasValidSession };
 }
@@ -3275,64 +3298,82 @@ export async function handleV1(req: NextRequest, rawPath: string[]) {
       } catch { }
     }
 
-    // 4. GrexLabs Keyless Free-Pool Rescue Fallback
-    if (!process.env.VITEST && process.env.PROVIDER_GREXLABS_ENABLED !== "false") {
-      const grexKey = getGrexlabsApiKey();
-      const grexModels = resolveWebGrexlabsFallbackModels(requestedRawModel, hasTools, 2);
-      for (const grexModel of grexModels) {
-        if (req.signal?.aborted) break;
-        try {
-          const headers: Record<string, string> = { "Content-Type": "application/json" };
-          if (grexKey) headers.Authorization = `Bearer ${grexKey}`;
-          const grexRes = await fetchWithHeaderTimeout(
-            `${GREXLABS_BASE_URL}/chat/completions`,
-            {
-              method: "POST",
-              headers,
-              body: JSON.stringify(buildUpstreamOpenAiBody(payload, dispatchMessages, grexModel, false)),
-            },
-            20_000,
-            req.signal,
-          );
-          if (grexRes.ok) {
-            const data = await grexRes.json();
-            const rawMsg = data.choices?.[0]?.message;
-            if (rawMsg) {
-              const cleanedMsg = cleanNonStreamingMessage(rawMsg, modelDisplayName, ownerName, shouldCleanAsterisks, isCodingTask, effectiveMessages, isAgent);
-              const usageObj = data.usage || {
-                prompt_tokens: Math.max(1, Math.ceil(JSON.stringify(effectiveMessages).length / 4)),
-                completion_tokens: Math.max(1, Math.ceil((cleanedMsg.content || "").length / 4)),
-                total_tokens: 0,
-              };
-              const pt = usageObj.prompt_tokens || 0;
-              const ct = usageObj.completion_tokens || 0;
-              const tt = usageObj.total_tokens || (pt + ct);
-              logGatewayTelemetry({
-                model: requestedRawModel,
-                provider: "grexlabs",
-                promptTokens: pt,
-                completionTokens: ct,
-                totalTokens: tt,
-                latencyMs: Date.now() - reqStartedAt,
-                status: "success",
-                clientKey,
-                caller,
-              });
-              return inferenceJsonResponse(subpath, {
-                id: reqId,
-                object: "chat.completion",
-                created: createdTimestamp,
-                model: requestedRawModel,
-                choices: [{
-                  index: 0,
-                  message: cleanedMsg,
-                  finish_reason: normalizeFinishReason(data.choices?.[0]?.finish_reason, Array.isArray(cleanedMsg.tool_calls) && cleanedMsg.tool_calls.length > 0),
-                }],
-                usage: data.usage || { prompt_tokens: pt, completion_tokens: ct, total_tokens: tt },
-              }, { status: 200, headers: modelHonestyHeaders(requestedRawModel, grexModel) });
+    // 4. Keyless Free-Pool Rescue Fallbacks (GrexLabs -> Keyless-LLM)
+    if (!process.env.VITEST) {
+      const rescuePools = [
+        ...(process.env.PROVIDER_GREXLABS_ENABLED === "false"
+          ? []
+          : [{
+            tag: "grexlabs",
+            baseUrl: GREXLABS_BASE_URL,
+            apiKey: getGrexlabsApiKey(),
+            models: resolveWebGrexlabsFallbackModels(requestedRawModel, hasTools, 2),
+          }]),
+        ...(process.env.PROVIDER_KEYLESS_LLM_ENABLED === "false"
+          ? []
+          : [{
+            tag: "keyless-llm",
+            baseUrl: KEYLESS_LLM_BASE_URL,
+            apiKey: getKeylessLlmApiKey(),
+            models: resolveWebKeylessLlmFallbackModels(requestedRawModel, 2),
+          }]),
+      ];
+      for (const pool of rescuePools) {
+        for (const rescueModel of pool.models) {
+          if (req.signal?.aborted) break;
+          try {
+            const headers: Record<string, string> = { "Content-Type": "application/json" };
+            if (pool.apiKey) headers.Authorization = `Bearer ${pool.apiKey}`;
+            const rescueRes = await fetchWithHeaderTimeout(
+              `${pool.baseUrl}/chat/completions`,
+              {
+                method: "POST",
+                headers,
+                body: JSON.stringify(buildUpstreamOpenAiBody(payload, dispatchMessages, rescueModel, false)),
+              },
+              20_000,
+              req.signal,
+            );
+            if (rescueRes.ok) {
+              const data = await rescueRes.json();
+              const rawMsg = data.choices?.[0]?.message;
+              if (rawMsg) {
+                const cleanedMsg = cleanNonStreamingMessage(rawMsg, modelDisplayName, ownerName, shouldCleanAsterisks, isCodingTask, effectiveMessages, isAgent);
+                const usageObj = data.usage || {
+                  prompt_tokens: Math.max(1, Math.ceil(JSON.stringify(effectiveMessages).length / 4)),
+                  completion_tokens: Math.max(1, Math.ceil((cleanedMsg.content || "").length / 4)),
+                  total_tokens: 0,
+                };
+                const pt = usageObj.prompt_tokens || 0;
+                const ct = usageObj.completion_tokens || 0;
+                const tt = usageObj.total_tokens || (pt + ct);
+                logGatewayTelemetry({
+                  model: requestedRawModel,
+                  provider: pool.tag,
+                  promptTokens: pt,
+                  completionTokens: ct,
+                  totalTokens: tt,
+                  latencyMs: Date.now() - reqStartedAt,
+                  status: "success",
+                  clientKey,
+                  caller,
+                });
+                return inferenceJsonResponse(subpath, {
+                  id: reqId,
+                  object: "chat.completion",
+                  created: createdTimestamp,
+                  model: requestedRawModel,
+                  choices: [{
+                    index: 0,
+                    message: cleanedMsg,
+                    finish_reason: normalizeFinishReason(data.choices?.[0]?.finish_reason, Array.isArray(cleanedMsg.tool_calls) && cleanedMsg.tool_calls.length > 0),
+                  }],
+                  usage: data.usage || { prompt_tokens: pt, completion_tokens: ct, total_tokens: tt },
+                }, { status: 200, headers: modelHonestyHeaders(requestedRawModel, rescueModel) });
+              }
             }
-          }
-        } catch { }
+          } catch { }
+        }
       }
     }
 

@@ -2,7 +2,13 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
 import http from "node:http";
-import { GREXLABS_DEFAULT_BASE_URL, resolveGrexlabsFallbackModels, resolveGrexlabsPrimaryModel } from "@pro/shared";
+import {
+  GREXLABS_DEFAULT_BASE_URL,
+  KEYLESS_LLM_DEFAULT_BASE_URL,
+  resolveGrexlabsFallbackModels,
+  resolveGrexlabsPrimaryModel,
+  resolveKeylessLlmFallbackModels,
+} from "@pro/shared";
 
 const TEST_DB = ".data/grexlabs-fallback-test-db";
 process.env.DATABASE_DIR = TEST_DB;
@@ -84,6 +90,69 @@ describe("GrexLabs Keyless Free-Pool Fallback Integration", () => {
     ]);
     expect(resolveGrexlabsPrimaryModel("gpt-6.2-sol")).toBe("auto:free");
     expect(resolveGrexlabsFallbackModels("gpt-6.2-sol", { requiresTools: true })[0]).toBe("zhipu/glm-5.3:free");
+    expect(KEYLESS_LLM_DEFAULT_BASE_URL).toBe("https://keyless-llm.nafimods.workers.dev/v1");
+    expect(resolveKeylessLlmFallbackModels("deepseek-v4.1-flash")).toEqual([
+      "deepai-deepseek",
+      "kilo/kilo-auto/free",
+      "or-free",
+    ]);
+    expect(resolveKeylessLlmFallbackModels("nemotron-3.5-lightning")).toEqual([
+      "nemotron-lightning",
+      "nemotron-ultra",
+      "kilo/kilo-auto/free",
+    ]);
+  });
+
+  it("executes keyless-llm Worker fallback cleanly without an API key when primary fails", async () => {
+    const pipeline = await import("../apps/api/src/lib/pipeline.js");
+    const database = await import("@pro/database");
+    const { eq } = await import("drizzle-orm");
+    const db = await database.getDb();
+
+    const [klProv] = await db.select().from(database.providers).where(eq(database.providers.slug, "keyless-llm"));
+    const [brokenProv] = await db.select().from(database.providers).where(eq(database.providers.slug, "cantrustai"));
+    expect(klProv).toBeDefined();
+    expect(klProv!.status).toBe("active");
+
+    const prevBase = process.env.PROVIDER_KEYLESS_LLM_BASE_URL;
+    process.env.PROVIDER_KEYLESS_LLM_BASE_URL = grexBaseUrl;
+    receivedBodies.length = 0;
+    try {
+      const result = await pipeline.executeChat(
+        {
+          modelSlug: "deepseek-v4.1-flash",
+          primary: {
+            providerId: brokenProv!.id,
+            providerSlug: "cantrustai",
+            upstreamModelId: "deepseek/deepseek-v4.1-flash",
+            priority: 1,
+            timeoutMs: 1000,
+          },
+          fallbackChain: [
+            {
+              providerId: klProv!.id,
+              providerSlug: "keyless-llm",
+              upstreamModelId: "deepai-deepseek",
+              priority: 23,
+              timeoutMs: 5000,
+            },
+          ],
+          reason: "test_fallback_to_keyless_llm",
+        } as any,
+        {
+          model: "deepseek/deepseek-v4.1-flash",
+          messages: [{ role: "user", content: "hi" }],
+          maxTokens: 32,
+        },
+      );
+      expect(result.providerSlug).toBe("keyless-llm");
+      expect(result.providerModelId).toBe("deepai-deepseek");
+      expect(receivedBodies[0]?.model).toBe("deepai-deepseek");
+      expect(receivedBodies[0]?.auth).toBeUndefined();
+    } finally {
+      if (prevBase === undefined) delete process.env.PROVIDER_KEYLESS_LLM_BASE_URL;
+      else process.env.PROVIDER_KEYLESS_LLM_BASE_URL = prevBase;
+    }
   });
 
   it("seeds active grexlabs provider and attaches keyless fallback routes behind primary providers", async () => {

@@ -5867,7 +5867,5 @@ const HACKCLUB_RAW_SLUG_SET: ReadonlySet<string> = new Set(
 export function isUnlimited100PassEligibleSlug(modelSlug: string): boolean {
   const clean = (modelSlug || "").trim().toLowerCase().replace(/^prorouter\//, "");
   if (!clean) return false;
-  if (UNLIMITED_PASS_CURATED_SET.has(clean)) return true;
-  if (HACKCLUB_RAW_SLUG_SET.has(clean)) return false;
-  return true;
+  return UNLIMITED_PASS_CURATED_SET.has(clean);
 }

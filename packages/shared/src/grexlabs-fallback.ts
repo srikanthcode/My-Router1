@@ -83,3 +83,41 @@ export function resolveGrexlabsFallbackModels(
 export function resolveGrexlabsPrimaryModel(modelSlug: string): string {
   return resolveGrexlabsFallbackModels(modelSlug, { limit: 1 })[0] ?? "auto:free";
 }
+
+/**
+ * Shared Keyless-LLM Worker fallback resolver.
+ * Verified live against https://keyless-llm.nafimods.workers.dev/v1 (36 models, keyless).
+ */
+export const KEYLESS_LLM_DEFAULT_BASE_URL = "https://keyless-llm.nafimods.workers.dev/v1";
+
+const KEYLESS_LLM_FAMILY_RULES: Array<{ match: RegExp; models: string[] }> = [
+  { match: /deepseek|r1|r2/, models: ["deepai-deepseek", "kilo/kilo-auto/free", "or-free"] },
+  { match: /nemotron-3-ultra/, models: ["nemotron-ultra", "nemotron-lightning", "kilo/kilo-auto/free"] },
+  { match: /nemotron-3-nano|omni/, models: ["nemotron-nano", "nemotron-lightning", "kilo/kilo-auto/free"] },
+  { match: /nemotron/, models: ["nemotron-lightning", "nemotron-ultra", "kilo/kilo-auto/free"] },
+  { match: /gemma/, models: ["deepai-gemma", "kilo/kilo-auto/free", "or-free"] },
+  { match: /gemini/, models: ["deepai-gemini", "kilo/kilo-auto/free", "or-free"] },
+  { match: /flint/, models: ["flint", "kilo/kilo-auto/free", "or-free"] },
+  { match: /north/, models: ["north-mini-code", "kilo/kilo-auto/free", "or-free"] },
+  { match: /gpt|openai|o1|o3|o4/, models: ["openai", "kilo/kilo-auto/free", "deepai-deepseek"] },
+  { match: /llama/, models: ["llama-3.3-70b", "kilo/kilo-auto/free", "deepai-deepseek"] },
+  { match: /mistral/, models: ["mistral-small", "mistral-nemo", "kilo/kilo-auto/free"] },
+];
+
+export function resolveKeylessLlmFallbackModels(modelSlug: string, limit = 3): string[] {
+  const lower = (modelSlug || "").trim().toLowerCase();
+  let matched: string[] = [];
+  for (const rule of KEYLESS_LLM_FAMILY_RULES) {
+    if (rule.match.test(lower)) {
+      matched = [...rule.models];
+      break;
+    }
+  }
+  const ordered = [...matched, "deepai-deepseek", "nemotron-lightning", "kilo/kilo-auto/free", "or-free"];
+  const deduped: string[] = [];
+  for (const m of ordered) {
+    if (!deduped.includes(m)) deduped.push(m);
+    if (deduped.length >= limit) break;
+  }
+  return deduped;
+}

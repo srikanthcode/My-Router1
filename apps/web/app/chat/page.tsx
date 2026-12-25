@@ -24,6 +24,8 @@ import { DEFAULT_USD_TO_INR_RATE } from "@/lib/pricing-engine";
 import { isUnlimitedPassEligibleModel, UNLIMITED_PASS_MODEL_COUNT } from "@/lib/server-api";
 import { MODEL_PROFILES_500 } from "@/lib/model-profiles-data";
 import { HACKCLUB_FRONTEND_MODELS } from "@/lib/hackclub-catalog";
+import { LLMTR_FRONTEND_MODELS } from "@/lib/llmtr-catalog";
+import { VLMRUN_FRONTEND_MODELS } from "@/lib/vlmrun-catalog";
 import { SYBIL_FRONTEND_MODELS } from "@/lib/sybil-catalog";
 
 // ── Model Definition ──
@@ -97,7 +99,7 @@ const PRO_ROUTER_TIERED_MODELS: ModelMeta[] = [
   },
 ];
 
-const mappedProfiles: ModelMeta[] = [...MODEL_PROFILES_500, ...SYBIL_FRONTEND_MODELS, ...HACKCLUB_FRONTEND_MODELS].map((m) => ({
+const mappedProfiles: ModelMeta[] = [...MODEL_PROFILES_500, ...SYBIL_FRONTEND_MODELS, ...HACKCLUB_FRONTEND_MODELS, ...LLMTR_FRONTEND_MODELS, ...VLMRUN_FRONTEND_MODELS].map((m) => ({
   slug: m.slug || m.id,
   name: m.name,
   provider: m.providerName || "ProRouter",

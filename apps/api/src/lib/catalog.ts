@@ -63,7 +63,7 @@ export async function listModels(filters: ModelFilters = {}): Promise<{ items: M
     .leftJoin(providers, eq(providers.id, models.providerId))
     .where(where)
     .orderBy(orderBy)
-    .limit(Math.min(filters.limit ?? 60, 1000))
+    .limit(Math.min(filters.limit ?? 60, 1500))
     .offset(filters.offset ?? 0);
 
   const linkRows = await db.select().from(modelProviders);

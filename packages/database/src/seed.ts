@@ -40,10 +40,19 @@ import {
   GREXLABS_DEFAULT_BASE_URL,
   HACKCLUB_DEFAULT_BASE_URL,
   HACKCLUB_RAW_MODELS,
+  LLMTR_DEFAULT_BASE_URL,
+  LLMTR_RAW_MODELS,
+  VLMRUN_DEFAULT_BASE_URL,
+  VLMRUN_RAW_MODELS,
+  KEYLESS_LLM_DEFAULT_BASE_URL,
   resolveGrexlabsPrimaryModel,
   buildHackClubDatabaseSpecs,
+  buildLlmtrDatabaseSpecs,
+  buildVlmRunDatabaseSpecs,
   buildSybilDatabaseSpecs,
   toHackClubSlug,
+  toLlmtrSlug,
+  toVlmRunSlug,
   canonicalizeEmail,
   DEFAULT_USD_TO_INR_MARKET_RATE,
   encryptSecret,
@@ -731,6 +740,16 @@ export async function seedDatabase(closeAtEnd = false): Promise<void> {
       description: "GrexLabs OpenAI-compatible free-tier fallback gateway (auto:free, DeepSeek, Kimi K4, GLM-5.3, Gemma 4, Nemotron, Llama 4).",
     },
     {
+      slug: "keyless-llm",
+      name: "Keyless LLM Worker Fallback",
+      endpointUrl: process.env.PROVIDER_KEYLESS_LLM_BASE_URL || KEYLESS_LLM_DEFAULT_BASE_URL,
+      adapterType: "openai",
+      priority: isVitest ? 76 : 23,
+      region: "global",
+      capabilities: ["chat", "reasoning"],
+      description: "Keyless multi-model Worker fallback cluster (kilo-auto/free, deepai-deepseek, nemotron-lightning, flint, or-free).",
+    },
+    {
       slug: "hackclub",
       name: "HackClub AI Proxy",
       endpointUrl: process.env.PROVIDER_HACKCLUB_BASE_URL || HACKCLUB_DEFAULT_BASE_URL,
@@ -739,6 +758,26 @@ export async function seedDatabase(closeAtEnd = false): Promise<void> {
       region: "global",
       capabilities: ["chat", "tool_calls", "vision", "reasoning", "structured"],
       description: "HackClub AI Proxy unified OpenAI-compatible 520-model catalog.",
+    },
+    {
+      slug: "llmtr",
+      name: "LLMTR AI",
+      endpointUrl: process.env.PROVIDER_LLMTR_BASE_URL || LLMTR_DEFAULT_BASE_URL,
+      adapterType: "openai",
+      priority: isVitest ? 73 : 19,
+      region: "global",
+      capabilities: ["chat", "tool_calls", "vision", "reasoning", "structured"],
+      description: "LLMTR OpenAI-compatible 435-model fallback & catalog gateway.",
+    },
+    {
+      slug: "vlmrun",
+      name: "VLM Run Gateway",
+      endpointUrl: process.env.PROVIDER_VLMRUN_BASE_URL || VLMRUN_DEFAULT_BASE_URL,
+      adapterType: "openai",
+      priority: isVitest ? 74 : 21,
+      region: "global",
+      capabilities: ["chat", "tool_calls", "vision", "reasoning", "structured"],
+      description: "VLM Run OpenAI-compatible multimodal & OCR gateway fallback (34 models).",
     },
     {
       slug: "100milionseek",
@@ -854,8 +893,8 @@ export async function seedDatabase(closeAtEnd = false): Promise<void> {
   }
 
   const activeSlugs = process.env.VITEST
-    ? ["tokenrouter", "packet", "sandbase", "sybil", "hackclub", "grexlabs", "100milionseek", "ovh-kepler", "cantrustai", "blockrun", "aihorde", "prorouter-gateway", "freemodels", "requesty", "groq", "openrouter", "nabh", "openai"]
-    : ["tokenrouter", "packet", "sandbase", "sybil", "hackclub", "grexlabs", "100milionseek", "ovh-kepler", "cantrustai", "blockrun", "aihorde"];
+    ? ["tokenrouter", "packet", "sandbase", "sybil", "hackclub", "llmtr", "vlmrun", "grexlabs", "keyless-llm", "100milionseek", "ovh-kepler", "cantrustai", "blockrun", "aihorde", "prorouter-gateway", "freemodels", "requesty", "groq", "openrouter", "nabh", "openai"]
+    : ["tokenrouter", "packet", "sandbase", "sybil", "hackclub", "llmtr", "vlmrun", "grexlabs", "keyless-llm", "100milionseek", "ovh-kepler", "cantrustai", "blockrun", "aihorde"];
 
   for (const slug of activeSlugs) {
     await db
@@ -876,7 +915,9 @@ export async function seedDatabase(closeAtEnd = false): Promise<void> {
       cantrustai: 5,
       "ovh-kepler": 6,
       grexlabs: 18,
+      llmtr: 19,
       hackclub: 20,
+      vlmrun: 21,
     };
     for (const [slug, priority] of Object.entries(priorityMap)) {
       await db.update(providers).set({ priority }).where(eq(providers.slug, slug));
@@ -905,6 +946,8 @@ export async function seedDatabase(closeAtEnd = false): Promise<void> {
     sandbase: splitKeys(process.env.PROVIDER_SANDBASE_API_KEY),
     sybil: splitKeys(process.env.PROVIDER_SYBIL_API_KEY),
     hackclub: splitKeys(process.env.PROVIDER_HACKCLUB_API_KEY),
+    llmtr: splitKeys(process.env.PROVIDER_LLMTR_API_KEY),
+    vlmrun: splitKeys(process.env.PROVIDER_VLMRUN_API_KEY),
     grexlabs: splitKeys(process.env.PROVIDER_GREXLABS_API_KEY),
     "100milionseek": splitKeys(process.env.PROVIDER_100MILIONSEEK_API_KEY),
     cantrustai: splitKeys(process.env.PROVIDER_CANTRUST_API_KEY),
@@ -1575,6 +1618,17 @@ export async function seedDatabase(closeAtEnd = false): Promise<void> {
     },
   ];
 
+  const llmtrModelBySlug = new Map<string, string>();
+  for (const [upstreamId] of LLMTR_RAW_MODELS) {
+    const ltSlug = toLlmtrSlug(upstreamId);
+    if (!llmtrModelBySlug.has(ltSlug)) llmtrModelBySlug.set(ltSlug, upstreamId);
+  }
+  const vlmrunModelBySlug = new Map<string, string>();
+  for (const [upstreamId] of VLMRUN_RAW_MODELS) {
+    const vrSlug = toVlmRunSlug(upstreamId);
+    if (!vlmrunModelBySlug.has(vrSlug)) vlmrunModelBySlug.set(vrSlug, upstreamId);
+  }
+
   for (const m of catalog) {
     const providerRow = providerBySlug.get(m.provider);
     const [inserted] = await db
@@ -1649,7 +1703,7 @@ export async function seedDatabase(closeAtEnd = false): Promise<void> {
     }
 
     const catalogLinks = m.links.some((l) => l.provider === "grexlabs")
-      ? m.links
+      ? [...m.links]
       : [
         ...m.links,
         {
@@ -1658,6 +1712,14 @@ export async function seedDatabase(closeAtEnd = false): Promise<void> {
           priority: isVitest ? 75 : 22,
         },
       ];
+    const catalogLlmtrId = llmtrModelBySlug.get(m.slug.toLowerCase());
+    if (catalogLlmtrId && !catalogLinks.some((l) => l.provider === "llmtr")) {
+      catalogLinks.push({ provider: "llmtr", providerModelId: catalogLlmtrId, priority: isVitest ? 73 : 19 });
+    }
+    const catalogVlmId = vlmrunModelBySlug.get(m.slug.toLowerCase());
+    if (catalogVlmId && !catalogLinks.some((l) => l.provider === "vlmrun")) {
+      catalogLinks.push({ provider: "vlmrun", providerModelId: catalogVlmId, priority: isVitest ? 74 : 21 });
+    }
 
     for (const link of catalogLinks) {
       const linkProvider = providerBySlug.get(link.provider);
@@ -2284,6 +2346,30 @@ export async function seedDatabase(closeAtEnd = false): Promise<void> {
     ...verifiedModelSpecs.map((v) => v.slug.toLowerCase()),
   ]);
   verifiedModelSpecs.push(...buildHackClubDatabaseSpecs(preHackClubSlugs));
+
+  for (const spec of verifiedModelSpecs) {
+    const ltId = llmtrModelBySlug.get(spec.slug.toLowerCase());
+    if (ltId && !spec.links.some((l) => l.provider === "llmtr")) {
+      spec.links.push({ provider: "llmtr", providerModelId: ltId, priority: isVitest ? 73 : 19 });
+    }
+  }
+  const preLlmtrSlugs = new Set<string>([
+    ...catalog.map((c) => c.slug.toLowerCase()),
+    ...verifiedModelSpecs.map((v) => v.slug.toLowerCase()),
+  ]);
+  verifiedModelSpecs.push(...buildLlmtrDatabaseSpecs(preLlmtrSlugs));
+
+  for (const spec of verifiedModelSpecs) {
+    const vrId = vlmrunModelBySlug.get(spec.slug.toLowerCase());
+    if (vrId && !spec.links.some((l) => l.provider === "vlmrun")) {
+      spec.links.push({ provider: "vlmrun", providerModelId: vrId, priority: isVitest ? 74 : 21 });
+    }
+  }
+  const preVlmRunSlugs = new Set<string>([
+    ...catalog.map((c) => c.slug.toLowerCase()),
+    ...verifiedModelSpecs.map((v) => v.slug.toLowerCase()),
+  ]);
+  verifiedModelSpecs.push(...buildVlmRunDatabaseSpecs(preVlmRunSlugs));
 
   for (const spec of verifiedModelSpecs) {
     const providerRow = providerBySlug.get(spec.links[0]!.provider) ?? null;
