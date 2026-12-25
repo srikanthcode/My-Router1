@@ -5,6 +5,7 @@ import { PageHeader, PublicShell } from "@/components/PublicShell";
 import { ModelsTable } from "@/components/ModelsTable";
 import {
   compactNumber,
+  DEFAULT_MODELS,
   fetchJson,
   getFilteredDefaultModels,
   unwrapProviders,
@@ -69,7 +70,10 @@ export default async function ModelsPage({ searchParams }: { searchParams: Searc
     fetchJson<PlansApiResponse>("/plans"),
   ]);
 
-  const rawModels = modelsRes?.items && modelsRes.items.length > 0 ? modelsRes.items : getFilteredDefaultModels({ q, provider, free, category, sort });
+  const allowedSlugs = new Set(DEFAULT_MODELS.map((m) => m.slug.toLowerCase()));
+  const filteredApiModels = modelsRes?.items?.filter((m) => allowedSlugs.has(m.slug.toLowerCase())) ?? [];
+  const defaultModels = getFilteredDefaultModels({ q, provider, free, category, sort });
+  const rawModels = filteredApiModels.length > 0 ? [...defaultModels.filter((m) => m.slug.startsWith("prorouter/")), ...filteredApiModels] : defaultModels;
   // Deduplicate models by slug so no duplicate data is ever displayed
   const seenSlugs = new Set<string>();
   const models = rawModels.filter((m) => {
