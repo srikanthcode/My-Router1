@@ -49,6 +49,7 @@ export default async function ModelsPage({ searchParams }: { searchParams: Searc
   const sp = await searchParams;
   const q = one(sp.q) ?? "";
   const provider = one(sp.provider) ?? "";
+  const developer = one(sp.developer) ?? "";
   const free = one(sp.free) ?? "";
   const category = one(sp.category) ?? "";
   const sort = one(sp.sort) ?? "popularity";
@@ -148,6 +149,7 @@ export default async function ModelsPage({ searchParams }: { searchParams: Searc
           initialProviders={providers}
           initialCurrency={currency}
           initialCategory={category}
+          initialDeveloper={developer}
           initialQuery={q}
           usdToInrRate={usdToInrRate}
           freeEligibleSlugs={freeDetails.map((m) => m.slug)}

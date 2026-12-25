@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import type { ModelSummary, ProviderSummary } from "@/lib/server-api";
 import { compactNumber } from "@/lib/server-api";
+import { getDeveloperBrand } from "@/lib/developer-brand";
 import { DEFAULT_USD_TO_INR_RATE } from "@/lib/pricing-engine";
 import { cx } from "@/lib/api";
 import { Button, Modal } from "@/components/ui";
@@ -23,6 +24,7 @@ interface ModelsTableProps {
   initialProviders?: ProviderSummary[];
   initialCurrency?: "INR" | "USD";
   initialCategory?: string;
+  initialDeveloper?: string;
   initialQuery?: string;
   usdToInrRate?: number;
   freeEligibleSlugs?: string[];
@@ -37,65 +39,6 @@ const CATEGORY_TABS = [
   { key: "vision", label: "Vision" },
   { key: "long_context", label: "Long Context" },
 ];
-
-interface DeveloperBrand {
-  label: string;
-  short: string;
-  badgeClass: string;
-}
-
-function getDeveloperBrand(m: ModelSummary): DeveloperBrand {
-  const hay = `${m.slug} ${m.canonicalModelId || ""} ${m.name}`.toLowerCase();
-  if (hay.includes("deepseek")) {
-    return { label: "DeepSeek", short: "DS", badgeClass: "border-sky-500/35 bg-sky-500/12 text-sky-500" };
-  }
-  if (hay.includes("claude") || hay.includes("anthropic")) {
-    return { label: "Anthropic", short: "AN", badgeClass: "border-amber-500/35 bg-amber-500/12 text-amber-500" };
-  }
-  if (hay.includes("gpt-") || hay.includes("openai")) {
-    return { label: "OpenAI", short: "OA", badgeClass: "border-emerald-500/35 bg-emerald-500/12 text-emerald-500" };
-  }
-  if (hay.includes("gemini") || hay.includes("gemma") || hay.includes("google")) {
-    return { label: "Google", short: "GG", badgeClass: "border-blue-500/35 bg-blue-500/12 text-blue-500" };
-  }
-  if (hay.includes("qwen") || hay.includes("qwq") || hay.includes("alibaba")) {
-    return { label: "Qwen", short: "QW", badgeClass: "border-indigo-500/35 bg-indigo-500/12 text-indigo-500" };
-  }
-  if (hay.includes("glm") || hay.includes("zai") || hay.includes("z-ai")) {
-    return { label: "Z.ai", short: "Z", badgeClass: "border-cyan-500/35 bg-cyan-500/12 text-cyan-500" };
-  }
-  if (hay.includes("kimi") || hay.includes("moonshot")) {
-    return { label: "Moonshot", short: "KM", badgeClass: "border-violet-500/35 bg-violet-500/12 text-violet-500" };
-  }
-  if (hay.includes("minimax")) {
-    return { label: "MiniMax", short: "MM", badgeClass: "border-rose-500/35 bg-rose-500/12 text-rose-500" };
-  }
-  if (hay.includes("nemotron") || hay.includes("nvidia")) {
-    return { label: "NVIDIA", short: "NV", badgeClass: "border-lime-500/35 bg-lime-500/12 text-lime-500" };
-  }
-  if (hay.includes("llama") || hay.includes("muse") || hay.includes("meta")) {
-    return { label: "Meta", short: "MT", badgeClass: "border-sky-500/35 bg-sky-500/12 text-sky-500" };
-  }
-  if (hay.includes("mistral") || hay.includes("devstral") || hay.includes("leanstral") || hay.includes("dolphin")) {
-    return { label: "Mistral", short: "MS", badgeClass: "border-orange-500/35 bg-orange-500/12 text-orange-500" };
-  }
-  if (hay.includes("mimo") || hay.includes("xiaomi")) {
-    return { label: "MiMo", short: "MI", badgeClass: "border-fuchsia-500/35 bg-fuchsia-500/12 text-fuchsia-500" };
-  }
-  if (hay.includes("step")) {
-    return { label: "StepFun", short: "SF", badgeClass: "border-teal-500/35 bg-teal-500/12 text-teal-500" };
-  }
-  if (hay.includes("granite") || hay.includes("ibm")) {
-    return { label: "IBM", short: "IB", badgeClass: "border-blue-500/35 bg-blue-500/12 text-blue-500" };
-  }
-  if (hay.includes("phi-") || hay.includes("microsoft")) {
-    return { label: "Microsoft", short: "MC", badgeClass: "border-cyan-500/35 bg-cyan-500/12 text-cyan-500" };
-  }
-  if (hay.includes("cohere") || hay.includes("north-mini")) {
-    return { label: "Cohere", short: "CH", badgeClass: "border-emerald-500/35 bg-emerald-500/12 text-emerald-500" };
-  }
-  return { label: "ProRouter", short: "PR", badgeClass: "border-accent/35 bg-accent/12 text-accent" };
-}
 
 function getCapabilityTags(m: ModelSummary): string[] {
   const tags: string[] = [];
@@ -112,6 +55,7 @@ export function ModelsTable({
   initialModels,
   initialCurrency = "INR",
   initialCategory = "",
+  initialDeveloper = "",
   initialQuery = "",
   usdToInrRate = DEFAULT_USD_TO_INR_RATE,
   freeEligibleSlugs = ["deepseek-v4.1-flash", "qwen3.8-27b"],
@@ -126,7 +70,7 @@ export function ModelsTable({
   const [searchQuery, setSearchQuery] = useState(initialQuery);
   const [selectedCategory, setSelectedCategory] = useState(initialCategory);
   const [tierFilter, setTierFilter] = useState<"all" | "promo_free" | "paid">("all");
-  const [selectedDeveloper, setSelectedDeveloper] = useState<string>("");
+  const [selectedDeveloper, setSelectedDeveloper] = useState<string>(initialDeveloper);
   const [selectedCapability, setSelectedCapability] = useState<string>("");
   const [sortBy, setSortBy] = useState<"rank" | "score" | "lowest_input" | "lowest_output" | "highest_context" | "alphabetical">("rank");
   const [pageSize, setPageSize] = useState<number>(50);
