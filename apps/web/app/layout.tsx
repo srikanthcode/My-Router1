@@ -20,15 +20,15 @@ const jetbrainsMono = JetBrains_Mono({
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
   title: {
-    default: "ProRouter (Pro Router) — 1,000+ AI Models API Gateway | INR, UPI & Free DeepSeek",
+    default: "ProRouter (Pro Router) — 188+ AI Models API Gateway | INR, UPI & Free DeepSeek",
     template: "%s | ProRouter",
   },
   description:
-    "ProRouter (Pro Router) is India's unified OpenAI-compatible AI API gateway with 1,000+ AI models, Indian Rupee (INR & UPI) billing from ₹1, and free DeepSeek V3 & DeepSeek V4.1 Flash access.",
+    "ProRouter (Pro Router) is India's unified OpenAI-compatible AI API gateway with 188+ AI models, Indian Rupee (INR & UPI) billing from ₹1, and free DeepSeek V3 & DeepSeek V4.1 Flash access.",
   keywords: [
     "ProRouter",
     "Pro Router",
-    "1000+ AI models",
+    "188+ AI models",
     "AI API India",
     "Indian currency AI API",
     "INR AI API payment",
@@ -49,9 +49,9 @@ export const metadata: Metadata = {
     apple: [{ url: "/apple-icon", sizes: "180x180", type: "image/png" }],
   },
   openGraph: {
-    title: "ProRouter (Pro Router) — 1,000+ AI Models API Gateway | INR, UPI & Free DeepSeek",
+    title: "ProRouter (Pro Router) — 188+ AI Models API Gateway | INR, UPI & Free DeepSeek",
     description:
-      "Access 1,000+ AI models through ProRouter (Pro Router) with native Indian Rupee (INR & UPI) billing from ₹1, 1M free daily tokens, and free DeepSeek V3 & DeepSeek V4.1 Flash access.",
+      "Access 188+ AI models through ProRouter (Pro Router) with native Indian Rupee (INR & UPI) billing from ₹1, 1M free daily tokens, and free DeepSeek V3 & DeepSeek V4.1 Flash access.",
     url: SITE_URL,
     siteName: "ProRouter",
     locale: "en_IN",
@@ -61,15 +61,15 @@ export const metadata: Metadata = {
         url: "/opengraph-image",
         width: 1200,
         height: 630,
-        alt: "ProRouter — 1,000+ AI Models API Gateway",
+        alt: "ProRouter — 188+ AI Models API Gateway",
       },
     ],
   },
   twitter: {
     card: "summary_large_image",
-    title: "ProRouter (Pro Router) — 1,000+ AI Models API Gateway | INR, UPI & Free DeepSeek",
+    title: "ProRouter (Pro Router) — 188+ AI Models API Gateway | INR, UPI & Free DeepSeek",
     description:
-      "Access 1,000+ AI models through ProRouter (Pro Router) with native Indian Rupee (INR & UPI) billing from ₹1, 1M free daily tokens, and free DeepSeek V3 & DeepSeek V4.1 Flash access.",
+      "Access 188+ AI models through ProRouter (Pro Router) with native Indian Rupee (INR & UPI) billing from ₹1, 1M free daily tokens, and free DeepSeek V3 & DeepSeek V4.1 Flash access.",
     images: ["/opengraph-image"],
   },
   robots: DEFAULT_INDEXABLE_ROBOTS,
@@ -108,7 +108,7 @@ const organizationJsonLd = {
   url: SITE_URL,
   logo: `${SITE_URL}/apple-icon`,
   description:
-    "ProRouter (Pro Router) is a unified OpenAI- and Anthropic-compatible AI API gateway offering 1,000+ AI models, Indian Rupee (INR via Razorpay UPI, RuPay, cards, NetBanking) and USD billing, free daily AI models including DeepSeek V3 and DeepSeek V4.1 Flash, and coding agent routing.",
+    "ProRouter (Pro Router) is a unified OpenAI- and Anthropic-compatible AI API gateway offering 188+ AI models, Indian Rupee (INR via Razorpay UPI, RuPay, cards, NetBanking) and USD billing, free daily AI models including DeepSeek V3 and DeepSeek V4.1 Flash, and coding agent routing.",
   areaServed: ["IN", "Worldwide"],
   contactPoint: {
     "@type": "ContactPoint",
