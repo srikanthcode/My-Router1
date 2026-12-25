@@ -12,10 +12,10 @@ import {
   EyeOff,
   Send,
   ChevronDown,
+  ChevronRight,
   Info,
   Search,
   Unlock,
-  Zap,
 } from "lucide-react";
 import { PublicNav } from "@/components/PublicNav";
 import { Badge, Button, Modal, useToast } from "@/components/ui";
@@ -122,7 +122,7 @@ const mappedProfiles: ModelMeta[] = [...MODEL_PROFILES_500, ...SYBIL_FRONTEND_MO
 
 const seenSlugs = new Set<string>();
 const CATALOG_MODELS: ModelMeta[] = [];
-for (const m of [...PRO_ROUTER_TIERED_MODELS, ...mappedProfiles]) {
+for (const m of [...mappedProfiles, ...PRO_ROUTER_TIERED_MODELS]) {
   if (!seenSlugs.has(m.slug)) {
     seenSlugs.add(m.slug);
     CATALOG_MODELS.push(m);
@@ -177,10 +177,68 @@ export interface ChatMessage {
   id: string;
   role: "user" | "assistant";
   content: string;
+  reasoning?: string;
+  isThinking?: boolean;
+  thinkingDurationMs?: number;
   modelName?: string;
   modelSlug?: string;
   provider?: string;
   timestamp: string;
+}
+
+/**
+ * Separates inline `<think>...</think>` or `<thinking>...</thinking>` blocks (even while unclosed mid-stream)
+ * and merges explicit provider `reasoning_content` / `reasoning` deltas cleanly.
+ */
+function splitThinkingStream(
+  rawContent: string,
+  explicitReasoning: string,
+): { answer: string; reasoning: string; insideThinkTag: boolean } {
+  const inlineParts: string[] = [];
+  let cursor = 0;
+  let insideThinkTag = false;
+  let cleanAnswer = "";
+
+  const lower = rawContent.toLowerCase();
+  while (cursor < rawContent.length) {
+    const openIdx = (() => {
+      const a = lower.indexOf("<think>", cursor);
+      const b = lower.indexOf("<thinking>", cursor);
+      if (a === -1) return b;
+      if (b === -1) return a;
+      return Math.min(a, b);
+    })();
+
+    if (openIdx === -1) {
+      cleanAnswer += rawContent.slice(cursor);
+      break;
+    }
+
+    cleanAnswer += rawContent.slice(cursor, openIdx);
+    const openTagLen = lower.startsWith("<thinking>", openIdx) ? 10 : 7;
+    const closeTag = openTagLen === 10 ? "</thinking>" : "</think>";
+    const contentStart = openIdx + openTagLen;
+    const closeIdx = lower.indexOf(closeTag, contentStart);
+
+    if (closeIdx === -1) {
+      inlineParts.push(rawContent.slice(contentStart));
+      insideThinkTag = true;
+      break;
+    }
+
+    inlineParts.push(rawContent.slice(contentStart, closeIdx));
+    cursor = closeIdx + closeTag.length;
+  }
+
+  const combinedReasoning = [explicitReasoning.trim(), ...inlineParts.map((p) => p.trim())]
+    .filter(Boolean)
+    .join("\n\n");
+
+  return {
+    answer: cleanAnswer.replace(/^\s*\n/, ""),
+    reasoning: combinedReasoning,
+    insideThinkTag,
+  };
 }
 
 export interface OrchestrationMeta {
@@ -212,8 +270,94 @@ export interface UsageInfo {
   orchestration?: OrchestrationMeta;
 }
 
+function ThinkingBlock({
+  reasoning,
+  isThinking,
+  isStreaming,
+  durationMs,
+}: {
+  reasoning?: string;
+  isThinking?: boolean;
+  isStreaming?: boolean;
+  durationMs?: number;
+}) {
+  const [expanded, setExpanded] = useState(Boolean(isThinking && isStreaming));
+
+  useEffect(() => {
+    if (isThinking && isStreaming) {
+      setExpanded(true);
+    } else if (!isThinking && !isStreaming && expanded && reasoning) {
+      setExpanded(false);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isThinking, isStreaming]);
+
+  const hasText = Boolean(reasoning && reasoning.trim().length > 0);
+  if (!hasText && !(isThinking && isStreaming)) return null;
+
+  const durationLabel =
+    typeof durationMs === "number" && durationMs > 0
+      ? `${(durationMs / 1000).toFixed(1)}s`
+      : null;
+
+  const label =
+    isThinking && isStreaming
+      ? durationLabel
+        ? `Thinking… (${durationLabel})`
+        : "Thinking…"
+      : durationLabel
+        ? `Thought for ${durationLabel}`
+        : "Reasoning";
+
+  return (
+    <div className="mb-2 overflow-hidden rounded-md border border-line/80 bg-ink2/70">
+      <button
+        type="button"
+        onClick={() => setExpanded((v) => !v)}
+        className="flex w-full cursor-pointer items-center justify-between gap-2 px-2.5 py-1.5 text-left text-[11px] font-mono text-mut transition-colors hover:bg-panel2/60 hover:text-fg"
+      >
+        <span className="inline-flex items-center gap-1.5 min-w-0">
+          <span
+            className={cx(
+              "size-1.5 shrink-0 rounded-full",
+              isThinking && isStreaming ? "bg-accent animate-pulse" : "bg-good/80"
+            )}
+            aria-hidden="true"
+          />
+          <span className="truncate font-medium">{label}</span>
+        </span>
+        {hasText && (
+          <ChevronRight
+            className={cx(
+              "size-3.5 shrink-0 text-mut2 transition-transform duration-150",
+              expanded && "rotate-90"
+            )}
+          />
+        )}
+      </button>
+      {expanded && hasText && (
+        <div className="max-h-56 overflow-y-auto border-t border-line/60 px-2.5 py-2 font-mono text-[11px] leading-relaxed text-mut whitespace-pre-wrap break-words">
+          {reasoning}
+        </div>
+      )}
+    </div>
+  );
+}
+
 // ── Formatted Message Block (handles code snippets with copy button) ──
-function MessageContent({ text, isStreaming }: { text: string; isStreaming?: boolean }) {
+function MessageContent({
+  text,
+  reasoning,
+  isThinking,
+  thinkingDurationMs,
+  isStreaming,
+}: {
+  text: string;
+  reasoning?: string;
+  isThinking?: boolean;
+  thinkingDurationMs?: number;
+  isStreaming?: boolean;
+}) {
   const cleaned = cleanAsterisks(text);
   const parts = useMemo(() => {
     const codeBlockRegex = /```([a-zA-Z0-9_-]*)\n([\s\S]*?)```/g;
@@ -234,21 +378,36 @@ function MessageContent({ text, isStreaming }: { text: string; isStreaming?: boo
     return items.length > 0 ? items : [{ type: "text" as const, content: cleaned }];
   }, [cleaned]);
 
+  const showThinkingOnlySpinner = Boolean(isStreaming && !cleaned.trim() && !reasoning?.trim() && !isThinking);
+
   return (
     <div className="space-y-2 leading-relaxed text-[12px]">
-      {parts.map((part, index) => {
-        if (part.type === "code") {
-          return <CodeSnippet key={index} code={part.content} lang={part.lang} />;
-        }
-        return (
-          <div key={index} className="whitespace-pre-wrap break-words text-[12px]">
-            {part.content}
-            {isStreaming && index === parts.length - 1 && (
-              <span className="inline-block size-1.5 ml-1 rounded-full bg-accent animate-pulse align-middle" />
-            )}
-          </div>
-        );
-      })}
+      <ThinkingBlock
+        reasoning={reasoning}
+        isThinking={isThinking}
+        isStreaming={isStreaming}
+        durationMs={thinkingDurationMs}
+      />
+      {showThinkingOnlySpinner ? (
+        <div className="inline-flex items-center gap-2 font-mono text-[11px] text-mut">
+          <span className="size-1.5 rounded-full bg-accent animate-pulse" />
+          <span>Thinking…</span>
+        </div>
+      ) : (
+        parts.map((part, index) => {
+          if (part.type === "code") {
+            return <CodeSnippet key={index} code={part.content} lang={part.lang} />;
+          }
+          return (
+            <div key={index} className="whitespace-pre-wrap break-words text-[12px]">
+              {part.content}
+              {isStreaming && !isThinking && index === parts.length - 1 && (
+                <span className="inline-block size-1.5 ml-1 rounded-full bg-accent animate-pulse align-middle" />
+              )}
+            </div>
+          );
+        })
+      )}
     </div>
   );
 }
@@ -285,26 +444,6 @@ function CodeSnippet({ code, lang }: { code: string; lang?: string }) {
   );
 }
 
-// ── Compact Quick Starter Pills (No AI gimmick icons) ──
-const PROMPT_SUGGESTIONS = [
-  {
-    title: "TypeScript Retry Utility",
-    prompt: "Write a production-grade TypeScript retry utility with exponential backoff and jitter.",
-  },
-  {
-    title: "Redis vs PostgreSQL",
-    prompt: "Compare Redis Streams vs Postgres LISTEN/NOTIFY for high-throughput background tasks.",
-  },
-  {
-    title: "Model Capabilities",
-    prompt: "Who are you, who developed you, and what are your 3 strongest capabilities?",
-  },
-  {
-    title: "Python Concurrency",
-    prompt: "Explain how Python memory management and the GIL work with real-world async examples.",
-  },
-];
-
 export default function ChatPage() {
   const toast = useToast();
   const [catalogModels, setCatalogModels] = useState<ModelMeta[]>(CATALOG_MODELS);
@@ -327,16 +466,15 @@ export default function ChatPage() {
     }
     return cats;
   }, [filteredModels]);
-  const [model, setModel] = useState("deepseek-v4.1-flash-1214-free");
+  const [model, setModel] = useState("deepseek-v4.1-flash");
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState("");
   const [streaming, setStreaming] = useState(false);
   const [apiKey, setApiKey] = useState("");
   const [showKey, setShowKey] = useState(false);
   const [usage, setUsage] = useState<UsageInfo | null>(null);
-  const [orchestratorEnabled, setOrchestratorEnabled] = useState(true);
-  const [executionMode, setExecutionMode] = useState<"direct" | "orchestrated" | "hybrid">("hybrid");
-  const [orchestratorStatus, setOrchestratorStatus] = useState<OrchestrationStatusInfo | null>(null);
+  const [orchestratorEnabled] = useState(false);
+  const [executionMode] = useState<"direct" | "orchestrated" | "hybrid">("direct");
   const [error, setError] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<"model" | "telemetry" | "curl">("model");
@@ -357,19 +495,6 @@ export default function ChatPage() {
       const requested = new URLSearchParams(window.location.search).get("model")?.trim();
       if (requested) setModel(requested);
     } catch { }
-
-    // Fetch live model catalog from /v1/models
-    fetch("/v1/orchestration/status")
-      .then(async (res) => (res.ok ? res.json() : null))
-      .then((status: OrchestrationStatusInfo | null) => {
-        if (!status) return;
-        setOrchestratorStatus(status);
-        setOrchestratorEnabled(Boolean(status.enabled));
-        if (status.mode === "direct" || status.mode === "orchestrated" || status.mode === "hybrid") {
-          setExecutionMode(status.mode);
-        }
-      })
-      .catch(() => { });
 
     fetch("/v1/models")
       .then(async (res) => {
@@ -468,7 +593,12 @@ export default function ChatPage() {
   }, []);
 
   useEffect(() => {
-    scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: "smooth" });
+    const el = scrollRef.current;
+    if (!el) return;
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    if (distanceFromBottom < 180 || streaming) {
+      el.scrollTop = el.scrollHeight;
+    }
   }, [messages, streaming]);
 
   const persistKey = useCallback((v: string) => {
@@ -602,79 +732,147 @@ export default function ChatPage() {
           } catch { /* ignore */ }
         }
 
-        const reader = res.body.getReader();
-        const decoder = new TextDecoder();
+        const contentType = res.headers.get("content-type") || "";
         let acc = "";
         let reasoningAcc = "";
-        let buffer = "";
         let firstTokenTime: number | null = null;
+        let thinkingStartMs: number | null = null;
+        let thinkingDurationMs: number | undefined;
         let streamErrorMsg: string | null = null;
 
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
+        const applyParsedState = (finalPass = false) => {
+          const parsed = splitThinkingStream(acc, reasoningAcc);
+          const hasReasoning = parsed.reasoning.length > 0;
+          const hasAnswer = parsed.answer.trim().length > 0;
+          const currentlyThinking = !finalPass && (parsed.insideThinkTag || (hasReasoning && !hasAnswer));
 
-          if (!firstTokenTime) {
-            firstTokenTime = performance.now() - startTime;
+          if ((hasReasoning || currentlyThinking) && thinkingStartMs === null) {
+            thinkingStartMs = performance.now();
+          }
+          if (thinkingStartMs !== null && (!currentlyThinking || finalPass)) {
+            if (thinkingDurationMs === undefined) {
+              thinkingDurationMs = Math.max(100, Math.round(performance.now() - thinkingStartMs));
+            }
+          } else if (thinkingStartMs !== null && currentlyThinking) {
+            thinkingDurationMs = Math.round(performance.now() - thinkingStartMs);
           }
 
-          buffer += decoder.decode(value, { stream: true });
-          const lines = buffer.split(/\r?\n/);
-          buffer = lines.pop() ?? "";
-
-          for (const line of lines) {
-            const trimmed = line.trim();
-            if (!trimmed.startsWith("data:")) continue;
-            const payload = trimmed.slice(5).trim();
-            if (!payload || payload === "[DONE]") continue;
-
-            try {
-              const chunk = JSON.parse(payload) as {
-                choices?: Array<{ delta?: { content?: string; reasoning_content?: string } }>;
-                usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number };
-                uno?: UsageInfo;
-                error?: { message?: string; code?: string };
+          setMessages((cur) => {
+            const copy = [...cur];
+            const lastIdx = copy.length - 1;
+            if (lastIdx >= 0) {
+              copy[lastIdx] = {
+                ...copy[lastIdx],
+                content: parsed.answer,
+                reasoning: parsed.reasoning,
+                isThinking: currentlyThinking,
+                thinkingDurationMs,
               };
+            }
+            return copy;
+          });
+        };
 
-              if (chunk.error?.message) {
-                streamErrorMsg = chunk.error.message;
-                break;
-              }
-
-              const delta = chunk.choices?.[0]?.delta?.content;
-              const reasoningDelta = chunk.choices?.[0]?.delta?.reasoning_content;
-              if (reasoningDelta) {
-                reasoningAcc += reasoningDelta;
-              }
-              if (delta) {
-                acc += delta;
-                setMessages((cur) => {
-                  const copy = [...cur];
-                  const lastIdx = copy.length - 1;
-                  if (lastIdx >= 0) {
-                    copy[lastIdx] = {
-                      ...copy[lastIdx],
-                      content: acc,
-                    };
-                  }
-                  return copy;
-                });
-              }
-
-              if (chunk.uno) {
-                setUsage({ ...chunk.uno, ttftMs: firstTokenTime ? Math.round(firstTokenTime) : null });
-              } else if (chunk.usage) {
-                setUsage((u) => ({
-                  ...u,
-                  promptTokens: chunk.usage?.prompt_tokens,
-                  completionTokens: chunk.usage?.completion_tokens,
-                  totalTokens: chunk.usage?.total_tokens,
-                  ttftMs: firstTokenTime ? Math.round(firstTokenTime) : null,
-                }));
-              }
-            } catch { }
+        if (contentType.includes("application/json")) {
+          const jsonBody = (await res.json().catch(() => null)) as {
+            choices?: Array<{ message?: { content?: string; reasoning_content?: string; reasoning?: string } }>;
+            usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number };
+            uno?: UsageInfo;
+            error?: { message?: string };
+          } | null;
+          if (jsonBody?.error?.message) {
+            streamErrorMsg = jsonBody.error.message;
+          } else {
+            acc = jsonBody?.choices?.[0]?.message?.content || "";
+            reasoningAcc =
+              jsonBody?.choices?.[0]?.message?.reasoning_content ||
+              jsonBody?.choices?.[0]?.message?.reasoning ||
+              "";
+            firstTokenTime = performance.now() - startTime;
+            applyParsedState(true);
+            if (jsonBody?.uno) {
+              setUsage({ ...jsonBody.uno, ttftMs: Math.round(firstTokenTime) });
+            } else if (jsonBody?.usage) {
+              setUsage((u) => ({
+                ...u,
+                promptTokens: jsonBody.usage?.prompt_tokens,
+                completionTokens: jsonBody.usage?.completion_tokens,
+                totalTokens: jsonBody.usage?.total_tokens,
+                ttftMs: Math.round(firstTokenTime!),
+              }));
+            }
           }
-          if (streamErrorMsg) break;
+        } else {
+          const reader = res.body.getReader();
+          const decoder = new TextDecoder();
+          let buffer = "";
+
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+
+            if (!firstTokenTime) {
+              firstTokenTime = performance.now() - startTime;
+            }
+
+            buffer += decoder.decode(value, { stream: true });
+            const lines = buffer.split(/\r?\n/);
+            buffer = lines.pop() ?? "";
+
+            for (const line of lines) {
+              const trimmed = line.trim();
+              if (!trimmed.startsWith("data:")) continue;
+              const payload = trimmed.slice(5).trim();
+              if (!payload || payload === "[DONE]") continue;
+
+              try {
+                const chunk = JSON.parse(payload) as {
+                  choices?: Array<{
+                    delta?: { content?: string; reasoning_content?: string; reasoning?: string };
+                    message?: { content?: string; reasoning_content?: string; reasoning?: string };
+                  }>;
+                  usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number };
+                  uno?: UsageInfo;
+                  error?: { message?: string; code?: string };
+                };
+
+                if (chunk.error?.message) {
+                  streamErrorMsg = chunk.error.message;
+                  break;
+                }
+
+                const deltaObj = chunk.choices?.[0]?.delta ?? chunk.choices?.[0]?.message;
+                const delta = deltaObj?.content;
+                const reasoningDelta = deltaObj?.reasoning_content ?? deltaObj?.reasoning;
+
+                if (reasoningDelta) {
+                  reasoningAcc += reasoningDelta;
+                }
+                if (delta) {
+                  acc += delta;
+                }
+                if (reasoningDelta || delta) {
+                  applyParsedState(false);
+                }
+
+                if (chunk.uno) {
+                  setUsage({ ...chunk.uno, ttftMs: firstTokenTime ? Math.round(firstTokenTime) : null });
+                } else if (chunk.usage) {
+                  setUsage((u) => ({
+                    ...u,
+                    promptTokens: chunk.usage?.prompt_tokens,
+                    completionTokens: chunk.usage?.completion_tokens,
+                    totalTokens: chunk.usage?.total_tokens,
+                    ttftMs: firstTokenTime ? Math.round(firstTokenTime) : null,
+                  }));
+                }
+              } catch { }
+            }
+            if (streamErrorMsg) break;
+          }
+          if (!streamErrorMsg && (acc || reasoningAcc)) {
+            applyParsedState(true);
+          }
         }
 
         if (streamErrorMsg) {
@@ -684,21 +882,27 @@ export default function ChatPage() {
           return;
         }
 
-        if (!acc.trim()) {
-          if (reasoningAcc.trim()) {
+        if (!acc.trim() && !reasoningAcc.trim()) {
+          const emptyMsg = "No response received from the upstream model. Please retry or switch models.";
+          setError(emptyMsg);
+          setMessages((cur) => cur.slice(0, -1));
+          toast.push(emptyMsg, "error");
+        } else {
+          const parsedFinal = splitThinkingStream(acc, reasoningAcc);
+          if (!parsedFinal.answer.trim() && parsedFinal.reasoning.trim()) {
             setMessages((cur) => {
               const copy = [...cur];
               const lastIdx = copy.length - 1;
               if (lastIdx >= 0) {
-                copy[lastIdx] = { ...copy[lastIdx], content: reasoningAcc.trim() };
+                copy[lastIdx] = {
+                  ...copy[lastIdx],
+                  content: parsedFinal.reasoning,
+                  reasoning: "",
+                  isThinking: false,
+                };
               }
               return copy;
             });
-          } else {
-            const emptyMsg = "No response received from the upstream model. Please retry or switch models.";
-            setError(emptyMsg);
-            setMessages((cur) => cur.slice(0, -1));
-            toast.push(emptyMsg, "error");
           }
         }
       } catch (err) {
@@ -825,62 +1029,6 @@ export default function ChatPage() {
           </div>
         </div>
 
-        {/* Compact Backend Orchestrator Status & Mode Bar */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line/70 py-1.5 text-[11px]">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="inline-flex items-center gap-1.5 font-mono text-[10.5px] text-mut2">
-              <span
-                className={cx(
-                  "size-1.5 rounded-full",
-                  orchestratorStatus?.providerConnected ? "bg-good" : "bg-warn"
-                )}
-              />
-              <span>Orchestrator:</span>
-              <strong className="text-fg">
-                {orchestratorStatus?.centralModel || "qwen4-35b-a3b"}
-              </strong>
-            </span>
-            <span className="rounded border border-line bg-ink2 px-1.5 py-0.5 font-mono text-[10px] text-mut">
-              {(orchestratorStatus?.contextWindow ?? 1048576).toLocaleString()} ctx
-            </span>
-            <span className="hidden md:inline-flex items-center rounded border border-line bg-ink2 px-1.5 py-0.5 font-mono text-[10px] text-mut2">
-              Selected: {selectedModelMeta.slug}
-            </span>
-            {usage?.orchestration?.orchestration_status && (
-              <span className="inline-flex items-center rounded border border-accent/30 bg-accent/10 px-1.5 py-0.5 font-mono text-[10px] text-accent">
-                {usage.orchestration.orchestration_status}
-              </span>
-            )}
-          </div>
-
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              disabled={streaming}
-              onClick={() => setOrchestratorEnabled((v) => !v)}
-              className={cx(
-                "cursor-pointer rounded border px-2 py-0.5 font-mono text-[10.5px] transition-colors",
-                orchestratorEnabled
-                  ? "border-accent/40 bg-accent/15 text-accent"
-                  : "border-line2 bg-ink2 text-mut"
-              )}
-            >
-              {orchestratorEnabled ? "Orchestrator: Enabled" : "Orchestrator: Disabled"}
-            </button>
-            <select
-              aria-label="Execution Mode"
-              value={orchestratorEnabled ? executionMode : "direct"}
-              disabled={!orchestratorEnabled || streaming}
-              onChange={(e) => setExecutionMode(e.target.value as "direct" | "orchestrated" | "hybrid")}
-              className="h-6 cursor-pointer rounded border border-line2 bg-ink2 px-1.5 font-mono text-[10.5px] text-fg focus:border-accent focus:outline-none disabled:opacity-50"
-            >
-              <option value="direct">Mode: Direct</option>
-              <option value="orchestrated">Mode: Orchestrated</option>
-              <option value="hybrid">Mode: Hybrid</option>
-            </select>
-          </div>
-        </div>
-
         {/* Main Content Layout */}
         <div className="mt-2 grid flex-1 min-h-0 gap-3 lg:grid-cols-[1fr_270px] overflow-hidden">
           {/* Left: Chat Container */}
@@ -893,67 +1041,14 @@ export default function ChatPage() {
               aria-label="Conversation Feed"
             >
               {messages.length === 0 ? (
-                <div className="flex h-full flex-col items-center justify-center py-5 text-center">
-                  <div className="max-w-md px-2">
-                    <div className="inline-flex items-center gap-1.5 rounded-full border border-line bg-panel2 px-2.5 py-0.5 font-mono text-[10px] text-mut mb-1.5">
-                      <span className="size-1.5 rounded-full bg-accent" />
-                      <span>ProRouter</span>
-                      <span className="text-line2">·</span>
-                      <span>{selectedModelMeta.context}</span>
-                    </div>
-
-                    <h2 className="text-[13px] font-semibold text-fg tracking-tight">
-                      Chat with {selectedModelMeta.name}
+                <div className="flex h-full flex-col items-center justify-center py-6 text-center">
+                  <div className="max-w-sm px-4">
+                    <h2 className="text-base font-semibold text-fg tracking-tight">
+                      {selectedModelMeta.name}
                     </h2>
-                    <p className="mt-1 text-[11px] leading-relaxed text-mut">
-                      {selectedModelMeta.description}
+                    <p className="mt-1 font-mono text-[11px] text-mut2">
+                      {selectedModelMeta.slug} · {selectedModelMeta.context}
                     </p>
-
-                    {/* Clean Starter prompt pills (NO ICONS, compact, professional) */}
-                    <div className="mt-3 flex flex-wrap justify-center gap-1.5">
-                      {PROMPT_SUGGESTIONS.map((s, idx) => (
-                        <button
-                          key={idx}
-                          onClick={() => void send(s.prompt)}
-                          className="inline-flex cursor-pointer items-center rounded-md border border-line bg-ink2/70 px-2.5 py-1 text-[11px] font-medium text-mut transition-colors hover:border-accent/40 hover:bg-accent/5 hover:text-fg shadow-xs"
-                        >
-                          {s.title}
-                        </button>
-                      ))}
-                    </div>
-
-                    {/* Quick popular model switcher pills */}
-                    <div className="mt-3.5 pt-3 border-t border-line/60">
-                      <div className="text-[10px] font-medium text-mut2 mb-1.5 font-mono uppercase tracking-wider">
-                        Quick Select Models:
-                      </div>
-                      <div className="flex flex-wrap justify-center gap-1.5">
-                        {[
-                          { name: "deepseek-v4.1-flash-1214-free", slug: "deepseek-v4.1-flash-1214-free" },
-                          { name: "Qwen3.8 27B", slug: "qwen3.8-27b" },
-                          { name: "GLM-5.3 Flash", slug: "glm-5.3-flash" },
-                          { name: "GPT-OSS 20B", slug: "gpt-oss-20b" },
-                          { name: "GPT-OSS 120B", slug: "gpt-oss-120b" },
-                          { name: "Claude Haiku 5.5", slug: "claude-haiku-5.5" },
-                          { name: "Qwen3.6 27B", slug: "qwen3.6-27b" },
-                          { name: "Mistral Small 3.2", slug: "mistral-small-3.2" },
-                        ].map((item) => (
-                          <button
-                            key={item.slug}
-                            type="button"
-                            onClick={() => setModel(item.slug)}
-                            className={cx(
-                              "cursor-pointer rounded-md border px-2 py-0.5 text-[10.5px] font-medium transition-colors",
-                              model === item.slug
-                                ? "border-accent bg-accent/20 text-accent font-semibold"
-                                : "border-line bg-ink2/60 text-mut hover:border-line2 hover:text-fg"
-                            )}
-                          >
-                            {item.name}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
                   </div>
                 </div>
               ) : (
@@ -1005,6 +1100,9 @@ export default function ChatPage() {
                         <div className="w-full rounded-lg rounded-tl-xs border border-line bg-panel2/60 px-3 py-2 text-[12px] text-fg leading-relaxed shadow-xs">
                           <MessageContent
                             text={m.content}
+                            reasoning={m.reasoning}
+                            isThinking={m.isThinking}
+                            thinkingDurationMs={m.thinkingDurationMs}
                             isStreaming={streaming && m === messages[messages.length - 1]}
                           />
                         </div>
