@@ -14,7 +14,7 @@ import {
   X,
 } from "lucide-react";
 import type { ModelSummary, ProviderSummary } from "@/lib/server-api";
-import { compactNumber } from "@/lib/server-api";
+import { compactNumber, isUnlimitedPassEligibleModel } from "@/lib/server-api";
 import { getDeveloperBrand } from "@/lib/developer-brand";
 import { useUnlimitedPassStatus } from "@/components/ModelPassAction";
 import { DEFAULT_USD_TO_INR_RATE } from "@/lib/pricing-engine";
@@ -68,10 +68,14 @@ export function ModelsTable({
     () => initialModels.filter((m) => freeSet.has(m.slug)).length,
     [initialModels, freeSet],
   );
+  const passEligibleCount = useMemo(
+    () => initialModels.filter((m) => isUnlimitedPassEligibleModel(m.slug)).length,
+    [initialModels],
+  );
   const [currency, setCurrency] = useState<"INR" | "USD">(initialCurrency);
   const [searchQuery, setSearchQuery] = useState(initialQuery);
   const [selectedCategory, setSelectedCategory] = useState(initialCategory);
-  const [tierFilter, setTierFilter] = useState<"all" | "promo_free" | "paid">("all");
+  const [tierFilter, setTierFilter] = useState<"all" | "promo_free" | "pass_100" | "paid">("all");
   const [selectedDeveloper, setSelectedDeveloper] = useState<string>(initialDeveloper);
   const [selectedCapability, setSelectedCapability] = useState<string>("");
   const [sortBy, setSortBy] = useState<"rank" | "score" | "lowest_input" | "lowest_output" | "highest_context" | "alphabetical">("rank");
@@ -123,7 +127,9 @@ export function ModelsTable({
           if (selectedCapability === "streaming" && !m.capabilities?.streaming) return false;
         }
         const isDailyFree = freeSet.has(m.slug);
+        const isPassEligible = isUnlimitedPassEligibleModel(m.slug);
         if (tierFilter === "promo_free" && !isDailyFree) return false;
+        if (tierFilter === "pass_100" && !isPassEligible) return false;
         if (tierFilter === "paid" && isDailyFree) return false;
         return true;
       })
@@ -199,8 +205,8 @@ export function ModelsTable({
               <Check className="size-3.5" />
             </span>
             <span>
-              <strong className="font-semibold text-good">5-Day All-Models Pass Active</strong> — All{" "}
-              <strong className="font-mono tabular-nums">{initialModels.length}</strong> models below are unlocked for unlimited Playground &amp; API usage.
+              <strong className="font-semibold text-good">5-Day Unlimited Pass Active</strong> — All{" "}
+              <strong className="font-mono tabular-nums">{passEligibleCount}</strong> tagged models are unlocked for unlimited Playground &amp; API usage.
             </span>
           </div>
           <Link href="/dashboard/subscriptions" className="font-mono text-[11px] font-semibold text-good hover:underline">
@@ -214,17 +220,30 @@ export function ModelsTable({
               <LockOpen className="size-3.5" />
             </span>
             <span>
-              <strong className="font-semibold text-fg">5-Day Limited Offer: ₹100</strong> unlocks all{" "}
-              <strong className="font-mono tabular-nums text-fg">{initialModels.length}+</strong> AI models unlimited — click any model&apos;s unlock icon to subscribe.
+              <strong className="font-semibold text-fg">5-Day Limited Offer: ₹100</strong> unlocks the{" "}
+              <strong className="font-mono tabular-nums text-fg">{passEligibleCount}</strong> tagged curated &amp; Sybil models unlimited — look for the{" "}
+              <strong className="text-accent">Buy Unlimited · ₹100</strong> tag on eligible models.
             </span>
           </div>
-          <Link
-            href={passStatus.checkoutHref}
-            className="inline-flex h-7 items-center gap-1.5 rounded-md bg-accent px-3 text-[11.5px] font-semibold text-accent-ink hover:bg-accent2 transition-colors"
-          >
-            <LockOpen className="size-3" />
-            <span>Unlock All · ₹100</span>
-          </Link>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setTierFilter("pass_100");
+                setCurrentPage(1);
+              }}
+              className="inline-flex h-7 items-center rounded-md border border-line2 bg-ink2 px-2.5 text-[11.5px] font-medium text-fg hover:border-accent/50 transition-colors cursor-pointer"
+            >
+              Show {passEligibleCount} Pass Models
+            </button>
+            <Link
+              href={passStatus.checkoutHref}
+              className="inline-flex h-7 items-center gap-1.5 rounded-md bg-accent px-3 text-[11.5px] font-semibold text-accent-ink hover:bg-accent2 transition-colors"
+            >
+              <LockOpen className="size-3" />
+              <span>Unlock {passEligibleCount} · ₹100</span>
+            </Link>
+          </div>
         </div>
       )}
 
@@ -336,6 +355,16 @@ export function ModelsTable({
                 )}
               >
                 Free Tier ({dailyFreeCount})
+              </button>
+              <button
+                type="button"
+                onClick={() => { setTierFilter("pass_100"); setCurrentPage(1); }}
+                className={cx(
+                  "rounded-md px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer",
+                  tierFilter === "pass_100" ? "bg-accent text-accent-ink font-semibold" : "text-accent hover:bg-accent/10"
+                )}
+              >
+                ₹100 Pass ({passEligibleCount})
               </button>
               <button
                 type="button"
@@ -465,8 +494,9 @@ export function ModelsTable({
             const capTags = getCapabilityTags(m);
             const isLaunchOffer = m.slug === "deepseek-v4.1-flash-1214-free";
             const isDailyFree = !isLaunchOffer && freeSet.has(m.slug);
+            const isPassEligible = isUnlimitedPassEligibleModel(m.slug);
             const isRowUnlocked =
-              passStatus.hasAllModelsPass ||
+              (isPassEligible && passStatus.hasAllModelsPass) ||
               (isLaunchOffer && passStatus.hasDeepSeekLaunchPass);
             const canonicalId = m.canonicalModelId || m.slug;
             const inputUsd = m.customerPricingUsd?.inputPerMillion ?? m.pricing.inputPerMillion / paisePerUsd;
@@ -507,16 +537,16 @@ export function ModelsTable({
                             <Check className="size-2.5" />
                             <span>Unlocked · Unlimited</span>
                           </span>
-                        ) : (
+                        ) : isPassEligible ? (
                           <Link
                             href={passStatus.checkoutHref}
-                            title={`Pay ₹100 to unlock ${m.name} + all ${initialModels.length}+ models unlimited for 5 days`}
+                            title={`Pay ₹100 to unlock ${m.name} + ${passEligibleCount} curated & Sybil models unlimited for 5 days`}
                             className="inline-flex items-center gap-1 rounded border border-accent/40 bg-accent/12 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-accent hover:bg-accent hover:text-accent-ink transition-colors"
                           >
                             <LockOpen className="size-2.5" />
                             <span>Buy Unlimited · ₹100</span>
                           </Link>
-                        )}
+                        ) : null}
                         {isLaunchOffer ? (
                           <span className="rounded border border-accent/35 bg-accent/12 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-accent">
                             ₹1 Launch
@@ -641,8 +671,9 @@ export function ModelsTable({
                   const capTags = getCapabilityTags(m);
                   const isLaunchOffer = m.slug === "deepseek-v4.1-flash-1214-free";
                   const isDailyFree = !isLaunchOffer && freeSet.has(m.slug);
+                  const isPassEligible = isUnlimitedPassEligibleModel(m.slug);
                   const isRowUnlocked =
-                    passStatus.hasAllModelsPass ||
+                    (isPassEligible && passStatus.hasAllModelsPass) ||
                     (isLaunchOffer && passStatus.hasDeepSeekLaunchPass);
                   const canonicalId = m.canonicalModelId || m.slug;
                   const isCompared = compareSlugs.includes(m.slug);
@@ -693,16 +724,16 @@ export function ModelsTable({
                                   <Check className="size-2.5" />
                                   <span>Unlocked · Unlimited</span>
                                 </span>
-                              ) : (
+                              ) : isPassEligible ? (
                                 <Link
                                   href={passStatus.checkoutHref}
-                                  title={`Pay ₹100 to unlock ${m.name} + all ${initialModels.length}+ models unlimited for 5 days`}
+                                  title={`Pay ₹100 to unlock ${m.name} + ${passEligibleCount} curated & Sybil models unlimited for 5 days`}
                                   className="inline-flex items-center gap-1 rounded border border-accent/40 bg-accent/12 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-accent hover:bg-accent hover:text-accent-ink transition-colors whitespace-nowrap"
                                 >
                                   <LockOpen className="size-2.5" />
                                   <span>Buy Unlimited · ₹100</span>
                                 </Link>
-                              )}
+                              ) : null}
                               {isLaunchOffer && (
                                 <span className="inline-flex items-center rounded border border-accent/35 bg-accent/12 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-accent">
                                   Launch Offer

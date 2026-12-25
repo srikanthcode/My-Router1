@@ -619,5 +619,22 @@ describe("Free Plan 1M/Day Quota, Key Isolation, & ₹199 AI Text Combo Subscrip
     }
 
     expect(await walletLib.getBalance(passUserId)).toBe(0);
+
+    // 7. Curated/Sybil models unlock under ₹100 pass, while HackClub-exclusive additions remain excluded
+    expect(subLib.isModelCoveredByProUnlimited("gpt-oss-120b", ["*"], "unlimited-5day-100")).toBe(true);
+    expect(subLib.isModelCoveredByProUnlimited("qwen3-8b", ["*"], "unlimited-5day-100")).toBe(true);
+    expect(subLib.isModelCoveredByProUnlimited("gpt-6.2-cyber", ["*"], "unlimited-5day-100")).toBe(false);
+
+    const hackClubOnlyCall = await app.inject({
+      method: "POST",
+      url: "/v1/chat/completions",
+      headers: { authorization: `Bearer ${passApiKey}` },
+      payload: {
+        model: "gpt-6.2-cyber",
+        messages: [{ role: "user", content: "Should not be free on 5-day pass" }],
+        max_tokens: 64,
+      },
+    });
+    expect(hackClubOnlyCall.statusCode).toBe(402);
   });
 });

@@ -21,6 +21,7 @@ import { PublicNav } from "@/components/PublicNav";
 import { Badge, Button, Modal, useToast } from "@/components/ui";
 import { cx, formatINR } from "@/lib/api";
 import { DEFAULT_USD_TO_INR_RATE } from "@/lib/pricing-engine";
+import { isUnlimitedPassEligibleModel, UNLIMITED_PASS_MODEL_COUNT } from "@/lib/server-api";
 import { MODEL_PROFILES_500 } from "@/lib/model-profiles-data";
 import { HACKCLUB_FRONTEND_MODELS } from "@/lib/hackclub-catalog";
 import { SYBIL_FRONTEND_MODELS } from "@/lib/sybil-catalog";
@@ -771,26 +772,26 @@ export default function ChatPage() {
           </div>
 
           <div className="flex items-center gap-2">
-            {isAllModelsUnlimited ? (
+            {isAllModelsUnlimited && isUnlimitedPassEligibleModel(selectedModelMeta.slug) ? (
               <Link
                 href="/dashboard/subscriptions"
                 className="inline-flex h-7.5 items-center gap-1.5 rounded-md border border-good/40 bg-good/10 px-2.5 text-[11px] font-semibold text-good transition-colors hover:bg-good/15"
-                title="5-Day All-Models Unlimited Pass active"
+                title="5-Day Unlimited Pass active for this model"
               >
                 <Check className="size-3" />
-                <span className="hidden sm:inline">All Models Unlocked · Unlimited</span>
+                <span className="hidden sm:inline">Unlocked · Unlimited</span>
                 <span className="sm:hidden">Unlocked</span>
               </Link>
-            ) : (
+            ) : !isAllModelsUnlimited ? (
               <Link
                 href={userSession?.user?.id ? "/dashboard/subscriptions?plan=unlimited-5day-100" : `/signup?next=${encodeURIComponent("/dashboard/subscriptions?plan=unlimited-5day-100")}`}
                 className="inline-flex h-7.5 items-center gap-1.5 rounded-md border border-accent/40 bg-accent/12 px-2.5 text-[11px] font-semibold text-accent transition-colors hover:bg-accent hover:text-accent-ink"
-                title="Unlock 139+ AI models unlimited for 5 days (₹100)"
+                title={`Unlock ${UNLIMITED_PASS_MODEL_COUNT} curated & Sybil models unlimited for 5 days (₹100)`}
               >
                 <Unlock className="size-3" />
-                <span>Unlock All · ₹100 / 5d</span>
+                <span>Unlock {UNLIMITED_PASS_MODEL_COUNT} · ₹100</span>
               </Link>
-            )}
+            ) : null}
 
             <Link
               href="/dashboard/keys"
@@ -1334,7 +1335,7 @@ export default function ChatPage() {
             You can continue using <strong className="text-fg">DeepSeek V4.1 Flash</strong> and <strong className="text-fg">Qwen3.8-27B</strong> with 1M free tokens daily, or unlock the full catalog:
           </p>
           <ul className="list-disc pl-4 space-y-1 text-fg/90">
-            <li>Unlock all 139+ AI models unlimited for 5 days with the ₹100 Launch Pass</li>
+            <li>Unlock {UNLIMITED_PASS_MODEL_COUNT} curated &amp; Sybil AI models unlimited for 5 days with the ₹100 Launch Pass</li>
             <li>Top up your Pay-As-You-Go wallet starting from ₹1 via UPI or cards</li>
             <li>Subscribe to Text Combo 4 (₹100/mo) or Text Combo 10 (₹300/mo)</li>
             <li>Connect your own ProRouter API key (<code className="font-mono text-accent">pro_sk_live_...</code>) in the sidebar</li>

@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { Check, LockOpen } from "lucide-react";
 import { cx } from "@/lib/api";
+import { isUnlimitedPassEligibleModel, UNLIMITED_PASS_MODEL_COUNT } from "@/lib/server-api";
 
 export interface UnlimitedPassStatus {
   loaded: boolean;
@@ -84,7 +85,7 @@ export function useUnlimitedPassStatus(): UnlimitedPassStatus {
 export function ModelPassAction({
   modelSlug,
   modelName,
-  totalModelsCount = 139,
+  totalModelsCount = UNLIMITED_PASS_MODEL_COUNT,
   className,
 }: {
   modelSlug: string;
@@ -93,6 +94,9 @@ export function ModelPassAction({
   className?: string;
 }) {
   const pass = useUnlimitedPassStatus();
+  if (!isUnlimitedPassEligibleModel(modelSlug)) {
+    return null;
+  }
   const isModelUnlocked =
     pass.hasAllModelsPass ||
     (pass.hasDeepSeekLaunchPass && modelSlug === "deepseek-v4.1-flash-1214-free");
@@ -108,7 +112,7 @@ export function ModelPassAction({
         )}
       >
         <Check className="size-3.5" aria-hidden="true" />
-        <span>Unlimited · Unlocked</span>
+        <span>Unlocked · Unlimited</span>
       </Link>
     );
   }
@@ -116,14 +120,14 @@ export function ModelPassAction({
   return (
     <Link
       href={pass.checkoutHref}
-      title={`Pay ₹100 to unlock ${modelName} + all ${totalModelsCount}+ models unlimited for 5 days`}
+      title={`Pay ₹100 to unlock ${modelName} + ${totalModelsCount} curated & Sybil models unlimited for 5 days`}
       className={cx(
         "inline-flex h-9 items-center gap-1.5 rounded-lg border border-accent/40 bg-accent/12 px-3.5 text-[13px] font-semibold text-accent transition-colors hover:bg-accent hover:text-accent-ink",
         className,
       )}
     >
       <LockOpen className="size-3.5" aria-hidden="true" />
-      <span>Unlock All {totalModelsCount}+ · ₹100 (5d)</span>
+      <span>Buy Unlimited · ₹100</span>
     </Link>
   );
 }

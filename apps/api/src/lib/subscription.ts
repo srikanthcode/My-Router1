@@ -25,6 +25,7 @@ import {
   env,
   formatMoney,
   getStartOfDayForTimezone,
+  isUnlimited100PassEligibleSlug,
   resolveDailyFreeEligibleId,
   type ProFairUsePolicy,
 } from "@pro/shared";
@@ -402,7 +403,7 @@ export function isModelCoveredByProUnlimited(
   if (!eligibleModels || eligibleModels.length === 0) return false;
   const cleanEligible = eligibleModels.map((m) => m.trim().toLowerCase()).filter(Boolean);
   if (planSlug === "unlimited-5day-100" && cleanEligible.includes("*")) {
-    return true;
+    return isUnlimited100PassEligibleSlug(modelSlug);
   }
   if (cleanEligible.length === 0 || (cleanEligible.length === 1 && cleanEligible[0] === "*")) {
     return resolveDailyFreeEligibleId(modelSlug, DAILY_FREE_ELIGIBLE_MODELS) !== null;

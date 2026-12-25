@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { ArrowRight, X } from "lucide-react";
-import { DEFAULT_MODELS } from "@/lib/server-api";
+import { UNLIMITED_PASS_MODEL_COUNT } from "@/lib/server-api";
 
 const MODAL_DISMISS_KEY = "prorouter_launch_offer_v2_dismissed";
 const DOCK_MUTE_KEY = "prorouter_launch_dock_muted";
@@ -36,7 +36,7 @@ export function LaunchOfferModal() {
   const [modalOpen, setModalOpen] = useState(false);
   const [dockVisible, setDockVisible] = useState(false);
   const [isSignedIn, setIsSignedIn] = useState(false);
-  const [modelCount, setModelCount] = useState<number>(DEFAULT_MODELS.length);
+  const modelCount = UNLIMITED_PASS_MODEL_COUNT;
 
   const isChatRoute = pathname === "/chat" || pathname.startsWith("/chat/");
 
@@ -59,18 +59,8 @@ export function LaunchOfferModal() {
     let cancelled = false;
     const timer = window.setTimeout(async () => {
       try {
-        const [meRes, modelsRes] = await Promise.all([
-          fetch("/api/auth/me", { credentials: "include", cache: "no-store" }),
-          fetch("/api/models?limit=1", { cache: "no-store" }).catch(() => null),
-        ]);
+        const meRes = await fetch("/api/auth/me", { credentials: "include", cache: "no-store" });
         if (cancelled) return;
-
-        if (modelsRes && modelsRes.ok) {
-          const mData = (await modelsRes.json().catch(() => null)) as { total?: number } | null;
-          if (typeof mData?.total === "number" && mData.total > 0) {
-            setModelCount(mData.total);
-          }
-        }
 
         if (meRes.ok) {
           const data = (await meRes.json().catch(() => null)) as {
@@ -196,7 +186,7 @@ export function LaunchOfferModal() {
 
             <div className="p-4 sm:p-5">
               <h2 id="launch-offer-title" className="text-[16px] font-semibold tracking-tight text-fg">
-                All {modelCount}+ AI Models for ₹100
+                {modelCount} Curated AI Models for ₹100
               </h2>
               <p className="mt-1 text-[12.5px] leading-relaxed text-mut">
                 5-day unlimited API &amp; Playground access across DeepSeek V4.1, Claude 5.5, GPT-6.2, Gemini 4, Kimi K3.1, Qwen4, and more.
@@ -276,7 +266,7 @@ export function LaunchOfferModal() {
 
           <div className="mt-2">
             <div className="text-[12.5px] font-semibold text-fg leading-snug">
-              All {modelCount}+ AI models · ₹100
+              {modelCount} Curated AI models · ₹100
             </div>
             <p className="mt-0.5 text-[11px] leading-snug text-mut">
               5-day unlimited requests &amp; responses · 60 RPM fair-use.

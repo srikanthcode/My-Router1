@@ -6679,6 +6679,72 @@ function buildHackClubDatabaseSpecs(existingSlugs) {
   });
   return specs;
 }
+var CORE_PASS_CURATED_SLUGS = [
+  "gpt-4.1",
+  "gpt-4o",
+  "deepseek-v4.1-flash-1017",
+  "deepseek-v4.1-flash",
+  "deepseek-v4.1-flash-1214-free",
+  "qwen/qwen3.8-27b",
+  "qwen3.8-27b",
+  "qwen2.5-1.5b-instruct",
+  "claude-sonnet",
+  "claude-opus",
+  "gemini-pro",
+  "grok",
+  "mistral-large",
+  "glm-5.3",
+  "glm-5.3-flash",
+  "mimo-v2.6-flash",
+  "claude-haiku-5.5",
+  "gpt-6-luna",
+  "kimi-k3",
+  "kimi-k3.1-pro",
+  "glm-5.4",
+  "qwen4-max",
+  "qwen4-35b-a3b",
+  "qwen3.7-plus",
+  "qwen3.7-flash",
+  "minimax-m4",
+  "minimax-m3.1-flash",
+  "step-5",
+  "gpt-6.2-sol",
+  "claude-sonnet-5.5",
+  "claude-opus-5.5",
+  "gemini-4-carbon",
+  "qwen3.6-27b",
+  "mistral-small-3.2",
+  "gpt-oss-120b",
+  "gpt-oss-20b",
+  "nemotron-3-ultra-550b-a55b",
+  "nemotron-3-nano-omni-30b-a3b-reasoning",
+  "nemotron-3.5-super-vl",
+  "nemotron-3.5-lightning",
+  "gemma-4-31b-it",
+  "leanstral-1-5",
+  "ling-3.1-flash"
+];
+var UNLIMITED_PASS_CURATED_SET = (() => {
+  const set = new Set(CORE_PASS_CURATED_SLUGS);
+  for (const [upstreamId] of SYBIL_RAW_MODELS) {
+    set.add(toSybilSlug(upstreamId));
+    set.add(upstreamId.toLowerCase());
+  }
+  for (const mapped of Object.values(SYBIL_EXISTING_MODEL_LINKS)) {
+    set.add(mapped.toLowerCase());
+  }
+  return set;
+})();
+var HACKCLUB_RAW_SLUG_SET = new Set(
+  HACKCLUB_RAW_MODELS.map(([upstreamId]) => toHackClubSlug(upstreamId))
+);
+function isUnlimited100PassEligibleSlug(modelSlug) {
+  const clean = (modelSlug || "").trim().toLowerCase().replace(/^prorouter\//, "");
+  if (!clean) return false;
+  if (UNLIMITED_PASS_CURATED_SET.has(clean)) return true;
+  if (HACKCLUB_RAW_SLUG_SET.has(clean)) return false;
+  return true;
+}
 
 // packages/database/src/index.ts
 import { PGlite } from "@electric-sql/pglite";
@@ -13049,7 +13115,7 @@ function isModelCoveredByProUnlimited(modelSlug, eligibleModels, planSlug) {
   if (!eligibleModels || eligibleModels.length === 0) return false;
   const cleanEligible = eligibleModels.map((m) => m.trim().toLowerCase()).filter(Boolean);
   if (planSlug === "unlimited-5day-100" && cleanEligible.includes("*")) {
-    return true;
+    return isUnlimited100PassEligibleSlug(modelSlug);
   }
   if (cleanEligible.length === 0 || cleanEligible.length === 1 && cleanEligible[0] === "*") {
     return resolveDailyFreeEligibleId(modelSlug, DAILY_FREE_ELIGIBLE_MODELS) !== null;

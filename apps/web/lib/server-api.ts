@@ -793,6 +793,16 @@ import { MODEL_PROFILES_500 } from "./model-profiles-data";
 import { SYBIL_FRONTEND_MODELS } from "./sybil-catalog";
 import { HACKCLUB_FRONTEND_MODELS } from "./hackclub-catalog";
 
+export const UNLIMITED_PASS_SLUGS: ReadonlySet<string> = new Set(
+  [...MODEL_PROFILES_500, ...SYBIL_FRONTEND_MODELS].map((m) => m.slug.toLowerCase()),
+);
+export const UNLIMITED_PASS_MODEL_COUNT = UNLIMITED_PASS_SLUGS.size;
+
+export function isUnlimitedPassEligibleModel(slug: string): boolean {
+  const clean = (slug || "").trim().toLowerCase().replace(/^prorouter\//, "");
+  return UNLIMITED_PASS_SLUGS.has(clean);
+}
+
 const existingDefaultSlugs = new Set<string>();
 export const DEFAULT_MODELS: ModelSummary[] = [];
 for (const m of [...MODEL_PROFILES_500, ...SYBIL_FRONTEND_MODELS, ...HACKCLUB_FRONTEND_MODELS]) {

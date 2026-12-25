@@ -1634,6 +1634,20 @@ var SYBIL_RAW_MODELS = [
   ["meta-llama/Llama-3.1-8B-Instruct", "Llama-3.1-8B-Instruct", "Meta", 131072, "t"],
   ["third-intelligence/edama-petit-0.1-31b-a3b", "edama-petit-0.1-31b-a3b", "Third Intelligence", 262144, "rt"]
 ];
+var SYBIL_EXISTING_MODEL_LINKS = {
+  "deepseek-ai/DeepSeek-V4.1-Flash-1214": "deepseek-v4.1-flash-1214-free",
+  "deepseek-ai/DeepSeek-V4.1-Flash-1017": "deepseek-v4.1-flash",
+  "zai-org/GLM-5.3-Flash": "glm-5.3-flash",
+  "MiniMaxAI/MiniMax-M3.1-Flash": "minimax-m3.1-flash",
+  "nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16": "nemotron-3.5-super-vl",
+  "nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16": "nemotron-3.5-lightning",
+  "Qwen/Qwen3.8-27B-FP8": "qwen3.8-27b",
+  "google/gemma-4-31B-it": "gemma-4-31b-it",
+  "openai/gpt-oss-120b": "gpt-oss-120b",
+  "openai/gpt-oss-20b": "gpt-oss-20b",
+  "nvidia/Nemotron-3-Nano-Omni-30B-A3B-Reasoning-FP8": "nemotron-3-nano-omni-30b",
+  "Qwen/Qwen3.6-27B-FP8": "qwen3.6-27b"
+};
 function toSybilSlug(upstreamId) {
   const base = upstreamId.includes("/") ? upstreamId.split("/").slice(1).join("-") : upstreamId;
   return base.toLowerCase();
@@ -7508,6 +7522,65 @@ function buildHackClubDatabaseSpecs(existingSlugs) {
   });
   return specs;
 }
+var CORE_PASS_CURATED_SLUGS = [
+  "gpt-4.1",
+  "gpt-4o",
+  "deepseek-v4.1-flash-1017",
+  "deepseek-v4.1-flash",
+  "deepseek-v4.1-flash-1214-free",
+  "qwen/qwen3.8-27b",
+  "qwen3.8-27b",
+  "qwen2.5-1.5b-instruct",
+  "claude-sonnet",
+  "claude-opus",
+  "gemini-pro",
+  "grok",
+  "mistral-large",
+  "glm-5.3",
+  "glm-5.3-flash",
+  "mimo-v2.6-flash",
+  "claude-haiku-5.5",
+  "gpt-6-luna",
+  "kimi-k3",
+  "kimi-k3.1-pro",
+  "glm-5.4",
+  "qwen4-max",
+  "qwen4-35b-a3b",
+  "qwen3.7-plus",
+  "qwen3.7-flash",
+  "minimax-m4",
+  "minimax-m3.1-flash",
+  "step-5",
+  "gpt-6.2-sol",
+  "claude-sonnet-5.5",
+  "claude-opus-5.5",
+  "gemini-4-carbon",
+  "qwen3.6-27b",
+  "mistral-small-3.2",
+  "gpt-oss-120b",
+  "gpt-oss-20b",
+  "nemotron-3-ultra-550b-a55b",
+  "nemotron-3-nano-omni-30b-a3b-reasoning",
+  "nemotron-3.5-super-vl",
+  "nemotron-3.5-lightning",
+  "gemma-4-31b-it",
+  "leanstral-1-5",
+  "ling-3.1-flash"
+];
+var UNLIMITED_PASS_CURATED_SET = (() => {
+  const set = new Set(CORE_PASS_CURATED_SLUGS);
+  for (const [upstreamId] of SYBIL_RAW_MODELS) {
+    set.add(toSybilSlug(upstreamId));
+    set.add(upstreamId.toLowerCase());
+  }
+  for (const mapped of Object.values(SYBIL_EXISTING_MODEL_LINKS)) {
+    set.add(mapped.toLowerCase());
+  }
+  return set;
+})();
+var HACKCLUB_RAW_SLUG_SET = new Set(
+  HACKCLUB_RAW_MODELS.map(([upstreamId]) => toHackClubSlug(upstreamId))
+);
 
 // packages/database/src/mongo/client.ts
 import { MongoClient } from "mongodb";
