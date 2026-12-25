@@ -1,5 +1,5 @@
 import { and, desc, eq, inArray, or, sql } from "drizzle-orm";
-import { decryptSecret, env, ApiError, usdToPaise, SYBIL_EXISTING_MODEL_LINKS, SYBIL_RAW_MODELS, toSybilSlug, type ChatMessage, type Usage, type UsageSource } from "@pro/shared";
+import { decryptSecret, env, ApiError, usdToPaise, GREXLABS_DEFAULT_BASE_URL, HACKCLUB_DEFAULT_BASE_URL, HACKCLUB_RAW_MODELS, resolveGrexlabsFallbackModels, SYBIL_EXISTING_MODEL_LINKS, SYBIL_RAW_MODELS, toHackClubSlug, toSybilSlug, type ChatMessage, type Usage, type UsageSource } from "@pro/shared";
 import { createAdapter, ProviderError, type AdapterChatParams, type ProviderAdapter, type StreamEvent } from "@pro/providers";
 import { routeRequest, selectAutoModel, type RouteCandidate, type RouteDecision, ModelProfileRegistry, IntelligentModelRouter, ProviderHealthMonitor, ModelBehaviorEngine, resolveProfilePricingInr } from "@pro/routing";
 import { getDb, modelProviders, models, providerCredentials, providers, providerHealth, modelPricing, modelCapabilities, modelLimits, pricingTiers } from "@pro/database";
@@ -179,6 +179,13 @@ for (const [upstreamId] of SYBIL_RAW_MODELS) {
   if (!MODEL_ALIASES[slugLower]) MODEL_ALIASES[slugLower] = mappedSlug;
 }
 
+for (const [upstreamId] of HACKCLUB_RAW_MODELS) {
+  const hcSlug = toHackClubSlug(upstreamId);
+  const fullLower = upstreamId.toLowerCase();
+  if (!MODEL_ALIASES[fullLower]) MODEL_ALIASES[fullLower] = hcSlug;
+  if (!MODEL_ALIASES[hcSlug]) MODEL_ALIASES[hcSlug] = hcSlug;
+}
+
 /** Resolve user-supplied model id: "slug", "prorouter/slug", "provider/slug" or "prorouter/auto". */
 export async function resolveModelInput(input: string): Promise<{ auto: boolean; slug: string; forcedProvider?: string }> {
   let raw = input.trim();
@@ -205,6 +212,8 @@ export async function resolveModelInput(input: string): Promise<{ auto: boolean;
       "groq",
       "sandbase",
       "sybil",
+      "hackclub",
+      "grexlabs",
       "packet",
       "tokenrouter",
       "100milionseek",
@@ -595,6 +604,7 @@ const REQUIRES_API_KEY = new Set([
   "packet",
   "sandbase",
   "sybil",
+  "hackclub",
 ]);
 
 const credentialCursor = new Map<string, number>();
@@ -694,6 +704,12 @@ export async function getCandidateKeyPool(candidate: RouteCandidate): Promise<st
     if (raw) envPool = raw.split(/[\s,;\n]+/).map((k) => k.trim()).filter(Boolean);
   } else if (candidate.providerSlug === "sybil") {
     const raw = process.env.PROVIDER_SYBIL_API_KEY?.trim();
+    if (raw) envPool = raw.split(/[\s,;\n]+/).map((k) => k.trim()).filter(Boolean);
+  } else if (candidate.providerSlug === "hackclub") {
+    const raw = process.env.PROVIDER_HACKCLUB_API_KEY?.trim();
+    if (raw) envPool = raw.split(/[\s,;\n]+/).map((k) => k.trim()).filter(Boolean);
+  } else if (candidate.providerSlug === "grexlabs") {
+    const raw = process.env.PROVIDER_GREXLABS_API_KEY?.trim();
     if (raw) envPool = raw.split(/[\s,;\n]+/).map((k) => k.trim()).filter(Boolean);
   } else if (ENV_KEY_MAP[candidate.providerSlug]) {
     envPool = [ENV_KEY_MAP[candidate.providerSlug]!];
@@ -804,6 +820,18 @@ export async function getAdapter(candidate: RouteCandidate, apiKeyOverride?: str
         .map((k) => k.trim())
         .filter(Boolean);
       apiKey = pool[0] || apiKey;
+    } else if (candidate.providerSlug === "hackclub") {
+      const pool = (process.env.PROVIDER_HACKCLUB_API_KEY || "")
+        .split(/[\s,;\n]+/)
+        .map((k) => k.trim())
+        .filter(Boolean);
+      apiKey = pool[0] || apiKey;
+    } else if (candidate.providerSlug === "grexlabs") {
+      const pool = (process.env.PROVIDER_GREXLABS_API_KEY || "")
+        .split(/[\s,;\n]+/)
+        .map((k) => k.trim())
+        .filter(Boolean);
+      apiKey = pool[0] || apiKey;
     } else if (!apiKey) {
       apiKey = ENV_KEY_MAP[candidate.providerSlug];
     }
@@ -832,6 +860,10 @@ export async function getAdapter(candidate: RouteCandidate, apiKeyOverride?: str
     endpointUrl = process.env.PROVIDER_SANDBASE_BASE_URL;
   } else if (candidate.providerSlug === "sybil" && process.env.PROVIDER_SYBIL_BASE_URL) {
     endpointUrl = process.env.PROVIDER_SYBIL_BASE_URL;
+  } else if (candidate.providerSlug === "hackclub") {
+    endpointUrl = process.env.PROVIDER_HACKCLUB_BASE_URL || endpointUrl || HACKCLUB_DEFAULT_BASE_URL;
+  } else if (candidate.providerSlug === "grexlabs") {
+    endpointUrl = process.env.PROVIDER_GREXLABS_BASE_URL || endpointUrl || GREXLABS_DEFAULT_BASE_URL;
   } else if (candidate.providerSlug === "aihorde" && process.env.PROVIDER_AIHORDE_BASE_URL) {
     endpointUrl = process.env.PROVIDER_AIHORDE_BASE_URL;
   } else if (candidate.providerSlug === "openai") {
@@ -998,9 +1030,86 @@ export async function executeChat(decision: RouteDecision, params: AdapterChatPa
       }
     }
   }
+  const grexRescue = await resolveGrexlabsRescueTarget(
+    chain,
+    params.model || decision.primary.upstreamModelId,
+    Boolean(params.tools?.length),
+    attempts,
+  );
+  if (!process.env.VITEST && grexRescue && !signal?.aborted && lastError && lastError.httpStatus !== 400 && !isPipelineHostDown("grexlabs")) {
+    for (const grexModel of grexRescue.models) {
+      const startedAt = Date.now();
+      try {
+        const adapter = createAdapter("openai", {
+          providerSlug: "grexlabs",
+          endpointUrl: grexRescue.endpointUrl,
+          apiKey: grexRescue.apiKey,
+          timeoutMs: grexRescue.timeoutMs,
+        });
+        const result = await adapter.chat({ ...params, model: grexModel }, signal);
+        ProviderHealthMonitor.recordSuccess({
+          backendId: "grexlabs",
+          provider: "grexlabs",
+          latencyMs: Date.now() - startedAt,
+        });
+        attempts.push({ providerId: grexRescue.providerId, providerSlug: "grexlabs", providerModelId: grexModel, status: "success", httpStatus: 200, latencyMs: Date.now() - startedAt, error: null });
+        return { ...result, providerSlug: "grexlabs", providerId: grexRescue.providerId, providerModelId: grexModel, attempts };
+      } catch (err) {
+        if (signal?.aborted) {
+          throw new ProviderError("grexlabs", "client_aborted", "Client disconnected", 499, false);
+        }
+        const pErr = err instanceof ProviderError ? err : new ProviderError("grexlabs", "unknown", (err as Error).message, 500);
+        lastError = pErr;
+        attempts.push({ providerId: grexRescue.providerId, providerSlug: "grexlabs", providerModelId: grexModel, status: "failed", httpStatus: pErr.httpStatus || null, latencyMs: Date.now() - startedAt, retryReason: pErr.code, error: pErr.message });
+        if (isHostUnreachableError(pErr)) {
+          markPipelineHostDown("grexlabs", 120_000);
+          break;
+        }
+      }
+    }
+  }
   const finalErr = lastError ?? new ProviderError("unknown", "no_provider", "No provider available", 503);
   (finalErr as ProviderError & { attempts?: ExecutionResult["attempts"] }).attempts = attempts;
   throw finalErr;
+}
+
+async function resolveGrexlabsRescueTarget(
+  chain: RouteCandidate[],
+  modelSlug: string,
+  requiresTools: boolean,
+  attempts: ExecutionResult["attempts"],
+): Promise<{ providerId: string; endpointUrl: string; apiKey?: string; timeoutMs: number; models: string[] } | null> {
+  if (process.env.PROVIDER_GREXLABS_ENABLED === "false") return null;
+  const existing = chain.find((c) => c.providerSlug === "grexlabs");
+  let providerId = existing?.providerId || "";
+  if (!providerId) {
+    try {
+      const db = await getDb();
+      const rows = await db.select({ id: providers.id, status: providers.status }).from(providers).where(eq(providers.slug, "grexlabs"));
+      if (rows[0]?.status === "disabled") return null;
+      providerId = rows[0]?.id || "grexlabs";
+    } catch {
+      providerId = "grexlabs";
+    }
+  }
+  const triedGrexModels = new Set(
+    attempts.filter((a) => a.providerSlug === "grexlabs" && a.providerModelId).map((a) => a.providerModelId!),
+  );
+  const candidates = resolveGrexlabsFallbackModels(modelSlug, { requiresTools, limit: 4 }).filter(
+    (m) => !triedGrexModels.has(m),
+  );
+  if (candidates.length === 0) return null;
+  const keyPool = (process.env.PROVIDER_GREXLABS_API_KEY || "")
+    .split(/[\s,;\n]+/)
+    .map((k) => k.trim())
+    .filter(Boolean);
+  return {
+    providerId,
+    endpointUrl: (process.env.PROVIDER_GREXLABS_BASE_URL || GREXLABS_DEFAULT_BASE_URL).replace(/\/+$/, ""),
+    apiKey: keyPool[0],
+    timeoutMs: existing?.timeoutMs ?? 60_000,
+    models: candidates,
+  };
 }
 
 export interface StreamOutcome {
@@ -1210,6 +1319,78 @@ export async function* streamChat(
         }
       }
       if (isHostUnreachableError(lastError)) break;
+    }
+  }
+  const grexStreamRescue = await resolveGrexlabsRescueTarget(
+    chain,
+    params.model || decision.primary.upstreamModelId,
+    Boolean(params.tools?.length),
+    attempts,
+  );
+  if (!process.env.VITEST && !started && grexStreamRescue && !signal?.aborted && lastError && lastError.httpStatus !== 400 && !isPipelineHostDown("grexlabs")) {
+    for (const grexModel of grexStreamRescue.models) {
+      let omitStreamOptions = Boolean(params.omitStreamOptions);
+      for (let sAttempt = 0; sAttempt < 2; sAttempt++) {
+        const startedAt = Date.now();
+        try {
+          const adapter = createAdapter("openai", {
+            providerSlug: "grexlabs",
+            endpointUrl: grexStreamRescue.endpointUrl,
+            apiKey: grexStreamRescue.apiKey,
+            timeoutMs: grexStreamRescue.timeoutMs,
+          });
+          const iterator = adapter.chatStream(
+            { ...params, model: grexModel, includeUsage: !omitStreamOptions, omitStreamOptions },
+            signal,
+          )[Symbol.asyncIterator]();
+          while (true) {
+            const { value, done } = await iterator.next();
+            if (done) break;
+            if (value.type === "usage") {
+              usage = value.usage;
+              usageSource = value.usageSource;
+            }
+            if (value.type === "done") finishReason = value.finishReason;
+            if ((value.type === "delta" || value.type === "tool_call_delta" || value.type === "reasoning_delta") && !started) {
+              started = true;
+            }
+            onMeta?.(value);
+            yield value;
+          }
+          ProviderHealthMonitor.recordSuccess({
+            backendId: "grexlabs",
+            provider: "grexlabs",
+            latencyMs: Date.now() - startedAt,
+          });
+          attempts.push({ providerId: grexStreamRescue.providerId, providerSlug: "grexlabs", providerModelId: grexModel, status: "success", httpStatus: 200, latencyMs: Date.now() - startedAt, error: null });
+          return { providerSlug: "grexlabs", providerId: grexStreamRescue.providerId, providerModelId: grexModel, usage, usageSource, finishReason, attempts };
+        } catch (err) {
+          if (signal?.aborted) {
+            throw new ProviderError("grexlabs", "client_aborted", "Client disconnected", 499, false);
+          }
+          const pErr = err instanceof ProviderError ? err : new ProviderError("grexlabs", "unknown", (err as Error).message, 500);
+          const lowerMsg = (pErr.message || "").toLowerCase();
+          const isStreamOptionsReject =
+            !omitStreamOptions &&
+            pErr.httpStatus === 400 &&
+            (lowerMsg.includes("stream_options") || lowerMsg.includes("include_usage"));
+          lastError = pErr;
+          attempts.push({ providerId: grexStreamRescue.providerId, providerSlug: "grexlabs", providerModelId: grexModel, status: "failed", httpStatus: pErr.httpStatus || null, latencyMs: Date.now() - startedAt, retryReason: pErr.code, error: pErr.message });
+          if (started) {
+            yield { type: "done", finishReason: "error" };
+            throw pErr;
+          }
+          if (isStreamOptionsReject) {
+            omitStreamOptions = true;
+            continue;
+          }
+          break;
+        }
+      }
+      if (isHostUnreachableError(lastError)) {
+        markPipelineHostDown("grexlabs", 120_000);
+        break;
+      }
     }
   }
   const finalErr = lastError ?? new ProviderError("unknown", "no_provider", "No provider available", 503);

@@ -22,6 +22,8 @@ import { Badge, Button, Modal, useToast } from "@/components/ui";
 import { cx, formatINR } from "@/lib/api";
 import { DEFAULT_USD_TO_INR_RATE } from "@/lib/pricing-engine";
 import { MODEL_PROFILES_500 } from "@/lib/model-profiles-data";
+import { HACKCLUB_FRONTEND_MODELS } from "@/lib/hackclub-catalog";
+import { SYBIL_FRONTEND_MODELS } from "@/lib/sybil-catalog";
 
 // ── Model Definition ──
 interface ModelMeta {
@@ -94,7 +96,7 @@ const PRO_ROUTER_TIERED_MODELS: ModelMeta[] = [
   },
 ];
 
-const mappedProfiles: ModelMeta[] = MODEL_PROFILES_500.map((m) => ({
+const mappedProfiles: ModelMeta[] = [...MODEL_PROFILES_500, ...SYBIL_FRONTEND_MODELS, ...HACKCLUB_FRONTEND_MODELS].map((m) => ({
   slug: m.slug || m.id,
   name: m.name,
   provider: m.providerName || "ProRouter",

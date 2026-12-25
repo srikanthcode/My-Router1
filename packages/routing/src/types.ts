@@ -118,6 +118,8 @@ export interface BackendModel {
   | "packet"
   | "sandbase"
   | "sybil"
+  | "hackclub"
+  | "grexlabs"
   | "100milionseek"
   | "cantrustai"
   | "ovh-kepler"

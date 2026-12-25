@@ -137,6 +137,46 @@ export function getDeveloperBrand(m: Pick<ModelSummary, "slug" | "canonicalModel
       summary: "Cohere coding and long-context MoE foundation models.",
     };
   }
+  if (hay.includes("grok") || hay.includes("x-ai")) {
+    return {
+      label: "xAI",
+      short: "XA",
+      badgeClass: "border-zinc-500/35 bg-zinc-500/12 text-fg",
+      summary: "xAI Grok flagship reasoning, coding, and agentic models.",
+    };
+  }
+  if (hay.includes("amazon") || hay.includes("nova-")) {
+    return {
+      label: "Amazon",
+      short: "AM",
+      badgeClass: "border-amber-500/35 bg-amber-500/12 text-amber-500",
+      summary: "Amazon Nova multimodal, web, and frontier enterprise models.",
+    };
+  }
+  if (hay.includes("perplexity") || hay.includes("sonar")) {
+    return {
+      label: "Perplexity",
+      short: "PX",
+      badgeClass: "border-teal-500/35 bg-teal-500/12 text-teal-500",
+      summary: "Perplexity Sonar grounded search and research models.",
+    };
+  }
+  if (hay.includes("tencent") || hay.includes("hy4") || hay.includes("hunyuan")) {
+    return {
+      label: "Tencent",
+      short: "TC",
+      badgeClass: "border-sky-500/35 bg-sky-500/12 text-sky-500",
+      summary: "Tencent Hy4 multimodal and enterprise reasoning models.",
+    };
+  }
+  if (hay.includes("baidu") || hay.includes("ernie")) {
+    return {
+      label: "Baidu",
+      short: "BD",
+      badgeClass: "border-blue-500/35 bg-blue-500/12 text-blue-500",
+      summary: "Baidu ERNIE reasoning, multimodal, and high-throughput models.",
+    };
+  }
   return {
     label: "ProRouter",
     short: "PR",

@@ -12,6 +12,11 @@ import { getUserDailyFreeTokensUsed, recordTelemetryRequest, type TelemetryUserS
 import { recordBuiltinKeyUsage, resolveBuiltinCaller } from "@/lib/builtin-gateway";
 import { CodingIntentDetector, isAgentOrStructuredRequest } from "@/lib/coding-intent";
 import { normalizeWebResponsesPayload, wrapChatSseAsResponsesSse } from "@/lib/responses-compat";
+import {
+  getGrexlabsApiKey,
+  GREXLABS_BASE_URL,
+  resolveWebGrexlabsFallbackModels,
+} from "@/lib/grexlabs-fallback";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -547,9 +552,25 @@ export interface ModelEntry {
 }
 
 import { ALL_MODELS_500, MODEL_PROFILES_500 } from "@/lib/model-profiles-data";
+import { HACKCLUB_FRONTEND_MODELS } from "@/lib/hackclub-catalog";
+
+const HACKCLUB_LEGACY_ENTRIES: ModelEntry[] = HACKCLUB_FRONTEND_MODELS.map((m) => ({
+  id: m.slug,
+  name: m.name,
+  object: "model",
+  created: 1710000000,
+  owned_by: m.providerSlug || "prorouter",
+  category: m.categoryLabel || m.category || "General Purpose",
+  description: m.description,
+  pricing: {
+    input_usd_per_million: Number((m.pricing.inputPerMillion / 9700).toFixed(4)),
+    output_usd_per_million: Number((m.pricing.outputPerMillion / 9700).toFixed(4)),
+  },
+}));
 
 const RAW_LEGACY_COMPAT_MODELS: ModelEntry[] = [
   ...ALL_MODELS_500,
+  ...HACKCLUB_LEGACY_ENTRIES,
   // ── 1. Official Pro Router Tiered Models (Routed to FreeModels Pro) ──
   {
     id: "pr-echo",
@@ -1968,6 +1989,32 @@ async function streamGateway(
     } catch { }
   }
 
+  // ── Engine 4: GrexLabs Keyless Free-Pool Rescue Fallback ──
+  if (!process.env.VITEST && process.env.PROVIDER_GREXLABS_ENABLED !== "false") {
+    const grexKey = getGrexlabsApiKey();
+    const grexModels = resolveWebGrexlabsFallbackModels(requestedRawModel, hasTools, 2);
+    for (const grexModel of grexModels) {
+      if (clientSignal?.aborted) break;
+      try {
+        const headers: Record<string, string> = { "Content-Type": "application/json" };
+        if (grexKey) headers.Authorization = `Bearer ${grexKey}`;
+        const grexRes = await fetchWithHeaderTimeout(
+          `${GREXLABS_BASE_URL}/chat/completions`,
+          {
+            method: "POST",
+            headers,
+            body: JSON.stringify(buildUpstreamOpenAiBody(payload, effectiveMessages, grexModel, true)),
+          },
+          20_000,
+          clientSignal,
+        );
+        if (await forwardOpenAiStream(grexRes, grexModel, 15_000, "grexlabs")) {
+          return;
+        }
+      } catch { }
+    }
+  }
+
   clearInterval(pingInterval);
   logGatewayTelemetry({
     model: requestedRawModel,
@@ -3226,6 +3273,67 @@ export async function handleV1(req: NextRequest, rawPath: string[]) {
           }
         }
       } catch { }
+    }
+
+    // 4. GrexLabs Keyless Free-Pool Rescue Fallback
+    if (!process.env.VITEST && process.env.PROVIDER_GREXLABS_ENABLED !== "false") {
+      const grexKey = getGrexlabsApiKey();
+      const grexModels = resolveWebGrexlabsFallbackModels(requestedRawModel, hasTools, 2);
+      for (const grexModel of grexModels) {
+        if (req.signal?.aborted) break;
+        try {
+          const headers: Record<string, string> = { "Content-Type": "application/json" };
+          if (grexKey) headers.Authorization = `Bearer ${grexKey}`;
+          const grexRes = await fetchWithHeaderTimeout(
+            `${GREXLABS_BASE_URL}/chat/completions`,
+            {
+              method: "POST",
+              headers,
+              body: JSON.stringify(buildUpstreamOpenAiBody(payload, dispatchMessages, grexModel, false)),
+            },
+            20_000,
+            req.signal,
+          );
+          if (grexRes.ok) {
+            const data = await grexRes.json();
+            const rawMsg = data.choices?.[0]?.message;
+            if (rawMsg) {
+              const cleanedMsg = cleanNonStreamingMessage(rawMsg, modelDisplayName, ownerName, shouldCleanAsterisks, isCodingTask, effectiveMessages, isAgent);
+              const usageObj = data.usage || {
+                prompt_tokens: Math.max(1, Math.ceil(JSON.stringify(effectiveMessages).length / 4)),
+                completion_tokens: Math.max(1, Math.ceil((cleanedMsg.content || "").length / 4)),
+                total_tokens: 0,
+              };
+              const pt = usageObj.prompt_tokens || 0;
+              const ct = usageObj.completion_tokens || 0;
+              const tt = usageObj.total_tokens || (pt + ct);
+              logGatewayTelemetry({
+                model: requestedRawModel,
+                provider: "grexlabs",
+                promptTokens: pt,
+                completionTokens: ct,
+                totalTokens: tt,
+                latencyMs: Date.now() - reqStartedAt,
+                status: "success",
+                clientKey,
+                caller,
+              });
+              return inferenceJsonResponse(subpath, {
+                id: reqId,
+                object: "chat.completion",
+                created: createdTimestamp,
+                model: requestedRawModel,
+                choices: [{
+                  index: 0,
+                  message: cleanedMsg,
+                  finish_reason: normalizeFinishReason(data.choices?.[0]?.finish_reason, Array.isArray(cleanedMsg.tool_calls) && cleanedMsg.tool_calls.length > 0),
+                }],
+                usage: data.usage || { prompt_tokens: pt, completion_tokens: ct, total_tokens: tt },
+              }, { status: 200, headers: modelHonestyHeaders(requestedRawModel, grexModel) });
+            }
+          }
+        } catch { }
+      }
     }
 
     logGatewayTelemetry({

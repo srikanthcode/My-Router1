@@ -791,12 +791,16 @@ export const DEFAULT_PROVIDERS: ProviderSummary[] = [
 
 import { MODEL_PROFILES_500 } from "./model-profiles-data";
 import { SYBIL_FRONTEND_MODELS } from "./sybil-catalog";
+import { HACKCLUB_FRONTEND_MODELS } from "./hackclub-catalog";
 
-const existingDefaultSlugs = new Set(MODEL_PROFILES_500.map((m) => m.slug.toLowerCase()));
-export const DEFAULT_MODELS: ModelSummary[] = [
-  ...MODEL_PROFILES_500,
-  ...SYBIL_FRONTEND_MODELS.filter((m) => !existingDefaultSlugs.has(m.slug.toLowerCase())),
-];
+const existingDefaultSlugs = new Set<string>();
+export const DEFAULT_MODELS: ModelSummary[] = [];
+for (const m of [...MODEL_PROFILES_500, ...SYBIL_FRONTEND_MODELS, ...HACKCLUB_FRONTEND_MODELS]) {
+  const key = m.slug.toLowerCase();
+  if (existingDefaultSlugs.has(key)) continue;
+  existingDefaultSlugs.add(key);
+  DEFAULT_MODELS.push(m);
+}
 
 export function getFilteredDefaultModels(filters: {
   q?: string;

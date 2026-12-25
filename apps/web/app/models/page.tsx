@@ -61,7 +61,7 @@ export default async function ModelsPage({ searchParams }: { searchParams: Searc
   if (free) params.set("free", free);
   if (category) params.set("category", category);
   if (sort) params.set("sort", sort);
-  params.set("limit", "600");
+  params.set("limit", "1000");
 
   const [modelsRes, providersRes, plansRes] = await Promise.all([
     fetchJson<{ items: ModelSummary[]; total: number }>(`/models?${params.toString()}`),

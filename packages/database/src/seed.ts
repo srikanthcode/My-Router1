@@ -37,7 +37,13 @@ import {
   TEXT_COMBO_10_ANNUAL_PRICE_PAISE,
   TEXT_COMBO_10_PRICE_PAISE,
   VERIFIED_CATALOG_MODELS,
+  GREXLABS_DEFAULT_BASE_URL,
+  HACKCLUB_DEFAULT_BASE_URL,
+  HACKCLUB_RAW_MODELS,
+  resolveGrexlabsPrimaryModel,
+  buildHackClubDatabaseSpecs,
   buildSybilDatabaseSpecs,
+  toHackClubSlug,
   canonicalizeEmail,
   DEFAULT_USD_TO_INR_MARKET_RATE,
   encryptSecret,
@@ -715,6 +721,26 @@ export async function seedDatabase(closeAtEnd = false): Promise<void> {
       description: "Sybil AI Hub OpenAI-compatible multi-model inference gateway.",
     },
     {
+      slug: "grexlabs",
+      name: "GrexLabs Free Fallback",
+      endpointUrl: process.env.PROVIDER_GREXLABS_BASE_URL || GREXLABS_DEFAULT_BASE_URL,
+      adapterType: "openai",
+      priority: isVitest ? 72 : 18,
+      region: "global",
+      capabilities: ["chat", "tool_calls", "vision", "reasoning", "structured"],
+      description: "GrexLabs OpenAI-compatible free-tier fallback gateway (auto:free, DeepSeek, Kimi K4, GLM-5.3, Gemma 4, Nemotron, Llama 4).",
+    },
+    {
+      slug: "hackclub",
+      name: "HackClub AI Proxy",
+      endpointUrl: process.env.PROVIDER_HACKCLUB_BASE_URL || HACKCLUB_DEFAULT_BASE_URL,
+      adapterType: "openai",
+      priority: isVitest ? 74 : 20,
+      region: "global",
+      capabilities: ["chat", "tool_calls", "vision", "reasoning", "structured"],
+      description: "HackClub AI Proxy unified OpenAI-compatible 520-model catalog.",
+    },
+    {
       slug: "100milionseek",
       name: "100MilionSeek",
       endpointUrl: process.env.PROVIDER_100MILIONSEEK_BASE_URL || "https://100milionseek.top/v1",
@@ -828,8 +854,8 @@ export async function seedDatabase(closeAtEnd = false): Promise<void> {
   }
 
   const activeSlugs = process.env.VITEST
-    ? ["tokenrouter", "packet", "sandbase", "sybil", "100milionseek", "ovh-kepler", "cantrustai", "blockrun", "aihorde", "prorouter-gateway", "freemodels", "requesty", "groq", "openrouter", "nabh", "openai"]
-    : ["tokenrouter", "packet", "sandbase", "sybil", "100milionseek", "ovh-kepler", "cantrustai", "blockrun", "aihorde"];
+    ? ["tokenrouter", "packet", "sandbase", "sybil", "hackclub", "grexlabs", "100milionseek", "ovh-kepler", "cantrustai", "blockrun", "aihorde", "prorouter-gateway", "freemodels", "requesty", "groq", "openrouter", "nabh", "openai"]
+    : ["tokenrouter", "packet", "sandbase", "sybil", "hackclub", "grexlabs", "100milionseek", "ovh-kepler", "cantrustai", "blockrun", "aihorde"];
 
   for (const slug of activeSlugs) {
     await db
@@ -849,6 +875,8 @@ export async function seedDatabase(closeAtEnd = false): Promise<void> {
       "100milionseek": 4,
       cantrustai: 5,
       "ovh-kepler": 6,
+      grexlabs: 18,
+      hackclub: 20,
     };
     for (const [slug, priority] of Object.entries(priorityMap)) {
       await db.update(providers).set({ priority }).where(eq(providers.slug, slug));
@@ -876,6 +904,8 @@ export async function seedDatabase(closeAtEnd = false): Promise<void> {
     packet: splitKeys(process.env.PROVIDER_PACKET_API_KEY),
     sandbase: splitKeys(process.env.PROVIDER_SANDBASE_API_KEY),
     sybil: splitKeys(process.env.PROVIDER_SYBIL_API_KEY),
+    hackclub: splitKeys(process.env.PROVIDER_HACKCLUB_API_KEY),
+    grexlabs: splitKeys(process.env.PROVIDER_GREXLABS_API_KEY),
     "100milionseek": splitKeys(process.env.PROVIDER_100MILIONSEEK_API_KEY),
     cantrustai: splitKeys(process.env.PROVIDER_CANTRUST_API_KEY),
     "ovh-kepler": splitKeys(process.env.PROVIDER_OVH_API_KEY),
@@ -1618,7 +1648,18 @@ export async function seedDatabase(closeAtEnd = false): Promise<void> {
       }).onConflictDoNothing({ target: modelLimits.modelId });
     }
 
-    for (const link of m.links) {
+    const catalogLinks = m.links.some((l) => l.provider === "grexlabs")
+      ? m.links
+      : [
+        ...m.links,
+        {
+          provider: "grexlabs",
+          providerModelId: resolveGrexlabsPrimaryModel(m.slug),
+          priority: isVitest ? 75 : 22,
+        },
+      ];
+
+    for (const link of catalogLinks) {
       const linkProvider = providerBySlug.get(link.provider);
       if (!linkProvider) continue;
       await db.insert(modelProviders).values({
@@ -1634,7 +1675,7 @@ export async function seedDatabase(closeAtEnd = false): Promise<void> {
     }
 
     // Prune stale/legacy provider links that are no longer part of this model's active catalog definition
-    const allowedProviderIds = m.links
+    const allowedProviderIds = catalogLinks
       .map((l) => providerBySlug.get(l.provider)?.id)
       .filter((id): id is string => Boolean(id));
     if (allowedProviderIds.length > 0) {
@@ -2227,6 +2268,23 @@ export async function seedDatabase(closeAtEnd = false): Promise<void> {
       ...buildSybilDatabaseSpecs(),
     ];
 
+  const hackclubModelBySlug = new Map<string, string>();
+  for (const [upstreamId] of HACKCLUB_RAW_MODELS) {
+    const hcSlug = toHackClubSlug(upstreamId);
+    if (!hackclubModelBySlug.has(hcSlug)) hackclubModelBySlug.set(hcSlug, upstreamId);
+  }
+  for (const spec of verifiedModelSpecs) {
+    const hcId = hackclubModelBySlug.get(spec.slug.toLowerCase());
+    if (hcId && !spec.links.some((l) => l.provider === "hackclub")) {
+      spec.links.push({ provider: "hackclub", providerModelId: hcId, priority: isVitest ? 74 : 20 });
+    }
+  }
+  const preHackClubSlugs = new Set<string>([
+    ...catalog.map((c) => c.slug.toLowerCase()),
+    ...verifiedModelSpecs.map((v) => v.slug.toLowerCase()),
+  ]);
+  verifiedModelSpecs.push(...buildHackClubDatabaseSpecs(preHackClubSlugs));
+
   for (const spec of verifiedModelSpecs) {
     const providerRow = providerBySlug.get(spec.links[0]!.provider) ?? null;
     await db
@@ -2317,7 +2375,17 @@ export async function seedDatabase(closeAtEnd = false): Promise<void> {
       });
 
     await db.delete(modelProviders).where(eq(modelProviders.modelId, row.id));
-    for (const link of spec.links) {
+    const effectiveLinks = spec.links.some((l) => l.provider === "grexlabs")
+      ? spec.links
+      : [
+        ...spec.links,
+        {
+          provider: "grexlabs",
+          providerModelId: resolveGrexlabsPrimaryModel(spec.slug),
+          priority: isVitest ? 75 : 22,
+        },
+      ];
+    for (const link of effectiveLinks) {
       const linkProvider = providerBySlug.get(link.provider);
       if (!linkProvider) continue;
       await db
