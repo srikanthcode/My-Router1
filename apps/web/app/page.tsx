@@ -4,6 +4,7 @@ import { ArrowRight, ArrowUpRight, CheckCircle2, FileText, KeyRound, ShieldCheck
 import { PublicNav } from "@/components/PublicNav";
 import { Footer } from "@/components/Footer";
 import { LiveNetworkStats } from "@/components/LiveNetworkStats";
+import { AnimatedModelCount } from "@/components/AnimatedModelCount";
 import { CopyButton } from "@/components/ui";
 import type { PlatformStats } from "@/lib/telemetry-store";
 import {
@@ -124,12 +125,13 @@ function CodePanel({ label, code }: { label: string; code: string }) {
 
 export default async function LandingPage() {
   const [modelsRes, plansRes, initialStats] = await Promise.all([
-    fetchJson<{ items: ModelSummary[] }>("/models?limit=12&sort=popularity"),
+    fetchJson<{ items: ModelSummary[]; total?: number }>("/models?limit=12&sort=popularity"),
     fetchJson<PlansApiResponse>("/plans"),
     fetchJson<PlatformStats>("/public/stats"),
   ]);
 
   const rawModels = modelsRes?.items && modelsRes.items.length > 0 ? modelsRes.items : DEFAULT_MODELS;
+  const totalModelCount = Math.max(modelsRes?.total ?? 0, DEFAULT_MODELS.length);
   const seen = new Set<string>();
   const previewModels = rawModels
     .filter((m) => {
@@ -199,7 +201,23 @@ export default async function LandingPage() {
               </Link>
             </div>
 
-            <dl className="mt-8 grid grid-cols-3 gap-4 border-t border-line pt-6 text-[13px]">
+            <dl className="mt-8 grid grid-cols-2 gap-4 border-t border-line pt-6 text-[13px] sm:grid-cols-4">
+              <div>
+                <dt className="flex items-center gap-1.5 text-mut2">
+                  <span className="size-1.5 rounded-full bg-good" aria-hidden="true" />
+                  <span>AI Models</span>
+                </dt>
+                <dd className="mt-0.5 font-mono font-semibold tabular-nums text-fg">
+                  <Link
+                    href="/models"
+                    className="inline-flex items-baseline gap-1 transition-colors hover:text-accent"
+                    title={`${totalModelCount.toLocaleString("en-US")}+ active AI models`}
+                  >
+                    <AnimatedModelCount target={totalModelCount} suffix="+" className="text-fg" />
+                    <span className="text-[11.5px] font-normal text-mut2">live</span>
+                  </Link>
+                </dd>
+              </div>
               <div>
                 <dt className="text-mut2">Free Daily Tier</dt>
                 <dd className="mt-0.5 font-mono font-semibold tabular-nums text-fg">1M tokens / day</dd>
