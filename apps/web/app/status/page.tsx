@@ -1,6 +1,6 @@
 import Link from "next/link";
 import type { Metadata } from "next";
-import { Gauge, Server, ShieldCheck, TriangleAlert } from "lucide-react";
+import { Gauge, ShieldCheck, TriangleAlert } from "lucide-react";
 import { PageHeader, PublicShell } from "@/components/PublicShell";
 import { Badge, EmptyState } from "@/components/ui";
 import { fetchJson, type StatusResponse } from "@/lib/server-api";
@@ -8,12 +8,11 @@ import { fetchJson, type StatusResponse } from "@/lib/server-api";
 export const metadata: Metadata = {
   title: "ProRouter System Status & Uptime — Real-Time API Health",
   description:
-    "Live health, latency, and uptime status of the ProRouter unified API, dashboard, billing, and upstream AI model providers.",
+    "Live health, latency, and uptime status of the ProRouter unified API, dashboard, billing, and inference queue.",
   keywords: [
     "ProRouter status",
     "AI API status",
     "DeepSeek API uptime",
-    "OpenAI status",
     "LLM router health",
   ],
   alternates: {
@@ -21,7 +20,7 @@ export const metadata: Metadata = {
   },
   openGraph: {
     title: "ProRouter System Status & Uptime",
-    description: "Live view of platform services, upstream provider health and the free-model queue.",
+    description: "Live view of ProRouter platform services, inference queue, and incident history.",
     url: "https://www.prorouter.in/status",
     siteName: "ProRouter",
     type: "website",
@@ -35,20 +34,6 @@ const label: Record<string, string> = {
   unknown: "Unknown",
 };
 
-const dot: Record<string, string> = {
-  operational: "bg-good",
-  degraded: "bg-warn",
-  major_outage: "bg-bad",
-  unknown: "bg-mut",
-};
-
-const statusText: Record<string, string> = {
-  operational: "text-good",
-  degraded: "text-warn",
-  major_outage: "text-bad",
-  unknown: "text-mut",
-};
-
 export default async function StatusPage() {
   const status = await fetchJson<StatusResponse>("/status");
 
@@ -57,7 +42,7 @@ export default async function StatusPage() {
       <PageHeader
         eyebrow="Status"
         title="Service health."
-        subtitle="Live view of platform services, upstream provider health and the free-model queue."
+        subtitle="Live view of ProRouter platform services, inference queue, and incident history."
       />
 
       <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6">
@@ -82,51 +67,6 @@ export default async function StatusPage() {
                   </div>
                 ))}
               </div>
-            </section>
-
-            {/* Providers */}
-            <section>
-              <h2 className="text-sm font-semibold">Upstream providers</h2>
-              {status.providers.length === 0 ? (
-                <div className="mt-3">
-                  <EmptyState icon={<Server className="size-5" strokeWidth={1.75} />} title="No providers configured." />
-                </div>
-              ) : (
-                <div className="mt-3 overflow-hidden rounded-xl border border-line bg-panel">
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-left text-[13px]">
-                      <thead className="text-[11px] uppercase tracking-wide text-mut2">
-                        <tr className="border-b border-line">
-                          <th scope="col" className="px-5 py-2.5 font-medium">Provider</th>
-                          <th scope="col" className="px-3 py-2.5 font-medium">Status</th>
-                          <th scope="col" className="px-3 py-2.5 font-medium">Latency</th>
-                          <th scope="col" className="px-3 py-2.5 font-medium">Last checked</th>
-                          <th scope="col" className="px-5 py-2.5 font-medium">Note</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {status.providers.map((p) => (
-                          <tr key={p.slug} className="border-b border-line/60 transition-colors duration-200 last:border-0 hover:bg-white/[0.03]">
-                            <td className="px-5 py-2.5">
-                              <div>{p.name}</div>
-                              <div className="font-mono text-[11px] text-mut2">{p.slug}</div>
-                            </td>
-                            <td className="px-3 py-2.5">
-                              <span className={`flex items-center gap-2 whitespace-nowrap text-[12.5px] ${statusText[p.status] ?? "text-mut"}`}>
-                                <span className={`size-1.5 rounded-full ${dot[p.status] ?? "bg-mut2"}`} aria-hidden="true" />
-                                {label[p.status] ?? p.status}
-                              </span>
-                            </td>
-                            <td className="px-3 py-2.5 font-mono tabular-nums text-mut">{p.latencyMs != null ? `${p.latencyMs}ms` : "—"}</td>
-                            <td className="whitespace-nowrap px-3 py-2.5 font-mono text-[12px] tabular-nums text-mut">{p.lastChecked ? new Date(p.lastChecked).toLocaleString() : "never"}</td>
-                            <td className="px-5 py-2.5 text-mut">{p.message ?? "—"}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-              )}
             </section>
 
             {/* Free queue */}

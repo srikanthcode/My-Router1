@@ -556,29 +556,29 @@ export async function dashboardRoutes(app: FastifyInstance) {
     ];
     return {
       services: services.map((s) => ({ ...s, status: s.operational ? "operational" : "degraded" })),
-      providers: providerRows.map((p) => {
-        const h = healthRows.find((x) => x.providerId === p.id);
-        const status =
-          h && h.available
-            ? "operational"
-            : h && !h.available
-              ? "degraded"
-              : p.status === "active"
-                ? "operational"
-                : p.status === "degraded"
-                  ? "degraded"
-                  : p.status === "disabled"
-                    ? "disabled"
+      providers: providerRows
+        .filter((p) => p.status !== "disabled")
+        .map((p, idx) => {
+          const h = healthRows.find((x) => x.providerId === p.id);
+          const status =
+            h && h.available
+              ? "operational"
+              : h && !h.available
+                ? "degraded"
+                : p.status === "active"
+                  ? "operational"
+                  : p.status === "degraded"
+                    ? "degraded"
                     : "unverified";
-        return {
-          slug: p.slug,
-          name: p.name,
-          status,
-          lastChecked: (p.lastHealthAt ?? h?.checkedAt)?.toISOString() ?? null,
-          latencyMs: h?.latencyMs ?? null,
-          message: p.healthMessage ?? (p.lastHealthAt ? null : "Awaiting initial health probe"),
-        };
-      }),
+          return {
+            slug: `pro-router-route-${idx + 1}`,
+            name: `ProRouter Route #${idx + 1}`,
+            status,
+            lastChecked: (p.lastHealthAt ?? h?.checkedAt)?.toISOString() ?? null,
+            latencyMs: h?.latencyMs ?? null,
+            message: null,
+          };
+        }),
       queue: snapshot,
       incidents: incidentRows.map((i) => ({ id: i.id, service: i.service, severity: i.severity, status: i.status, title: i.title, body: i.body, startedAt: i.startedAt.toISOString(), resolvedAt: i.resolvedAt?.toISOString() ?? null })),
     };

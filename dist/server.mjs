@@ -22301,16 +22301,16 @@ async function dashboardRoutes(app) {
     ];
     return {
       services: services.map((s) => ({ ...s, status: s.operational ? "operational" : "degraded" })),
-      providers: providerRows.map((p) => {
+      providers: providerRows.filter((p) => p.status !== "disabled").map((p, idx) => {
         const h = healthRows.find((x) => x.providerId === p.id);
-        const status = h && h.available ? "operational" : h && !h.available ? "degraded" : p.status === "active" ? "operational" : p.status === "degraded" ? "degraded" : p.status === "disabled" ? "disabled" : "unverified";
+        const status = h && h.available ? "operational" : h && !h.available ? "degraded" : p.status === "active" ? "operational" : p.status === "degraded" ? "degraded" : "unverified";
         return {
-          slug: p.slug,
-          name: p.name,
+          slug: `pro-router-route-${idx + 1}`,
+          name: `ProRouter Route #${idx + 1}`,
           status,
           lastChecked: (p.lastHealthAt ?? h?.checkedAt)?.toISOString() ?? null,
           latencyMs: h?.latencyMs ?? null,
-          message: p.healthMessage ?? (p.lastHealthAt ? null : "Awaiting initial health probe")
+          message: null
         };
       }),
       queue: snapshot,

@@ -129,5 +129,9 @@ describe("ProRouter Technical SEO: robots, sitemap, metadata & model detail", ()
 
     const chatLayout = fs.readFileSync(path.resolve("apps/web/app/chat/layout.tsx"), "utf8");
     expect(chatLayout).not.toContain("Kimi K2.7");
+
+    const statusSource = fs.readFileSync(path.resolve("apps/web/app/status/page.tsx"), "utf8");
+    expect(statusSource).not.toContain("Upstream providers");
+    expect(statusSource).not.toContain("status.providers");
   });
 });
