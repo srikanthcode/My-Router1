@@ -14907,6 +14907,6203 @@ function buildRoutewayDatabaseSpecs(existingSlugs) {
   return specs;
 }
 
+// packages/shared/src/unrestrictable-models.ts
+var UNRESTRICTABLE_DEFAULT_BASE_URL = "https://api.unrestrictable.ai/v1";
+var UNRESTRICTABLE_RAW_MODELS = [
+  [
+    "abliterated-model",
+    "Abliterated Model",
+    "Uncensored",
+    262144,
+    65536,
+    2400,
+    7200,
+    "stu",
+    "Abliterated Model \u2014 uncensored / unfiltered inference model by Uncensored routed via ProRouter unified API."
+  ],
+  [
+    "abliterated-model-large-flash",
+    "Abliterated Model Large Flash",
+    "Uncensored",
+    262144,
+    65536,
+    2400,
+    7200,
+    "stu",
+    "Abliterated Model Large Flash \u2014 uncensored / unfiltered inference model by Uncensored routed via ProRouter unified API."
+  ],
+  [
+    "abliterated-model-large-v2",
+    "Abliterated Model Large V2",
+    "Uncensored",
+    262144,
+    65536,
+    2400,
+    7200,
+    "stu",
+    "Abliterated Model Large V2 \u2014 uncensored / unfiltered inference model by Uncensored routed via ProRouter unified API."
+  ],
+  [
+    "aion-2.0",
+    "Aion 2.0",
+    "Uncensored",
+    262144,
+    65536,
+    2400,
+    7200,
+    "st",
+    "Aion 2.0 by Uncensored routed via ProRouter unified API."
+  ],
+  [
+    "aion-3.0",
+    "Aion 3.0",
+    "Uncensored",
+    262144,
+    65536,
+    2400,
+    7200,
+    "stu",
+    "Aion 3.0 \u2014 uncensored / unfiltered inference model by Uncensored routed via ProRouter unified API."
+  ],
+  [
+    "aion-3.0-mini",
+    "Aion 3.0 Mini",
+    "Uncensored",
+    262144,
+    65536,
+    2400,
+    7200,
+    "stu",
+    "Aion 3.0 Mini \u2014 uncensored / unfiltered inference model by Uncensored routed via ProRouter unified API."
+  ],
+  [
+    "aion-3.5",
+    "Aion 3.5",
+    "Uncensored",
+    262144,
+    65536,
+    2400,
+    7200,
+    "stu",
+    "Aion 3.5 \u2014 uncensored / unfiltered inference model by Uncensored routed via ProRouter unified API."
+  ],
+  [
+    "aion-3.5-mini",
+    "Aion 3.5 Mini",
+    "Uncensored",
+    262144,
+    65536,
+    2400,
+    7200,
+    "stu",
+    "Aion 3.5 Mini \u2014 uncensored / unfiltered inference model by Uncensored routed via ProRouter unified API."
+  ],
+  [
+    "aion-3.5-mini-uncensored",
+    "Aion 3.5 Mini Uncensored",
+    "Uncensored",
+    262144,
+    65536,
+    2400,
+    7200,
+    "stu",
+    "Aion 3.5 Mini Uncensored \u2014 uncensored / unfiltered inference model by Uncensored routed via ProRouter unified API."
+  ],
+  [
+    "aion-rp-llama-3.1-8b",
+    "Aion RP Llama 3.1 8B",
+    "Meta",
+    262144,
+    65536,
+    2400,
+    7200,
+    "st",
+    "Aion RP Llama 3.1 8B by Meta routed via ProRouter unified API."
+  ],
+  [
+    "aion-rp-llama-3.1-8b-uncensored",
+    "Aion RP Llama 3.1 8B Uncensored",
+    "Meta",
+    262144,
+    65536,
+    2400,
+    7200,
+    "stu",
+    "Aion RP Llama 3.1 8B Uncensored \u2014 uncensored / unfiltered inference model by Meta routed via ProRouter unified API."
+  ],
+  [
+    "artemis-v1.1",
+    "Artemis V1.1",
+    "Google",
+    262144,
+    65536,
+    2400,
+    7200,
+    "stu",
+    "Artemis V1.1 \u2014 uncensored / unfiltered inference model by Google routed via ProRouter unified API."
+  ],
+  [
+    "artemis-v1.1-uncensored",
+    "Artemis V1.1 Uncensored",
+    "Google",
+    262144,
+    65536,
+    2400,
+    7200,
+    "stu",
+    "Artemis V1.1 Uncensored \u2014 uncensored / unfiltered inference model by Google routed via ProRouter unified API."
+  ],
+  [
+    "beam-1.0-501b-a23b",
+    "Beam 1.0 501B A23b",
+    "Reflection",
+    262144,
+    65536,
+    2400,
+    7200,
+    "st",
+    "Beam 1.0 501B A23b by Reflection routed via ProRouter unified API."
+  ],
+  [
+    "claude-fable-5",
+    "Claude Fable 5",
+    "Anthropic",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "st",
+    "Claude Fable 5 by Anthropic routed via ProRouter unified API."
+  ],
+  [
+    "claude-fable-5-1",
+    "Claude Fable 5 1",
+    "Anthropic",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "st",
+    "Claude Fable 5 1 by Anthropic routed via ProRouter unified API."
+  ],
+  [
+    "claude-fable-5-1-uncensored",
+    "Claude Fable 5 1 Uncensored",
+    "Anthropic",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "stu",
+    "Claude Fable 5 1 Uncensored \u2014 uncensored / unfiltered inference model by Anthropic routed via ProRouter unified API."
+  ],
+  [
+    "claude-fable-5-uncensored",
+    "Claude Fable 5 Uncensored",
+    "Anthropic",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "stu",
+    "Claude Fable 5 Uncensored \u2014 uncensored / unfiltered inference model by Anthropic routed via ProRouter unified API."
+  ],
+  [
+    "claude-fable-5.1",
+    "Claude Fable 5.1",
+    "Anthropic",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "st",
+    "Claude Fable 5.1 by Anthropic routed via ProRouter unified API."
+  ],
+  [
+    "claude-fable-5.1-uncensored",
+    "Claude Fable 5.1 Uncensored",
+    "Anthropic",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "stu",
+    "Claude Fable 5.1 Uncensored \u2014 uncensored / unfiltered inference model by Anthropic routed via ProRouter unified API."
+  ],
+  [
+    "claude-fable-5.2",
+    "Claude Fable 5.2",
+    "Anthropic",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "st",
+    "Claude Fable 5.2 by Anthropic routed via ProRouter unified API."
+  ],
+  [
+    "claude-fable-5.2-uncensored",
+    "Claude Fable 5.2 Uncensored",
+    "Anthropic",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "stu",
+    "Claude Fable 5.2 Uncensored \u2014 uncensored / unfiltered inference model by Anthropic routed via ProRouter unified API."
+  ],
+  [
+    "claude-haiku-4-5",
+    "Claude Haiku 4 5",
+    "Anthropic",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "st",
+    "Claude Haiku 4 5 by Anthropic routed via ProRouter unified API."
+  ],
+  [
+    "claude-haiku-4-5-20251001",
+    "Claude Haiku 4 5 20251001",
+    "Anthropic",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "st",
+    "Claude Haiku 4 5 20251001 by Anthropic routed via ProRouter unified API."
+  ],
+  [
+    "claude-haiku-5-5",
+    "Claude Haiku 5 5",
+    "Anthropic",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "st",
+    "Claude Haiku 5 5 by Anthropic routed via ProRouter unified API."
+  ],
+  [
+    "claude-haiku-5-5-uncensored",
+    "Claude Haiku 5 5 Uncensored",
+    "Anthropic",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "stu",
+    "Claude Haiku 5 5 Uncensored \u2014 uncensored / unfiltered inference model by Anthropic routed via ProRouter unified API."
+  ],
+  [
+    "claude-opus-4-6",
+    "Claude Opus 4 6",
+    "Anthropic",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srvt",
+    "Claude Opus 4 6 by Anthropic routed via ProRouter unified API."
+  ],
+  [
+    "claude-opus-4-7",
+    "Claude Opus 4 7",
+    "Anthropic",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srvt",
+    "Claude Opus 4 7 by Anthropic routed via ProRouter unified API."
+  ],
+  [
+    "claude-opus-4-7-uncensored",
+    "Claude Opus 4 7 Uncensored",
+    "Anthropic",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srvtu",
+    "Claude Opus 4 7 Uncensored \u2014 uncensored / unfiltered inference model by Anthropic routed via ProRouter unified API."
+  ],
+  [
+    "claude-opus-4-8",
+    "Claude Opus 4 8",
+    "Anthropic",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srvt",
+    "Claude Opus 4 8 by Anthropic routed via ProRouter unified API."
+  ],
+  [
+    "claude-opus-4-8-uncensored",
+    "Claude Opus 4 8 Uncensored",
+    "Anthropic",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srvtu",
+    "Claude Opus 4 8 Uncensored \u2014 uncensored / unfiltered inference model by Anthropic routed via ProRouter unified API."
+  ],
+  [
+    "claude-opus-4.6",
+    "Claude Opus 4.6",
+    "Anthropic",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srvt",
+    "Claude Opus 4.6 by Anthropic routed via ProRouter unified API."
+  ],
+  [
+    "claude-opus-4.6-uncensored",
+    "Claude Opus 4.6 Uncensored",
+    "Anthropic",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srvtu",
+    "Claude Opus 4.6 Uncensored \u2014 uncensored / unfiltered inference model by Anthropic routed via ProRouter unified API."
+  ],
+  [
+    "claude-opus-4.7-uncensored",
+    "Claude Opus 4.7 Uncensored",
+    "Anthropic",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srvtu",
+    "Claude Opus 4.7 Uncensored \u2014 uncensored / unfiltered inference model by Anthropic routed via ProRouter unified API."
+  ],
+  [
+    "claude-opus-4.8",
+    "Claude Opus 4.8",
+    "Anthropic",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srvt",
+    "Claude Opus 4.8 by Anthropic routed via ProRouter unified API."
+  ],
+  [
+    "claude-opus-4.8-uncensored",
+    "Claude Opus 4.8 Uncensored",
+    "Anthropic",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srvtu",
+    "Claude Opus 4.8 Uncensored \u2014 uncensored / unfiltered inference model by Anthropic routed via ProRouter unified API."
+  ],
+  [
+    "claude-opus-5",
+    "Claude Opus 5",
+    "Anthropic",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srvt",
+    "Claude Opus 5 by Anthropic routed via ProRouter unified API."
+  ],
+  [
+    "claude-opus-5-5",
+    "Claude Opus 5 5",
+    "Anthropic",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srvt",
+    "Claude Opus 5 5 by Anthropic routed via ProRouter unified API."
+  ],
+  [
+    "claude-opus-5-5-max",
+    "Claude Opus 5 5 Max",
+    "Anthropic",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srvt",
+    "Claude Opus 5 5 Max by Anthropic routed via ProRouter unified API."
+  ],
+  [
+    "claude-opus-5-5-uncensored",
+    "Claude Opus 5 5 Uncensored",
+    "Anthropic",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srvtu",
+    "Claude Opus 5 5 Uncensored \u2014 uncensored / unfiltered inference model by Anthropic routed via ProRouter unified API."
+  ],
+  [
+    "claude-opus-5.5-uncensored",
+    "Claude Opus 5.5 Uncensored",
+    "Anthropic",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srvtu",
+    "Claude Opus 5.5 Uncensored \u2014 uncensored / unfiltered inference model by Anthropic routed via ProRouter unified API."
+  ],
+  [
+    "claude-sonnet-4-6",
+    "Claude Sonnet 4 6",
+    "Anthropic",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srvt",
+    "Claude Sonnet 4 6 by Anthropic routed via ProRouter unified API."
+  ],
+  [
+    "claude-sonnet-4-6-uncensored",
+    "Claude Sonnet 4 6 Uncensored",
+    "Anthropic",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srvtu",
+    "Claude Sonnet 4 6 Uncensored \u2014 uncensored / unfiltered inference model by Anthropic routed via ProRouter unified API."
+  ],
+  [
+    "claude-sonnet-4.6",
+    "Claude Sonnet 4.6",
+    "Anthropic",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srvt",
+    "Claude Sonnet 4.6 by Anthropic routed via ProRouter unified API."
+  ],
+  [
+    "claude-sonnet-4.6-uncensored",
+    "Claude Sonnet 4.6 Uncensored",
+    "Anthropic",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srvtu",
+    "Claude Sonnet 4.6 Uncensored \u2014 uncensored / unfiltered inference model by Anthropic routed via ProRouter unified API."
+  ],
+  [
+    "claude-sonnet-5",
+    "Claude Sonnet 5",
+    "Anthropic",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srvt",
+    "Claude Sonnet 5 by Anthropic routed via ProRouter unified API."
+  ],
+  [
+    "claude-sonnet-5-5",
+    "Claude Sonnet 5 5",
+    "Anthropic",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srvt",
+    "Claude Sonnet 5 5 by Anthropic routed via ProRouter unified API."
+  ],
+  [
+    "claude-sonnet-5-5-uncensored",
+    "Claude Sonnet 5 5 Uncensored",
+    "Anthropic",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srvtu",
+    "Claude Sonnet 5 5 Uncensored \u2014 uncensored / unfiltered inference model by Anthropic routed via ProRouter unified API."
+  ],
+  [
+    "codestral-2508",
+    "Codestral 2508",
+    "Mistral",
+    262144,
+    65536,
+    2400,
+    7200,
+    "stc",
+    "Codestral 2508 by Mistral routed via ProRouter unified API."
+  ],
+  [
+    "codex-auto-review",
+    "Codex Auto Review",
+    "OpenAI",
+    262144,
+    65536,
+    2400,
+    7200,
+    "stc",
+    "Codex Auto Review by OpenAI routed via ProRouter unified API."
+  ],
+  [
+    "command-a",
+    "Command A",
+    "Cohere",
+    262144,
+    65536,
+    2400,
+    7200,
+    "st",
+    "Command A by Cohere routed via ProRouter unified API."
+  ],
+  [
+    "command-r-08-2024",
+    "Command R 08 2024",
+    "Cohere",
+    262144,
+    65536,
+    2400,
+    7200,
+    "st",
+    "Command R 08 2024 by Cohere routed via ProRouter unified API."
+  ],
+  [
+    "command-r-plus-08-2024",
+    "Command R Plus 08 2024",
+    "Cohere",
+    262144,
+    65536,
+    2400,
+    7200,
+    "st",
+    "Command R Plus 08 2024 by Cohere routed via ProRouter unified API."
+  ],
+  [
+    "cyber-frontier",
+    "Cyber Frontier",
+    "Open Weights",
+    262144,
+    65536,
+    2400,
+    7200,
+    "st",
+    "Cyber Frontier by Open Weights routed via ProRouter unified API."
+  ],
+  [
+    "cydonia-24b-v4.1",
+    "Cydonia 24B V4.1",
+    "Mistral",
+    262144,
+    65536,
+    2400,
+    7200,
+    "st",
+    "Cydonia 24B V4.1 by Mistral routed via ProRouter unified API."
+  ],
+  [
+    "deepseek-flash",
+    "Deepseek Flash",
+    "DeepSeek",
+    262144,
+    65536,
+    2400,
+    7200,
+    "st",
+    "Deepseek Flash by DeepSeek routed via ProRouter unified API."
+  ],
+  [
+    "deepseek-flash-uncensored",
+    "Deepseek Flash Uncensored",
+    "DeepSeek",
+    262144,
+    65536,
+    2400,
+    7200,
+    "stu",
+    "Deepseek Flash Uncensored \u2014 uncensored / unfiltered inference model by DeepSeek routed via ProRouter unified API."
+  ],
+  [
+    "deepseek-r1-0528",
+    "Deepseek R1 0528",
+    "DeepSeek",
+    262144,
+    65536,
+    2400,
+    7200,
+    "srt",
+    "Deepseek R1 0528 by DeepSeek routed via ProRouter unified API."
+  ],
+  [
+    "deepseek-r1-distill-qwen-32b-abliterated",
+    "Deepseek R1 Distill Qwen 32B Abliterated",
+    "DeepSeek",
+    262144,
+    65536,
+    2400,
+    7200,
+    "srtu",
+    "Deepseek R1 Distill Qwen 32B Abliterated \u2014 uncensored / unfiltered inference model by DeepSeek routed via ProRouter unified API."
+  ],
+  [
+    "deepseek-r1t2-chimera",
+    "Deepseek R1t2 Chimera",
+    "DeepSeek",
+    262144,
+    65536,
+    2400,
+    7200,
+    "srt",
+    "Deepseek R1t2 Chimera by DeepSeek routed via ProRouter unified API."
+  ],
+  [
+    "deepseek-v3",
+    "Deepseek V3",
+    "DeepSeek",
+    262144,
+    65536,
+    2400,
+    7200,
+    "st",
+    "Deepseek V3 by DeepSeek routed via ProRouter unified API."
+  ],
+  [
+    "deepseek-v3-uncensored",
+    "Deepseek V3 Uncensored",
+    "DeepSeek",
+    262144,
+    65536,
+    2400,
+    7200,
+    "stu",
+    "Deepseek V3 Uncensored \u2014 uncensored / unfiltered inference model by DeepSeek routed via ProRouter unified API."
+  ],
+  [
+    "deepseek-v3.1",
+    "Deepseek V3.1",
+    "DeepSeek",
+    262144,
+    65536,
+    2400,
+    7200,
+    "st",
+    "Deepseek V3.1 by DeepSeek routed via ProRouter unified API."
+  ],
+  [
+    "deepseek-v3.1-uncensored",
+    "Deepseek V3.1 Uncensored",
+    "DeepSeek",
+    262144,
+    65536,
+    2400,
+    7200,
+    "stu",
+    "Deepseek V3.1 Uncensored \u2014 uncensored / unfiltered inference model by DeepSeek routed via ProRouter unified API."
+  ],
+  [
+    "deepseek-v3.2",
+    "Deepseek V3.2",
+    "DeepSeek",
+    262144,
+    65536,
+    2400,
+    7200,
+    "st",
+    "Deepseek V3.2 by DeepSeek routed via ProRouter unified API."
+  ],
+  [
+    "deepseek-v3.2-uncensored",
+    "Deepseek V3.2 Uncensored",
+    "DeepSeek",
+    262144,
+    65536,
+    2400,
+    7200,
+    "stu",
+    "Deepseek V3.2 Uncensored \u2014 uncensored / unfiltered inference model by DeepSeek routed via ProRouter unified API."
+  ],
+  [
+    "deepseek-v4-flash",
+    "Deepseek V4 Flash",
+    "DeepSeek",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srt",
+    "Deepseek V4 Flash by DeepSeek routed via ProRouter unified API."
+  ],
+  [
+    "deepseek-v4-flash-0731",
+    "Deepseek V4 Flash 0731",
+    "DeepSeek",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srt",
+    "Deepseek V4 Flash 0731 by DeepSeek routed via ProRouter unified API."
+  ],
+  [
+    "deepseek-v4-flash-0731-uncensored",
+    "Deepseek V4 Flash 0731 Uncensored",
+    "DeepSeek",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srtu",
+    "Deepseek V4 Flash 0731 Uncensored \u2014 uncensored / unfiltered inference model by DeepSeek routed via ProRouter unified API."
+  ],
+  [
+    "deepseek-v4-flash-vision-exp",
+    "Deepseek V4 Flash Vision Exp",
+    "DeepSeek",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srvt",
+    "Deepseek V4 Flash Vision Exp by DeepSeek routed via ProRouter unified API."
+  ],
+  [
+    "deepseek-v4-pro",
+    "Deepseek V4 Pro",
+    "DeepSeek",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srt",
+    "Deepseek V4 Pro by DeepSeek routed via ProRouter unified API."
+  ],
+  [
+    "deepseek-v4-pro-0813",
+    "Deepseek V4 Pro 0813",
+    "DeepSeek",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srt",
+    "Deepseek V4 Pro 0813 by DeepSeek routed via ProRouter unified API."
+  ],
+  [
+    "deepseek-v4-pro-0813-uncensored",
+    "Deepseek V4 Pro 0813 Uncensored",
+    "DeepSeek",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srtu",
+    "Deepseek V4 Pro 0813 Uncensored \u2014 uncensored / unfiltered inference model by DeepSeek routed via ProRouter unified API."
+  ],
+  [
+    "deepseek-v4-pro-abliterated",
+    "Deepseek V4 Pro Abliterated",
+    "DeepSeek",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srtu",
+    "Deepseek V4 Pro Abliterated \u2014 uncensored / unfiltered inference model by DeepSeek routed via ProRouter unified API."
+  ],
+  [
+    "deepseek-v4-pro-uncensored",
+    "Deepseek V4 Pro Uncensored",
+    "DeepSeek",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srtu",
+    "Deepseek V4 Pro Uncensored \u2014 uncensored / unfiltered inference model by DeepSeek routed via ProRouter unified API."
+  ],
+  [
+    "deepseek-v4.1-flash",
+    "Deepseek V4.1 Flash",
+    "DeepSeek",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srt",
+    "Deepseek V4.1 Flash by DeepSeek routed via ProRouter unified API."
+  ],
+  [
+    "deepseek-v4.1-flash-0910-uncensored",
+    "Deepseek V4.1 Flash 0910 Uncensored",
+    "DeepSeek",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srtu",
+    "Deepseek V4.1 Flash 0910 Uncensored \u2014 uncensored / unfiltered inference model by DeepSeek routed via ProRouter unified API."
+  ],
+  [
+    "deepseek-v4.1-flash-0910-uncensored-thinking",
+    "Deepseek V4.1 Flash 0910 Uncensored Thinking",
+    "DeepSeek",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srtu",
+    "Deepseek V4.1 Flash 0910 Uncensored Thinking \u2014 uncensored / unfiltered inference model by DeepSeek routed via ProRouter unified API."
+  ],
+  [
+    "deepseek-v4.1-flash-1017",
+    "Deepseek V4.1 Flash 1017",
+    "DeepSeek",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srt",
+    "Deepseek V4.1 Flash 1017 by DeepSeek routed via ProRouter unified API."
+  ],
+  [
+    "deepseek-v4.1-flash-1017-abliterated",
+    "Deepseek V4.1 Flash 1017 Abliterated",
+    "DeepSeek",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srtu",
+    "Deepseek V4.1 Flash 1017 Abliterated \u2014 uncensored / unfiltered inference model by DeepSeek routed via ProRouter unified API."
+  ],
+  [
+    "deepseek-v4.1-flash-1017-abliterated-fast",
+    "Deepseek V4.1 Flash 1017 Abliterated Fast",
+    "DeepSeek",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srtu",
+    "Deepseek V4.1 Flash 1017 Abliterated Fast \u2014 uncensored / unfiltered inference model by DeepSeek routed via ProRouter unified API."
+  ],
+  [
+    "deepseek-v4.1-flash-1017-abliterated-fast-uncensored",
+    "Deepseek V4.1 Flash 1017 Abliterated Fast Uncensored",
+    "DeepSeek",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srtu",
+    "Deepseek V4.1 Flash 1017 Abliterated Fast Uncensored \u2014 uncensored / unfiltered inference model by DeepSeek routed via ProRouter unified API."
+  ],
+  [
+    "deepseek-v4.1-flash-1017-heretic-uncensored",
+    "Deepseek V4.1 Flash 1017 Heretic Uncensored",
+    "DeepSeek",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srtu",
+    "Deepseek V4.1 Flash 1017 Heretic Uncensored \u2014 uncensored / unfiltered inference model by DeepSeek routed via ProRouter unified API."
+  ],
+  [
+    "deepseek-v4.1-flash-1017-heretic-uncensored-thinking",
+    "Deepseek V4.1 Flash 1017 Heretic Uncensored Thinking",
+    "DeepSeek",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srtu",
+    "Deepseek V4.1 Flash 1017 Heretic Uncensored Thinking \u2014 uncensored / unfiltered inference model by DeepSeek routed via ProRouter unified API."
+  ],
+  [
+    "deepseek-v4.1-flash-1017-heretic-uncensored-thinking-uncensored",
+    "Deepseek V4.1 Flash 1017 Heretic Uncensored Thinking Uncensored",
+    "DeepSeek",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srtu",
+    "Deepseek V4.1 Flash 1017 Heretic Uncensored Thinking Uncensored \u2014 uncensored / unfiltered inference model by DeepSeek routed via ProRouter unified API."
+  ],
+  [
+    "deepseek-v4.1-flash-1017-uncensored",
+    "Deepseek V4.1 Flash 1017 Uncensored",
+    "DeepSeek",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srtu",
+    "Deepseek V4.1 Flash 1017 Uncensored \u2014 uncensored / unfiltered inference model by DeepSeek routed via ProRouter unified API."
+  ],
+  [
+    "deepseek-v4.1-flash-1017-uncensored-fast",
+    "Deepseek V4.1 Flash 1017 Uncensored Fast",
+    "DeepSeek",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srtu",
+    "Deepseek V4.1 Flash 1017 Uncensored Fast \u2014 uncensored / unfiltered inference model by DeepSeek routed via ProRouter unified API."
+  ],
+  [
+    "deepseek-v4.1-flash-1017-uncensored-thinking",
+    "Deepseek V4.1 Flash 1017 Uncensored Thinking",
+    "DeepSeek",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srtu",
+    "Deepseek V4.1 Flash 1017 Uncensored Thinking \u2014 uncensored / unfiltered inference model by DeepSeek routed via ProRouter unified API."
+  ],
+  [
+    "deepseek-v4.1-flash-1214",
+    "Deepseek V4.1 Flash 1214",
+    "DeepSeek",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srt",
+    "Deepseek V4.1 Flash 1214 by DeepSeek routed via ProRouter unified API."
+  ],
+  [
+    "deepseek-v4.1-flash-1214-abl",
+    "Deepseek V4.1 Flash 1214 Abl",
+    "DeepSeek",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srt",
+    "Deepseek V4.1 Flash 1214 Abl by DeepSeek routed via ProRouter unified API."
+  ],
+  [
+    "deepseek-v4.1-flash-1214-abliterated",
+    "Deepseek V4.1 Flash 1214 Abliterated",
+    "DeepSeek",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srtu",
+    "Deepseek V4.1 Flash 1214 Abliterated \u2014 uncensored / unfiltered inference model by DeepSeek routed via ProRouter unified API."
+  ],
+  [
+    "deepseek-v4.1-flash-1214-abliterated:thinking",
+    "Deepseek V4.1 Flash 1214 Abliterated:thinking",
+    "DeepSeek",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srtu",
+    "Deepseek V4.1 Flash 1214 Abliterated:thinking \u2014 uncensored / unfiltered inference model by DeepSeek routed via ProRouter unified API."
+  ],
+  [
+    "deepseek-v4.1-flash-1214-uncensored",
+    "Deepseek V4.1 Flash 1214 Uncensored",
+    "DeepSeek",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srtu",
+    "Deepseek V4.1 Flash 1214 Uncensored \u2014 uncensored / unfiltered inference model by DeepSeek routed via ProRouter unified API."
+  ],
+  [
+    "deepseek-v4.1-flash-1214-uncensored-thinking",
+    "Deepseek V4.1 Flash 1214 Uncensored Thinking",
+    "DeepSeek",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srtu",
+    "Deepseek V4.1 Flash 1214 Uncensored Thinking \u2014 uncensored / unfiltered inference model by DeepSeek routed via ProRouter unified API."
+  ],
+  [
+    "deepseek-v4.1-flash-abliterated",
+    "Deepseek V4.1 Flash Abliterated",
+    "DeepSeek",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srtu",
+    "Deepseek V4.1 Flash Abliterated \u2014 uncensored / unfiltered inference model by DeepSeek routed via ProRouter unified API."
+  ],
+  [
+    "deepseek-v4.1-flash-abliterated-fast",
+    "Deepseek V4.1 Flash Abliterated Fast",
+    "DeepSeek",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srtu",
+    "Deepseek V4.1 Flash Abliterated Fast \u2014 uncensored / unfiltered inference model by DeepSeek routed via ProRouter unified API."
+  ],
+  [
+    "deepseek-v4.1-flash-uncensored",
+    "Deepseek V4.1 Flash Uncensored",
+    "DeepSeek",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srtu",
+    "Deepseek V4.1 Flash Uncensored \u2014 uncensored / unfiltered inference model by DeepSeek routed via ProRouter unified API."
+  ],
+  [
+    "deepseek-v4.1-flash-uncensored-thinking",
+    "Deepseek V4.1 Flash Uncensored Thinking",
+    "DeepSeek",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srtu",
+    "Deepseek V4.1 Flash Uncensored Thinking \u2014 uncensored / unfiltered inference model by DeepSeek routed via ProRouter unified API."
+  ],
+  [
+    "doubao-seed-2.0-code",
+    "Doubao Seed 2.0 Code",
+    "ByteDance",
+    262144,
+    65536,
+    2400,
+    7200,
+    "stc",
+    "Doubao Seed 2.0 Code by ByteDance routed via ProRouter unified API."
+  ],
+  [
+    "doubao-seed-2.0-lite",
+    "Doubao Seed 2.0 Lite",
+    "ByteDance",
+    262144,
+    65536,
+    2400,
+    7200,
+    "st",
+    "Doubao Seed 2.0 Lite by ByteDance routed via ProRouter unified API."
+  ],
+  [
+    "doubao-seed-2.0-pro",
+    "Doubao Seed 2.0 Pro",
+    "ByteDance",
+    262144,
+    65536,
+    2400,
+    7200,
+    "st",
+    "Doubao Seed 2.0 Pro by ByteDance routed via ProRouter unified API."
+  ],
+  [
+    "doubao-seed-2.1-turbo",
+    "Doubao Seed 2.1 Turbo",
+    "ByteDance",
+    262144,
+    65536,
+    2400,
+    7200,
+    "st",
+    "Doubao Seed 2.1 Turbo by ByteDance routed via ProRouter unified API."
+  ],
+  [
+    "ember-1",
+    "Ember 1",
+    "Independent",
+    262144,
+    65536,
+    2400,
+    7200,
+    "st",
+    "Ember 1 by Independent routed via ProRouter unified API."
+  ],
+  [
+    "ergo-1.0",
+    "Ergo 1.0",
+    "Amazon",
+    262144,
+    65536,
+    2400,
+    7200,
+    "st",
+    "Ergo 1.0 by Amazon routed via ProRouter unified API."
+  ],
+  [
+    "ergo-uncensored",
+    "Ergo Uncensored",
+    "Amazon",
+    262144,
+    65536,
+    2400,
+    7200,
+    "stu",
+    "Ergo Uncensored \u2014 uncensored / unfiltered inference model by Amazon routed via ProRouter unified API."
+  ],
+  [
+    "ernie-5.5-flash-preview",
+    "Ernie 5.5 Flash Preview",
+    "Baidu",
+    262144,
+    65536,
+    2400,
+    7200,
+    "st",
+    "Ernie 5.5 Flash Preview by Baidu routed via ProRouter unified API."
+  ],
+  [
+    "gemini-2.5-flash",
+    "Gemini 2.5 Flash",
+    "Google",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srvt",
+    "Gemini 2.5 Flash by Google routed via ProRouter unified API."
+  ],
+  [
+    "gemini-2.5-flash-lite",
+    "Gemini 2.5 Flash Lite",
+    "Google",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srvt",
+    "Gemini 2.5 Flash Lite by Google routed via ProRouter unified API."
+  ],
+  [
+    "gemini-2.5-flash-uncensored",
+    "Gemini 2.5 Flash Uncensored",
+    "Google",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srvtu",
+    "Gemini 2.5 Flash Uncensored \u2014 uncensored / unfiltered inference model by Google routed via ProRouter unified API."
+  ],
+  [
+    "gemini-2.5-pro",
+    "Gemini 2.5 Pro",
+    "Google",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srvt",
+    "Gemini 2.5 Pro by Google routed via ProRouter unified API."
+  ],
+  [
+    "gemini-3-flash-preview",
+    "Gemini 3 Flash Preview",
+    "Google",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srvt",
+    "Gemini 3 Flash Preview by Google routed via ProRouter unified API."
+  ],
+  [
+    "gemini-3.1-flash-lite",
+    "Gemini 3.1 Flash Lite",
+    "Google",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srvt",
+    "Gemini 3.1 Flash Lite by Google routed via ProRouter unified API."
+  ],
+  [
+    "gemini-3.1-flash-lite-preview",
+    "Gemini 3.1 Flash Lite Preview",
+    "Google",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srvt",
+    "Gemini 3.1 Flash Lite Preview by Google routed via ProRouter unified API."
+  ],
+  [
+    "gemini-3.1-pro",
+    "Gemini 3.1 Pro",
+    "Google",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srvt",
+    "Gemini 3.1 Pro by Google routed via ProRouter unified API."
+  ],
+  [
+    "gemini-3.1-pro-preview",
+    "Gemini 3.1 Pro Preview",
+    "Google",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srvt",
+    "Gemini 3.1 Pro Preview by Google routed via ProRouter unified API."
+  ],
+  [
+    "gemini-3.1-pro-preview-customtools",
+    "Gemini 3.1 Pro Preview Customtools",
+    "Google",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srvt",
+    "Gemini 3.1 Pro Preview Customtools by Google routed via ProRouter unified API."
+  ],
+  [
+    "gemini-3.1-pro-uncensored",
+    "Gemini 3.1 Pro Uncensored",
+    "Google",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srvtu",
+    "Gemini 3.1 Pro Uncensored \u2014 uncensored / unfiltered inference model by Google routed via ProRouter unified API."
+  ],
+  [
+    "gemini-3.5-flash",
+    "Gemini 3.5 Flash",
+    "Google",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srvt",
+    "Gemini 3.5 Flash by Google routed via ProRouter unified API."
+  ],
+  [
+    "gemini-3.5-flash-lite",
+    "Gemini 3.5 Flash Lite",
+    "Google",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srvt",
+    "Gemini 3.5 Flash Lite by Google routed via ProRouter unified API."
+  ],
+  [
+    "gemini-3.6-flash",
+    "Gemini 3.6 Flash",
+    "Google",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srvt",
+    "Gemini 3.6 Flash by Google routed via ProRouter unified API."
+  ],
+  [
+    "gemini-3.6-flash-uncensored",
+    "Gemini 3.6 Flash Uncensored",
+    "Google",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srvtu",
+    "Gemini 3.6 Flash Uncensored \u2014 uncensored / unfiltered inference model by Google routed via ProRouter unified API."
+  ],
+  [
+    "gemini-3.7-flash-uncensored",
+    "Gemini 3.7 Flash Uncensored",
+    "Google",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srvtu",
+    "Gemini 3.7 Flash Uncensored \u2014 uncensored / unfiltered inference model by Google routed via ProRouter unified API."
+  ],
+  [
+    "gemini-3.8-flash",
+    "Gemini 3.8 Flash",
+    "Google",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srvt",
+    "Gemini 3.8 Flash by Google routed via ProRouter unified API."
+  ],
+  [
+    "gemini-3.8-flash-uncensored",
+    "Gemini 3.8 Flash Uncensored",
+    "Google",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srvtu",
+    "Gemini 3.8 Flash Uncensored \u2014 uncensored / unfiltered inference model by Google routed via ProRouter unified API."
+  ],
+  [
+    "gemini-4-argon",
+    "Gemini 4 Argon",
+    "Google",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srvt",
+    "Gemini 4 Argon by Google routed via ProRouter unified API."
+  ],
+  [
+    "gemini-4-argon-uncensored",
+    "Gemini 4 Argon Uncensored",
+    "Google",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srvtu",
+    "Gemini 4 Argon Uncensored \u2014 uncensored / unfiltered inference model by Google routed via ProRouter unified API."
+  ],
+  [
+    "gemini-4-carbon",
+    "Gemini 4 Carbon",
+    "Google",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srvt",
+    "Gemini 4 Carbon by Google routed via ProRouter unified API."
+  ],
+  [
+    "gemini-4-carbon-uncensored",
+    "Gemini 4 Carbon Uncensored",
+    "Google",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srvtu",
+    "Gemini 4 Carbon Uncensored \u2014 uncensored / unfiltered inference model by Google routed via ProRouter unified API."
+  ],
+  [
+    "gemini-4-hydrogen",
+    "Gemini 4 Hydrogen",
+    "Google",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srvt",
+    "Gemini 4 Hydrogen by Google routed via ProRouter unified API."
+  ],
+  [
+    "gemini-4-hydrogen-uncensored",
+    "Gemini 4 Hydrogen Uncensored",
+    "Google",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srvtu",
+    "Gemini 4 Hydrogen Uncensored \u2014 uncensored / unfiltered inference model by Google routed via ProRouter unified API."
+  ],
+  [
+    "gemini-4-neon",
+    "Gemini 4 Neon",
+    "Google",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srvt",
+    "Gemini 4 Neon by Google routed via ProRouter unified API."
+  ],
+  [
+    "gemini-flash-latest",
+    "Gemini Flash Latest",
+    "Google",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srvt",
+    "Gemini Flash Latest by Google routed via ProRouter unified API."
+  ],
+  [
+    "gemini-flash-lite-latest",
+    "Gemini Flash Lite Latest",
+    "Google",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srvt",
+    "Gemini Flash Lite Latest by Google routed via ProRouter unified API."
+  ],
+  [
+    "gemini-pro-latest",
+    "Gemini Pro Latest",
+    "Google",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srvt",
+    "Gemini Pro Latest by Google routed via ProRouter unified API."
+  ],
+  [
+    "gemma-3-27b-it",
+    "Gemma 3 27B IT",
+    "Google",
+    262144,
+    65536,
+    2400,
+    7200,
+    "st",
+    "Gemma 3 27B IT by Google routed via ProRouter unified API."
+  ],
+  [
+    "gemma-3-27b-it-uncensored",
+    "Gemma 3 27B IT Uncensored",
+    "Google",
+    262144,
+    65536,
+    2400,
+    7200,
+    "stu",
+    "Gemma 3 27B IT Uncensored \u2014 uncensored / unfiltered inference model by Google routed via ProRouter unified API."
+  ],
+  [
+    "gemma-31b-heretic-uncensored",
+    "Gemma 31B Heretic Uncensored",
+    "Google",
+    262144,
+    65536,
+    2400,
+    7200,
+    "stu",
+    "Gemma 31B Heretic Uncensored \u2014 uncensored / unfiltered inference model by Google routed via ProRouter unified API."
+  ],
+  [
+    "gemma-4-26b-a4b-chimerax",
+    "Gemma 4 26B A4B Chimerax",
+    "Google",
+    262144,
+    65536,
+    2400,
+    7200,
+    "s",
+    "Gemma 4 26B A4B Chimerax by Google routed via ProRouter unified API."
+  ],
+  [
+    "gemma-4-26b-a4b-chimerax-heretic",
+    "Gemma 4 26B A4B Chimerax Heretic",
+    "Google",
+    262144,
+    65536,
+    2400,
+    7200,
+    "stu",
+    "Gemma 4 26B A4B Chimerax Heretic \u2014 uncensored / unfiltered inference model by Google routed via ProRouter unified API."
+  ],
+  [
+    "gemma-4-26b-a4b-chimerax-heretic-uncensored",
+    "Gemma 4 26B A4B Chimerax Heretic Uncensored",
+    "Google",
+    262144,
+    65536,
+    2400,
+    7200,
+    "stu",
+    "Gemma 4 26B A4B Chimerax Heretic Uncensored \u2014 uncensored / unfiltered inference model by Google routed via ProRouter unified API."
+  ],
+  [
+    "gemma-4-26b-a4b-chimerax-uncensored",
+    "Gemma 4 26B A4B Chimerax Uncensored",
+    "Google",
+    262144,
+    65536,
+    2400,
+    7200,
+    "su",
+    "Gemma 4 26B A4B Chimerax Uncensored \u2014 uncensored / unfiltered inference model by Google routed via ProRouter unified API."
+  ],
+  [
+    "gemma-4-26b-a4b-darksoul",
+    "Gemma 4 26B A4B Darksoul",
+    "Google",
+    262144,
+    65536,
+    2400,
+    7200,
+    "su",
+    "Gemma 4 26B A4B Darksoul \u2014 uncensored / unfiltered inference model by Google routed via ProRouter unified API."
+  ],
+  [
+    "gemma-4-26b-a4b-darksoul-uncensored",
+    "Gemma 4 26B A4B Darksoul Uncensored",
+    "Google",
+    262144,
+    65536,
+    2400,
+    7200,
+    "su",
+    "Gemma 4 26B A4B Darksoul Uncensored \u2014 uncensored / unfiltered inference model by Google routed via ProRouter unified API."
+  ],
+  [
+    "gemma-4-26b-a4b-it",
+    "Gemma 4 26B A4B IT",
+    "Google",
+    262144,
+    65536,
+    2400,
+    7200,
+    "st",
+    "Gemma 4 26B A4B IT by Google routed via ProRouter unified API."
+  ],
+  [
+    "gemma-4-26b-a4b-it-chimerax",
+    "Gemma 4 26B A4B IT Chimerax",
+    "Google",
+    262144,
+    65536,
+    2400,
+    7200,
+    "s",
+    "Gemma 4 26B A4B IT Chimerax by Google routed via ProRouter unified API."
+  ],
+  [
+    "gemma-4-26b-a4b-it-chimerax-uncensored",
+    "Gemma 4 26B A4B IT Chimerax Uncensored",
+    "Google",
+    262144,
+    65536,
+    2400,
+    7200,
+    "su",
+    "Gemma 4 26B A4B IT Chimerax Uncensored \u2014 uncensored / unfiltered inference model by Google routed via ProRouter unified API."
+  ],
+  [
+    "gemma-4-26b-a4b-it-darksoul",
+    "Gemma 4 26B A4B IT Darksoul",
+    "Google",
+    262144,
+    65536,
+    2400,
+    7200,
+    "su",
+    "Gemma 4 26B A4B IT Darksoul \u2014 uncensored / unfiltered inference model by Google routed via ProRouter unified API."
+  ],
+  [
+    "gemma-4-26b-a4b-it-darksoul-uncensored",
+    "Gemma 4 26B A4B IT Darksoul Uncensored",
+    "Google",
+    262144,
+    65536,
+    2400,
+    7200,
+    "su",
+    "Gemma 4 26B A4B IT Darksoul Uncensored \u2014 uncensored / unfiltered inference model by Google routed via ProRouter unified API."
+  ],
+  [
+    "gemma-4-26b-a4b-it-luminous",
+    "Gemma 4 26B A4B IT Luminous",
+    "Google",
+    262144,
+    65536,
+    2400,
+    7200,
+    "s",
+    "Gemma 4 26B A4B IT Luminous by Google routed via ProRouter unified API."
+  ],
+  [
+    "gemma-4-26b-a4b-it-luminous-uncensored",
+    "Gemma 4 26B A4B IT Luminous Uncensored",
+    "Google",
+    262144,
+    65536,
+    2400,
+    7200,
+    "su",
+    "Gemma 4 26B A4B IT Luminous Uncensored \u2014 uncensored / unfiltered inference model by Google routed via ProRouter unified API."
+  ],
+  [
+    "gemma-4-26b-a4b-it-meromero",
+    "Gemma 4 26B A4B IT Meromero",
+    "Google",
+    262144,
+    65536,
+    2400,
+    7200,
+    "s",
+    "Gemma 4 26B A4B IT Meromero by Google routed via ProRouter unified API."
+  ],
+  [
+    "gemma-4-26b-a4b-it-meromero-uncensored",
+    "Gemma 4 26B A4B IT Meromero Uncensored",
+    "Google",
+    262144,
+    65536,
+    2400,
+    7200,
+    "su",
+    "Gemma 4 26B A4B IT Meromero Uncensored \u2014 uncensored / unfiltered inference model by Google routed via ProRouter unified API."
+  ],
+  [
+    "gemma-4-26b-a4b-it-moonlight",
+    "Gemma 4 26B A4B IT Moonlight",
+    "Google",
+    262144,
+    65536,
+    2400,
+    7200,
+    "s",
+    "Gemma 4 26B A4B IT Moonlight by Google routed via ProRouter unified API."
+  ],
+  [
+    "gemma-4-26b-a4b-it-moonlight-uncensored",
+    "Gemma 4 26B A4B IT Moonlight Uncensored",
+    "Google",
+    262144,
+    65536,
+    2400,
+    7200,
+    "su",
+    "Gemma 4 26B A4B IT Moonlight Uncensored \u2014 uncensored / unfiltered inference model by Google routed via ProRouter unified API."
+  ],
+  [
+    "gemma-4-26b-a4b-it-musica",
+    "Gemma 4 26B A4B IT Musica",
+    "Google",
+    262144,
+    65536,
+    2400,
+    7200,
+    "s",
+    "Gemma 4 26B A4B IT Musica by Google routed via ProRouter unified API."
+  ],
+  [
+    "gemma-4-26b-a4b-it-musica-uncensored",
+    "Gemma 4 26B A4B IT Musica Uncensored",
+    "Google",
+    262144,
+    65536,
+    2400,
+    7200,
+    "su",
+    "Gemma 4 26B A4B IT Musica Uncensored \u2014 uncensored / unfiltered inference model by Google routed via ProRouter unified API."
+  ],
+  [
+    "gemma-4-26b-a4b-it-opusdistill",
+    "Gemma 4 26B A4B IT Opusdistill",
+    "Google",
+    262144,
+    65536,
+    2400,
+    7200,
+    "sr",
+    "Gemma 4 26B A4B IT Opusdistill by Google routed via ProRouter unified API."
+  ],
+  [
+    "gemma-4-26b-a4b-it-opusdistill-uncensored",
+    "Gemma 4 26B A4B IT Opusdistill Uncensored",
+    "Google",
+    262144,
+    65536,
+    2400,
+    7200,
+    "sru",
+    "Gemma 4 26B A4B IT Opusdistill Uncensored \u2014 uncensored / unfiltered inference model by Google routed via ProRouter unified API."
+  ],
+  [
+    "gemma-4-26b-a4b-it-shadowsiren",
+    "Gemma 4 26B A4B IT Shadowsiren",
+    "Google",
+    262144,
+    65536,
+    2400,
+    7200,
+    "s",
+    "Gemma 4 26B A4B IT Shadowsiren by Google routed via ProRouter unified API."
+  ],
+  [
+    "gemma-4-26b-a4b-it-shadowsiren-uncensored",
+    "Gemma 4 26B A4B IT Shadowsiren Uncensored",
+    "Google",
+    262144,
+    65536,
+    2400,
+    7200,
+    "su",
+    "Gemma 4 26B A4B IT Shadowsiren Uncensored \u2014 uncensored / unfiltered inference model by Google routed via ProRouter unified API."
+  ],
+  [
+    "gemma-4-26b-a4b-it-uncensored",
+    "Gemma 4 26B A4B IT Uncensored",
+    "Google",
+    262144,
+    65536,
+    2400,
+    7200,
+    "stu",
+    "Gemma 4 26B A4B IT Uncensored \u2014 uncensored / unfiltered inference model by Google routed via ProRouter unified API."
+  ],
+  [
+    "gemma-4-26b-a4b-luminous-mirror",
+    "Gemma 4 26B A4B Luminous Mirror",
+    "Google",
+    262144,
+    65536,
+    2400,
+    7200,
+    "s",
+    "Gemma 4 26B A4B Luminous Mirror by Google routed via ProRouter unified API."
+  ],
+  [
+    "gemma-4-26b-a4b-luminous-mirror-uncensored",
+    "Gemma 4 26B A4B Luminous Mirror Uncensored",
+    "Google",
+    262144,
+    65536,
+    2400,
+    7200,
+    "su",
+    "Gemma 4 26B A4B Luminous Mirror Uncensored \u2014 uncensored / unfiltered inference model by Google routed via ProRouter unified API."
+  ],
+  [
+    "gemma-4-26b-a4b-meromero",
+    "Gemma 4 26B A4B Meromero",
+    "Google",
+    262144,
+    65536,
+    2400,
+    7200,
+    "s",
+    "Gemma 4 26B A4B Meromero by Google routed via ProRouter unified API."
+  ],
+  [
+    "gemma-4-26b-a4b-meromero-uncensored",
+    "Gemma 4 26B A4B Meromero Uncensored",
+    "Google",
+    262144,
+    65536,
+    2400,
+    7200,
+    "su",
+    "Gemma 4 26B A4B Meromero Uncensored \u2014 uncensored / unfiltered inference model by Google routed via ProRouter unified API."
+  ],
+  [
+    "gemma-4-26b-a4b-moonlight-dusk",
+    "Gemma 4 26B A4B Moonlight Dusk",
+    "Google",
+    262144,
+    65536,
+    2400,
+    7200,
+    "s",
+    "Gemma 4 26B A4B Moonlight Dusk by Google routed via ProRouter unified API."
+  ],
+  [
+    "gemma-4-26b-a4b-moonlight-dusk-uncensored",
+    "Gemma 4 26B A4B Moonlight Dusk Uncensored",
+    "Google",
+    262144,
+    65536,
+    2400,
+    7200,
+    "su",
+    "Gemma 4 26B A4B Moonlight Dusk Uncensored \u2014 uncensored / unfiltered inference model by Google routed via ProRouter unified API."
+  ],
+  [
+    "gemma-4-26b-a4b-musica",
+    "Gemma 4 26B A4B Musica",
+    "Google",
+    262144,
+    65536,
+    2400,
+    7200,
+    "s",
+    "Gemma 4 26B A4B Musica by Google routed via ProRouter unified API."
+  ],
+  [
+    "gemma-4-26b-a4b-musica-uncensored",
+    "Gemma 4 26B A4B Musica Uncensored",
+    "Google",
+    262144,
+    65536,
+    2400,
+    7200,
+    "su",
+    "Gemma 4 26B A4B Musica Uncensored \u2014 uncensored / unfiltered inference model by Google routed via ProRouter unified API."
+  ],
+  [
+    "gemma-4-26b-a4b-opus-distill",
+    "Gemma 4 26B A4B Opus Distill",
+    "Google",
+    262144,
+    65536,
+    2400,
+    7200,
+    "sr",
+    "Gemma 4 26B A4B Opus Distill by Google routed via ProRouter unified API."
+  ],
+  [
+    "gemma-4-26b-a4b-opus-distill-uncensored",
+    "Gemma 4 26B A4B Opus Distill Uncensored",
+    "Google",
+    262144,
+    65536,
+    2400,
+    7200,
+    "sru",
+    "Gemma 4 26B A4B Opus Distill Uncensored \u2014 uncensored / unfiltered inference model by Google routed via ProRouter unified API."
+  ],
+  [
+    "gemma-4-26b-a4b-shadow-siren-uncensored",
+    "Gemma 4 26B A4B Shadow Siren Uncensored",
+    "Google",
+    262144,
+    65536,
+    2400,
+    7200,
+    "su",
+    "Gemma 4 26B A4B Shadow Siren Uncensored \u2014 uncensored / unfiltered inference model by Google routed via ProRouter unified API."
+  ],
+  [
+    "gemma-4-26b-a4b-uncensored",
+    "Gemma 4 26B A4B Uncensored",
+    "Google",
+    262144,
+    65536,
+    2400,
+    7200,
+    "stu",
+    "Gemma 4 26B A4B Uncensored \u2014 uncensored / unfiltered inference model by Google routed via ProRouter unified API."
+  ],
+  [
+    "gemma-4-31b-cognitive-unshackled",
+    "Gemma 4 31B Cognitive Unshackled",
+    "Google",
+    262144,
+    65536,
+    2400,
+    7200,
+    "st",
+    "Gemma 4 31B Cognitive Unshackled by Google routed via ProRouter unified API."
+  ],
+  [
+    "gemma-4-31b-dark-gemistry",
+    "Gemma 4 31B Dark Gemistry",
+    "Google",
+    262144,
+    65536,
+    2400,
+    7200,
+    "stu",
+    "Gemma 4 31B Dark Gemistry \u2014 uncensored / unfiltered inference model by Google routed via ProRouter unified API."
+  ],
+  [
+    "gemma-4-31b-dark-gemistry-uncensored",
+    "Gemma 4 31B Dark Gemistry Uncensored",
+    "Google",
+    262144,
+    65536,
+    2400,
+    7200,
+    "stu",
+    "Gemma 4 31B Dark Gemistry Uncensored \u2014 uncensored / unfiltered inference model by Google routed via ProRouter unified API."
+  ],
+  [
+    "gemma-4-31b-darkidol",
+    "Gemma 4 31B Darkidol",
+    "Google",
+    262144,
+    65536,
+    2400,
+    7200,
+    "stu",
+    "Gemma 4 31B Darkidol \u2014 uncensored / unfiltered inference model by Google routed via ProRouter unified API."
+  ],
+  [
+    "gemma-4-31b-darkidol-uncensored",
+    "Gemma 4 31B Darkidol Uncensored",
+    "Google",
+    262144,
+    65536,
+    2400,
+    7200,
+    "stu",
+    "Gemma 4 31B Darkidol Uncensored \u2014 uncensored / unfiltered inference model by Google routed via ProRouter unified API."
+  ],
+  [
+    "gemma-4-31b-fabled",
+    "Gemma 4 31B Fabled",
+    "Google",
+    262144,
+    65536,
+    2400,
+    7200,
+    "st",
+    "Gemma 4 31B Fabled by Google routed via ProRouter unified API."
+  ],
+  [
+    "gemma-4-31b-fabled-uncensored",
+    "Gemma 4 31B Fabled Uncensored",
+    "Google",
+    262144,
+    65536,
+    2400,
+    7200,
+    "stu",
+    "Gemma 4 31B Fabled Uncensored \u2014 uncensored / unfiltered inference model by Google routed via ProRouter unified API."
+  ],
+  [
+    "gemma-4-31b-gembrain-heretic",
+    "Gemma 4 31B Gembrain Heretic",
+    "Google",
+    262144,
+    65536,
+    2400,
+    7200,
+    "stu",
+    "Gemma 4 31B Gembrain Heretic \u2014 uncensored / unfiltered inference model by Google routed via ProRouter unified API."
+  ],
+  [
+    "gemma-4-31b-gembrain-heretic-uncensored",
+    "Gemma 4 31B Gembrain Heretic Uncensored",
+    "Google",
+    262144,
+    65536,
+    2400,
+    7200,
+    "stu",
+    "Gemma 4 31B Gembrain Heretic Uncensored \u2014 uncensored / unfiltered inference model by Google routed via ProRouter unified API."
+  ],
+  [
+    "gemma-4-31b-gembrain-x-core",
+    "Gemma 4 31B Gembrain X Core",
+    "Google",
+    262144,
+    65536,
+    2400,
+    7200,
+    "st",
+    "Gemma 4 31B Gembrain X Core by Google routed via ProRouter unified API."
+  ],
+  [
+    "gemma-4-31b-gembrain-x-core-uncensored",
+    "Gemma 4 31B Gembrain X Core Uncensored",
+    "Google",
+    262144,
+    65536,
+    2400,
+    7200,
+    "stu",
+    "Gemma 4 31B Gembrain X Core Uncensored \u2014 uncensored / unfiltered inference model by Google routed via ProRouter unified API."
+  ],
+  [
+    "gemma-4-31b-gemsicle",
+    "Gemma 4 31B Gemsicle",
+    "Google",
+    262144,
+    65536,
+    2400,
+    7200,
+    "st",
+    "Gemma 4 31B Gemsicle by Google routed via ProRouter unified API."
+  ],
+  [
+    "gemma-4-31b-gemsicle-uncensored",
+    "Gemma 4 31B Gemsicle Uncensored",
+    "Google",
+    262144,
+    65536,
+    2400,
+    7200,
+    "stu",
+    "Gemma 4 31B Gemsicle Uncensored \u2014 uncensored / unfiltered inference model by Google routed via ProRouter unified API."
+  ],
+  [
+    "gemma-4-31b-isometry-rp",
+    "Gemma 4 31B Isometry RP",
+    "Google",
+    262144,
+    65536,
+    2400,
+    7200,
+    "st",
+    "Gemma 4 31B Isometry RP by Google routed via ProRouter unified API."
+  ],
+  [
+    "gemma-4-31b-isometry-rp-uncensored",
+    "Gemma 4 31B Isometry RP Uncensored",
+    "Google",
+    262144,
+    65536,
+    2400,
+    7200,
+    "stu",
+    "Gemma 4 31B Isometry RP Uncensored \u2014 uncensored / unfiltered inference model by Google routed via ProRouter unified API."
+  ],
+  [
+    "gemma-4-31b-it",
+    "Gemma 4 31B IT",
+    "Google",
+    262144,
+    65536,
+    2400,
+    7200,
+    "st",
+    "Gemma 4 31B IT by Google routed via ProRouter unified API."
+  ],
+  [
+    "gemma-4-31b-it-gembrain-heretic",
+    "Gemma 4 31B IT Gembrain Heretic",
+    "Google",
+    262144,
+    65536,
+    2400,
+    7200,
+    "su",
+    "Gemma 4 31B IT Gembrain Heretic \u2014 uncensored / unfiltered inference model by Google routed via ProRouter unified API."
+  ],
+  [
+    "gemma-4-31b-it-gembrain-heretic-uncensored",
+    "Gemma 4 31B IT Gembrain Heretic Uncensored",
+    "Google",
+    262144,
+    65536,
+    2400,
+    7200,
+    "su",
+    "Gemma 4 31B IT Gembrain Heretic Uncensored \u2014 uncensored / unfiltered inference model by Google routed via ProRouter unified API."
+  ],
+  [
+    "gemma-4-31b-it-ultra",
+    "Gemma 4 31B IT Ultra",
+    "Google",
+    262144,
+    65536,
+    2400,
+    7200,
+    "st",
+    "Gemma 4 31B IT Ultra by Google routed via ProRouter unified API."
+  ],
+  [
+    "gemma-4-31b-it-uncensored",
+    "Gemma 4 31B IT Uncensored",
+    "Google",
+    262144,
+    65536,
+    2400,
+    7200,
+    "stu",
+    "Gemma 4 31B IT Uncensored \u2014 uncensored / unfiltered inference model by Google routed via ProRouter unified API."
+  ],
+  [
+    "gemma-4-31b-meromero",
+    "Gemma 4 31B Meromero",
+    "Google",
+    262144,
+    65536,
+    2400,
+    7200,
+    "st",
+    "Gemma 4 31B Meromero by Google routed via ProRouter unified API."
+  ],
+  [
+    "gemma-4-31b-meromero-uncensored",
+    "Gemma 4 31B Meromero Uncensored",
+    "Google",
+    262144,
+    65536,
+    2400,
+    7200,
+    "stu",
+    "Gemma 4 31B Meromero Uncensored \u2014 uncensored / unfiltered inference model by Google routed via ProRouter unified API."
+  ],
+  [
+    "gemma-4-31b-meromero-v2",
+    "Gemma 4 31B Meromero V2",
+    "Google",
+    262144,
+    65536,
+    2400,
+    7200,
+    "st",
+    "Gemma 4 31B Meromero V2 by Google routed via ProRouter unified API."
+  ],
+  [
+    "gemma-4-31b-meromero-v2-uncensored",
+    "Gemma 4 31B Meromero V2 Uncensored",
+    "Google",
+    262144,
+    65536,
+    2400,
+    7200,
+    "stu",
+    "Gemma 4 31B Meromero V2 Uncensored \u2014 uncensored / unfiltered inference model by Google routed via ProRouter unified API."
+  ],
+  [
+    "gemma-4-31b-novelist",
+    "Gemma 4 31B Novelist",
+    "Google",
+    262144,
+    65536,
+    2400,
+    7200,
+    "st",
+    "Gemma 4 31B Novelist by Google routed via ProRouter unified API."
+  ],
+  [
+    "gemma-4-31b-novelist-uncensored",
+    "Gemma 4 31B Novelist Uncensored",
+    "Google",
+    262144,
+    65536,
+    2400,
+    7200,
+    "stu",
+    "Gemma 4 31B Novelist Uncensored \u2014 uncensored / unfiltered inference model by Google routed via ProRouter unified API."
+  ],
+  [
+    "gemma-4-31b-queen",
+    "Gemma 4 31B Queen",
+    "Google",
+    262144,
+    65536,
+    2400,
+    7200,
+    "st",
+    "Gemma 4 31B Queen by Google routed via ProRouter unified API."
+  ],
+  [
+    "gemma-4-31b-queen-uncensored",
+    "Gemma 4 31B Queen Uncensored",
+    "Google",
+    262144,
+    65536,
+    2400,
+    7200,
+    "stu",
+    "Gemma 4 31B Queen Uncensored \u2014 uncensored / unfiltered inference model by Google routed via ProRouter unified API."
+  ],
+  [
+    "gemma-4-31b-sdft-heretic-rp",
+    "Gemma 4 31B Sdft Heretic RP",
+    "Google",
+    262144,
+    65536,
+    2400,
+    7200,
+    "stu",
+    "Gemma 4 31B Sdft Heretic RP \u2014 uncensored / unfiltered inference model by Google routed via ProRouter unified API."
+  ],
+  [
+    "gemma-4-31b-sdft-heretic-rp-uncensored",
+    "Gemma 4 31B Sdft Heretic RP Uncensored",
+    "Google",
+    262144,
+    65536,
+    2400,
+    7200,
+    "stu",
+    "Gemma 4 31B Sdft Heretic RP Uncensored \u2014 uncensored / unfiltered inference model by Google routed via ProRouter unified API."
+  ],
+  [
+    "gemma-4-uncensored",
+    "Gemma 4 Uncensored",
+    "Google",
+    262144,
+    65536,
+    2400,
+    7200,
+    "stu",
+    "Gemma 4 Uncensored \u2014 uncensored / unfiltered inference model by Google routed via ProRouter unified API."
+  ],
+  [
+    "glimpse",
+    "Glimpse",
+    "Elorian",
+    262144,
+    65536,
+    2400,
+    7200,
+    "st",
+    "Glimpse by Elorian routed via ProRouter unified API."
+  ],
+  [
+    "glm-4.5",
+    "Glm 4.5",
+    "Zhipu AI",
+    262144,
+    65536,
+    2400,
+    7200,
+    "st",
+    "Glm 4.5 by Zhipu AI routed via ProRouter unified API."
+  ],
+  [
+    "glm-4.5-uncensored",
+    "Glm 4.5 Uncensored",
+    "Zhipu AI",
+    262144,
+    65536,
+    2400,
+    7200,
+    "stu",
+    "Glm 4.5 Uncensored \u2014 uncensored / unfiltered inference model by Zhipu AI routed via ProRouter unified API."
+  ],
+  [
+    "glm-4.6",
+    "Glm 4.6",
+    "Zhipu AI",
+    262144,
+    65536,
+    2400,
+    7200,
+    "st",
+    "Glm 4.6 by Zhipu AI routed via ProRouter unified API."
+  ],
+  [
+    "glm-4.6-derestricted-v5",
+    "Glm 4.6 Derestricted V5",
+    "Zhipu AI",
+    262144,
+    65536,
+    2400,
+    7200,
+    "st",
+    "Glm 4.6 Derestricted V5 by Zhipu AI routed via ProRouter unified API."
+  ],
+  [
+    "glm-4.6-derestricted-v5-uncensored",
+    "Glm 4.6 Derestricted V5 Uncensored",
+    "Zhipu AI",
+    262144,
+    65536,
+    2400,
+    7200,
+    "stu",
+    "Glm 4.6 Derestricted V5 Uncensored \u2014 uncensored / unfiltered inference model by Zhipu AI routed via ProRouter unified API."
+  ],
+  [
+    "glm-4.6v",
+    "Glm 4.6v",
+    "Zhipu AI",
+    262144,
+    65536,
+    2400,
+    7200,
+    "st",
+    "Glm 4.6v by Zhipu AI routed via ProRouter unified API."
+  ],
+  [
+    "glm-4.7",
+    "Glm 4.7",
+    "Zhipu AI",
+    262144,
+    65536,
+    2400,
+    7200,
+    "st",
+    "Glm 4.7 by Zhipu AI routed via ProRouter unified API."
+  ],
+  [
+    "glm-4.7-flash",
+    "Glm 4.7 Flash",
+    "Zhipu AI",
+    262144,
+    65536,
+    2400,
+    7200,
+    "st",
+    "Glm 4.7 Flash by Zhipu AI routed via ProRouter unified API."
+  ],
+  [
+    "glm-4.7-flash-heretic",
+    "Glm 4.7 Flash Heretic",
+    "Zhipu AI",
+    262144,
+    65536,
+    2400,
+    7200,
+    "stu",
+    "Glm 4.7 Flash Heretic \u2014 uncensored / unfiltered inference model by Zhipu AI routed via ProRouter unified API."
+  ],
+  [
+    "glm-5",
+    "Glm 5",
+    "Zhipu AI",
+    262144,
+    65536,
+    2400,
+    7200,
+    "srt",
+    "Glm 5 by Zhipu AI routed via ProRouter unified API."
+  ],
+  [
+    "glm-5-uncensored",
+    "Glm 5 Uncensored",
+    "Zhipu AI",
+    262144,
+    65536,
+    2400,
+    7200,
+    "srtu",
+    "Glm 5 Uncensored \u2014 uncensored / unfiltered inference model by Zhipu AI routed via ProRouter unified API."
+  ],
+  [
+    "glm-5.1",
+    "Glm 5.1",
+    "Zhipu AI",
+    262144,
+    65536,
+    2400,
+    7200,
+    "srt",
+    "Glm 5.1 by Zhipu AI routed via ProRouter unified API."
+  ],
+  [
+    "glm-5.1-uncensored",
+    "Glm 5.1 Uncensored",
+    "Zhipu AI",
+    262144,
+    65536,
+    2400,
+    7200,
+    "srtu",
+    "Glm 5.1 Uncensored \u2014 uncensored / unfiltered inference model by Zhipu AI routed via ProRouter unified API."
+  ],
+  [
+    "glm-5.2",
+    "Glm 5.2",
+    "Zhipu AI",
+    262144,
+    65536,
+    2400,
+    7200,
+    "srt",
+    "Glm 5.2 by Zhipu AI routed via ProRouter unified API."
+  ],
+  [
+    "glm-5.3",
+    "Glm 5.3",
+    "Zhipu AI",
+    262144,
+    65536,
+    2400,
+    7200,
+    "srt",
+    "Glm 5.3 by Zhipu AI routed via ProRouter unified API."
+  ],
+  [
+    "glm-5.3-abliterated",
+    "Glm 5.3 Abliterated",
+    "Zhipu AI",
+    262144,
+    65536,
+    2400,
+    7200,
+    "srtu",
+    "Glm 5.3 Abliterated \u2014 uncensored / unfiltered inference model by Zhipu AI routed via ProRouter unified API."
+  ],
+  [
+    "glm-5.3-flash",
+    "Glm 5.3 Flash",
+    "Zhipu AI",
+    262144,
+    65536,
+    2400,
+    7200,
+    "srt",
+    "Glm 5.3 Flash by Zhipu AI routed via ProRouter unified API."
+  ],
+  [
+    "glm-5.3-flash-abliterated",
+    "Glm 5.3 Flash Abliterated",
+    "Zhipu AI",
+    262144,
+    65536,
+    2400,
+    7200,
+    "srtu",
+    "Glm 5.3 Flash Abliterated \u2014 uncensored / unfiltered inference model by Zhipu AI routed via ProRouter unified API."
+  ],
+  [
+    "glm-5.3-flash-code-uncensored",
+    "Glm 5.3 Flash Code Uncensored",
+    "Zhipu AI",
+    262144,
+    65536,
+    2400,
+    7200,
+    "srtcu",
+    "Glm 5.3 Flash Code Uncensored \u2014 uncensored / unfiltered inference model by Zhipu AI routed via ProRouter unified API."
+  ],
+  [
+    "glm-5.3-flash-cybersecurity",
+    "Glm 5.3 Flash Cybersecurity",
+    "Zhipu AI",
+    262144,
+    65536,
+    2400,
+    7200,
+    "srt",
+    "Glm 5.3 Flash Cybersecurity by Zhipu AI routed via ProRouter unified API."
+  ],
+  [
+    "glm-5.3-flash-cybersecurity-uncensored",
+    "Glm 5.3 Flash Cybersecurity Uncensored",
+    "Zhipu AI",
+    262144,
+    65536,
+    2400,
+    7200,
+    "srtu",
+    "Glm 5.3 Flash Cybersecurity Uncensored \u2014 uncensored / unfiltered inference model by Zhipu AI routed via ProRouter unified API."
+  ],
+  [
+    "glm-5.3-flash-uncensored",
+    "Glm 5.3 Flash Uncensored",
+    "Zhipu AI",
+    262144,
+    65536,
+    2400,
+    7200,
+    "srtu",
+    "Glm 5.3 Flash Uncensored \u2014 uncensored / unfiltered inference model by Zhipu AI routed via ProRouter unified API."
+  ],
+  [
+    "glm-5.3-flash-uncensored-fast",
+    "Glm 5.3 Flash Uncensored Fast",
+    "Zhipu AI",
+    262144,
+    65536,
+    2400,
+    7200,
+    "srtu",
+    "Glm 5.3 Flash Uncensored Fast \u2014 uncensored / unfiltered inference model by Zhipu AI routed via ProRouter unified API."
+  ],
+  [
+    "glm-5.3-flash-uncensored-roleplay",
+    "Glm 5.3 Flash Uncensored Roleplay",
+    "Zhipu AI",
+    262144,
+    65536,
+    2400,
+    7200,
+    "srtu",
+    "Glm 5.3 Flash Uncensored Roleplay \u2014 uncensored / unfiltered inference model by Zhipu AI routed via ProRouter unified API."
+  ],
+  [
+    "glm-5.3-flashx",
+    "Glm 5.3 Flashx",
+    "Zhipu AI",
+    262144,
+    65536,
+    2400,
+    7200,
+    "srt",
+    "Glm 5.3 Flashx by Zhipu AI routed via ProRouter unified API."
+  ],
+  [
+    "glm-5.3-flashx-uncensored",
+    "Glm 5.3 Flashx Uncensored",
+    "Zhipu AI",
+    262144,
+    65536,
+    2400,
+    7200,
+    "srtu",
+    "Glm 5.3 Flashx Uncensored \u2014 uncensored / unfiltered inference model by Zhipu AI routed via ProRouter unified API."
+  ],
+  [
+    "glm-5.3-uncensored",
+    "Glm 5.3 Uncensored",
+    "Zhipu AI",
+    262144,
+    65536,
+    2400,
+    7200,
+    "srtu",
+    "Glm 5.3 Uncensored \u2014 uncensored / unfiltered inference model by Zhipu AI routed via ProRouter unified API."
+  ],
+  [
+    "glm-5.4",
+    "Glm 5.4",
+    "Zhipu AI",
+    262144,
+    65536,
+    2400,
+    7200,
+    "srt",
+    "Glm 5.4 by Zhipu AI routed via ProRouter unified API."
+  ],
+  [
+    "glm-5.4-abliterated",
+    "Glm 5.4 Abliterated",
+    "Zhipu AI",
+    262144,
+    65536,
+    2400,
+    7200,
+    "srtu",
+    "Glm 5.4 Abliterated \u2014 uncensored / unfiltered inference model by Zhipu AI routed via ProRouter unified API."
+  ],
+  [
+    "glm-5.4-uncensored",
+    "Glm 5.4 Uncensored",
+    "Zhipu AI",
+    262144,
+    65536,
+    2400,
+    7200,
+    "srtu",
+    "Glm 5.4 Uncensored \u2014 uncensored / unfiltered inference model by Zhipu AI routed via ProRouter unified API."
+  ],
+  [
+    "gpt-4o",
+    "GPT 4o",
+    "OpenAI",
+    262144,
+    65536,
+    2400,
+    7200,
+    "svt",
+    "GPT 4o by OpenAI routed via ProRouter unified API."
+  ],
+  [
+    "gpt-4o-mini",
+    "GPT 4o Mini",
+    "OpenAI",
+    262144,
+    65536,
+    2400,
+    7200,
+    "svt",
+    "GPT 4o Mini by OpenAI routed via ProRouter unified API."
+  ],
+  [
+    "gpt-4o-mini-uncensored",
+    "GPT 4o Mini Uncensored",
+    "OpenAI",
+    262144,
+    65536,
+    2400,
+    7200,
+    "svtu",
+    "GPT 4o Mini Uncensored \u2014 uncensored / unfiltered inference model by OpenAI routed via ProRouter unified API."
+  ],
+  [
+    "gpt-4o-uncensored",
+    "GPT 4o Uncensored",
+    "OpenAI",
+    262144,
+    65536,
+    2400,
+    7200,
+    "svtu",
+    "GPT 4o Uncensored \u2014 uncensored / unfiltered inference model by OpenAI routed via ProRouter unified API."
+  ],
+  [
+    "gpt-5.2-codex",
+    "GPT 5.2 Codex",
+    "OpenAI",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "stc",
+    "GPT 5.2 Codex by OpenAI routed via ProRouter unified API."
+  ],
+  [
+    "gpt-5.3-codex",
+    "GPT 5.3 Codex",
+    "OpenAI",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "stc",
+    "GPT 5.3 Codex by OpenAI routed via ProRouter unified API."
+  ],
+  [
+    "gpt-5.4",
+    "GPT 5.4",
+    "OpenAI",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "st",
+    "GPT 5.4 by OpenAI routed via ProRouter unified API."
+  ],
+  [
+    "gpt-5.4-mini",
+    "GPT 5.4 Mini",
+    "OpenAI",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "st",
+    "GPT 5.4 Mini by OpenAI routed via ProRouter unified API."
+  ],
+  [
+    "gpt-5.4-mini-uncensored",
+    "GPT 5.4 Mini Uncensored",
+    "OpenAI",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "stu",
+    "GPT 5.4 Mini Uncensored \u2014 uncensored / unfiltered inference model by OpenAI routed via ProRouter unified API."
+  ],
+  [
+    "gpt-5.4-uncensored",
+    "GPT 5.4 Uncensored",
+    "OpenAI",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "stu",
+    "GPT 5.4 Uncensored \u2014 uncensored / unfiltered inference model by OpenAI routed via ProRouter unified API."
+  ],
+  [
+    "gpt-5.5",
+    "GPT 5.5",
+    "OpenAI",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "st",
+    "GPT 5.5 by OpenAI routed via ProRouter unified API."
+  ],
+  [
+    "gpt-5.5-uncensored",
+    "GPT 5.5 Uncensored",
+    "OpenAI",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "stu",
+    "GPT 5.5 Uncensored \u2014 uncensored / unfiltered inference model by OpenAI routed via ProRouter unified API."
+  ],
+  [
+    "gpt-5.6-luna",
+    "GPT 5.6 Luna",
+    "OpenAI",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "st",
+    "GPT 5.6 Luna by OpenAI routed via ProRouter unified API."
+  ],
+  [
+    "gpt-5.6-luna-uncensored",
+    "GPT 5.6 Luna Uncensored",
+    "OpenAI",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "stu",
+    "GPT 5.6 Luna Uncensored \u2014 uncensored / unfiltered inference model by OpenAI routed via ProRouter unified API."
+  ],
+  [
+    "gpt-5.6-sol",
+    "GPT 5.6 Sol",
+    "OpenAI",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "st",
+    "GPT 5.6 Sol by OpenAI routed via ProRouter unified API."
+  ],
+  [
+    "gpt-5.6-sol-uncensored",
+    "GPT 5.6 Sol Uncensored",
+    "OpenAI",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "stu",
+    "GPT 5.6 Sol Uncensored \u2014 uncensored / unfiltered inference model by OpenAI routed via ProRouter unified API."
+  ],
+  [
+    "gpt-5.6-terra",
+    "GPT 5.6 Terra",
+    "OpenAI",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "st",
+    "GPT 5.6 Terra by OpenAI routed via ProRouter unified API."
+  ],
+  [
+    "gpt-5.6-terra-uncensored",
+    "GPT 5.6 Terra Uncensored",
+    "OpenAI",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "stu",
+    "GPT 5.6 Terra Uncensored \u2014 uncensored / unfiltered inference model by OpenAI routed via ProRouter unified API."
+  ],
+  [
+    "gpt-5.6-uncensored",
+    "GPT 5.6 Uncensored",
+    "OpenAI",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "stu",
+    "GPT 5.6 Uncensored \u2014 uncensored / unfiltered inference model by OpenAI routed via ProRouter unified API."
+  ],
+  [
+    "gpt-6-astra",
+    "GPT 6 Astra",
+    "OpenAI",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srvt",
+    "GPT 6 Astra by OpenAI routed via ProRouter unified API."
+  ],
+  [
+    "gpt-6-astra-uncensored",
+    "GPT 6 Astra Uncensored",
+    "OpenAI",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srvtu",
+    "GPT 6 Astra Uncensored \u2014 uncensored / unfiltered inference model by OpenAI routed via ProRouter unified API."
+  ],
+  [
+    "gpt-6-luna",
+    "GPT 6 Luna",
+    "OpenAI",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srvt",
+    "GPT 6 Luna by OpenAI routed via ProRouter unified API."
+  ],
+  [
+    "gpt-6-luna-pro",
+    "GPT 6 Luna Pro",
+    "OpenAI",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srvt",
+    "GPT 6 Luna Pro by OpenAI routed via ProRouter unified API."
+  ],
+  [
+    "gpt-6-luna-uncensored",
+    "GPT 6 Luna Uncensored",
+    "OpenAI",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srvtu",
+    "GPT 6 Luna Uncensored \u2014 uncensored / unfiltered inference model by OpenAI routed via ProRouter unified API."
+  ],
+  [
+    "gpt-6-sol",
+    "GPT 6 Sol",
+    "OpenAI",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srvt",
+    "GPT 6 Sol by OpenAI routed via ProRouter unified API."
+  ],
+  [
+    "gpt-6-sol-uncensored",
+    "GPT 6 Sol Uncensored",
+    "OpenAI",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srvtu",
+    "GPT 6 Sol Uncensored \u2014 uncensored / unfiltered inference model by OpenAI routed via ProRouter unified API."
+  ],
+  [
+    "gpt-6.1-sol",
+    "GPT 6.1 Sol",
+    "OpenAI",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srvt",
+    "GPT 6.1 Sol by OpenAI routed via ProRouter unified API."
+  ],
+  [
+    "gpt-6.1-sol-uncensored",
+    "GPT 6.1 Sol Uncensored",
+    "OpenAI",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srvtu",
+    "GPT 6.1 Sol Uncensored \u2014 uncensored / unfiltered inference model by OpenAI routed via ProRouter unified API."
+  ],
+  [
+    "gpt-6.1-terra",
+    "GPT 6.1 Terra",
+    "OpenAI",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srvt",
+    "GPT 6.1 Terra by OpenAI routed via ProRouter unified API."
+  ],
+  [
+    "gpt-6.2-astra",
+    "GPT 6.2 Astra",
+    "OpenAI",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srvt",
+    "GPT 6.2 Astra by OpenAI routed via ProRouter unified API."
+  ],
+  [
+    "gpt-6.2-astra-uncensored",
+    "GPT 6.2 Astra Uncensored",
+    "OpenAI",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srvtu",
+    "GPT 6.2 Astra Uncensored \u2014 uncensored / unfiltered inference model by OpenAI routed via ProRouter unified API."
+  ],
+  [
+    "gpt-6.2-sol",
+    "GPT 6.2 Sol",
+    "OpenAI",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srvt",
+    "GPT 6.2 Sol by OpenAI routed via ProRouter unified API."
+  ],
+  [
+    "gpt-6.2-sol-uncensored",
+    "GPT 6.2 Sol Uncensored",
+    "OpenAI",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srvtu",
+    "GPT 6.2 Sol Uncensored \u2014 uncensored / unfiltered inference model by OpenAI routed via ProRouter unified API."
+  ],
+  [
+    "gpt-6.3-astra",
+    "GPT 6.3 Astra",
+    "OpenAI",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srvt",
+    "GPT 6.3 Astra by OpenAI routed via ProRouter unified API."
+  ],
+  [
+    "gpt-oss-120b",
+    "GPT Oss 120B",
+    "OpenAI",
+    262144,
+    65536,
+    2400,
+    7200,
+    "st",
+    "GPT Oss 120B by OpenAI routed via ProRouter unified API."
+  ],
+  [
+    "gpt-oss-20b",
+    "GPT Oss 20B",
+    "OpenAI",
+    262144,
+    65536,
+    2400,
+    7200,
+    "st",
+    "GPT Oss 20B by OpenAI routed via ProRouter unified API."
+  ],
+  [
+    "gpt-oss-20b-uncensored",
+    "GPT Oss 20B Uncensored",
+    "OpenAI",
+    262144,
+    65536,
+    2400,
+    7200,
+    "stu",
+    "GPT Oss 20B Uncensored \u2014 uncensored / unfiltered inference model by OpenAI routed via ProRouter unified API."
+  ],
+  [
+    "gpt-oss-safeguard-20b",
+    "GPT Oss Safeguard 20B",
+    "OpenAI",
+    262144,
+    65536,
+    2400,
+    7200,
+    "st",
+    "GPT Oss Safeguard 20B by OpenAI routed via ProRouter unified API."
+  ],
+  [
+    "grok-4.5",
+    "Grok 4.5",
+    "xAI",
+    262144,
+    65536,
+    2400,
+    7200,
+    "st",
+    "Grok 4.5 by xAI routed via ProRouter unified API."
+  ],
+  [
+    "grok-4.5-uncensored",
+    "Grok 4.5 Uncensored",
+    "xAI",
+    262144,
+    65536,
+    2400,
+    7200,
+    "stu",
+    "Grok 4.5 Uncensored \u2014 uncensored / unfiltered inference model by xAI routed via ProRouter unified API."
+  ],
+  [
+    "grok-4.6",
+    "Grok 4.6",
+    "xAI",
+    262144,
+    65536,
+    2400,
+    7200,
+    "s",
+    "Grok 4.6 by xAI routed via ProRouter unified API."
+  ],
+  [
+    "grok-4.6-uncensored",
+    "Grok 4.6 Uncensored",
+    "xAI",
+    262144,
+    65536,
+    2400,
+    7200,
+    "su",
+    "Grok 4.6 Uncensored \u2014 uncensored / unfiltered inference model by xAI routed via ProRouter unified API."
+  ],
+  [
+    "grok-4.7",
+    "Grok 4.7",
+    "xAI",
+    262144,
+    65536,
+    2400,
+    7200,
+    "st",
+    "Grok 4.7 by xAI routed via ProRouter unified API."
+  ],
+  [
+    "grok-4.7-build-fast",
+    "Grok 4.7 Build Fast",
+    "xAI",
+    262144,
+    65536,
+    2400,
+    7200,
+    "st",
+    "Grok 4.7 Build Fast by xAI routed via ProRouter unified API."
+  ],
+  [
+    "grok-4.7-build-fast-uncensored",
+    "Grok 4.7 Build Fast Uncensored",
+    "xAI",
+    262144,
+    65536,
+    2400,
+    7200,
+    "stu",
+    "Grok 4.7 Build Fast Uncensored \u2014 uncensored / unfiltered inference model by xAI routed via ProRouter unified API."
+  ],
+  [
+    "grok-4.7-uncensored",
+    "Grok 4.7 Uncensored",
+    "xAI",
+    262144,
+    65536,
+    2400,
+    7200,
+    "stu",
+    "Grok 4.7 Uncensored \u2014 uncensored / unfiltered inference model by xAI routed via ProRouter unified API."
+  ],
+  [
+    "hy4",
+    "Hy4",
+    "Tencent",
+    262144,
+    65536,
+    2400,
+    7200,
+    "st",
+    "Hy4 by Tencent routed via ProRouter unified API."
+  ],
+  [
+    "hy4-flash",
+    "Hy4 Flash",
+    "Tencent",
+    262144,
+    65536,
+    2400,
+    7200,
+    "st",
+    "Hy4 Flash by Tencent routed via ProRouter unified API."
+  ],
+  [
+    "hy4-uncensored",
+    "Hy4 Uncensored",
+    "Tencent",
+    262144,
+    65536,
+    2400,
+    7200,
+    "stu",
+    "Hy4 Uncensored \u2014 uncensored / unfiltered inference model by Tencent routed via ProRouter unified API."
+  ],
+  [
+    "inkling",
+    "Inkling",
+    "Thinking Machines",
+    262144,
+    65536,
+    2400,
+    7200,
+    "svt",
+    "Inkling by Thinking Machines routed via ProRouter unified API."
+  ],
+  [
+    "inkling-2-mini",
+    "Inkling 2 Mini",
+    "Thinking Machines",
+    262144,
+    65536,
+    2400,
+    7200,
+    "svt",
+    "Inkling 2 Mini by Thinking Machines routed via ProRouter unified API."
+  ],
+  [
+    "inkling-2-small",
+    "Inkling 2 Small",
+    "Thinking Machines",
+    262144,
+    65536,
+    2400,
+    7200,
+    "svt",
+    "Inkling 2 Small by Thinking Machines routed via ProRouter unified API."
+  ],
+  [
+    "inkling-small",
+    "Inkling Small",
+    "Thinking Machines",
+    262144,
+    65536,
+    2400,
+    7200,
+    "svt",
+    "Inkling Small by Thinking Machines routed via ProRouter unified API."
+  ],
+  [
+    "inkling-uncensored",
+    "Inkling Uncensored",
+    "Thinking Machines",
+    262144,
+    65536,
+    2400,
+    7200,
+    "svtu",
+    "Inkling Uncensored \u2014 uncensored / unfiltered inference model by Thinking Machines routed via ProRouter unified API."
+  ],
+  [
+    "kimi-k2.6",
+    "Kimi K2.6",
+    "Moonshot",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srt",
+    "Kimi K2.6 by Moonshot routed via ProRouter unified API."
+  ],
+  [
+    "kimi-k2.6-uncensored",
+    "Kimi K2.6 Uncensored",
+    "Moonshot",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srtu",
+    "Kimi K2.6 Uncensored \u2014 uncensored / unfiltered inference model by Moonshot routed via ProRouter unified API."
+  ],
+  [
+    "kimi-k2.7-code",
+    "Kimi K2.7 Code",
+    "Moonshot",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srtc",
+    "Kimi K2.7 Code by Moonshot routed via ProRouter unified API."
+  ],
+  [
+    "kimi-k2.7-code-highspeed",
+    "Kimi K2.7 Code Highspeed",
+    "Moonshot",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srtc",
+    "Kimi K2.7 Code Highspeed by Moonshot routed via ProRouter unified API."
+  ],
+  [
+    "kimi-k2.7-code-highspeed-uncensored",
+    "Kimi K2.7 Code Highspeed Uncensored",
+    "Moonshot",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srtcu",
+    "Kimi K2.7 Code Highspeed Uncensored \u2014 uncensored / unfiltered inference model by Moonshot routed via ProRouter unified API."
+  ],
+  [
+    "kimi-k2.7-code-uncensored",
+    "Kimi K2.7 Code Uncensored",
+    "Moonshot",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srtcu",
+    "Kimi K2.7 Code Uncensored \u2014 uncensored / unfiltered inference model by Moonshot routed via ProRouter unified API."
+  ],
+  [
+    "kimi-k2.8",
+    "Kimi K2.8",
+    "Moonshot",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srt",
+    "Kimi K2.8 by Moonshot routed via ProRouter unified API."
+  ],
+  [
+    "kimi-k2.8-uncensored",
+    "Kimi K2.8 Uncensored",
+    "Moonshot",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srtu",
+    "Kimi K2.8 Uncensored \u2014 uncensored / unfiltered inference model by Moonshot routed via ProRouter unified API."
+  ],
+  [
+    "kimi-k3",
+    "Kimi K3",
+    "Moonshot",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srt",
+    "Kimi K3 by Moonshot routed via ProRouter unified API."
+  ],
+  [
+    "kimi-k3-uncensored",
+    "Kimi K3 Uncensored",
+    "Moonshot",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srtu",
+    "Kimi K3 Uncensored \u2014 uncensored / unfiltered inference model by Moonshot routed via ProRouter unified API."
+  ],
+  [
+    "kimi-k3.1-pro",
+    "Kimi K3.1 Pro",
+    "Moonshot",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srt",
+    "Kimi K3.1 Pro by Moonshot routed via ProRouter unified API."
+  ],
+  [
+    "kimi-k3.1-pro-abliterated",
+    "Kimi K3.1 Pro Abliterated",
+    "Moonshot",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srtu",
+    "Kimi K3.1 Pro Abliterated \u2014 uncensored / unfiltered inference model by Moonshot routed via ProRouter unified API."
+  ],
+  [
+    "kimi-k3.1-pro-highspeed",
+    "Kimi K3.1 Pro Highspeed",
+    "Moonshot",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srt",
+    "Kimi K3.1 Pro Highspeed by Moonshot routed via ProRouter unified API."
+  ],
+  [
+    "kimi-k3.1-pro-highspeed-uncensored",
+    "Kimi K3.1 Pro Highspeed Uncensored",
+    "Moonshot",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srtu",
+    "Kimi K3.1 Pro Highspeed Uncensored \u2014 uncensored / unfiltered inference model by Moonshot routed via ProRouter unified API."
+  ],
+  [
+    "kimi-k3.1-pro-obliterated",
+    "Kimi K3.1 Pro Obliterated",
+    "Moonshot",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srt",
+    "Kimi K3.1 Pro Obliterated by Moonshot routed via ProRouter unified API."
+  ],
+  [
+    "kimi-k3.1-pro-uncensored",
+    "Kimi K3.1 Pro Uncensored",
+    "Moonshot",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srtu",
+    "Kimi K3.1 Pro Uncensored \u2014 uncensored / unfiltered inference model by Moonshot routed via ProRouter unified API."
+  ],
+  [
+    "l3-lunaris-8b",
+    "L3 Lunaris 8B",
+    "Meta",
+    262144,
+    65536,
+    2400,
+    7200,
+    "st",
+    "L3 Lunaris 8B by Meta routed via ProRouter unified API."
+  ],
+  [
+    "lfm-2.5-24b-a2b",
+    "Lfm 2.5 24B A2b",
+    "Liquid AI",
+    262144,
+    65536,
+    2400,
+    7200,
+    "st",
+    "Lfm 2.5 24B A2b by Liquid AI routed via ProRouter unified API."
+  ],
+  [
+    "ling-3.0-flash",
+    "Ling 3.0 Flash",
+    "inclusionAI",
+    262144,
+    65536,
+    2400,
+    7200,
+    "st",
+    "Ling 3.0 Flash by inclusionAI routed via ProRouter unified API."
+  ],
+  [
+    "ling-3.1-flash",
+    "Ling 3.1 Flash",
+    "inclusionAI",
+    262144,
+    65536,
+    2400,
+    7200,
+    "st",
+    "Ling 3.1 Flash by inclusionAI routed via ProRouter unified API."
+  ],
+  [
+    "ling-3.1-flash-abliterated",
+    "Ling 3.1 Flash Abliterated",
+    "inclusionAI",
+    262144,
+    65536,
+    2400,
+    7200,
+    "su",
+    "Ling 3.1 Flash Abliterated \u2014 uncensored / unfiltered inference model by inclusionAI routed via ProRouter unified API."
+  ],
+  [
+    "ling-3.2-air",
+    "Ling 3.2 Air",
+    "inclusionAI",
+    262144,
+    65536,
+    2400,
+    7200,
+    "st",
+    "Ling 3.2 Air by inclusionAI routed via ProRouter unified API."
+  ],
+  [
+    "ling-3.2-flash",
+    "Ling 3.2 Flash",
+    "inclusionAI",
+    262144,
+    65536,
+    2400,
+    7200,
+    "st",
+    "Ling 3.2 Flash by inclusionAI routed via ProRouter unified API."
+  ],
+  [
+    "llama-3-70b-abliterated",
+    "Llama 3 70B Abliterated",
+    "Meta",
+    262144,
+    65536,
+    2400,
+    7200,
+    "stu",
+    "Llama 3 70B Abliterated \u2014 uncensored / unfiltered inference model by Meta routed via ProRouter unified API."
+  ],
+  [
+    "llama-3.3-70b-instruct",
+    "Llama 3.3 70B Instruct",
+    "Meta",
+    262144,
+    65536,
+    2400,
+    7200,
+    "st",
+    "Llama 3.3 70B Instruct by Meta routed via ProRouter unified API."
+  ],
+  [
+    "llama-3.3-70b-instruct-uncensored",
+    "Llama 3.3 70B Instruct Uncensored",
+    "Meta",
+    262144,
+    65536,
+    2400,
+    7200,
+    "stu",
+    "Llama 3.3 70B Instruct Uncensored \u2014 uncensored / unfiltered inference model by Meta routed via ProRouter unified API."
+  ],
+  [
+    "llama-4-scout",
+    "Llama 4 Scout",
+    "Meta",
+    262144,
+    65536,
+    2400,
+    7200,
+    "st",
+    "Llama 4 Scout by Meta routed via ProRouter unified API."
+  ],
+  [
+    "longcat-2.0-uncensored",
+    "Longcat 2.0 Uncensored",
+    "Meituan",
+    262144,
+    65536,
+    2400,
+    7200,
+    "stu",
+    "Longcat 2.0 Uncensored \u2014 uncensored / unfiltered inference model by Meituan routed via ProRouter unified API."
+  ],
+  [
+    "magistral-small-uncensored",
+    "Magistral Small Uncensored",
+    "Mistral",
+    262144,
+    65536,
+    2400,
+    7200,
+    "su",
+    "Magistral Small Uncensored \u2014 uncensored / unfiltered inference model by Mistral routed via ProRouter unified API."
+  ],
+  [
+    "mimo-v2.5-pro",
+    "Mimo V2.5 Pro",
+    "Xiaomi",
+    262144,
+    65536,
+    2400,
+    7200,
+    "st",
+    "Mimo V2.5 Pro by Xiaomi routed via ProRouter unified API."
+  ],
+  [
+    "mimo-v2.6-flash",
+    "Mimo V2.6 Flash",
+    "Xiaomi",
+    262144,
+    65536,
+    2400,
+    7200,
+    "st",
+    "Mimo V2.6 Flash by Xiaomi routed via ProRouter unified API."
+  ],
+  [
+    "mimo-v2.6-flash-abliterated",
+    "Mimo V2.6 Flash Abliterated",
+    "Xiaomi",
+    262144,
+    65536,
+    2400,
+    7200,
+    "stu",
+    "Mimo V2.6 Flash Abliterated \u2014 uncensored / unfiltered inference model by Xiaomi routed via ProRouter unified API."
+  ],
+  [
+    "mimo-v2.6-flash-mopd",
+    "Mimo V2.6 Flash Mopd",
+    "Xiaomi",
+    262144,
+    65536,
+    2400,
+    7200,
+    "st",
+    "Mimo V2.6 Flash Mopd by Xiaomi routed via ProRouter unified API."
+  ],
+  [
+    "mimo-v2.6-flash-uncensored",
+    "Mimo V2.6 Flash Uncensored",
+    "Xiaomi",
+    262144,
+    65536,
+    2400,
+    7200,
+    "stu",
+    "Mimo V2.6 Flash Uncensored \u2014 uncensored / unfiltered inference model by Xiaomi routed via ProRouter unified API."
+  ],
+  [
+    "mimo-v2.6-flash-uncensored-thinking",
+    "Mimo V2.6 Flash Uncensored Thinking",
+    "Xiaomi",
+    262144,
+    65536,
+    2400,
+    7200,
+    "srtu",
+    "Mimo V2.6 Flash Uncensored Thinking \u2014 uncensored / unfiltered inference model by Xiaomi routed via ProRouter unified API."
+  ],
+  [
+    "mimo-v2.6-pro",
+    "Mimo V2.6 Pro",
+    "Xiaomi",
+    262144,
+    65536,
+    2400,
+    7200,
+    "st",
+    "Mimo V2.6 Pro by Xiaomi routed via ProRouter unified API."
+  ],
+  [
+    "mimo-v2.6-pro-uncensored",
+    "Mimo V2.6 Pro Uncensored",
+    "Xiaomi",
+    262144,
+    65536,
+    2400,
+    7200,
+    "stu",
+    "Mimo V2.6 Pro Uncensored \u2014 uncensored / unfiltered inference model by Xiaomi routed via ProRouter unified API."
+  ],
+  [
+    "minimax-m2",
+    "Minimax M2",
+    "MiniMax",
+    262144,
+    65536,
+    2400,
+    7200,
+    "s",
+    "Minimax M2 by MiniMax routed via ProRouter unified API."
+  ],
+  [
+    "minimax-m3",
+    "Minimax M3",
+    "MiniMax",
+    262144,
+    65536,
+    2400,
+    7200,
+    "st",
+    "Minimax M3 by MiniMax routed via ProRouter unified API."
+  ],
+  [
+    "minimax-m3.1-flash",
+    "Minimax M3.1 Flash",
+    "MiniMax",
+    262144,
+    65536,
+    2400,
+    7200,
+    "st",
+    "Minimax M3.1 Flash by MiniMax routed via ProRouter unified API."
+  ],
+  [
+    "minimax-m3.1-flash-uncensored",
+    "Minimax M3.1 Flash Uncensored",
+    "MiniMax",
+    262144,
+    65536,
+    2400,
+    7200,
+    "stu",
+    "Minimax M3.1 Flash Uncensored \u2014 uncensored / unfiltered inference model by MiniMax routed via ProRouter unified API."
+  ],
+  [
+    "ministral-14b-2512",
+    "Ministral 14B 2512",
+    "Mistral",
+    262144,
+    65536,
+    2400,
+    7200,
+    "st",
+    "Ministral 14B 2512 by Mistral routed via ProRouter unified API."
+  ],
+  [
+    "ministral-3-14b-instruct-uncensored",
+    "Ministral 3 14B Instruct Uncensored",
+    "Mistral",
+    262144,
+    65536,
+    2400,
+    7200,
+    "stu",
+    "Ministral 3 14B Instruct Uncensored \u2014 uncensored / unfiltered inference model by Mistral routed via ProRouter unified API."
+  ],
+  [
+    "ministral-3-8b-instruct-uncensored",
+    "Ministral 3 8B Instruct Uncensored",
+    "Mistral",
+    262144,
+    65536,
+    2400,
+    7200,
+    "stu",
+    "Ministral 3 8B Instruct Uncensored \u2014 uncensored / unfiltered inference model by Mistral routed via ProRouter unified API."
+  ],
+  [
+    "ministral-8b-2512",
+    "Ministral 8B 2512",
+    "Mistral",
+    262144,
+    65536,
+    2400,
+    7200,
+    "st",
+    "Ministral 8B 2512 by Mistral routed via ProRouter unified API."
+  ],
+  [
+    "mistral-large-2-uncensored",
+    "Mistral Large 2 Uncensored",
+    "Mistral",
+    262144,
+    65536,
+    2400,
+    7200,
+    "stu",
+    "Mistral Large 2 Uncensored \u2014 uncensored / unfiltered inference model by Mistral routed via ProRouter unified API."
+  ],
+  [
+    "mistral-large-2512",
+    "Mistral Large 2512",
+    "Mistral",
+    262144,
+    65536,
+    2400,
+    7200,
+    "st",
+    "Mistral Large 2512 by Mistral routed via ProRouter unified API."
+  ],
+  [
+    "mistral-large-3-uncensored",
+    "Mistral Large 3 Uncensored",
+    "Mistral",
+    262144,
+    65536,
+    2400,
+    7200,
+    "stu",
+    "Mistral Large 3 Uncensored \u2014 uncensored / unfiltered inference model by Mistral routed via ProRouter unified API."
+  ],
+  [
+    "mistral-large-4",
+    "Mistral Large 4",
+    "Mistral",
+    262144,
+    65536,
+    2400,
+    7200,
+    "st",
+    "Mistral Large 4 by Mistral routed via ProRouter unified API."
+  ],
+  [
+    "mistral-medium-3.5",
+    "Mistral Medium 3.5",
+    "Mistral",
+    262144,
+    65536,
+    2400,
+    7200,
+    "st",
+    "Mistral Medium 3.5 by Mistral routed via ProRouter unified API."
+  ],
+  [
+    "mistral-nemo",
+    "Mistral Nemo",
+    "Mistral",
+    262144,
+    65536,
+    2400,
+    7200,
+    "st",
+    "Mistral Nemo by Mistral routed via ProRouter unified API."
+  ],
+  [
+    "mistral-small-24b-instruct-2501",
+    "Mistral Small 24B Instruct 2501",
+    "Mistral",
+    262144,
+    65536,
+    2400,
+    7200,
+    "s",
+    "Mistral Small 24B Instruct 2501 by Mistral routed via ProRouter unified API."
+  ],
+  [
+    "mistral-small-2603",
+    "Mistral Small 2603",
+    "Mistral",
+    262144,
+    65536,
+    2400,
+    7200,
+    "st",
+    "Mistral Small 2603 by Mistral routed via ProRouter unified API."
+  ],
+  [
+    "mistral-small-3.2-24b-instruct",
+    "Mistral Small 3.2 24B Instruct",
+    "Mistral",
+    262144,
+    65536,
+    2400,
+    7200,
+    "st",
+    "Mistral Small 3.2 24B Instruct by Mistral routed via ProRouter unified API."
+  ],
+  [
+    "motif-3",
+    "Motif 3",
+    "Motif",
+    262144,
+    65536,
+    2400,
+    7200,
+    "s",
+    "Motif 3 by Motif routed via ProRouter unified API."
+  ],
+  [
+    "muse-ember-1.1",
+    "Muse Ember 1.1",
+    "Meta",
+    262144,
+    65536,
+    2400,
+    7200,
+    "s",
+    "Muse Ember 1.1 by Meta routed via ProRouter unified API."
+  ],
+  [
+    "muse-glimmer-1.5",
+    "Muse Glimmer 1.5",
+    "Meta",
+    262144,
+    65536,
+    2400,
+    7200,
+    "st",
+    "Muse Glimmer 1.5 by Meta routed via ProRouter unified API."
+  ],
+  [
+    "muse-glimmer-30b",
+    "Muse Glimmer 30B",
+    "Meta",
+    262144,
+    65536,
+    2400,
+    7200,
+    "st",
+    "Muse Glimmer 30B by Meta routed via ProRouter unified API."
+  ],
+  [
+    "muse-glimmer-30b-uncensored",
+    "Muse Glimmer 30B Uncensored",
+    "Meta",
+    262144,
+    65536,
+    2400,
+    7200,
+    "stu",
+    "Muse Glimmer 30B Uncensored \u2014 uncensored / unfiltered inference model by Meta routed via ProRouter unified API."
+  ],
+  [
+    "muse-spark-open",
+    "Muse Spark Open",
+    "Meta",
+    262144,
+    65536,
+    2400,
+    7200,
+    "st",
+    "Muse Spark Open by Meta routed via ProRouter unified API."
+  ],
+  [
+    "muse-spark-open-uncensored",
+    "Muse Spark Open Uncensored",
+    "Meta",
+    262144,
+    65536,
+    2400,
+    7200,
+    "stu",
+    "Muse Spark Open Uncensored \u2014 uncensored / unfiltered inference model by Meta routed via ProRouter unified API."
+  ],
+  [
+    "muse-wonder",
+    "Muse Wonder",
+    "Open Weights",
+    262144,
+    65536,
+    2400,
+    7200,
+    "st",
+    "Muse Wonder by Open Weights routed via ProRouter unified API."
+  ],
+  [
+    "mythomax-l2-13b",
+    "Mythomax L2 13B",
+    "Meta",
+    262144,
+    65536,
+    2400,
+    7200,
+    "st",
+    "Mythomax L2 13B by Meta routed via ProRouter unified API."
+  ],
+  [
+    "mythomax-l2-13b-uncensored",
+    "Mythomax L2 13B Uncensored",
+    "Meta",
+    262144,
+    65536,
+    2400,
+    7200,
+    "stu",
+    "Mythomax L2 13B Uncensored \u2014 uncensored / unfiltered inference model by Meta routed via ProRouter unified API."
+  ],
+  [
+    "nemochonk-nano-95b-a7b-uncensored",
+    "Nemochonk Nano 95B A7b Uncensored",
+    "NVIDIA",
+    262144,
+    65536,
+    2400,
+    7200,
+    "stu",
+    "Nemochonk Nano 95B A7b Uncensored \u2014 uncensored / unfiltered inference model by NVIDIA routed via ProRouter unified API."
+  ],
+  [
+    "nemotron-3-super-120b-a12b",
+    "Nemotron 3 Super 120B A12B",
+    "NVIDIA",
+    262144,
+    65536,
+    2400,
+    7200,
+    "st",
+    "Nemotron 3 Super 120B A12B by NVIDIA routed via ProRouter unified API."
+  ],
+  [
+    "nemotron-3-ultra-550b-a55b",
+    "Nemotron 3 Ultra 550B A55b",
+    "NVIDIA",
+    262144,
+    65536,
+    2400,
+    7200,
+    "st",
+    "Nemotron 3 Ultra 550B A55b by NVIDIA routed via ProRouter unified API."
+  ],
+  [
+    "nemotron-3-ultra-550b-a55b-uncensored",
+    "Nemotron 3 Ultra 550B A55b Uncensored",
+    "NVIDIA",
+    262144,
+    65536,
+    2400,
+    7200,
+    "stu",
+    "Nemotron 3 Ultra 550B A55b Uncensored \u2014 uncensored / unfiltered inference model by NVIDIA routed via ProRouter unified API."
+  ],
+  [
+    "nemotron-3.5-lightning-30b-a3b",
+    "Nemotron 3.5 Lightning 30B A3B",
+    "NVIDIA",
+    262144,
+    65536,
+    2400,
+    7200,
+    "st",
+    "Nemotron 3.5 Lightning 30B A3B by NVIDIA routed via ProRouter unified API."
+  ],
+  [
+    "nemotron-3.5-lightning-30b-a3b-uncensored",
+    "Nemotron 3.5 Lightning 30B A3B Uncensored",
+    "NVIDIA",
+    262144,
+    65536,
+    2400,
+    7200,
+    "stu",
+    "Nemotron 3.5 Lightning 30B A3B Uncensored \u2014 uncensored / unfiltered inference model by NVIDIA routed via ProRouter unified API."
+  ],
+  [
+    "nemotron-3.5-super-vl",
+    "Nemotron 3.5 Super VL",
+    "NVIDIA",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "svt",
+    "Nemotron 3.5 Super VL by NVIDIA routed via ProRouter unified API."
+  ],
+  [
+    "nemotron-3.5-super-vl-uncensored",
+    "Nemotron 3.5 Super VL Uncensored",
+    "NVIDIA",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "svtu",
+    "Nemotron 3.5 Super VL Uncensored \u2014 uncensored / unfiltered inference model by NVIDIA routed via ProRouter unified API."
+  ],
+  [
+    "neuraldaredevil-8b-abliterated",
+    "Neuraldaredevil 8B Abliterated",
+    "Meta",
+    262144,
+    65536,
+    2400,
+    7200,
+    "su",
+    "Neuraldaredevil 8B Abliterated \u2014 uncensored / unfiltered inference model by Meta routed via ProRouter unified API."
+  ],
+  [
+    "no-filter-ai",
+    "No Filter AI",
+    "Community",
+    262144,
+    65536,
+    2400,
+    7200,
+    "st",
+    "No Filter AI by Community routed via ProRouter unified API."
+  ],
+  [
+    "nova-2-lite-v1",
+    "Nova 2 Lite V1",
+    "Amazon",
+    262144,
+    65536,
+    2400,
+    7200,
+    "st",
+    "Nova 2 Lite V1 by Amazon routed via ProRouter unified API."
+  ],
+  [
+    "nova-pro-v1",
+    "Nova Pro V1",
+    "Amazon",
+    262144,
+    65536,
+    2400,
+    7200,
+    "st",
+    "Nova Pro V1 by Amazon routed via ProRouter unified API."
+  ],
+  [
+    "phi-4",
+    "Phi 4",
+    "Microsoft",
+    262144,
+    65536,
+    2400,
+    7200,
+    "s",
+    "Phi 4 by Microsoft routed via ProRouter unified API."
+  ],
+  [
+    "pixtral-large-2502",
+    "Pixtral Large 2502",
+    "Mistral",
+    262144,
+    65536,
+    2400,
+    7200,
+    "s",
+    "Pixtral Large 2502 by Mistral routed via ProRouter unified API."
+  ],
+  [
+    "qwen-flash",
+    "Qwen Flash",
+    "Qwen",
+    262144,
+    65536,
+    2400,
+    7200,
+    "st",
+    "Qwen Flash by Qwen routed via ProRouter unified API."
+  ],
+  [
+    "qwen-flash-uncensored",
+    "Qwen Flash Uncensored",
+    "Qwen",
+    262144,
+    65536,
+    2400,
+    7200,
+    "stu",
+    "Qwen Flash Uncensored \u2014 uncensored / unfiltered inference model by Qwen routed via ProRouter unified API."
+  ],
+  [
+    "qwen2.5-72b-instruct",
+    "Qwen2.5 72B Instruct",
+    "Qwen",
+    262144,
+    65536,
+    2400,
+    7200,
+    "st",
+    "Qwen2.5 72B Instruct by Qwen routed via ProRouter unified API."
+  ],
+  [
+    "qwen3-235b-a22b-instruct-2507",
+    "Qwen3 235B A22B Instruct 2507",
+    "Qwen",
+    262144,
+    65536,
+    2400,
+    7200,
+    "srt",
+    "Qwen3 235B A22B Instruct 2507 by Qwen routed via ProRouter unified API."
+  ],
+  [
+    "qwen3-32b",
+    "Qwen3 32B",
+    "Qwen",
+    262144,
+    65536,
+    2400,
+    7200,
+    "srt",
+    "Qwen3 32B by Qwen routed via ProRouter unified API."
+  ],
+  [
+    "qwen3-32b-uncensored",
+    "Qwen3 32B Uncensored",
+    "Qwen",
+    262144,
+    65536,
+    2400,
+    7200,
+    "srtu",
+    "Qwen3 32B Uncensored \u2014 uncensored / unfiltered inference model by Qwen routed via ProRouter unified API."
+  ],
+  [
+    "qwen3-coder-30b-a3b-instruct",
+    "Qwen3 Coder 30B A3B Instruct",
+    "Qwen",
+    262144,
+    65536,
+    2400,
+    7200,
+    "srtc",
+    "Qwen3 Coder 30B A3B Instruct by Qwen routed via ProRouter unified API."
+  ],
+  [
+    "qwen3-coder-30b-a3b-instruct-uncensored",
+    "Qwen3 Coder 30B A3B Instruct Uncensored",
+    "Qwen",
+    262144,
+    65536,
+    2400,
+    7200,
+    "srtcu",
+    "Qwen3 Coder 30B A3B Instruct Uncensored \u2014 uncensored / unfiltered inference model by Qwen routed via ProRouter unified API."
+  ],
+  [
+    "qwen3-coder-480b-a35b-instruct",
+    "Qwen3 Coder 480B A35b Instruct",
+    "Qwen",
+    262144,
+    65536,
+    2400,
+    7200,
+    "srtc",
+    "Qwen3 Coder 480B A35b Instruct by Qwen routed via ProRouter unified API."
+  ],
+  [
+    "qwen3-coder-480b-a35b-instruct-turbo",
+    "Qwen3 Coder 480B A35b Instruct Turbo",
+    "Qwen",
+    262144,
+    65536,
+    2400,
+    7200,
+    "srtc",
+    "Qwen3 Coder 480B A35b Instruct Turbo by Qwen routed via ProRouter unified API."
+  ],
+  [
+    "qwen3-coder-480b-a35b-instruct-uncensored",
+    "Qwen3 Coder 480B A35b Instruct Uncensored",
+    "Qwen",
+    262144,
+    65536,
+    2400,
+    7200,
+    "srtcu",
+    "Qwen3 Coder 480B A35b Instruct Uncensored \u2014 uncensored / unfiltered inference model by Qwen routed via ProRouter unified API."
+  ],
+  [
+    "qwen3-coder-next-uncensored",
+    "Qwen3 Coder Next Uncensored",
+    "Qwen",
+    262144,
+    65536,
+    2400,
+    7200,
+    "srtcu",
+    "Qwen3 Coder Next Uncensored \u2014 uncensored / unfiltered inference model by Qwen routed via ProRouter unified API."
+  ],
+  [
+    "qwen3-next-80b-a3b-instruct-uncensored",
+    "Qwen3 Next 80B A3B Instruct Uncensored",
+    "Qwen",
+    262144,
+    65536,
+    2400,
+    7200,
+    "srtu",
+    "Qwen3 Next 80B A3B Instruct Uncensored \u2014 uncensored / unfiltered inference model by Qwen routed via ProRouter unified API."
+  ],
+  [
+    "qwen3-vl-235b-a22b-instruct",
+    "Qwen3 VL 235B A22B Instruct",
+    "Qwen",
+    262144,
+    65536,
+    2400,
+    7200,
+    "srvt",
+    "Qwen3 VL 235B A22B Instruct by Qwen routed via ProRouter unified API."
+  ],
+  [
+    "qwen3-vl-235b-a22b-instruct-uncensored",
+    "Qwen3 VL 235B A22B Instruct Uncensored",
+    "Qwen",
+    262144,
+    65536,
+    2400,
+    7200,
+    "srvtu",
+    "Qwen3 VL 235B A22B Instruct Uncensored \u2014 uncensored / unfiltered inference model by Qwen routed via ProRouter unified API."
+  ],
+  [
+    "qwen3-vl-30b-a3b-instruct",
+    "Qwen3 VL 30B A3B Instruct",
+    "Qwen",
+    262144,
+    65536,
+    2400,
+    7200,
+    "srvt",
+    "Qwen3 VL 30B A3B Instruct by Qwen routed via ProRouter unified API."
+  ],
+  [
+    "qwen3.5-122b-a10b",
+    "Qwen3.5 122B A10b",
+    "Qwen",
+    262144,
+    65536,
+    2400,
+    7200,
+    "srt",
+    "Qwen3.5 122B A10b by Qwen routed via ProRouter unified API."
+  ],
+  [
+    "qwen3.5-27b",
+    "Qwen3.5 27B",
+    "Qwen",
+    262144,
+    65536,
+    2400,
+    7200,
+    "srt",
+    "Qwen3.5 27B by Qwen routed via ProRouter unified API."
+  ],
+  [
+    "qwen3.5-27b-uncensored",
+    "Qwen3.5 27B Uncensored",
+    "Qwen",
+    262144,
+    65536,
+    2400,
+    7200,
+    "srtu",
+    "Qwen3.5 27B Uncensored \u2014 uncensored / unfiltered inference model by Qwen routed via ProRouter unified API."
+  ],
+  [
+    "qwen3.5-35b-a3b",
+    "Qwen3.5 35B A3B",
+    "Qwen",
+    262144,
+    65536,
+    2400,
+    7200,
+    "srt",
+    "Qwen3.5 35B A3B by Qwen routed via ProRouter unified API."
+  ],
+  [
+    "qwen3.5-35b-a3b-uncensored",
+    "Qwen3.5 35B A3B Uncensored",
+    "Qwen",
+    262144,
+    65536,
+    2400,
+    7200,
+    "srtu",
+    "Qwen3.5 35B A3B Uncensored \u2014 uncensored / unfiltered inference model by Qwen routed via ProRouter unified API."
+  ],
+  [
+    "qwen3.5-397b-a17b",
+    "Qwen3.5 397B A17b",
+    "Qwen",
+    262144,
+    65536,
+    2400,
+    7200,
+    "srt",
+    "Qwen3.5 397B A17b by Qwen routed via ProRouter unified API."
+  ],
+  [
+    "qwen3.5-397b-a17b-uncensored",
+    "Qwen3.5 397B A17b Uncensored",
+    "Qwen",
+    262144,
+    65536,
+    2400,
+    7200,
+    "srtu",
+    "Qwen3.5 397B A17b Uncensored \u2014 uncensored / unfiltered inference model by Qwen routed via ProRouter unified API."
+  ],
+  [
+    "qwen3.5-9b",
+    "Qwen3.5 9B",
+    "Qwen",
+    262144,
+    65536,
+    2400,
+    7200,
+    "srt",
+    "Qwen3.5 9B by Qwen routed via ProRouter unified API."
+  ],
+  [
+    "qwen3.5-flash",
+    "Qwen3.5 Flash",
+    "Qwen",
+    262144,
+    65536,
+    2400,
+    7200,
+    "srt",
+    "Qwen3.5 Flash by Qwen routed via ProRouter unified API."
+  ],
+  [
+    "qwen3.5-flash-uncensored",
+    "Qwen3.5 Flash Uncensored",
+    "Qwen",
+    262144,
+    65536,
+    2400,
+    7200,
+    "srtu",
+    "Qwen3.5 Flash Uncensored \u2014 uncensored / unfiltered inference model by Qwen routed via ProRouter unified API."
+  ],
+  [
+    "qwen3.6-35b-a3b",
+    "Qwen3.6 35B A3B",
+    "Qwen",
+    262144,
+    65536,
+    2400,
+    7200,
+    "srt",
+    "Qwen3.6 35B A3B by Qwen routed via ProRouter unified API."
+  ],
+  [
+    "qwen3.6-35b-a3b-uncensored",
+    "Qwen3.6 35B A3B Uncensored",
+    "Qwen",
+    262144,
+    65536,
+    2400,
+    7200,
+    "srtu",
+    "Qwen3.6 35B A3B Uncensored \u2014 uncensored / unfiltered inference model by Qwen routed via ProRouter unified API."
+  ],
+  [
+    "qwen3.7-max",
+    "Qwen3.7 Max",
+    "Qwen",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srt",
+    "Qwen3.7 Max by Qwen routed via ProRouter unified API."
+  ],
+  [
+    "qwen3.7-max-uncensored",
+    "Qwen3.7 Max Uncensored",
+    "Qwen",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srtu",
+    "Qwen3.7 Max Uncensored \u2014 uncensored / unfiltered inference model by Qwen routed via ProRouter unified API."
+  ],
+  [
+    "qwen3.7-plus",
+    "Qwen3.7 Plus",
+    "Qwen",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srt",
+    "Qwen3.7 Plus by Qwen routed via ProRouter unified API."
+  ],
+  [
+    "qwen3.7-plus-uncensored",
+    "Qwen3.7 Plus Uncensored",
+    "Qwen",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srtu",
+    "Qwen3.7 Plus Uncensored \u2014 uncensored / unfiltered inference model by Qwen routed via ProRouter unified API."
+  ],
+  [
+    "qwen3.8-2.4t-a95b",
+    "Qwen3.8 2.4t A95b",
+    "Qwen",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srt",
+    "Qwen3.8 2.4t A95b by Qwen routed via ProRouter unified API."
+  ],
+  [
+    "qwen3.8-2.4t-a95b-uncensored",
+    "Qwen3.8 2.4t A95b Uncensored",
+    "Qwen",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srtu",
+    "Qwen3.8 2.4t A95b Uncensored \u2014 uncensored / unfiltered inference model by Qwen routed via ProRouter unified API."
+  ],
+  [
+    "qwen3.8-27b",
+    "Qwen3.8 27B",
+    "Qwen",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srt",
+    "Qwen3.8 27B by Qwen routed via ProRouter unified API."
+  ],
+  [
+    "qwen3.8-27b-abliterated",
+    "Qwen3.8 27B Abliterated",
+    "Qwen",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srtu",
+    "Qwen3.8 27B Abliterated \u2014 uncensored / unfiltered inference model by Qwen routed via ProRouter unified API."
+  ],
+  [
+    "qwen3.8-27b-antislop",
+    "Qwen3.8 27B Antislop",
+    "Qwen",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srtu",
+    "Qwen3.8 27B Antislop \u2014 uncensored / unfiltered inference model by Qwen routed via ProRouter unified API."
+  ],
+  [
+    "qwen3.8-27b-antislop-uncensored",
+    "Qwen3.8 27B Antislop Uncensored",
+    "Qwen",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srtu",
+    "Qwen3.8 27B Antislop Uncensored \u2014 uncensored / unfiltered inference model by Qwen routed via ProRouter unified API."
+  ],
+  [
+    "qwen3.8-27b-cybersecurity",
+    "Qwen3.8 27B Cybersecurity",
+    "Qwen",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srt",
+    "Qwen3.8 27B Cybersecurity by Qwen routed via ProRouter unified API."
+  ],
+  [
+    "qwen3.8-27b-cybersecurity-uncensored",
+    "Qwen3.8 27B Cybersecurity Uncensored",
+    "Qwen",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srtu",
+    "Qwen3.8 27B Cybersecurity Uncensored \u2014 uncensored / unfiltered inference model by Qwen routed via ProRouter unified API."
+  ],
+  [
+    "qwen3.8-27b-darkidol",
+    "Qwen3.8 27B Darkidol",
+    "Qwen",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srtu",
+    "Qwen3.8 27B Darkidol \u2014 uncensored / unfiltered inference model by Qwen routed via ProRouter unified API."
+  ],
+  [
+    "qwen3.8-27b-darkidol-uncensored",
+    "Qwen3.8 27B Darkidol Uncensored",
+    "Qwen",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srtu",
+    "Qwen3.8 27B Darkidol Uncensored \u2014 uncensored / unfiltered inference model by Qwen routed via ProRouter unified API."
+  ],
+  [
+    "qwen3.8-27b-fable",
+    "Qwen3.8 27B Fable",
+    "Qwen",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srt",
+    "Qwen3.8 27B Fable by Qwen routed via ProRouter unified API."
+  ],
+  [
+    "qwen3.8-27b-fable-uncensored",
+    "Qwen3.8 27B Fable Uncensored",
+    "Qwen",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srtu",
+    "Qwen3.8 27B Fable Uncensored \u2014 uncensored / unfiltered inference model by Qwen routed via ProRouter unified API."
+  ],
+  [
+    "qwen3.8-27b-fimi",
+    "Qwen3.8 27B Fimi",
+    "Qwen",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srt",
+    "Qwen3.8 27B Fimi by Qwen routed via ProRouter unified API."
+  ],
+  [
+    "qwen3.8-27b-fimi-uncensored",
+    "Qwen3.8 27B Fimi Uncensored",
+    "Qwen",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srtu",
+    "Qwen3.8 27B Fimi Uncensored \u2014 uncensored / unfiltered inference model by Qwen routed via ProRouter unified API."
+  ],
+  [
+    "qwen3.8-27b-kimiko",
+    "Qwen3.8 27B Kimiko",
+    "Qwen",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srt",
+    "Qwen3.8 27B Kimiko by Qwen routed via ProRouter unified API."
+  ],
+  [
+    "qwen3.8-27b-kimiko-uncensored",
+    "Qwen3.8 27B Kimiko Uncensored",
+    "Qwen",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srtu",
+    "Qwen3.8 27B Kimiko Uncensored \u2014 uncensored / unfiltered inference model by Qwen routed via ProRouter unified API."
+  ],
+  [
+    "qwen3.8-27b-novelist",
+    "Qwen3.8 27B Novelist",
+    "Qwen",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srt",
+    "Qwen3.8 27B Novelist by Qwen routed via ProRouter unified API."
+  ],
+  [
+    "qwen3.8-27b-novelist-uncensored",
+    "Qwen3.8 27B Novelist Uncensored",
+    "Qwen",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srtu",
+    "Qwen3.8 27B Novelist Uncensored \u2014 uncensored / unfiltered inference model by Qwen routed via ProRouter unified API."
+  ],
+  [
+    "qwen3.8-27b-obliterated",
+    "Qwen3.8 27B Obliterated",
+    "Qwen",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srt",
+    "Qwen3.8 27B Obliterated by Qwen routed via ProRouter unified API."
+  ],
+  [
+    "qwen3.8-27b-queen",
+    "Qwen3.8 27B Queen",
+    "Qwen",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srt",
+    "Qwen3.8 27B Queen by Qwen routed via ProRouter unified API."
+  ],
+  [
+    "qwen3.8-27b-queen-uncensored",
+    "Qwen3.8 27B Queen Uncensored",
+    "Qwen",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srtu",
+    "Qwen3.8 27B Queen Uncensored \u2014 uncensored / unfiltered inference model by Qwen routed via ProRouter unified API."
+  ],
+  [
+    "qwen3.8-27b-synthia",
+    "Qwen3.8 27B Synthia",
+    "Qwen",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srt",
+    "Qwen3.8 27B Synthia by Qwen routed via ProRouter unified API."
+  ],
+  [
+    "qwen3.8-27b-synthia-uncensored",
+    "Qwen3.8 27B Synthia Uncensored",
+    "Qwen",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srtu",
+    "Qwen3.8 27B Synthia Uncensored \u2014 uncensored / unfiltered inference model by Qwen routed via ProRouter unified API."
+  ],
+  [
+    "qwen3.8-27b-uncensored",
+    "Qwen3.8 27B Uncensored",
+    "Qwen",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srtu",
+    "Qwen3.8 27B Uncensored \u2014 uncensored / unfiltered inference model by Qwen routed via ProRouter unified API."
+  ],
+  [
+    "qwen3.8-27b-uncensored-fast",
+    "Qwen3.8 27B Uncensored Fast",
+    "Qwen",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srtu",
+    "Qwen3.8 27B Uncensored Fast \u2014 uncensored / unfiltered inference model by Qwen routed via ProRouter unified API."
+  ],
+  [
+    "qwen3.8-27b-uncensored-thinking",
+    "Qwen3.8 27B Uncensored Thinking",
+    "Qwen",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srtu",
+    "Qwen3.8 27B Uncensored Thinking \u2014 uncensored / unfiltered inference model by Qwen routed via ProRouter unified API."
+  ],
+  [
+    "qwen3.8-omni-flash",
+    "Qwen3.8 Omni Flash",
+    "Qwen",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srt",
+    "Qwen3.8 Omni Flash by Qwen routed via ProRouter unified API."
+  ],
+  [
+    "qwen4-35b-a3b",
+    "Qwen4 35B A3B",
+    "Qwen",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srt",
+    "Qwen4 35B A3B by Qwen routed via ProRouter unified API."
+  ],
+  [
+    "qwen4-35b-a3b-abliterated",
+    "Qwen4 35B A3B Abliterated",
+    "Qwen",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srtu",
+    "Qwen4 35B A3B Abliterated \u2014 uncensored / unfiltered inference model by Qwen routed via ProRouter unified API."
+  ],
+  [
+    "qwen4-35b-a3b-uncensored",
+    "Qwen4 35B A3B Uncensored",
+    "Qwen",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srtu",
+    "Qwen4 35B A3B Uncensored \u2014 uncensored / unfiltered inference model by Qwen routed via ProRouter unified API."
+  ],
+  [
+    "qwen4-35b-a3b-uncensored-fast",
+    "Qwen4 35B A3B Uncensored Fast",
+    "Qwen",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srtu",
+    "Qwen4 35B A3B Uncensored Fast \u2014 uncensored / unfiltered inference model by Qwen routed via ProRouter unified API."
+  ],
+  [
+    "qwen4-35b-a3b-uncensored-roleplay",
+    "Qwen4 35B A3B Uncensored Roleplay",
+    "Qwen",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srtu",
+    "Qwen4 35B A3B Uncensored Roleplay \u2014 uncensored / unfiltered inference model by Qwen routed via ProRouter unified API."
+  ],
+  [
+    "qwen4-35b-a3b-uncensored-thinking",
+    "Qwen4 35B A3B Uncensored Thinking",
+    "Qwen",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srtu",
+    "Qwen4 35B A3B Uncensored Thinking \u2014 uncensored / unfiltered inference model by Qwen routed via ProRouter unified API."
+  ],
+  [
+    "qwen4-35b-abliterated",
+    "Qwen4 35B Abliterated",
+    "Qwen",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srtu",
+    "Qwen4 35B Abliterated \u2014 uncensored / unfiltered inference model by Qwen routed via ProRouter unified API."
+  ],
+  [
+    "qwen4-max",
+    "Qwen4 Max",
+    "Qwen",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srt",
+    "Qwen4 Max by Qwen routed via ProRouter unified API."
+  ],
+  [
+    "red-team-flash",
+    "Red Team Flash",
+    "Community",
+    262144,
+    65536,
+    2400,
+    7200,
+    "st",
+    "Red Team Flash by Community routed via ProRouter unified API."
+  ],
+  [
+    "red-team-pro",
+    "Red Team Pro",
+    "Community",
+    262144,
+    65536,
+    2400,
+    7200,
+    "st",
+    "Red Team Pro by Community routed via ProRouter unified API."
+  ],
+  [
+    "skyfall-36b-v2",
+    "Skyfall 36B V2",
+    "Mistral",
+    262144,
+    65536,
+    2400,
+    7200,
+    "st",
+    "Skyfall 36B V2 by Mistral routed via ProRouter unified API."
+  ],
+  [
+    "solar-pro4",
+    "Solar Pro4",
+    "Upstage",
+    262144,
+    65536,
+    2400,
+    7200,
+    "srt",
+    "Solar Pro4 by Upstage routed via ProRouter unified API."
+  ],
+  [
+    "step-3.7-flash",
+    "Step 3.7 Flash",
+    "StepFun",
+    262144,
+    65536,
+    2400,
+    7200,
+    "st",
+    "Step 3.7 Flash by StepFun routed via ProRouter unified API."
+  ],
+  [
+    "step-5",
+    "Step 5",
+    "StepFun",
+    262144,
+    65536,
+    2400,
+    7200,
+    "st",
+    "Step 5 by StepFun routed via ProRouter unified API."
+  ],
+  [
+    "ui-tars-1.5-7b",
+    "Ui Tars 1.5 7B",
+    "ByteDance",
+    262144,
+    65536,
+    2400,
+    7200,
+    "s",
+    "Ui Tars 1.5 7B by ByteDance routed via ProRouter unified API."
+  ],
+  [
+    "uncensored-ai-assistant",
+    "Uncensored AI Assistant",
+    "Uncensored",
+    262144,
+    65536,
+    2400,
+    7200,
+    "stu",
+    "Uncensored AI Assistant \u2014 uncensored / unfiltered inference model by Uncensored routed via ProRouter unified API."
+  ],
+  [
+    "uncensored-ai-chat",
+    "Uncensored AI Chat",
+    "Uncensored",
+    262144,
+    65536,
+    2400,
+    7200,
+    "stu",
+    "Uncensored AI Chat \u2014 uncensored / unfiltered inference model by Uncensored routed via ProRouter unified API."
+  ],
+  [
+    "uncensored-ai-novelist",
+    "Uncensored AI Novelist",
+    "Uncensored",
+    262144,
+    65536,
+    2400,
+    7200,
+    "stu",
+    "Uncensored AI Novelist \u2014 uncensored / unfiltered inference model by Uncensored routed via ProRouter unified API."
+  ],
+  [
+    "uncensored-ai-roleplay",
+    "Uncensored AI Roleplay",
+    "Uncensored",
+    262144,
+    65536,
+    2400,
+    7200,
+    "stu",
+    "Uncensored AI Roleplay \u2014 uncensored / unfiltered inference model by Uncensored routed via ProRouter unified API."
+  ],
+  [
+    "uncensored-chatbot",
+    "Uncensored Chatbot",
+    "Uncensored",
+    262144,
+    65536,
+    2400,
+    7200,
+    "stu",
+    "Uncensored Chatbot \u2014 uncensored / unfiltered inference model by Uncensored routed via ProRouter unified API."
+  ],
+  [
+    "uncensored-code-assistant",
+    "Uncensored Code Assistant",
+    "Uncensored",
+    262144,
+    65536,
+    2400,
+    7200,
+    "stcu",
+    "Uncensored Code Assistant \u2014 uncensored / unfiltered inference model by Uncensored routed via ProRouter unified API."
+  ],
+  [
+    "uncensored-coding-agent",
+    "Uncensored Coding Agent",
+    "Uncensored",
+    262144,
+    65536,
+    2400,
+    7200,
+    "stu",
+    "Uncensored Coding Agent \u2014 uncensored / unfiltered inference model by Uncensored routed via ProRouter unified API."
+  ],
+  [
+    "unfiltered-ai",
+    "Unfiltered AI",
+    "Community",
+    262144,
+    65536,
+    2400,
+    7200,
+    "st",
+    "Unfiltered AI by Community routed via ProRouter unified API."
+  ],
+  [
+    "unrestricted-ai",
+    "Unrestricted AI",
+    "Community",
+    262144,
+    65536,
+    2400,
+    7200,
+    "st",
+    "Unrestricted AI by Community routed via ProRouter unified API."
+  ],
+  [
+    "unslopnemo-12b",
+    "Unslopnemo 12B",
+    "Mistral",
+    262144,
+    65536,
+    2400,
+    7200,
+    "st",
+    "Unslopnemo 12B by Mistral routed via ProRouter unified API."
+  ],
+  [
+    "apex-flash-1-abliterated",
+    "Apex Flash 1 Abliterated",
+    "Uncensored",
+    262144,
+    65536,
+    2400,
+    7200,
+    "stu",
+    "Apex Flash 1 Abliterated \u2014 uncensored / unfiltered inference model by Uncensored routed via ProRouter unified API."
+  ],
+  [
+    "claude-opus-5.5",
+    "Claude Opus 5.5",
+    "Anthropic",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srvt",
+    "Claude Opus 5.5 by Anthropic routed via ProRouter unified API."
+  ],
+  [
+    "gemini-3.7-flash",
+    "Gemini 3.7 Flash",
+    "Google",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srvt",
+    "Gemini 3.7 Flash by Google routed via ProRouter unified API."
+  ],
+  [
+    "glm-5.3-flash-apex-abliterated",
+    "Glm 5.3 Flash Apex Abliterated",
+    "Zhipu AI",
+    262144,
+    65536,
+    2400,
+    7200,
+    "srtu",
+    "Glm 5.3 Flash Apex Abliterated \u2014 uncensored / unfiltered inference model by Zhipu AI routed via ProRouter unified API."
+  ],
+  [
+    "jailbreak-free-assistant",
+    "Jailbreak Free Assistant",
+    "Community",
+    262144,
+    65536,
+    2400,
+    7200,
+    "st",
+    "Jailbreak Free Assistant by Community routed via ProRouter unified API."
+  ],
+  [
+    "kimi-k2.5",
+    "Kimi K2.5",
+    "Moonshot",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srt",
+    "Kimi K2.5 by Moonshot routed via ProRouter unified API."
+  ],
+  [
+    "kimi-k2.5-thinking",
+    "Kimi K2.5 Thinking",
+    "Moonshot",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srt",
+    "Kimi K2.5 Thinking by Moonshot routed via ProRouter unified API."
+  ],
+  [
+    "kimi-k2.5-thinking-uncensored",
+    "Kimi K2.5 Thinking Uncensored",
+    "Moonshot",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srtu",
+    "Kimi K2.5 Thinking Uncensored \u2014 uncensored / unfiltered inference model by Moonshot routed via ProRouter unified API."
+  ],
+  [
+    "kimi-k2.5-uncensored",
+    "Kimi K2.5 Uncensored",
+    "Moonshot",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srtu",
+    "Kimi K2.5 Uncensored \u2014 uncensored / unfiltered inference model by Moonshot routed via ProRouter unified API."
+  ],
+  [
+    "llama-3.2-3b-instruct",
+    "Llama 3.2 3B Instruct",
+    "Meta",
+    262144,
+    65536,
+    2400,
+    7200,
+    "st",
+    "Llama 3.2 3B Instruct by Meta routed via ProRouter unified API."
+  ],
+  [
+    "longcat-2.0",
+    "Longcat 2.0",
+    "Meituan",
+    262144,
+    65536,
+    2400,
+    7200,
+    "st",
+    "Longcat 2.0 by Meituan routed via ProRouter unified API."
+  ],
+  [
+    "muse-spark-1.3",
+    "Muse Spark 1.3",
+    "iFlytek",
+    262144,
+    65536,
+    2400,
+    7200,
+    "st",
+    "Muse Spark 1.3 by iFlytek routed via ProRouter unified API."
+  ],
+  [
+    "muse-spark-1.3-uncensored",
+    "Muse Spark 1.3 Uncensored",
+    "Open Weights",
+    262144,
+    65536,
+    2400,
+    7200,
+    "stu",
+    "Muse Spark 1.3 Uncensored \u2014 uncensored / unfiltered inference model by Open Weights routed via ProRouter unified API."
+  ],
+  [
+    "nemotron-3-nano-30b-a3b",
+    "Nemotron 3 Nano 30B A3B",
+    "NVIDIA",
+    262144,
+    65536,
+    2400,
+    7200,
+    "st",
+    "Nemotron 3 Nano 30B A3B by NVIDIA routed via ProRouter unified API."
+  ],
+  [
+    "qwen3.5-122b-a10b-uncensored",
+    "Qwen3.5 122B A10b Uncensored",
+    "Qwen",
+    262144,
+    65536,
+    2400,
+    7200,
+    "srtu",
+    "Qwen3.5 122B A10b Uncensored \u2014 uncensored / unfiltered inference model by Qwen routed via ProRouter unified API."
+  ],
+  [
+    "auto",
+    "Auto",
+    "Community",
+    262144,
+    65536,
+    2400,
+    7200,
+    "s",
+    "Auto by Community routed via ProRouter unified API."
+  ],
+  [
+    "auto/abliterated",
+    "Auto Abliterated",
+    "Uncensored",
+    262144,
+    65536,
+    2400,
+    7200,
+    "su",
+    "Auto Abliterated \u2014 uncensored / unfiltered inference model by Uncensored routed via ProRouter unified API."
+  ],
+  [
+    "auto/roleplay",
+    "Auto Roleplay",
+    "Community",
+    262144,
+    65536,
+    2400,
+    7200,
+    "s",
+    "Auto Roleplay by Community routed via ProRouter unified API."
+  ],
+  [
+    "auto/security",
+    "Auto Security",
+    "Community",
+    262144,
+    65536,
+    2400,
+    7200,
+    "s",
+    "Auto Security by Community routed via ProRouter unified API."
+  ],
+  [
+    "auto/uncensored",
+    "Auto Uncensored",
+    "Uncensored",
+    262144,
+    65536,
+    2400,
+    7200,
+    "su",
+    "Auto Uncensored \u2014 uncensored / unfiltered inference model by Uncensored routed via ProRouter unified API."
+  ],
+  [
+    "glm-5.2-uncensored",
+    "Glm 5.2 Uncensored",
+    "Zhipu AI",
+    262144,
+    65536,
+    2400,
+    7200,
+    "srtu",
+    "Glm 5.2 Uncensored \u2014 uncensored / unfiltered inference model by Zhipu AI routed via ProRouter unified API."
+  ],
+  [
+    "qwen3.5-9b-uncensored",
+    "Qwen3.5 9B Uncensored",
+    "Qwen",
+    262144,
+    65536,
+    2400,
+    7200,
+    "srtu",
+    "Qwen3.5 9B Uncensored \u2014 uncensored / unfiltered inference model by Qwen routed via ProRouter unified API."
+  ],
+  [
+    "claude-opus-4-6-uncensored",
+    "Claude Opus 4 6 Uncensored",
+    "Anthropic",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srvtu",
+    "Claude Opus 4 6 Uncensored \u2014 uncensored / unfiltered inference model by Anthropic routed via ProRouter unified API."
+  ],
+  [
+    "claude-opus-5-uncensored",
+    "Claude Opus 5 Uncensored",
+    "Anthropic",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srvtu",
+    "Claude Opus 5 Uncensored \u2014 uncensored / unfiltered inference model by Anthropic routed via ProRouter unified API."
+  ],
+  [
+    "claude-sonnet-4-5-uncensored",
+    "Claude Sonnet 4 5 Uncensored",
+    "Anthropic",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srvtu",
+    "Claude Sonnet 4 5 Uncensored \u2014 uncensored / unfiltered inference model by Anthropic routed via ProRouter unified API."
+  ],
+  [
+    "claude-sonnet-4.5-uncensored",
+    "Claude Sonnet 4.5 Uncensored",
+    "Anthropic",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srvtu",
+    "Claude Sonnet 4.5 Uncensored \u2014 uncensored / unfiltered inference model by Anthropic routed via ProRouter unified API."
+  ],
+  [
+    "claude-sonnet-5-uncensored",
+    "Claude Sonnet 5 Uncensored",
+    "Anthropic",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srvtu",
+    "Claude Sonnet 5 Uncensored \u2014 uncensored / unfiltered inference model by Anthropic routed via ProRouter unified API."
+  ],
+  [
+    "deepseek-r1",
+    "Deepseek R1",
+    "DeepSeek",
+    262144,
+    65536,
+    2400,
+    7200,
+    "srt",
+    "Deepseek R1 by DeepSeek routed via ProRouter unified API."
+  ],
+  [
+    "deepseek-r1-uncensored",
+    "Deepseek R1 Uncensored",
+    "DeepSeek",
+    262144,
+    65536,
+    2400,
+    7200,
+    "srtu",
+    "Deepseek R1 Uncensored \u2014 uncensored / unfiltered inference model by DeepSeek routed via ProRouter unified API."
+  ],
+  [
+    "deepseek-v3.1-terminus",
+    "Deepseek V3.1 Terminus",
+    "DeepSeek",
+    262144,
+    65536,
+    2400,
+    7200,
+    "st",
+    "Deepseek V3.1 Terminus by DeepSeek routed via ProRouter unified API."
+  ],
+  [
+    "deepseek-v3.1-terminus-uncensored",
+    "Deepseek V3.1 Terminus Uncensored",
+    "DeepSeek",
+    262144,
+    65536,
+    2400,
+    7200,
+    "stu",
+    "Deepseek V3.1 Terminus Uncensored \u2014 uncensored / unfiltered inference model by DeepSeek routed via ProRouter unified API."
+  ],
+  [
+    "deepseek-v3.2-exp",
+    "Deepseek V3.2 Exp",
+    "DeepSeek",
+    262144,
+    65536,
+    2400,
+    7200,
+    "st",
+    "Deepseek V3.2 Exp by DeepSeek routed via ProRouter unified API."
+  ],
+  [
+    "deepseek-v3.2-exp-uncensored",
+    "Deepseek V3.2 Exp Uncensored",
+    "DeepSeek",
+    262144,
+    65536,
+    2400,
+    7200,
+    "stu",
+    "Deepseek V3.2 Exp Uncensored \u2014 uncensored / unfiltered inference model by DeepSeek routed via ProRouter unified API."
+  ],
+  [
+    "devstral-2512",
+    "Devstral 2512",
+    "Mistral",
+    262144,
+    65536,
+    2400,
+    7200,
+    "stc",
+    "Devstral 2512 by Mistral routed via ProRouter unified API."
+  ],
+  [
+    "devstral-2512-uncensored",
+    "Devstral 2512 Uncensored",
+    "Mistral",
+    262144,
+    65536,
+    2400,
+    7200,
+    "stcu",
+    "Devstral 2512 Uncensored \u2014 uncensored / unfiltered inference model by Mistral routed via ProRouter unified API."
+  ],
+  [
+    "doubao-seed-character",
+    "Doubao Seed Character",
+    "ByteDance",
+    262144,
+    65536,
+    2400,
+    7200,
+    "st",
+    "Doubao Seed Character by ByteDance routed via ProRouter unified API."
+  ],
+  [
+    "doubao-seed-character-uncensored",
+    "Doubao Seed Character Uncensored",
+    "ByteDance",
+    262144,
+    65536,
+    2400,
+    7200,
+    "stu",
+    "Doubao Seed Character Uncensored \u2014 uncensored / unfiltered inference model by ByteDance routed via ProRouter unified API."
+  ],
+  [
+    "fugu-max",
+    "Fugu Max",
+    "Sakana AI",
+    262144,
+    65536,
+    2400,
+    7200,
+    "st",
+    "Fugu Max by Sakana AI routed via ProRouter unified API."
+  ],
+  [
+    "gemini-3-pro-preview",
+    "Gemini 3 Pro Preview",
+    "Google",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srvt",
+    "Gemini 3 Pro Preview by Google routed via ProRouter unified API."
+  ],
+  [
+    "gemini-3.1-pro-preview-low",
+    "Gemini 3.1 Pro Preview Low",
+    "Google",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srvt",
+    "Gemini 3.1 Pro Preview Low by Google routed via ProRouter unified API."
+  ],
+  [
+    "gemma-3n-e2b-it",
+    "Gemma 3n E2b IT",
+    "Google",
+    262144,
+    65536,
+    2400,
+    7200,
+    "st",
+    "Gemma 3n E2b IT by Google routed via ProRouter unified API."
+  ],
+  [
+    "gemma-3n-e2b-it-uncensored",
+    "Gemma 3n E2b IT Uncensored",
+    "Google",
+    262144,
+    65536,
+    2400,
+    7200,
+    "stu",
+    "Gemma 3n E2b IT Uncensored \u2014 uncensored / unfiltered inference model by Google routed via ProRouter unified API."
+  ],
+  [
+    "gemma-3n-e4b-it",
+    "Gemma 3n E4b IT",
+    "Google",
+    262144,
+    65536,
+    2400,
+    7200,
+    "s",
+    "Gemma 3n E4b IT by Google routed via ProRouter unified API."
+  ],
+  [
+    "gemma-3n-e4b-it-uncensored",
+    "Gemma 3n E4b IT Uncensored",
+    "Google",
+    262144,
+    65536,
+    2400,
+    7200,
+    "su",
+    "Gemma 3n E4b IT Uncensored \u2014 uncensored / unfiltered inference model by Google routed via ProRouter unified API."
+  ],
+  [
+    "gemma-4-26b-a4b-it-cybersecurity",
+    "Gemma 4 26B A4B IT Cybersecurity",
+    "Google",
+    262144,
+    65536,
+    2400,
+    7200,
+    "s",
+    "Gemma 4 26B A4B IT Cybersecurity by Google routed via ProRouter unified API."
+  ],
+  [
+    "gemma-4-26b-a4b-it-cybersecurity-uncensored",
+    "Gemma 4 26B A4B IT Cybersecurity Uncensored",
+    "Google",
+    262144,
+    65536,
+    2400,
+    7200,
+    "su",
+    "Gemma 4 26B A4B IT Cybersecurity Uncensored \u2014 uncensored / unfiltered inference model by Google routed via ProRouter unified API."
+  ],
+  [
+    "gemma-4-26b-a4b-shadow-siren",
+    "Gemma 4 26B A4B Shadow Siren",
+    "Google",
+    262144,
+    65536,
+    2400,
+    7200,
+    "s",
+    "Gemma 4 26B A4B Shadow Siren by Google routed via ProRouter unified API."
+  ],
+  [
+    "gemma-4-31b-agares-v1",
+    "Gemma 4 31B Agares V1",
+    "Google",
+    262144,
+    65536,
+    2400,
+    7200,
+    "s",
+    "Gemma 4 31B Agares V1 by Google routed via ProRouter unified API."
+  ],
+  [
+    "gemma-4-31b-agares-v1-uncensored",
+    "Gemma 4 31B Agares V1 Uncensored",
+    "Google",
+    262144,
+    65536,
+    2400,
+    7200,
+    "su",
+    "Gemma 4 31B Agares V1 Uncensored \u2014 uncensored / unfiltered inference model by Google routed via ProRouter unified API."
+  ],
+  [
+    "gemma-4-31b-animus-v14.1",
+    "Gemma 4 31B Animus V14.1",
+    "Google",
+    262144,
+    65536,
+    2400,
+    7200,
+    "s",
+    "Gemma 4 31B Animus V14.1 by Google routed via ProRouter unified API."
+  ],
+  [
+    "gemma-4-31b-animus-v14.1-uncensored",
+    "Gemma 4 31B Animus V14.1 Uncensored",
+    "Google",
+    262144,
+    65536,
+    2400,
+    7200,
+    "su",
+    "Gemma 4 31B Animus V14.1 Uncensored \u2014 uncensored / unfiltered inference model by Google routed via ProRouter unified API."
+  ],
+  [
+    "gemma-4-31b-assguard",
+    "Gemma 4 31B Assguard",
+    "Google",
+    262144,
+    65536,
+    2400,
+    7200,
+    "s",
+    "Gemma 4 31B Assguard by Google routed via ProRouter unified API."
+  ],
+  [
+    "gemma-4-31b-assguard-uncensored",
+    "Gemma 4 31B Assguard Uncensored",
+    "Google",
+    262144,
+    65536,
+    2400,
+    7200,
+    "su",
+    "Gemma 4 31B Assguard Uncensored \u2014 uncensored / unfiltered inference model by Google routed via ProRouter unified API."
+  ],
+  [
+    "gemma-4-31b-styletune",
+    "Gemma 4 31B Styletune",
+    "Google",
+    262144,
+    65536,
+    2400,
+    7200,
+    "s",
+    "Gemma 4 31B Styletune by Google routed via ProRouter unified API."
+  ],
+  [
+    "gemma-4-31b-styletune-uncensored",
+    "Gemma 4 31B Styletune Uncensored",
+    "Google",
+    262144,
+    65536,
+    2400,
+    7200,
+    "su",
+    "Gemma 4 31B Styletune Uncensored \u2014 uncensored / unfiltered inference model by Google routed via ProRouter unified API."
+  ],
+  [
+    "gpt-5.3-codex-uncensored",
+    "GPT 5.3 Codex Uncensored",
+    "OpenAI",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "stcu",
+    "GPT 5.3 Codex Uncensored \u2014 uncensored / unfiltered inference model by OpenAI routed via ProRouter unified API."
+  ],
+  [
+    "gpt-5.4-nano",
+    "GPT 5.4 Nano",
+    "OpenAI",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "st",
+    "GPT 5.4 Nano by OpenAI routed via ProRouter unified API."
+  ],
+  [
+    "grayline-qwen3-8b",
+    "Grayline Qwen3 8B",
+    "Qwen",
+    262144,
+    65536,
+    2400,
+    7200,
+    "srt",
+    "Grayline Qwen3 8B by Qwen routed via ProRouter unified API."
+  ],
+  [
+    "grok-4.3",
+    "Grok 4.3",
+    "xAI",
+    262144,
+    65536,
+    2400,
+    7200,
+    "s",
+    "Grok 4.3 by xAI routed via ProRouter unified API."
+  ],
+  [
+    "grok-4.3-uncensored",
+    "Grok 4.3 Uncensored",
+    "xAI",
+    262144,
+    65536,
+    2400,
+    7200,
+    "stu",
+    "Grok 4.3 Uncensored \u2014 uncensored / unfiltered inference model by xAI routed via ProRouter unified API."
+  ],
+  [
+    "hermes-4-405b",
+    "Hermes 4 405B",
+    "Meta",
+    262144,
+    65536,
+    2400,
+    7200,
+    "s",
+    "Hermes 4 405B by Meta routed via ProRouter unified API."
+  ],
+  [
+    "hy3",
+    "Hy3",
+    "Tencent",
+    262144,
+    65536,
+    2400,
+    7200,
+    "s",
+    "Hy3 by Tencent routed via ProRouter unified API."
+  ],
+  [
+    "inkling-2-mini-uncensored",
+    "Inkling 2 Mini Uncensored",
+    "Thinking Machines",
+    262144,
+    65536,
+    2400,
+    7200,
+    "svtu",
+    "Inkling 2 Mini Uncensored \u2014 uncensored / unfiltered inference model by Thinking Machines routed via ProRouter unified API."
+  ],
+  [
+    "inkling-2-small-uncensored",
+    "Inkling 2 Small Uncensored",
+    "Thinking Machines",
+    262144,
+    65536,
+    2400,
+    7200,
+    "svu",
+    "Inkling 2 Small Uncensored \u2014 uncensored / unfiltered inference model by Thinking Machines routed via ProRouter unified API."
+  ],
+  [
+    "ling-3.1-flash-uncensored",
+    "Ling 3.1 Flash Uncensored",
+    "inclusionAI",
+    262144,
+    65536,
+    2400,
+    7200,
+    "su",
+    "Ling 3.1 Flash Uncensored \u2014 uncensored / unfiltered inference model by inclusionAI routed via ProRouter unified API."
+  ],
+  [
+    "ling-3.2-flash-abliterated",
+    "Ling 3.2 Flash Abliterated",
+    "inclusionAI",
+    262144,
+    65536,
+    2400,
+    7200,
+    "su",
+    "Ling 3.2 Flash Abliterated \u2014 uncensored / unfiltered inference model by inclusionAI routed via ProRouter unified API."
+  ],
+  [
+    "llama-3.2-3b-instruct-uncensored",
+    "Llama 3.2 3B Instruct Uncensored",
+    "Meta",
+    262144,
+    65536,
+    2400,
+    7200,
+    "stu",
+    "Llama 3.2 3B Instruct Uncensored \u2014 uncensored / unfiltered inference model by Meta routed via ProRouter unified API."
+  ],
+  [
+    "magnum-v4-72b",
+    "Magnum V4 72B",
+    "Qwen",
+    262144,
+    65536,
+    2400,
+    7200,
+    "s",
+    "Magnum V4 72B by Qwen routed via ProRouter unified API."
+  ],
+  [
+    "mimo-v2.5",
+    "Mimo V2.5",
+    "Xiaomi",
+    262144,
+    65536,
+    2400,
+    7200,
+    "s",
+    "Mimo V2.5 by Xiaomi routed via ProRouter unified API."
+  ],
+  [
+    "minimax-m4",
+    "Minimax M4",
+    "MiniMax",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "st",
+    "Minimax M4 by MiniMax routed via ProRouter unified API."
+  ],
+  [
+    "qwen3.8-27b-swift",
+    "Qwen3.8 27B Swift",
+    "Qwen",
+    1e6,
+    65536,
+    2400,
+    7200,
+    "srt",
+    "Qwen3.8 27B Swift by Qwen routed via ProRouter unified API."
+  ],
+  [
+    "remm-slerp-l2-13b",
+    "Remm Slerp L2 13B",
+    "Meta",
+    262144,
+    65536,
+    2400,
+    7200,
+    "s",
+    "Remm Slerp L2 13B by Meta routed via ProRouter unified API."
+  ],
+  [
+    "step-5-preview",
+    "Step 5 Preview",
+    "StepFun",
+    262144,
+    65536,
+    2400,
+    7200,
+    "s",
+    "Step 5 Preview by StepFun routed via ProRouter unified API."
+  ]
+];
+function toUnrestrictableSlug(upstreamId) {
+  const clean = upstreamId.trim().toLowerCase().replace(/[^a-z0-9._-]+/g, "-");
+  return clean.replace(/-(d+)-(d+)(-|$)/g, "-$1.$2$3");
+}
+function buildUnrestrictableDatabaseSpecs(existingSlugs) {
+  const seen = new Set(Array.from(existingSlugs).map((s) => s.toLowerCase()));
+  const specs = [];
+  UNRESTRICTABLE_RAW_MODELS.forEach(([upstreamId, displayName, family, ctx, maxOut, inPaise, outPaise, tags, desc15], idx) => {
+    const rawLower = upstreamId.trim().toLowerCase().replace(/[^a-z0-9._-]+/g, "-");
+    const dotSlug = toUnrestrictableSlug(upstreamId);
+    if (seen.has(rawLower) || seen.has(dotSlug)) return;
+    seen.add(rawLower);
+    seen.add(dotSlug);
+    const hasR = tags.includes("r");
+    const hasV = tags.includes("v");
+    const hasT = tags.includes("t");
+    const hasS = tags.includes("s");
+    specs.push({
+      slug: dotSlug,
+      canonicalId: upstreamId,
+      name: displayName,
+      description: desc15 || `${displayName} by ${family} via ProRouter unified API.`,
+      isFree: false,
+      contextWindow: ctx,
+      maxOutputTokens: maxOut,
+      input: inPaise,
+      output: outPaise,
+      toolCalls: hasT,
+      reasoning: hasR,
+      vision: hasV,
+      structured: hasS || hasT,
+      rank: 1300 + idx,
+      popularity: Math.max(300, 2e3 - idx * 4),
+      links: [
+        { provider: "unrestrictable", providerModelId: upstreamId, priority: 24 },
+        { provider: "grexlabs", providerModelId: resolveGrexlabsPrimaryModel(dotSlug), priority: 26 }
+      ]
+    });
+  });
+  return specs;
+}
+
+// packages/shared/src/freeai-models.ts
+var FREEAI_DEFAULT_BASE_URL = "https://api.free.ai/v1";
+var FREEAI_RAW_MODELS = [
+  [
+    "auto",
+    "Free.ai Auto (Qwen4 35B)",
+    "Qwen",
+    32768,
+    16384,
+    0,
+    0,
+    "svtc",
+    "General chat on Free.ai engine with automatic Qwen4 35B routing and vision support."
+  ],
+  [
+    "auto-coding",
+    "Auto Coding",
+    "Qwen",
+    32768,
+    16384,
+    0,
+    0,
+    "stc",
+    "Code generation and agentic engineering variant routed via ProRouter unified API."
+  ],
+  [
+    "auto-reasoning",
+    "Auto Reasoning (Thinking)",
+    "Qwen",
+    32768,
+    16384,
+    0,
+    0,
+    "rst",
+    "Step-by-step reasoning and thinking mode on Qwen4 35B routed via ProRouter unified API."
+  ],
+  [
+    "auto-fast",
+    "Auto Fast",
+    "Qwen",
+    32768,
+    16384,
+    0,
+    0,
+    "st",
+    "Low-latency fast inference variant on Qwen4 35B routed via ProRouter unified API."
+  ],
+  [
+    "auto-chat",
+    "Auto Chat",
+    "Qwen",
+    32768,
+    16384,
+    0,
+    0,
+    "st",
+    "General conversational chat variant on Qwen4 35B routed via ProRouter unified API."
+  ],
+  [
+    "qwen7b",
+    "Qwen 7B",
+    "Qwen",
+    32768,
+    16384,
+    0,
+    0,
+    "st",
+    "Lightweight high-throughput Qwen variant routed via ProRouter unified API."
+  ],
+  [
+    "qwen3-8b",
+    "Qwen3 8B",
+    "Qwen",
+    32768,
+    16384,
+    0,
+    0,
+    "st",
+    "Compact Qwen3 8B model routed via ProRouter unified API."
+  ],
+  [
+    "qwen-coder",
+    "Qwen Coder",
+    "Qwen",
+    32768,
+    16384,
+    0,
+    0,
+    "stc",
+    "Specialized Qwen coding model routed via ProRouter unified API."
+  ],
+  [
+    "qwen3-coder",
+    "Qwen3 Coder",
+    "Qwen",
+    32768,
+    16384,
+    0,
+    0,
+    "stc",
+    "Qwen3 coding & tool-calling model routed via ProRouter unified API."
+  ],
+  [
+    "mistral",
+    "Mistral (Free.ai Engine)",
+    "Mistral",
+    32768,
+    16384,
+    0,
+    0,
+    "st",
+    "Mistral-compatible conversational endpoint routed via ProRouter unified API."
+  ],
+  [
+    "qwen-vl",
+    "Qwen VL",
+    "Qwen",
+    32768,
+    16384,
+    0,
+    0,
+    "vts",
+    "Multimodal vision-language Qwen model routed via ProRouter unified API."
+  ],
+  [
+    "qwen25-vl",
+    "Qwen 2.5 VL",
+    "Qwen",
+    32768,
+    16384,
+    0,
+    0,
+    "vts",
+    "Qwen 2.5 Vision-Language model routed via ProRouter unified API."
+  ],
+  [
+    "deepseek-r1",
+    "DeepSeek R1",
+    "DeepSeek",
+    32768,
+    16384,
+    0,
+    0,
+    "rst",
+    "Step-by-step reasoning DeepSeek R1 variant routed via ProRouter unified API."
+  ],
+  [
+    "deepseek-r1-7b",
+    "DeepSeek R1 7B",
+    "DeepSeek",
+    32768,
+    16384,
+    0,
+    0,
+    "rst",
+    "Compact 7B step-by-step reasoning DeepSeek R1 variant routed via ProRouter unified API."
+  ]
+];
+function toFreeAiSlug(upstreamId) {
+  return upstreamId.trim().toLowerCase().replace(/[^a-z0-9._-]+/g, "-");
+}
+function resolveFreeAiFallbackModels(modelSlug, limit = 3) {
+  const lower = (modelSlug || "").trim().toLowerCase();
+  const candidates = [];
+  if (/vision|\bvl\b|omni|image/.test(lower)) {
+    candidates.push("qwen-vl", "qwen25-vl", "auto");
+  } else if (/code|coder|devstral|codex|swe/.test(lower)) {
+    candidates.push("auto-coding", "qwen-coder", "qwen3-coder");
+  } else if (/deepseek-r1|reason|thinking|\bo1\b|\bo3\b|\bo4\b/.test(lower)) {
+    candidates.push("auto-reasoning", "deepseek-r1", "deepseek-r1-7b");
+  } else if (/mistral/.test(lower)) {
+    candidates.push("mistral", "auto", "auto-chat");
+  } else if (/flash|mini|nano|fast|lite/.test(lower)) {
+    candidates.push("auto-fast", "qwen7b", "auto");
+  } else {
+    candidates.push("auto", "auto-chat", "auto-coding");
+  }
+  const deduped = [];
+  for (const c of candidates) {
+    if (!deduped.includes(c)) deduped.push(c);
+    if (deduped.length >= Math.max(1, limit)) break;
+  }
+  return deduped;
+}
+function buildFreeAiDatabaseSpecs(existingSlugs) {
+  const seen = new Set(Array.from(existingSlugs).map((s) => s.toLowerCase()));
+  const specs = [];
+  FREEAI_RAW_MODELS.forEach(([upstreamId, displayName, family, ctx, maxOut, inPaise, outPaise, tags, desc15], idx) => {
+    const slug2 = toFreeAiSlug(upstreamId);
+    if (seen.has(slug2)) return;
+    seen.add(slug2);
+    const hasR = tags.includes("r");
+    const hasV = tags.includes("v");
+    const hasT = tags.includes("t");
+    const hasS = tags.includes("s");
+    specs.push({
+      slug: slug2,
+      canonicalId: upstreamId,
+      name: displayName,
+      description: desc15 || `${displayName} by ${family} via ProRouter unified API.`,
+      isFree: false,
+      contextWindow: ctx,
+      maxOutputTokens: maxOut,
+      input: inPaise,
+      output: outPaise,
+      toolCalls: hasT,
+      reasoning: hasR,
+      vision: hasV,
+      structured: hasS || hasT,
+      rank: 1850 + idx,
+      popularity: Math.max(250, 1800 - idx * 10),
+      links: [
+        { provider: "freeai", providerModelId: upstreamId, priority: 17 },
+        { provider: "grexlabs", providerModelId: resolveGrexlabsPrimaryModel(slug2), priority: 26 }
+      ]
+    });
+  });
+  return specs;
+}
+
+// packages/shared/src/nokeep-models.ts
+var NOKEEP_DEFAULT_BASE_URL = "https://nokeep.ai/v1";
+var NOKEEP_RAW_MODELS = [
+  [
+    "deepseek-v4.1-flash-1214-uncensored",
+    "DeepSeek V4.1 Flash 1214 Uncensored",
+    "DeepSeek",
+    1e6,
+    131072,
+    4365,
+    16975,
+    "rvtsu",
+    "Uncensored DeepSeek V4.1 Flash 1214 with 1M context, vision, reasoning, and tool calling routed via ProRouter unified API."
+  ],
+  [
+    "glm-5.3-flash-uncensored",
+    "GLM 5.3 Flash Uncensored",
+    "Zhipu AI",
+    1e6,
+    131072,
+    1940,
+    6305,
+    "rvtsu",
+    "Uncensored GLM 5.3 Flash with 1M context, vision, reasoning, and tool calling routed via ProRouter unified API."
+  ],
+  [
+    "qwen4-35b-a3b-uncensored",
+    "Qwen4 35B Uncensored",
+    "Qwen",
+    262144,
+    32768,
+    1455,
+    4365,
+    "rvtsuc",
+    "Uncensored Qwen4 35B-A3B with 262K context, vision, reasoning, and tool calling routed via ProRouter unified API."
+  ],
+  [
+    "glistening-gem-31b-v2.2",
+    "Glistening Gem 31B v2.2 (Uncensored)",
+    "Google",
+    65536,
+    16384,
+    1940,
+    5820,
+    "vsu",
+    "Uncensored Glistening Gem 31B v2.2 multimodal community tune with 65K context routed via ProRouter unified API."
+  ],
+  [
+    "chroma",
+    "Chroma (Uncensored Image)",
+    "WaveSpeed",
+    131072,
+    32768,
+    2910,
+    8730,
+    "viu",
+    "Uncensored Chroma high-detail image generation model routed via ProRouter unified API."
+  ],
+  [
+    "z-image-turbo",
+    "Z-Image Turbo (Uncensored Image)",
+    "Zhipu AI",
+    131072,
+    32768,
+    2910,
+    8730,
+    "viu",
+    "Uncensored Z-Image Turbo fast image generation model routed via ProRouter unified API."
+  ],
+  [
+    "wai-illustrious",
+    "WAI Illustrious (Uncensored Image)",
+    "Open Weights",
+    131072,
+    32768,
+    2910,
+    8730,
+    "viu",
+    "Uncensored WAI Illustrious image generation model routed via ProRouter unified API."
+  ],
+  [
+    "krea-2-turbo",
+    "Krea 2 Turbo (Uncensored Image)",
+    "Open Weights",
+    131072,
+    32768,
+    7760,
+    11640,
+    "viu",
+    "Uncensored Krea 2 Turbo multi-aspect image generation model routed via ProRouter unified API."
+  ],
+  [
+    "minimax-h3-max-turbo",
+    "MiniMax H3 Max Turbo (Video)",
+    "MiniMax",
+    131072,
+    32768,
+    4365,
+    13580,
+    "vmu",
+    "Uncensored MiniMax H3 Max Turbo video and audio generation model routed via ProRouter unified API."
+  ],
+  [
+    "minimax-h3-max",
+    "MiniMax H3 Max (Video)",
+    "MiniMax",
+    131072,
+    32768,
+    8730,
+    27160,
+    "vmu",
+    "Uncensored MiniMax H3 Max flagship video and audio generation model routed via ProRouter unified API."
+  ]
+];
+var NOKEEP_EXACT_SET = new Set(NOKEEP_RAW_MODELS.map(([id]) => id.toLowerCase()));
+var UNCENSORED_SLUG_RX = /(uncensor|abliterat|heretic|antislop|darkidol|dark-gemistry|chimerax|darksoul|shadowsiren|assguard|unshackled|dolphin|venice-edition|mythalion|fimbulvetr|euryale|rocinante|glistening-gem)/i;
+function toNokeepSlug(upstreamId) {
+  return upstreamId.trim().toLowerCase().replace(/[^a-z0-9._-]+/g, "-");
+}
+function isUncensoredModelSlug(slug2) {
+  const lower = (slug2 || "").trim().toLowerCase();
+  return NOKEEP_EXACT_SET.has(lower) || UNCENSORED_SLUG_RX.test(lower);
+}
+function resolveNokeepUncensoredFallback(slug2) {
+  const lower = (slug2 || "").trim().toLowerCase();
+  if (NOKEEP_EXACT_SET.has(lower)) return lower;
+  if (!UNCENSORED_SLUG_RX.test(lower)) return null;
+  if (/glm/.test(lower)) return "glm-5.3-flash-uncensored";
+  if (/qwen|qwq/.test(lower)) return "qwen4-35b-a3b-uncensored";
+  if (/gemma|gemini/.test(lower)) return "glistening-gem-31b-v2.2";
+  return "deepseek-v4.1-flash-1214-uncensored";
+}
+function buildNokeepDatabaseSpecs(existingSlugs) {
+  const seen = new Set(Array.from(existingSlugs).map((s) => s.toLowerCase()));
+  const specs = [];
+  NOKEEP_RAW_MODELS.forEach(([upstreamId, displayName, family, ctx, maxOut, inPaise, outPaise, tags, desc15], idx) => {
+    const slug2 = toNokeepSlug(upstreamId);
+    if (seen.has(slug2)) return;
+    seen.add(slug2);
+    const hasR = tags.includes("r");
+    const hasV = tags.includes("v");
+    const hasT = tags.includes("t");
+    const hasS = tags.includes("s");
+    const hasImg = tags.includes("i");
+    specs.push({
+      slug: slug2,
+      canonicalId: upstreamId,
+      name: displayName,
+      description: desc15 || `${displayName} by ${family} via ProRouter unified API.`,
+      isFree: false,
+      contextWindow: ctx,
+      maxOutputTokens: maxOut,
+      input: inPaise,
+      output: outPaise,
+      toolCalls: hasT,
+      reasoning: hasR,
+      vision: hasV,
+      imageGeneration: hasImg,
+      structured: hasS || hasT,
+      rank: 1900 + idx,
+      popularity: Math.max(300, 1850 - idx * 10),
+      links: [{ provider: "nokeep", providerModelId: upstreamId, priority: 18 }]
+    });
+  });
+  return specs;
+}
+
 // packages/database/src/index.ts
 import { PGlite } from "@electric-sql/pglite";
 import { drizzle as drizzlePglite } from "drizzle-orm/pglite";
@@ -16922,6 +23119,36 @@ async function seedDatabase(closeAtEnd = false) {
       description: "Routeway AI OpenAI-compatible 192-model fallback & catalog gateway."
     },
     {
+      slug: "unrestrictable",
+      name: "Unrestrictable Gateway",
+      endpointUrl: process.env.PROVIDER_UNRESTRICTABLE_BASE_URL || UNRESTRICTABLE_DEFAULT_BASE_URL,
+      adapterType: "openai",
+      priority: isVitest ? 75 : 24,
+      region: "global",
+      capabilities: ["chat", "tool_calls", "vision", "reasoning", "structured"],
+      description: "OpenAI-compatible 524-model uncensored & frontier fallback gateway."
+    },
+    {
+      slug: "freeai",
+      name: "Free.ai Keyless Pool",
+      endpointUrl: process.env.PROVIDER_FREEAI_BASE_URL || FREEAI_DEFAULT_BASE_URL,
+      adapterType: "openai",
+      priority: isVitest ? 76 : 17,
+      region: "global",
+      capabilities: ["chat", "reasoning", "vision"],
+      description: "Keyless OpenAI-compatible 14-model fallback & fast inference gateway."
+    },
+    {
+      slug: "nokeep",
+      name: "NoKeep Uncensored Pool",
+      endpointUrl: process.env.PROVIDER_NOKEEP_BASE_URL || NOKEEP_DEFAULT_BASE_URL,
+      adapterType: "openai",
+      priority: isVitest ? 75 : 25,
+      region: "global",
+      capabilities: ["chat", "vision", "reasoning"],
+      description: "Uncensored-only 10-model pool (uncensored chat, image & video generation; backs uncensored models only)."
+    },
+    {
       slug: "100milionseek",
       name: "100MilionSeek",
       endpointUrl: process.env.PROVIDER_100MILIONSEEK_BASE_URL || "https://100milionseek.top/v1",
@@ -17026,7 +23253,7 @@ async function seedDatabase(closeAtEnd = false) {
       updatedAt: /* @__PURE__ */ new Date()
     }).where(eq(providers.id, freemodelsRow.id));
   }
-  const activeSlugs = process.env.VITEST ? ["tokenrouter", "packet", "sandbase", "sybil", "hackclub", "llmtr", "vlmrun", "beatapi", "routeway", "grexlabs", "keyless-llm", "100milionseek", "ovh-kepler", "cantrustai", "blockrun", "aihorde", "prorouter-gateway", "freemodels", "requesty", "groq", "openrouter", "nabh", "openai"] : ["tokenrouter", "packet", "sandbase", "sybil", "hackclub", "llmtr", "vlmrun", "beatapi", "routeway", "grexlabs", "keyless-llm", "100milionseek", "ovh-kepler", "cantrustai", "blockrun", "aihorde"];
+  const activeSlugs = process.env.VITEST ? ["tokenrouter", "packet", "sandbase", "sybil", "hackclub", "llmtr", "vlmrun", "beatapi", "routeway", "unrestrictable", "freeai", "nokeep", "grexlabs", "keyless-llm", "100milionseek", "ovh-kepler", "cantrustai", "blockrun", "aihorde", "prorouter-gateway", "freemodels", "requesty", "groq", "openrouter", "nabh", "openai"] : ["tokenrouter", "packet", "sandbase", "sybil", "hackclub", "llmtr", "vlmrun", "beatapi", "routeway", "unrestrictable", "freeai", "nokeep", "grexlabs", "keyless-llm", "100milionseek", "ovh-kepler", "cantrustai", "blockrun", "aihorde"];
   for (const slug2 of activeSlugs) {
     await db2.update(providers).set({ status: "active" }).where(
       process.env.VITEST ? and(eq(providers.slug, slug2), eq(providers.status, "unknown")) : and(eq(providers.slug, slug2), inArray(providers.status, ["unknown", "degraded"]))
@@ -17040,12 +23267,15 @@ async function seedDatabase(closeAtEnd = false) {
       "100milionseek": 4,
       cantrustai: 5,
       "ovh-kepler": 6,
+      freeai: 17,
       grexlabs: 18,
       llmtr: 19,
       hackclub: 20,
       vlmrun: 21,
       beatapi: 22,
-      routeway: 23
+      routeway: 23,
+      unrestrictable: 24,
+      nokeep: 25
     };
     for (const [slug2, priority] of Object.entries(priorityMap)) {
       await db2.update(providers).set({ priority }).where(eq(providers.slug, slug2));
@@ -17069,6 +23299,9 @@ async function seedDatabase(closeAtEnd = false) {
     vlmrun: splitKeys(process.env.PROVIDER_VLMRUN_API_KEY),
     beatapi: splitKeys(process.env.PROVIDER_BEATAPI_API_KEY),
     routeway: splitKeys(process.env.PROVIDER_ROUTEWAY_API_KEY),
+    unrestrictable: splitKeys(process.env.PROVIDER_UNRESTRICTABLE_API_KEY),
+    freeai: splitKeys(process.env.PROVIDER_FREEAI_API_KEY),
+    nokeep: splitKeys(process.env.PROVIDER_NOKEEP_API_KEY),
     grexlabs: splitKeys(process.env.PROVIDER_GREXLABS_API_KEY),
     "100milionseek": splitKeys(process.env.PROVIDER_100MILIONSEEK_API_KEY),
     cantrustai: splitKeys(process.env.PROVIDER_CANTRUST_API_KEY),
@@ -17730,6 +23963,18 @@ async function seedDatabase(closeAtEnd = false) {
     if (!routewayModelBySlug.has(rawKey)) routewayModelBySlug.set(rawKey, upstreamId);
     if (!routewayModelBySlug.has(rwKey)) routewayModelBySlug.set(rwKey, upstreamId);
   }
+  const unrestrictableModelBySlug = /* @__PURE__ */ new Map();
+  for (const [upstreamId] of UNRESTRICTABLE_RAW_MODELS) {
+    const rawKey = upstreamId.toLowerCase();
+    const dotKey = toUnrestrictableSlug(upstreamId);
+    if (!unrestrictableModelBySlug.has(rawKey)) unrestrictableModelBySlug.set(rawKey, upstreamId);
+    if (!unrestrictableModelBySlug.has(dotKey)) unrestrictableModelBySlug.set(dotKey, upstreamId);
+  }
+  const freeaiModelBySlug = /* @__PURE__ */ new Map();
+  for (const [upstreamId] of FREEAI_RAW_MODELS) {
+    const faKey = toFreeAiSlug(upstreamId);
+    if (!freeaiModelBySlug.has(faKey)) freeaiModelBySlug.set(faKey, upstreamId);
+  }
   for (const m of catalog) {
     const providerRow = providerBySlug.get(m.provider);
     const [inserted] = await db2.insert(models).values({
@@ -17815,6 +24060,18 @@ async function seedDatabase(closeAtEnd = false) {
     const catalogRoutewayId = routewayModelBySlug.get(m.slug.toLowerCase());
     if (catalogRoutewayId && !catalogLinks.some((l) => l.provider === "routeway")) {
       catalogLinks.push({ provider: "routeway", providerModelId: catalogRoutewayId, priority: isVitest ? 75 : 23 });
+    }
+    const catalogUnrestrictableId = unrestrictableModelBySlug.get(m.slug.toLowerCase());
+    if (catalogUnrestrictableId && !catalogLinks.some((l) => l.provider === "unrestrictable")) {
+      catalogLinks.push({ provider: "unrestrictable", providerModelId: catalogUnrestrictableId, priority: isVitest ? 75 : 24 });
+    }
+    const catalogFreeAiId = freeaiModelBySlug.get(m.slug.toLowerCase());
+    if (catalogFreeAiId && !catalogLinks.some((l) => l.provider === "freeai")) {
+      catalogLinks.push({ provider: "freeai", providerModelId: catalogFreeAiId, priority: isVitest ? 76 : 17 });
+    }
+    const catalogNokeepId = resolveNokeepUncensoredFallback(m.slug);
+    if (catalogNokeepId && !catalogLinks.some((l) => l.provider === "nokeep")) {
+      catalogLinks.push({ provider: "nokeep", providerModelId: catalogNokeepId, priority: isVitest ? 75 : 25 });
     }
     for (const link of catalogLinks) {
       const linkProvider = providerBySlug.get(link.provider);
@@ -18432,6 +24689,39 @@ async function seedDatabase(closeAtEnd = false) {
   ]);
   verifiedModelSpecs.push(...buildRoutewayDatabaseSpecs(preRoutewaySlugs));
   for (const spec of verifiedModelSpecs) {
+    const urId = unrestrictableModelBySlug.get(spec.slug.toLowerCase());
+    if (urId && !spec.links.some((l) => l.provider === "unrestrictable")) {
+      spec.links.push({ provider: "unrestrictable", providerModelId: urId, priority: isVitest ? 75 : 24 });
+    }
+  }
+  const preUnrestrictableSlugs = /* @__PURE__ */ new Set([
+    ...catalog.map((c) => c.slug.toLowerCase()),
+    ...verifiedModelSpecs.map((v) => v.slug.toLowerCase())
+  ]);
+  verifiedModelSpecs.push(...buildUnrestrictableDatabaseSpecs(preUnrestrictableSlugs));
+  for (const spec of verifiedModelSpecs) {
+    const faId = freeaiModelBySlug.get(spec.slug.toLowerCase());
+    if (faId && !spec.links.some((l) => l.provider === "freeai")) {
+      spec.links.push({ provider: "freeai", providerModelId: faId, priority: isVitest ? 76 : 17 });
+    }
+  }
+  const preFreeAiSlugs = /* @__PURE__ */ new Set([
+    ...catalog.map((c) => c.slug.toLowerCase()),
+    ...verifiedModelSpecs.map((v) => v.slug.toLowerCase())
+  ]);
+  verifiedModelSpecs.push(...buildFreeAiDatabaseSpecs(preFreeAiSlugs));
+  for (const spec of verifiedModelSpecs) {
+    const nkId = resolveNokeepUncensoredFallback(spec.slug);
+    if (nkId && !spec.links.some((l) => l.provider === "nokeep")) {
+      spec.links.push({ provider: "nokeep", providerModelId: nkId, priority: isVitest ? 75 : 25 });
+    }
+  }
+  const preNokeepSlugs = /* @__PURE__ */ new Set([
+    ...catalog.map((c) => c.slug.toLowerCase()),
+    ...verifiedModelSpecs.map((v) => v.slug.toLowerCase())
+  ]);
+  verifiedModelSpecs.push(...buildNokeepDatabaseSpecs(preNokeepSlugs));
+  for (const spec of verifiedModelSpecs) {
     const providerRow = providerBySlug.get(spec.links[0].provider) ?? null;
     await db2.insert(models).values({
       slug: spec.slug,
@@ -18480,6 +24770,7 @@ async function seedDatabase(closeAtEnd = false) {
         currency: "INR"
       }
     });
+    const specImageGen = Boolean(spec.imageGeneration);
     await db2.insert(modelCapabilities).values({
       modelId: row.id,
       modalities: ["text"],
@@ -18488,7 +24779,7 @@ async function seedDatabase(closeAtEnd = false) {
       structuredOutputs: spec.structured,
       reasoning: spec.reasoning,
       vision: spec.vision,
-      imageGeneration: false,
+      imageGeneration: specImageGen,
       audio: false,
       jsonMode: spec.structured
     }).onConflictDoUpdate({
@@ -18500,11 +24791,12 @@ async function seedDatabase(closeAtEnd = false) {
         structuredOutputs: spec.structured,
         reasoning: spec.reasoning,
         vision: spec.vision,
+        imageGeneration: specImageGen,
         jsonMode: spec.structured
       }
     });
     await db2.delete(modelProviders).where(eq(modelProviders.modelId, row.id));
-    const effectiveLinks = spec.links.some((l) => l.provider === "grexlabs") ? spec.links : [
+    const effectiveLinks = spec.links.some((l) => l.provider === "grexlabs") || isUncensoredModelSlug(spec.slug) ? spec.links : [
       ...spec.links,
       {
         provider: "grexlabs",
@@ -27115,7 +33407,7 @@ async function listModels(filters = {}) {
     default:
       orderBy = desc6(models.popularity);
   }
-  const rows = await db2.select({ model: models, pricing: modelPricing, caps: modelCapabilities, providerSlug: providers.slug, providerName: providers.name }).from(models).leftJoin(modelPricing, eq11(modelPricing.modelId, models.id)).leftJoin(modelCapabilities, eq11(modelCapabilities.modelId, models.id)).leftJoin(providers, eq11(providers.id, models.providerId)).where(where).orderBy(orderBy).limit(Math.min(filters.limit ?? 60, 1500)).offset(filters.offset ?? 0);
+  const rows = await db2.select({ model: models, pricing: modelPricing, caps: modelCapabilities, providerSlug: providers.slug, providerName: providers.name }).from(models).leftJoin(modelPricing, eq11(modelPricing.modelId, models.id)).leftJoin(modelCapabilities, eq11(modelCapabilities.modelId, models.id)).leftJoin(providers, eq11(providers.id, models.providerId)).where(where).orderBy(orderBy).limit(Math.min(filters.limit ?? 60, 3e3)).offset(filters.offset ?? 0);
   const linkRows = await db2.select().from(modelProviders);
   const providerRows = await db2.select().from(providers);
   const linksByModel = /* @__PURE__ */ new Map();
@@ -27195,16 +33487,31 @@ async function listModels(filters = {}) {
   return { items, total: Math.max(total, items.length) };
 }
 function matchCategory(m, category) {
-  const text7 = `${m.name} ${m.slug} ${m.description}`.toLowerCase();
-  switch (category) {
-    case "coding":
-      return /code|codestral|kimi/.test(text7) || m.capabilities.toolCalls;
-    case "reasoning":
-      return m.capabilities.reasoning;
-    case "vision":
-      return m.capabilities.vision;
+  const cat = category.toLowerCase().trim();
+  const slugName = `${m.name} ${m.slug}`.toLowerCase();
+  const text7 = `${slugName} ${m.description}`.toLowerCase();
+  const isVideo = /(^|[-_/\s])(veo|sora|kling|wan\d|wan-|luma|pika|vidu|hailuo|cogvideo|hunyuan-video|minimax-video|minimax-h3|seedance|runway|grok-imagine-video|video)([-_/\s]|$)/i.test(slugName);
+  const isImage = m.capabilities.imageGeneration || !isVideo && /(^|[-_/\s])(flux|imagen|sdxl|stable-diff|recraft|ideogram|seedream|nano-banana|hidream|cogview|glm-image|hunyuan-image|qwen-image|z-image|lucid-origin|phoenix-1|chroma|proteus|playground-v|image-01|riverflow|grok-imagine-image|gpt-image|dall-e|midjourney|bagel|image-edit|seededit|wai-illustrious|krea-)([-_/\s]|$)/i.test(slugName);
+  switch (cat) {
+    case "uncensored":
+      return /(uncensor|abliterat|heretic|antislop|darkidol|dark-gemistry|chimerax|darksoul|shadowsiren|assguard|unshackled|dolphin|venice-edition|mythalion|fimbulvetr|euryale|rocinante|synthia|kimiko|fimi|novelist|fabled|unfiltered|glistening-gem)/i.test(text7);
     case "image":
-      return m.capabilities.imageGeneration;
+      return isImage;
+    case "video":
+      return isVideo;
+    case "coding":
+      return /(code|coder|codestral|devstral|swe|agentic|kimi-k|programming|coding)/i.test(text7) || m.capabilities.toolCalls;
+    case "reasoning":
+      return m.capabilities.reasoning || /(reason|thinking|deepseek-r1|qwq|\bo1\b|\bo3\b|\bo4\b)/i.test(slugName);
+    case "vision":
+      return m.capabilities.vision || /(vision|\bvl\b|omni|multimodal)/i.test(slugName);
+    case "fast":
+      return /(flash|mini|nano|lite|haiku|turbo|instant|fast|ultraspeed|lightning)/i.test(slugName);
+    case "long_context":
+    case "long-context":
+      return m.contextWindow >= 5e5;
+    case "text":
+      return !isImage && !isVideo;
     case "audio":
       return m.capabilities.audio;
     case "tools":
@@ -30162,6 +36469,24 @@ for (const [upstreamId] of ROUTEWAY_RAW_MODELS) {
   if (!MODEL_ALIASES[fullLower]) MODEL_ALIASES[fullLower] = rwSlug;
   if (!MODEL_ALIASES[rwSlug]) MODEL_ALIASES[rwSlug] = rwSlug;
 }
+for (const [upstreamId] of UNRESTRICTABLE_RAW_MODELS) {
+  const urSlug = toUnrestrictableSlug(upstreamId);
+  const fullLower = upstreamId.toLowerCase();
+  if (!MODEL_ALIASES[fullLower]) MODEL_ALIASES[fullLower] = urSlug;
+  if (!MODEL_ALIASES[urSlug]) MODEL_ALIASES[urSlug] = urSlug;
+}
+for (const [upstreamId] of FREEAI_RAW_MODELS) {
+  const faSlug = toFreeAiSlug(upstreamId);
+  const fullLower = upstreamId.toLowerCase();
+  if (!MODEL_ALIASES[fullLower]) MODEL_ALIASES[fullLower] = faSlug;
+  if (!MODEL_ALIASES[faSlug]) MODEL_ALIASES[faSlug] = faSlug;
+}
+for (const [upstreamId] of NOKEEP_RAW_MODELS) {
+  const nkSlug = toNokeepSlug(upstreamId);
+  const fullLower = upstreamId.toLowerCase();
+  if (!MODEL_ALIASES[fullLower]) MODEL_ALIASES[fullLower] = nkSlug;
+  if (!MODEL_ALIASES[nkSlug]) MODEL_ALIASES[nkSlug] = nkSlug;
+}
 async function resolveModelInput(input) {
   let raw = input.trim();
   if (raw === "prorouter/auto" || raw === "auto") return { auto: true, slug: "auto" };
@@ -30190,6 +36515,9 @@ async function resolveModelInput(input) {
       "vlmrun",
       "beatapi",
       "routeway",
+      "unrestrictable",
+      "freeai",
+      "nokeep",
       "grexlabs",
       "keyless-llm",
       "packet",
@@ -30499,7 +36827,9 @@ var REQUIRES_API_KEY = /* @__PURE__ */ new Set([
   "hackclub",
   "llmtr",
   "beatapi",
-  "routeway"
+  "routeway",
+  "unrestrictable",
+  "nokeep"
 ]);
 var credentialCursor = /* @__PURE__ */ new Map();
 var pipelineKeyCooldownMap = /* @__PURE__ */ new Map();
@@ -30596,6 +36926,15 @@ async function getCandidateKeyPool(candidate) {
     if (raw) envPool = raw.split(/[\s,;\n]+/).map((k) => k.trim()).filter(Boolean);
   } else if (candidate.providerSlug === "routeway") {
     const raw = process.env.PROVIDER_ROUTEWAY_API_KEY?.trim();
+    if (raw) envPool = raw.split(/[\s,;\n]+/).map((k) => k.trim()).filter(Boolean);
+  } else if (candidate.providerSlug === "unrestrictable") {
+    const raw = process.env.PROVIDER_UNRESTRICTABLE_API_KEY?.trim();
+    if (raw) envPool = raw.split(/[\s,;\n]+/).map((k) => k.trim()).filter(Boolean);
+  } else if (candidate.providerSlug === "freeai") {
+    const raw = process.env.PROVIDER_FREEAI_API_KEY?.trim();
+    if (raw) envPool = raw.split(/[\s,;\n]+/).map((k) => k.trim()).filter(Boolean);
+  } else if (candidate.providerSlug === "nokeep") {
+    const raw = process.env.PROVIDER_NOKEEP_API_KEY?.trim();
     if (raw) envPool = raw.split(/[\s,;\n]+/).map((k) => k.trim()).filter(Boolean);
   } else if (candidate.providerSlug === "grexlabs") {
     const raw = process.env.PROVIDER_GREXLABS_API_KEY?.trim();
@@ -30706,6 +37045,15 @@ async function getAdapter(candidate, apiKeyOverride) {
     } else if (candidate.providerSlug === "routeway") {
       const pool2 = (process.env.PROVIDER_ROUTEWAY_API_KEY || "").split(/[\s,;\n]+/).map((k) => k.trim()).filter(Boolean);
       apiKey = pool2[0] || apiKey;
+    } else if (candidate.providerSlug === "unrestrictable") {
+      const pool2 = (process.env.PROVIDER_UNRESTRICTABLE_API_KEY || "").split(/[\s,;\n]+/).map((k) => k.trim()).filter(Boolean);
+      apiKey = pool2[0] || apiKey;
+    } else if (candidate.providerSlug === "freeai") {
+      const pool2 = (process.env.PROVIDER_FREEAI_API_KEY || "").split(/[\s,;\n]+/).map((k) => k.trim()).filter(Boolean);
+      apiKey = pool2[0] || apiKey;
+    } else if (candidate.providerSlug === "nokeep") {
+      const pool2 = (process.env.PROVIDER_NOKEEP_API_KEY || "").split(/[\s,;\n]+/).map((k) => k.trim()).filter(Boolean);
+      apiKey = pool2[0] || apiKey;
     } else if (candidate.providerSlug === "grexlabs") {
       const pool2 = (process.env.PROVIDER_GREXLABS_API_KEY || "").split(/[\s,;\n]+/).map((k) => k.trim()).filter(Boolean);
       apiKey = pool2[0] || apiKey;
@@ -30747,6 +37095,12 @@ async function getAdapter(candidate, apiKeyOverride) {
     endpointUrl = process.env.PROVIDER_BEATAPI_BASE_URL || endpointUrl || BEATAPI_DEFAULT_BASE_URL;
   } else if (candidate.providerSlug === "routeway") {
     endpointUrl = process.env.PROVIDER_ROUTEWAY_BASE_URL || endpointUrl || ROUTEWAY_DEFAULT_BASE_URL;
+  } else if (candidate.providerSlug === "unrestrictable") {
+    endpointUrl = process.env.PROVIDER_UNRESTRICTABLE_BASE_URL || endpointUrl || UNRESTRICTABLE_DEFAULT_BASE_URL;
+  } else if (candidate.providerSlug === "freeai") {
+    endpointUrl = process.env.PROVIDER_FREEAI_BASE_URL || endpointUrl || FREEAI_DEFAULT_BASE_URL;
+  } else if (candidate.providerSlug === "nokeep") {
+    endpointUrl = process.env.PROVIDER_NOKEEP_BASE_URL || endpointUrl || NOKEEP_DEFAULT_BASE_URL;
   } else if (candidate.providerSlug === "grexlabs") {
     endpointUrl = process.env.PROVIDER_GREXLABS_BASE_URL || endpointUrl || GREXLABS_DEFAULT_BASE_URL;
   } else if (candidate.providerSlug === "keyless-llm") {
@@ -30779,6 +37133,9 @@ async function executeChat(decision, params, signal) {
   let lastError = null;
   for (let i = 0; i < chain.length; i++) {
     const candidate = chain[i];
+    if (candidate.providerSlug === "nokeep" && !isUncensoredModelSlug(params.model || decision.primary.upstreamModelId)) {
+      continue;
+    }
     if (signal?.aborted) {
       throw new ProviderError(candidate.providerSlug, "client_aborted", "Client disconnected", 499, false);
     }
@@ -30932,6 +37289,14 @@ async function resolveKeylessRescueTargets(chain, modelSlug, requiresTools, atte
       defaultBaseUrl: KEYLESS_LLM_DEFAULT_BASE_URL,
       apiKeyEnv: "PROVIDER_KEYLESS_LLM_API_KEY",
       models: resolveKeylessLlmFallbackModels(modelSlug, 3)
+    },
+    {
+      providerSlug: "freeai",
+      disabledEnv: "PROVIDER_FREEAI_ENABLED",
+      baseUrlEnv: "PROVIDER_FREEAI_BASE_URL",
+      defaultBaseUrl: FREEAI_DEFAULT_BASE_URL,
+      apiKeyEnv: "PROVIDER_FREEAI_API_KEY",
+      models: resolveFreeAiFallbackModels(modelSlug, 3)
     }
   ];
   const targets = [];
@@ -30976,6 +37341,9 @@ async function* streamChat(decision, params, onMeta, signal) {
   let started = false;
   for (let i = 0; i < chain.length; i++) {
     const candidate = chain[i];
+    if (candidate.providerSlug === "nokeep" && !isUncensoredModelSlug(params.model || decision.primary.upstreamModelId)) {
+      continue;
+    }
     if (signal?.aborted) {
       throw new ProviderError(candidate.providerSlug, "client_aborted", "Client disconnected", 499, false);
     }

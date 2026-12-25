@@ -255,7 +255,7 @@ export function Modal({ open, onClose, title, children, wide }: { open: boolean;
   }, [open, onClose]);
   if (!open) return null;
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4">
       <div className="absolute inset-0 bg-scrim backdrop-blur-xs" onClick={onClose} aria-hidden="true" />
       <div
         ref={panelRef}
@@ -263,17 +263,17 @@ export function Modal({ open, onClose, title, children, wide }: { open: boolean;
         role="dialog"
         aria-modal="true"
         aria-labelledby={title ? titleId : undefined}
-        className={cx("fade-up relative w-full rounded-2xl border border-line2 bg-panel shadow-xl outline-none", wide ? "max-w-2xl" : "max-w-md")}
+        className={cx("fade-up relative flex max-h-[85vh] w-full flex-col overflow-hidden rounded-xl border border-line2 bg-panel shadow-xl outline-none", wide ? "max-w-xl" : "max-w-md")}
       >
-        <div className="flex items-center justify-between gap-4 border-b border-line px-5 py-4">
-          <div id={titleId} className="text-[15px] font-semibold">
+        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-line bg-ink2/70 px-4 py-3">
+          <div id={titleId} className="truncate text-[14px] font-semibold text-fg">
             {title}
           </div>
           <IconButton label="Close dialog" size="sm" onClick={onClose}>
             <X className="size-4" aria-hidden="true" />
           </IconButton>
         </div>
-        <div className="px-5 py-5">{children}</div>
+        <div className="flex-1 overflow-y-auto px-4 py-3.5">{children}</div>
       </div>
     </div>
   );

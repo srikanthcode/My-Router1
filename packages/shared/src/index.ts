@@ -14,3 +14,6 @@ export * from "./llmtr-models.js";
 export * from "./vlmrun-models.js";
 export * from "./beatapi-models.js";
 export * from "./routeway-models.js";
+export * from "./unrestrictable-models.js";
+export * from "./freeai-models.js";
+export * from "./nokeep-models.js";

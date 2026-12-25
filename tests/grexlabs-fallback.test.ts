@@ -3,8 +3,10 @@ import fs from "node:fs";
 import path from "node:path";
 import http from "node:http";
 import {
+  FREEAI_DEFAULT_BASE_URL,
   GREXLABS_DEFAULT_BASE_URL,
   KEYLESS_LLM_DEFAULT_BASE_URL,
+  resolveFreeAiFallbackModels,
   resolveGrexlabsFallbackModels,
   resolveGrexlabsPrimaryModel,
   resolveKeylessLlmFallbackModels,
@@ -56,7 +58,7 @@ describe("GrexLabs Keyless Free-Pool Fallback Integration", () => {
     const database = await import("@pro/database");
     await database.runMigrations();
     await database.seedDatabase(false);
-  }, 120_000);
+  }, 300_000);
 
   afterAll(async () => {
     grexServer?.close();
@@ -218,5 +220,73 @@ describe("GrexLabs Keyless Free-Pool Fallback Integration", () => {
     expect(result.content).toContain("GrexLabs fallback ok (zhipu/glm-5.3:free)");
     expect(receivedBodies[0]?.model).toBe("zhipu/glm-5.3:free");
     expect(receivedBodies[0]?.auth).toBeUndefined();
+  });
+
+  it("executes keyless Free.ai fallback cleanly without an API key and seeds new unique Free.ai models", async () => {
+    expect(FREEAI_DEFAULT_BASE_URL).toBe("https://api.free.ai/v1");
+    expect(resolveFreeAiFallbackModels("qwen3-coder")).toEqual(["auto-coding", "qwen-coder", "qwen3-coder"]);
+
+    const pipeline = await import("../apps/api/src/lib/pipeline.js");
+    const database = await import("@pro/database");
+    const { eq, and } = await import("drizzle-orm");
+    const db = await database.getDb();
+
+    const [faProv] = await db.select().from(database.providers).where(eq(database.providers.slug, "freeai"));
+    expect(faProv).toBeDefined();
+    expect(faProv!.status).toBe("active");
+
+    const [autoCoding] = await db.select().from(database.models).where(eq(database.models.slug, "auto-coding"));
+    expect(autoCoding).toBeDefined();
+    expect(autoCoding!.status).toBe("active");
+
+    const [qwenCoder] = await db.select().from(database.models).where(eq(database.models.slug, "qwen3-coder"));
+    expect(qwenCoder).toBeDefined();
+    const [faLink] = await db
+      .select()
+      .from(database.modelProviders)
+      .where(and(eq(database.modelProviders.modelId, qwenCoder!.id), eq(database.modelProviders.providerId, faProv!.id)));
+    expect(faLink?.providerModelId).toBe("qwen3-coder");
+
+    const [brokenProv] = await db.select().from(database.providers).where(eq(database.providers.slug, "cantrustai"));
+    const prevBase = process.env.PROVIDER_FREEAI_BASE_URL;
+    process.env.PROVIDER_FREEAI_BASE_URL = grexBaseUrl;
+    receivedBodies.length = 0;
+
+    try {
+      const result = await pipeline.executeChat(
+        {
+          modelSlug: "qwen3-coder",
+          primary: {
+            providerId: brokenProv!.id,
+            providerSlug: "cantrustai",
+            upstreamModelId: "qwen3-coder",
+            priority: 1,
+            timeoutMs: 1000,
+          },
+          fallbackChain: [
+            {
+              providerId: faProv!.id,
+              providerSlug: "freeai",
+              upstreamModelId: "qwen3-coder",
+              priority: 17,
+              timeoutMs: 5000,
+            },
+          ],
+          reason: "test_fallback_to_freeai",
+        } as any,
+        {
+          model: "qwen3-coder",
+          messages: [{ role: "user", content: "hi" }],
+          maxTokens: 32,
+        },
+      );
+      expect(result.providerSlug).toBe("freeai");
+      expect(result.providerModelId).toBe("qwen3-coder");
+      expect(receivedBodies[0]?.model).toBe("qwen3-coder");
+      expect(receivedBodies[0]?.auth).toBeUndefined();
+    } finally {
+      if (prevBase === undefined) delete process.env.PROVIDER_FREEAI_BASE_URL;
+      else process.env.PROVIDER_FREEAI_BASE_URL = prevBase;
+    }
   });
 });

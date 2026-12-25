@@ -1,5 +1,5 @@
 import { and, desc, eq, inArray, or, sql } from "drizzle-orm";
-import { decryptSecret, env, ApiError, usdToPaise, BEATAPI_DEFAULT_BASE_URL, BEATAPI_RAW_MODELS, GREXLABS_DEFAULT_BASE_URL, HACKCLUB_DEFAULT_BASE_URL, HACKCLUB_RAW_MODELS, KEYLESS_LLM_DEFAULT_BASE_URL, LLMTR_DEFAULT_BASE_URL, LLMTR_RAW_MODELS, ROUTEWAY_DEFAULT_BASE_URL, ROUTEWAY_RAW_MODELS, VLMRUN_DEFAULT_BASE_URL, VLMRUN_RAW_MODELS, resolveGrexlabsFallbackModels, resolveKeylessLlmFallbackModels, SYBIL_EXISTING_MODEL_LINKS, SYBIL_RAW_MODELS, toBeatApiSlug, toHackClubSlug, toLlmtrSlug, toRoutewaySlug, toSybilSlug, toVlmRunSlug, type ChatMessage, type Usage, type UsageSource } from "@pro/shared";
+import { decryptSecret, env, ApiError, usdToPaise, BEATAPI_DEFAULT_BASE_URL, BEATAPI_RAW_MODELS, FREEAI_DEFAULT_BASE_URL, FREEAI_RAW_MODELS, GREXLABS_DEFAULT_BASE_URL, HACKCLUB_DEFAULT_BASE_URL, HACKCLUB_RAW_MODELS, KEYLESS_LLM_DEFAULT_BASE_URL, LLMTR_DEFAULT_BASE_URL, LLMTR_RAW_MODELS, NOKEEP_DEFAULT_BASE_URL, NOKEEP_RAW_MODELS, ROUTEWAY_DEFAULT_BASE_URL, ROUTEWAY_RAW_MODELS, UNRESTRICTABLE_DEFAULT_BASE_URL, UNRESTRICTABLE_RAW_MODELS, VLMRUN_DEFAULT_BASE_URL, VLMRUN_RAW_MODELS, isUncensoredModelSlug, resolveFreeAiFallbackModels, resolveGrexlabsFallbackModels, resolveKeylessLlmFallbackModels, SYBIL_EXISTING_MODEL_LINKS, SYBIL_RAW_MODELS, toBeatApiSlug, toFreeAiSlug, toHackClubSlug, toLlmtrSlug, toNokeepSlug, toRoutewaySlug, toSybilSlug, toUnrestrictableSlug, toVlmRunSlug, type ChatMessage, type Usage, type UsageSource } from "@pro/shared";
 import { createAdapter, ProviderError, type AdapterChatParams, type ProviderAdapter, type StreamEvent } from "@pro/providers";
 import { routeRequest, selectAutoModel, type RouteCandidate, type RouteDecision, ModelProfileRegistry, IntelligentModelRouter, ProviderHealthMonitor, ModelBehaviorEngine, resolveProfilePricingInr } from "@pro/routing";
 import { getDb, modelProviders, models, providerCredentials, providers, providerHealth, modelPricing, modelCapabilities, modelLimits, pricingTiers } from "@pro/database";
@@ -214,6 +214,27 @@ for (const [upstreamId] of ROUTEWAY_RAW_MODELS) {
   if (!MODEL_ALIASES[rwSlug]) MODEL_ALIASES[rwSlug] = rwSlug;
 }
 
+for (const [upstreamId] of UNRESTRICTABLE_RAW_MODELS) {
+  const urSlug = toUnrestrictableSlug(upstreamId);
+  const fullLower = upstreamId.toLowerCase();
+  if (!MODEL_ALIASES[fullLower]) MODEL_ALIASES[fullLower] = urSlug;
+  if (!MODEL_ALIASES[urSlug]) MODEL_ALIASES[urSlug] = urSlug;
+}
+
+for (const [upstreamId] of FREEAI_RAW_MODELS) {
+  const faSlug = toFreeAiSlug(upstreamId);
+  const fullLower = upstreamId.toLowerCase();
+  if (!MODEL_ALIASES[fullLower]) MODEL_ALIASES[fullLower] = faSlug;
+  if (!MODEL_ALIASES[faSlug]) MODEL_ALIASES[faSlug] = faSlug;
+}
+
+for (const [upstreamId] of NOKEEP_RAW_MODELS) {
+  const nkSlug = toNokeepSlug(upstreamId);
+  const fullLower = upstreamId.toLowerCase();
+  if (!MODEL_ALIASES[fullLower]) MODEL_ALIASES[fullLower] = nkSlug;
+  if (!MODEL_ALIASES[nkSlug]) MODEL_ALIASES[nkSlug] = nkSlug;
+}
+
 /** Resolve user-supplied model id: "slug", "prorouter/slug", "provider/slug" or "prorouter/auto". */
 export async function resolveModelInput(input: string): Promise<{ auto: boolean; slug: string; forcedProvider?: string }> {
   let raw = input.trim();
@@ -245,6 +266,9 @@ export async function resolveModelInput(input: string): Promise<{ auto: boolean;
       "vlmrun",
       "beatapi",
       "routeway",
+      "unrestrictable",
+      "freeai",
+      "nokeep",
       "grexlabs",
       "keyless-llm",
       "packet",
@@ -641,6 +665,8 @@ const REQUIRES_API_KEY = new Set([
   "llmtr",
   "beatapi",
   "routeway",
+  "unrestrictable",
+  "nokeep",
 ]);
 
 const credentialCursor = new Map<string, number>();
@@ -755,6 +781,15 @@ export async function getCandidateKeyPool(candidate: RouteCandidate): Promise<st
     if (raw) envPool = raw.split(/[\s,;\n]+/).map((k) => k.trim()).filter(Boolean);
   } else if (candidate.providerSlug === "routeway") {
     const raw = process.env.PROVIDER_ROUTEWAY_API_KEY?.trim();
+    if (raw) envPool = raw.split(/[\s,;\n]+/).map((k) => k.trim()).filter(Boolean);
+  } else if (candidate.providerSlug === "unrestrictable") {
+    const raw = process.env.PROVIDER_UNRESTRICTABLE_API_KEY?.trim();
+    if (raw) envPool = raw.split(/[\s,;\n]+/).map((k) => k.trim()).filter(Boolean);
+  } else if (candidate.providerSlug === "freeai") {
+    const raw = process.env.PROVIDER_FREEAI_API_KEY?.trim();
+    if (raw) envPool = raw.split(/[\s,;\n]+/).map((k) => k.trim()).filter(Boolean);
+  } else if (candidate.providerSlug === "nokeep") {
+    const raw = process.env.PROVIDER_NOKEEP_API_KEY?.trim();
     if (raw) envPool = raw.split(/[\s,;\n]+/).map((k) => k.trim()).filter(Boolean);
   } else if (candidate.providerSlug === "grexlabs") {
     const raw = process.env.PROVIDER_GREXLABS_API_KEY?.trim();
@@ -901,6 +936,24 @@ export async function getAdapter(candidate: RouteCandidate, apiKeyOverride?: str
         .map((k) => k.trim())
         .filter(Boolean);
       apiKey = pool[0] || apiKey;
+    } else if (candidate.providerSlug === "unrestrictable") {
+      const pool = (process.env.PROVIDER_UNRESTRICTABLE_API_KEY || "")
+        .split(/[\s,;\n]+/)
+        .map((k) => k.trim())
+        .filter(Boolean);
+      apiKey = pool[0] || apiKey;
+    } else if (candidate.providerSlug === "freeai") {
+      const pool = (process.env.PROVIDER_FREEAI_API_KEY || "")
+        .split(/[\s,;\n]+/)
+        .map((k) => k.trim())
+        .filter(Boolean);
+      apiKey = pool[0] || apiKey;
+    } else if (candidate.providerSlug === "nokeep") {
+      const pool = (process.env.PROVIDER_NOKEEP_API_KEY || "")
+        .split(/[\s,;\n]+/)
+        .map((k) => k.trim())
+        .filter(Boolean);
+      apiKey = pool[0] || apiKey;
     } else if (candidate.providerSlug === "grexlabs") {
       const pool = (process.env.PROVIDER_GREXLABS_API_KEY || "")
         .split(/[\s,;\n]+/)
@@ -951,6 +1004,12 @@ export async function getAdapter(candidate: RouteCandidate, apiKeyOverride?: str
     endpointUrl = process.env.PROVIDER_BEATAPI_BASE_URL || endpointUrl || BEATAPI_DEFAULT_BASE_URL;
   } else if (candidate.providerSlug === "routeway") {
     endpointUrl = process.env.PROVIDER_ROUTEWAY_BASE_URL || endpointUrl || ROUTEWAY_DEFAULT_BASE_URL;
+  } else if (candidate.providerSlug === "unrestrictable") {
+    endpointUrl = process.env.PROVIDER_UNRESTRICTABLE_BASE_URL || endpointUrl || UNRESTRICTABLE_DEFAULT_BASE_URL;
+  } else if (candidate.providerSlug === "freeai") {
+    endpointUrl = process.env.PROVIDER_FREEAI_BASE_URL || endpointUrl || FREEAI_DEFAULT_BASE_URL;
+  } else if (candidate.providerSlug === "nokeep") {
+    endpointUrl = process.env.PROVIDER_NOKEEP_BASE_URL || endpointUrl || NOKEEP_DEFAULT_BASE_URL;
   } else if (candidate.providerSlug === "grexlabs") {
     endpointUrl = process.env.PROVIDER_GREXLABS_BASE_URL || endpointUrl || GREXLABS_DEFAULT_BASE_URL;
   } else if (candidate.providerSlug === "keyless-llm") {
@@ -1008,6 +1067,9 @@ export async function executeChat(decision: RouteDecision, params: AdapterChatPa
   let lastError: ProviderError | null = null;
   for (let i = 0; i < chain.length; i++) {
     const candidate = chain[i];
+    if (candidate.providerSlug === "nokeep" && !isUncensoredModelSlug(params.model || decision.primary.upstreamModelId)) {
+      continue;
+    }
     if (signal?.aborted) {
       throw new ProviderError(candidate.providerSlug, "client_aborted", "Client disconnected", 499, false);
     }
@@ -1168,7 +1230,7 @@ export async function executeChat(decision: RouteDecision, params: AdapterChatPa
 }
 
 interface KeylessRescueTarget {
-  providerSlug: "grexlabs" | "keyless-llm";
+  providerSlug: "grexlabs" | "keyless-llm" | "freeai";
   providerId: string;
   endpointUrl: string;
   apiKey?: string;
@@ -1183,7 +1245,7 @@ async function resolveKeylessRescueTargets(
   attempts: ExecutionResult["attempts"],
 ): Promise<KeylessRescueTarget[]> {
   const specs: Array<{
-    providerSlug: "grexlabs" | "keyless-llm";
+    providerSlug: "grexlabs" | "keyless-llm" | "freeai";
     disabledEnv: string;
     baseUrlEnv: string;
     defaultBaseUrl: string;
@@ -1205,6 +1267,14 @@ async function resolveKeylessRescueTargets(
         defaultBaseUrl: KEYLESS_LLM_DEFAULT_BASE_URL,
         apiKeyEnv: "PROVIDER_KEYLESS_LLM_API_KEY",
         models: resolveKeylessLlmFallbackModels(modelSlug, 3),
+      },
+      {
+        providerSlug: "freeai",
+        disabledEnv: "PROVIDER_FREEAI_ENABLED",
+        baseUrlEnv: "PROVIDER_FREEAI_BASE_URL",
+        defaultBaseUrl: FREEAI_DEFAULT_BASE_URL,
+        apiKeyEnv: "PROVIDER_FREEAI_API_KEY",
+        models: resolveFreeAiFallbackModels(modelSlug, 3),
       },
     ];
 
@@ -1275,6 +1345,9 @@ export async function* streamChat(
 
   for (let i = 0; i < chain.length; i++) {
     const candidate = chain[i];
+    if (candidate.providerSlug === "nokeep" && !isUncensoredModelSlug(params.model || decision.primary.upstreamModelId)) {
+      continue;
+    }
     if (signal?.aborted) {
       throw new ProviderError(candidate.providerSlug, "client_aborted", "Client disconnected", 499, false);
     }

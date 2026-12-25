@@ -48,19 +48,33 @@ import {
   BEATAPI_RAW_MODELS,
   ROUTEWAY_DEFAULT_BASE_URL,
   ROUTEWAY_RAW_MODELS,
+  UNRESTRICTABLE_DEFAULT_BASE_URL,
+  UNRESTRICTABLE_RAW_MODELS,
+  FREEAI_DEFAULT_BASE_URL,
+  FREEAI_RAW_MODELS,
+  NOKEEP_DEFAULT_BASE_URL,
+  NOKEEP_RAW_MODELS,
   KEYLESS_LLM_DEFAULT_BASE_URL,
+  isUncensoredModelSlug,
   resolveGrexlabsPrimaryModel,
+  resolveNokeepUncensoredFallback,
   buildHackClubDatabaseSpecs,
   buildLlmtrDatabaseSpecs,
   buildVlmRunDatabaseSpecs,
   buildBeatApiDatabaseSpecs,
   buildRoutewayDatabaseSpecs,
+  buildUnrestrictableDatabaseSpecs,
+  buildFreeAiDatabaseSpecs,
+  buildNokeepDatabaseSpecs,
   buildSybilDatabaseSpecs,
   toHackClubSlug,
   toLlmtrSlug,
   toVlmRunSlug,
   toBeatApiSlug,
   toRoutewaySlug,
+  toUnrestrictableSlug,
+  toFreeAiSlug,
+  toNokeepSlug,
   canonicalizeEmail,
   DEFAULT_USD_TO_INR_MARKET_RATE,
   encryptSecret,
@@ -808,6 +822,36 @@ export async function seedDatabase(closeAtEnd = false): Promise<void> {
       description: "Routeway AI OpenAI-compatible 192-model fallback & catalog gateway.",
     },
     {
+      slug: "unrestrictable",
+      name: "Unrestrictable Gateway",
+      endpointUrl: process.env.PROVIDER_UNRESTRICTABLE_BASE_URL || UNRESTRICTABLE_DEFAULT_BASE_URL,
+      adapterType: "openai",
+      priority: isVitest ? 75 : 24,
+      region: "global",
+      capabilities: ["chat", "tool_calls", "vision", "reasoning", "structured"],
+      description: "OpenAI-compatible 524-model uncensored & frontier fallback gateway.",
+    },
+    {
+      slug: "freeai",
+      name: "Free.ai Keyless Pool",
+      endpointUrl: process.env.PROVIDER_FREEAI_BASE_URL || FREEAI_DEFAULT_BASE_URL,
+      adapterType: "openai",
+      priority: isVitest ? 76 : 17,
+      region: "global",
+      capabilities: ["chat", "reasoning", "vision"],
+      description: "Keyless OpenAI-compatible 14-model fallback & fast inference gateway.",
+    },
+    {
+      slug: "nokeep",
+      name: "NoKeep Uncensored Pool",
+      endpointUrl: process.env.PROVIDER_NOKEEP_BASE_URL || NOKEEP_DEFAULT_BASE_URL,
+      adapterType: "openai",
+      priority: isVitest ? 75 : 25,
+      region: "global",
+      capabilities: ["chat", "vision", "reasoning"],
+      description: "Uncensored-only 10-model pool (uncensored chat, image & video generation; backs uncensored models only).",
+    },
+    {
       slug: "100milionseek",
       name: "100MilionSeek",
       endpointUrl: process.env.PROVIDER_100MILIONSEEK_BASE_URL || "https://100milionseek.top/v1",
@@ -921,8 +965,8 @@ export async function seedDatabase(closeAtEnd = false): Promise<void> {
   }
 
   const activeSlugs = process.env.VITEST
-    ? ["tokenrouter", "packet", "sandbase", "sybil", "hackclub", "llmtr", "vlmrun", "beatapi", "routeway", "grexlabs", "keyless-llm", "100milionseek", "ovh-kepler", "cantrustai", "blockrun", "aihorde", "prorouter-gateway", "freemodels", "requesty", "groq", "openrouter", "nabh", "openai"]
-    : ["tokenrouter", "packet", "sandbase", "sybil", "hackclub", "llmtr", "vlmrun", "beatapi", "routeway", "grexlabs", "keyless-llm", "100milionseek", "ovh-kepler", "cantrustai", "blockrun", "aihorde"];
+    ? ["tokenrouter", "packet", "sandbase", "sybil", "hackclub", "llmtr", "vlmrun", "beatapi", "routeway", "unrestrictable", "freeai", "nokeep", "grexlabs", "keyless-llm", "100milionseek", "ovh-kepler", "cantrustai", "blockrun", "aihorde", "prorouter-gateway", "freemodels", "requesty", "groq", "openrouter", "nabh", "openai"]
+    : ["tokenrouter", "packet", "sandbase", "sybil", "hackclub", "llmtr", "vlmrun", "beatapi", "routeway", "unrestrictable", "freeai", "nokeep", "grexlabs", "keyless-llm", "100milionseek", "ovh-kepler", "cantrustai", "blockrun", "aihorde"];
 
   for (const slug of activeSlugs) {
     await db
@@ -942,12 +986,15 @@ export async function seedDatabase(closeAtEnd = false): Promise<void> {
       "100milionseek": 4,
       cantrustai: 5,
       "ovh-kepler": 6,
+      freeai: 17,
       grexlabs: 18,
       llmtr: 19,
       hackclub: 20,
       vlmrun: 21,
       beatapi: 22,
       routeway: 23,
+      unrestrictable: 24,
+      nokeep: 25,
     };
     for (const [slug, priority] of Object.entries(priorityMap)) {
       await db.update(providers).set({ priority }).where(eq(providers.slug, slug));
@@ -980,6 +1027,9 @@ export async function seedDatabase(closeAtEnd = false): Promise<void> {
     vlmrun: splitKeys(process.env.PROVIDER_VLMRUN_API_KEY),
     beatapi: splitKeys(process.env.PROVIDER_BEATAPI_API_KEY),
     routeway: splitKeys(process.env.PROVIDER_ROUTEWAY_API_KEY),
+    unrestrictable: splitKeys(process.env.PROVIDER_UNRESTRICTABLE_API_KEY),
+    freeai: splitKeys(process.env.PROVIDER_FREEAI_API_KEY),
+    nokeep: splitKeys(process.env.PROVIDER_NOKEEP_API_KEY),
     grexlabs: splitKeys(process.env.PROVIDER_GREXLABS_API_KEY),
     "100milionseek": splitKeys(process.env.PROVIDER_100MILIONSEEK_API_KEY),
     cantrustai: splitKeys(process.env.PROVIDER_CANTRUST_API_KEY),
@@ -1674,6 +1724,18 @@ export async function seedDatabase(closeAtEnd = false): Promise<void> {
     if (!routewayModelBySlug.has(rawKey)) routewayModelBySlug.set(rawKey, upstreamId);
     if (!routewayModelBySlug.has(rwKey)) routewayModelBySlug.set(rwKey, upstreamId);
   }
+  const unrestrictableModelBySlug = new Map<string, string>();
+  for (const [upstreamId] of UNRESTRICTABLE_RAW_MODELS) {
+    const rawKey = upstreamId.toLowerCase();
+    const dotKey = toUnrestrictableSlug(upstreamId);
+    if (!unrestrictableModelBySlug.has(rawKey)) unrestrictableModelBySlug.set(rawKey, upstreamId);
+    if (!unrestrictableModelBySlug.has(dotKey)) unrestrictableModelBySlug.set(dotKey, upstreamId);
+  }
+  const freeaiModelBySlug = new Map<string, string>();
+  for (const [upstreamId] of FREEAI_RAW_MODELS) {
+    const faKey = toFreeAiSlug(upstreamId);
+    if (!freeaiModelBySlug.has(faKey)) freeaiModelBySlug.set(faKey, upstreamId);
+  }
 
   for (const m of catalog) {
     const providerRow = providerBySlug.get(m.provider);
@@ -1773,6 +1835,18 @@ export async function seedDatabase(closeAtEnd = false): Promise<void> {
     const catalogRoutewayId = routewayModelBySlug.get(m.slug.toLowerCase());
     if (catalogRoutewayId && !catalogLinks.some((l) => l.provider === "routeway")) {
       catalogLinks.push({ provider: "routeway", providerModelId: catalogRoutewayId, priority: isVitest ? 75 : 23 });
+    }
+    const catalogUnrestrictableId = unrestrictableModelBySlug.get(m.slug.toLowerCase());
+    if (catalogUnrestrictableId && !catalogLinks.some((l) => l.provider === "unrestrictable")) {
+      catalogLinks.push({ provider: "unrestrictable", providerModelId: catalogUnrestrictableId, priority: isVitest ? 75 : 24 });
+    }
+    const catalogFreeAiId = freeaiModelBySlug.get(m.slug.toLowerCase());
+    if (catalogFreeAiId && !catalogLinks.some((l) => l.provider === "freeai")) {
+      catalogLinks.push({ provider: "freeai", providerModelId: catalogFreeAiId, priority: isVitest ? 76 : 17 });
+    }
+    const catalogNokeepId = resolveNokeepUncensoredFallback(m.slug);
+    if (catalogNokeepId && !catalogLinks.some((l) => l.provider === "nokeep")) {
+      catalogLinks.push({ provider: "nokeep", providerModelId: catalogNokeepId, priority: isVitest ? 75 : 25 });
     }
 
     for (const link of catalogLinks) {
@@ -2450,6 +2524,43 @@ export async function seedDatabase(closeAtEnd = false): Promise<void> {
   verifiedModelSpecs.push(...buildRoutewayDatabaseSpecs(preRoutewaySlugs));
 
   for (const spec of verifiedModelSpecs) {
+    const urId = unrestrictableModelBySlug.get(spec.slug.toLowerCase());
+    if (urId && !spec.links.some((l) => l.provider === "unrestrictable")) {
+      spec.links.push({ provider: "unrestrictable", providerModelId: urId, priority: isVitest ? 75 : 24 });
+    }
+  }
+  const preUnrestrictableSlugs = new Set<string>([
+    ...catalog.map((c) => c.slug.toLowerCase()),
+    ...verifiedModelSpecs.map((v) => v.slug.toLowerCase()),
+  ]);
+  verifiedModelSpecs.push(...buildUnrestrictableDatabaseSpecs(preUnrestrictableSlugs));
+
+  for (const spec of verifiedModelSpecs) {
+    const faId = freeaiModelBySlug.get(spec.slug.toLowerCase());
+    if (faId && !spec.links.some((l) => l.provider === "freeai")) {
+      spec.links.push({ provider: "freeai", providerModelId: faId, priority: isVitest ? 76 : 17 });
+    }
+  }
+  const preFreeAiSlugs = new Set<string>([
+    ...catalog.map((c) => c.slug.toLowerCase()),
+    ...verifiedModelSpecs.map((v) => v.slug.toLowerCase()),
+  ]);
+  verifiedModelSpecs.push(...buildFreeAiDatabaseSpecs(preFreeAiSlugs));
+
+  // Uncensored NoKeep models ONLY back uncensored models (or exact NoKeep image/video slugs)
+  for (const spec of verifiedModelSpecs) {
+    const nkId = resolveNokeepUncensoredFallback(spec.slug);
+    if (nkId && !spec.links.some((l) => l.provider === "nokeep")) {
+      spec.links.push({ provider: "nokeep", providerModelId: nkId, priority: isVitest ? 75 : 25 });
+    }
+  }
+  const preNokeepSlugs = new Set<string>([
+    ...catalog.map((c) => c.slug.toLowerCase()),
+    ...verifiedModelSpecs.map((v) => v.slug.toLowerCase()),
+  ]);
+  verifiedModelSpecs.push(...buildNokeepDatabaseSpecs(preNokeepSlugs));
+
+  for (const spec of verifiedModelSpecs) {
     const providerRow = providerBySlug.get(spec.links[0]!.provider) ?? null;
     await db
       .insert(models)
@@ -2511,6 +2622,7 @@ export async function seedDatabase(closeAtEnd = false): Promise<void> {
         },
       });
 
+    const specImageGen = Boolean((spec as { imageGeneration?: boolean }).imageGeneration);
     await db
       .insert(modelCapabilities)
       .values({
@@ -2521,7 +2633,7 @@ export async function seedDatabase(closeAtEnd = false): Promise<void> {
         structuredOutputs: spec.structured,
         reasoning: spec.reasoning,
         vision: spec.vision,
-        imageGeneration: false,
+        imageGeneration: specImageGen,
         audio: false,
         jsonMode: spec.structured,
       })
@@ -2534,21 +2646,23 @@ export async function seedDatabase(closeAtEnd = false): Promise<void> {
           structuredOutputs: spec.structured,
           reasoning: spec.reasoning,
           vision: spec.vision,
+          imageGeneration: specImageGen,
           jsonMode: spec.structured,
         },
       });
 
     await db.delete(modelProviders).where(eq(modelProviders.modelId, row.id));
-    const effectiveLinks = spec.links.some((l) => l.provider === "grexlabs")
-      ? spec.links
-      : [
-        ...spec.links,
-        {
-          provider: "grexlabs",
-          providerModelId: resolveGrexlabsPrimaryModel(spec.slug),
-          priority: isVitest ? 75 : 22,
-        },
-      ];
+    const effectiveLinks =
+      spec.links.some((l) => l.provider === "grexlabs") || isUncensoredModelSlug(spec.slug)
+        ? spec.links
+        : [
+          ...spec.links,
+          {
+            provider: "grexlabs",
+            providerModelId: resolveGrexlabsPrimaryModel(spec.slug),
+            priority: isVitest ? 75 : 22,
+          },
+        ];
     for (const link of effectiveLinks) {
       const linkProvider = providerBySlug.get(link.provider);
       if (!linkProvider) continue;

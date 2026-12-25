@@ -166,11 +166,11 @@ export function LaunchOfferModal() {
             aria-hidden="true"
           />
 
-          <div className="fade-up relative w-full max-w-sm overflow-hidden rounded-xl border border-line2 bg-panel shadow-2xl">
-            <div className="flex items-center justify-between border-b border-line bg-ink2 px-4 py-3">
+          <div className="fade-up relative flex max-h-[85vh] w-full max-w-[340px] flex-col overflow-hidden rounded-xl border border-line2 bg-panel shadow-2xl">
+            <div className="flex shrink-0 items-center justify-between border-b border-line bg-ink2 px-3.5 py-2.5">
               <div className="flex items-center gap-2">
-                <ProRouterMiniMark size={20} />
-                <span className="font-mono text-[11px] font-semibold uppercase tracking-wider text-fg">
+                <ProRouterMiniMark size={18} />
+                <span className="font-mono text-[10.5px] font-semibold uppercase tracking-wider text-fg">
                   Limited Offer · 5 Days
                 </span>
               </div>
@@ -178,49 +178,49 @@ export function LaunchOfferModal() {
                 type="button"
                 onClick={dismissModal}
                 aria-label="Close launch offer"
-                className="inline-flex size-7 cursor-pointer items-center justify-center rounded-md text-mut transition-colors hover:bg-panel2 hover:text-fg"
+                className="inline-flex size-6.5 cursor-pointer items-center justify-center rounded-md text-mut transition-colors hover:bg-panel2 hover:text-fg"
               >
                 <X className="size-4" />
               </button>
             </div>
 
-            <div className="p-4 sm:p-5">
-              <h2 id="launch-offer-title" className="text-[16px] font-semibold tracking-tight text-fg">
-                {modelCount} Curated AI Models for ₹100
+            <div className="flex-1 overflow-y-auto p-3.5 sm:p-4">
+              <h2 id="launch-offer-title" className="text-[15px] font-semibold tracking-tight text-fg">
+                {modelCount} AI Models Unlimited · ₹100
               </h2>
-              <p className="mt-1 text-[12.5px] leading-relaxed text-mut">
-                5-day unlimited API &amp; Playground access across DeepSeek V4.1, Claude 5.5, GPT-6.2, Gemini 4, Kimi K3.1, Qwen4, and more.
+              <p className="mt-1 text-[12px] leading-snug text-mut">
+                5-day unlimited access across DeepSeek V4.1, Claude 5.5, GPT-6.2, Gemini 4, Kimi K3.1 &amp; Qwen4.
               </p>
 
-              <div className="mt-3.5 rounded-lg border border-accent/40 bg-ink2/80 p-3">
+              <div className="mt-3 rounded-lg border border-accent/40 bg-ink2/80 p-2.5">
                 <div className="flex items-center justify-between gap-2 text-xs">
-                  <span className="font-semibold text-fg">5-Day All-Access Pass</span>
+                  <span className="font-semibold text-fg">5-Day Unlimited Pass</span>
                   <span className="font-mono font-semibold tabular-nums text-accent">₹100</span>
                 </div>
-                <div className="mt-1 font-mono text-[11px] text-mut2">
-                  Unlimited requests · {modelCount}+ models · 60 RPM · 8 streams
+                <div className="mt-0.5 font-mono text-[10.5px] text-mut2">
+                  {modelCount}+ models · 60 RPM fair-use
                 </div>
                 <button
                   type="button"
                   onClick={() => claimOffer("unlimited-5day-100")}
-                  className="mt-2.5 inline-flex h-9 w-full cursor-pointer items-center justify-center gap-1.5 rounded-md bg-accent px-3 text-[12.5px] font-semibold text-accent-ink transition-colors hover:bg-accent2"
+                  className="mt-2 inline-flex h-8 w-full cursor-pointer items-center justify-center gap-1.5 rounded-md bg-accent px-3 text-[12px] font-semibold text-accent-ink transition-colors hover:bg-accent2"
                 >
-                  <span>{isSignedIn ? "Unlock All Models · ₹100" : "Sign Up & Pay ₹100"}</span>
+                  <span>{isSignedIn ? "Unlock Unlimited · ₹100" : "Sign Up & Pay ₹100"}</span>
                   <ArrowRight className="size-3.5" aria-hidden="true" />
                 </button>
               </div>
 
-              <div className="mt-2.5 flex items-center justify-between gap-2 rounded-lg border border-line bg-ink2/40 px-3 py-2">
+              <div className="mt-2 flex items-center justify-between gap-2 rounded-lg border border-line bg-ink2/40 px-2.5 py-1.5">
                 <div className="min-w-0">
-                  <div className="truncate font-mono text-[11.5px] font-medium text-fg">
+                  <div className="truncate font-mono text-[11px] font-medium text-fg">
                     deepseek-v4.1-flash-1214-free
                   </div>
-                  <div className="text-[11px] text-mut2">1M context · 30 days</div>
+                  <div className="text-[10.5px] text-mut2">1M context · 30 days</div>
                 </div>
                 <button
                   type="button"
                   onClick={() => claimOffer("deepseek-launch-1")}
-                  className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded border border-accent/40 bg-panel px-2.5 font-mono text-[11px] font-semibold text-accent transition-colors hover:bg-accent hover:text-accent-ink"
+                  className="inline-flex h-6.5 shrink-0 cursor-pointer items-center gap-1 rounded border border-accent/40 bg-panel px-2 font-mono text-[10.5px] font-semibold text-accent transition-colors hover:bg-accent hover:text-accent-ink"
                 >
                   Pay ₹1
                 </button>
@@ -229,9 +229,9 @@ export function LaunchOfferModal() {
               <button
                 type="button"
                 onClick={dismissModal}
-                className="mt-3 inline-flex h-8 w-full cursor-pointer items-center justify-center rounded-md text-[12px] font-medium text-mut transition-colors hover:bg-ink2 hover:text-fg"
+                className="mt-2.5 inline-flex h-7 w-full cursor-pointer items-center justify-center rounded-md text-[11.5px] font-medium text-mut transition-colors hover:bg-ink2 hover:text-fg"
               >
-                Maybe later · Continue Free
+                Maybe later · Close
               </button>
             </div>
           </div>

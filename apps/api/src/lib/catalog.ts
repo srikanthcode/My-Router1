@@ -63,7 +63,7 @@ export async function listModels(filters: ModelFilters = {}): Promise<{ items: M
     .leftJoin(providers, eq(providers.id, models.providerId))
     .where(where)
     .orderBy(orderBy)
-    .limit(Math.min(filters.limit ?? 60, 1500))
+    .limit(Math.min(filters.limit ?? 60, 3000))
     .offset(filters.offset ?? 0);
 
   const linkRows = await db.select().from(modelProviders);
@@ -154,15 +154,37 @@ export async function listModels(filters: ModelFilters = {}): Promise<{ items: M
 }
 
 function matchCategory(m: ModelDto, category: string): boolean {
-  const text = `${m.name} ${m.slug} ${m.description}`.toLowerCase();
-  switch (category) {
-    case "coding": return /code|codestral|kimi/.test(text) || m.capabilities.toolCalls;
-    case "reasoning": return m.capabilities.reasoning;
-    case "vision": return m.capabilities.vision;
-    case "image": return m.capabilities.imageGeneration;
-    case "audio": return m.capabilities.audio;
-    case "tools": return m.capabilities.toolCalls;
-    default: return true;
+  const cat = category.toLowerCase().trim();
+  const slugName = `${m.name} ${m.slug}`.toLowerCase();
+  const text = `${slugName} ${m.description}`.toLowerCase();
+  const isVideo = /(^|[-_/\s])(veo|sora|kling|wan\d|wan-|luma|pika|vidu|hailuo|cogvideo|hunyuan-video|minimax-video|minimax-h3|seedance|runway|grok-imagine-video|video)([-_/\s]|$)/i.test(slugName);
+  const isImage = m.capabilities.imageGeneration || (!isVideo && /(^|[-_/\s])(flux|imagen|sdxl|stable-diff|recraft|ideogram|seedream|nano-banana|hidream|cogview|glm-image|hunyuan-image|qwen-image|z-image|lucid-origin|phoenix-1|chroma|proteus|playground-v|image-01|riverflow|grok-imagine-image|gpt-image|dall-e|midjourney|bagel|image-edit|seededit|wai-illustrious|krea-)([-_/\s]|$)/i.test(slugName));
+  switch (cat) {
+    case "uncensored":
+      return /(uncensor|abliterat|heretic|antislop|darkidol|dark-gemistry|chimerax|darksoul|shadowsiren|assguard|unshackled|dolphin|venice-edition|mythalion|fimbulvetr|euryale|rocinante|synthia|kimiko|fimi|novelist|fabled|unfiltered|glistening-gem)/i.test(text);
+    case "image":
+      return isImage;
+    case "video":
+      return isVideo;
+    case "coding":
+      return /(code|coder|codestral|devstral|swe|agentic|kimi-k|programming|coding)/i.test(text) || m.capabilities.toolCalls;
+    case "reasoning":
+      return m.capabilities.reasoning || /(reason|thinking|deepseek-r1|qwq|\bo1\b|\bo3\b|\bo4\b)/i.test(slugName);
+    case "vision":
+      return m.capabilities.vision || /(vision|\bvl\b|omni|multimodal)/i.test(slugName);
+    case "fast":
+      return /(flash|mini|nano|lite|haiku|turbo|instant|fast|ultraspeed|lightning)/i.test(slugName);
+    case "long_context":
+    case "long-context":
+      return m.contextWindow >= 500_000;
+    case "text":
+      return !isImage && !isVideo;
+    case "audio":
+      return m.capabilities.audio;
+    case "tools":
+      return m.capabilities.toolCalls;
+    default:
+      return true;
   }
 }
 

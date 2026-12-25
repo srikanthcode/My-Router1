@@ -796,10 +796,50 @@ import { LLMTR_FRONTEND_MODELS } from "./llmtr-catalog";
 import { VLMRUN_FRONTEND_MODELS } from "./vlmrun-catalog";
 import { BEATAPI_FRONTEND_MODELS } from "./beatapi-catalog";
 import { ROUTEWAY_FRONTEND_MODELS } from "./routeway-catalog";
+import { UNRESTRICTABLE_FRONTEND_MODELS } from "./unrestrictable-catalog";
+import { FREEAI_FRONTEND_MODELS } from "./freeai-catalog";
+import { NOKEEP_FRONTEND_MODELS } from "./nokeep-catalog";
 
-export const UNLIMITED_PASS_SLUGS: ReadonlySet<string> = new Set(
-  [...MODEL_PROFILES_500, ...SYBIL_FRONTEND_MODELS].map((m) => m.slug.toLowerCase()),
-);
+const CURATED_PASS_SLUGS = new Set([
+  "deepseek-v4.1-flash-1214-free",
+  "deepseek-v4.1-flash",
+  "gpt-4.1",
+  "gpt-4o",
+  "gpt-6-luna",
+  "gemini-pro",
+  "mistral-large",
+  "glm-5.3",
+  "leanstral-1-5",
+  "gpt-oss-120b",
+  "qwen3.8-27b",
+  "gpt-oss-20b",
+  "glm-5.3-flash",
+  "mimo-v2.6-flash",
+  "ling-3.1-flash",
+  "nemotron-3.5-lightning",
+  "nemotron-3.5-super-vl",
+  "nemotron-3-nano-omni-30b",
+  "minimax-m3.1-flash",
+  "kimi-k3",
+  "gemma-4-31b-it",
+  "kimi-k3.1-pro",
+  "glm-5.4",
+  "qwen4-max",
+  "qwen4-35b-a3b",
+  "qwen3.7-plus",
+  "qwen3.7-flash",
+  "minimax-m4",
+  "step-5",
+  "gpt-6.2-sol",
+  "claude-sonnet-5.5",
+  "claude-opus-5.5",
+  "gemini-4-carbon",
+]);
+
+export const UNLIMITED_PASS_SLUGS: ReadonlySet<string> = new Set([
+  ...CURATED_PASS_SLUGS,
+  ...SYBIL_FRONTEND_MODELS.map((m) => m.slug.toLowerCase()),
+]);
 export const UNLIMITED_PASS_MODEL_COUNT = UNLIMITED_PASS_SLUGS.size;
 
 export function isUnlimitedPassEligibleModel(slug: string): boolean {
@@ -809,11 +849,87 @@ export function isUnlimitedPassEligibleModel(slug: string): boolean {
 
 const existingDefaultSlugs = new Set<string>();
 export const DEFAULT_MODELS: ModelSummary[] = [];
-for (const m of [...MODEL_PROFILES_500, ...SYBIL_FRONTEND_MODELS, ...HACKCLUB_FRONTEND_MODELS, ...LLMTR_FRONTEND_MODELS, ...VLMRUN_FRONTEND_MODELS, ...BEATAPI_FRONTEND_MODELS, ...ROUTEWAY_FRONTEND_MODELS]) {
+for (const m of [...MODEL_PROFILES_500, ...SYBIL_FRONTEND_MODELS, ...HACKCLUB_FRONTEND_MODELS, ...LLMTR_FRONTEND_MODELS, ...VLMRUN_FRONTEND_MODELS, ...BEATAPI_FRONTEND_MODELS, ...ROUTEWAY_FRONTEND_MODELS, ...UNRESTRICTABLE_FRONTEND_MODELS, ...FREEAI_FRONTEND_MODELS, ...NOKEEP_FRONTEND_MODELS]) {
   const key = m.slug.toLowerCase();
   if (existingDefaultSlugs.has(key)) continue;
   existingDefaultSlugs.add(key);
   DEFAULT_MODELS.push(m);
+}
+
+const VIDEO_MODEL_RX = /(^|[-_/\s])(veo|sora|kling|wan\d|wan-|luma|pika|vidu|hailuo|cogvideo|hunyuan-video|minimax-video|minimax-h3|seedance|runway|grok-imagine-video|video)([-_/\s]|$)/i;
+const IMAGE_MODEL_RX = /(^|[-_/\s])(flux|imagen|sdxl|stable-diff|recraft|ideogram|seedream|nano-banana|hidream|cogview|glm-image|hunyuan-image|qwen-image|z-image|lucid-origin|phoenix-1|chroma|proteus|playground-v|image-01|riverflow|grok-imagine-image|gpt-image|dall-e|midjourney|bagel|image-edit|seededit|wai-illustrious|krea-)([-_/\s]|$)/i;
+const UNCENSORED_MODEL_RX = /(uncensor|abliterat|heretic|antislop|darkidol|dark-gemistry|chimerax|darksoul|shadowsiren|assguard|unshackled|dolphin|venice-edition|mythalion|fimbulvetr|euryale|rocinante|synthia|kimiko|fimi|novelist|fabled|unfiltered|glistening-gem)/i;
+
+export function isVideoGenModel(m: ModelSummary): boolean {
+  const slugName = `${m.name} ${m.slug}`;
+  return m.category === "video" || VIDEO_MODEL_RX.test(slugName);
+}
+
+export function isImageGenModel(m: ModelSummary): boolean {
+  if (isVideoGenModel(m)) return false;
+  const slugName = `${m.name} ${m.slug}`;
+  return Boolean(m.capabilities?.imageGeneration) || m.category === "image" || IMAGE_MODEL_RX.test(slugName);
+}
+
+export function isUncensoredModel(m: ModelSummary): boolean {
+  const text = `${m.name} ${m.slug} ${m.description || ""} ${m.canonicalModelId || ""}`;
+  return m.category === "uncensored" || UNCENSORED_MODEL_RX.test(text);
+}
+
+export function matchesModelCategory(m: ModelSummary, category: string): boolean {
+  const cat = (category || "").toLowerCase().trim();
+  if (!cat) return true;
+  const slugName = `${m.name} ${m.slug}`.toLowerCase();
+  const text = `${slugName} ${(m.description || "").toLowerCase()}`;
+
+  switch (cat) {
+    case "uncensored":
+      return isUncensoredModel(m);
+    case "image":
+      return isImageGenModel(m);
+    case "video":
+      return isVideoGenModel(m);
+    case "coding":
+      return m.category === "coding" || /(code|coder|codestral|devstral|swe|agentic|kimi-k|programming|coding)/i.test(text);
+    case "reasoning":
+      return Boolean(m.capabilities?.reasoning) || m.category === "reasoning" || /(reason|thinking|deepseek-r1|qwq|\bo1\b|\bo3\b|\bo4\b)/i.test(slugName);
+    case "vision":
+      return Boolean(m.capabilities?.vision) || m.category === "vision" || /(vision|\bvl\b|omni|multimodal)/i.test(slugName);
+    case "fast":
+      return m.category === "fast" || /(flash|mini|nano|lite|haiku|turbo|instant|fast|ultraspeed|lightning)/i.test(slugName);
+    case "long_context":
+    case "long-context":
+      return (m.contextWindow ?? 0) >= 500_000;
+    case "text":
+      return !isImageGenModel(m) && !isVideoGenModel(m);
+    case "tools":
+    case "agentic":
+      return Boolean(m.capabilities?.toolCalls) || slugName.includes("agent") || slugName.includes("tool");
+    case "multilingual":
+      return /multilingual|indic|polyglot|allam|sarvam/i.test(text);
+    case "general":
+    case "research":
+    case "math_science":
+    case "math":
+    case "creative":
+    case "business":
+      return m.category === cat || text.includes(cat.replace("_", " "));
+    default:
+      return m.category?.toLowerCase() === cat;
+  }
+}
+
+export function matchesModelCapability(m: ModelSummary, capability: string): boolean {
+  const cap = (capability || "").trim();
+  if (!cap) return true;
+  if (cap === "reasoning") return matchesModelCategory(m, "reasoning");
+  if (cap === "vision") return Boolean(m.capabilities?.vision);
+  if (cap === "toolCalls") return Boolean(m.capabilities?.toolCalls);
+  if (cap === "streaming") return Boolean(m.capabilities?.streaming);
+  if (cap === "imageGeneration") return isImageGenModel(m);
+  if (cap === "videoGeneration") return isVideoGenModel(m);
+  if (cap === "uncensored") return isUncensoredModel(m);
+  return true;
 }
 
 export function getFilteredDefaultModels(filters: {
@@ -850,36 +966,7 @@ export function getFilteredDefaultModels(filters: {
   }
 
   if (filters.category) {
-    const cat = filters.category.toLowerCase().trim();
-    list = list.filter((m) => {
-      if (m.category) return m.category.toLowerCase() === cat;
-      if (cat === "coding") {
-        return m.slug.includes("code") || m.slug.includes("devstral") || m.description.toLowerCase().includes("code") || m.description.toLowerCase().includes("coding");
-      } else if (cat === "reasoning") {
-        return m.slug.includes("reason") || m.description.toLowerCase().includes("reason");
-      } else if (cat === "vision") {
-        return m.capabilities.vision || m.slug.includes("vision") || m.slug.includes("vl");
-      } else if (cat === "tools" || cat === "agentic") {
-        return m.slug.includes("agent") || m.slug.includes("tool");
-      } else if (cat === "general") {
-        return m.slug.includes("general") || m.slug.includes("assistant") || m.description.toLowerCase().includes("general");
-      } else if (cat === "research") {
-        return m.slug.includes("research") || m.slug.includes("scholar") || m.slug.includes("analysis") || m.description.toLowerCase().includes("research");
-      } else if (cat === "math_science" || cat === "math") {
-        return m.slug.includes("math") || m.slug.includes("science") || m.description.toLowerCase().includes("math");
-      } else if (cat === "multilingual") {
-        return m.slug.includes("multilingual") || m.slug.includes("indic") || m.slug.includes("polyglot") || m.slug.includes("allam");
-      } else if (cat === "fast") {
-        return m.slug.includes("fast") || m.slug.includes("speed") || m.slug.includes("flash") || m.slug.includes("turbo");
-      } else if (cat === "long_context" || cat === "long-context") {
-        return m.contextWindow >= 500000 || m.slug.includes("long") || m.slug.includes("context");
-      } else if (cat === "creative") {
-        return m.slug.includes("creative") || m.slug.includes("writer") || m.slug.includes("author") || m.description.toLowerCase().includes("creative");
-      } else if (cat === "business") {
-        return m.slug.includes("business") || m.slug.includes("enterprise") || m.slug.includes("executive") || m.description.toLowerCase().includes("business");
-      }
-      return false;
-    });
+    list = list.filter((m) => matchesModelCategory(m, filters.category!));
   }
 
   const sort = filters.sort || "popularity";

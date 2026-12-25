@@ -14,7 +14,15 @@ import {
   X,
 } from "lucide-react";
 import type { ModelSummary, ProviderSummary } from "@/lib/server-api";
-import { compactNumber, isUnlimitedPassEligibleModel } from "@/lib/server-api";
+import {
+  compactNumber,
+  isImageGenModel,
+  isUncensoredModel,
+  isUnlimitedPassEligibleModel,
+  isVideoGenModel,
+  matchesModelCapability,
+  matchesModelCategory,
+} from "@/lib/server-api";
 import { getDeveloperBrand } from "@/lib/developer-brand";
 import { useUnlimitedPassStatus } from "@/components/ModelPassAction";
 import { DEFAULT_USD_TO_INR_RATE } from "@/lib/pricing-engine";
@@ -34,23 +42,29 @@ interface ModelsTableProps {
 
 const CATEGORY_TABS = [
   { key: "", label: "All Models" },
+  { key: "uncensored", label: "Uncensored" },
   { key: "coding", label: "Coding & Agentic" },
   { key: "text", label: "Text & Chat" },
   { key: "reasoning", label: "Reasoning" },
   { key: "fast", label: "Fast" },
   { key: "vision", label: "Vision" },
+  { key: "image", label: "Image Models" },
+  { key: "video", label: "Video Models" },
   { key: "long_context", label: "Long Context" },
 ];
 
 function getCapabilityTags(m: ModelSummary): string[] {
   const tags: string[] = [];
+  if (isUncensoredModel(m)) tags.push("Uncensored");
+  if (isVideoGenModel(m)) tags.push("Video");
+  else if (isImageGenModel(m)) tags.push("Image");
   if (m.capabilities?.reasoning) tags.push("Reasoning");
   if (m.category === "coding" || m.slug.includes("code") || m.slug.includes("coder")) tags.push("Coding");
   if (m.capabilities?.toolCalls) tags.push("Tools");
   if (m.capabilities?.vision) tags.push("Vision");
   if (tags.length === 0 && m.capabilities?.streaming) tags.push("Streaming");
   if (tags.length === 0) tags.push("General");
-  return tags;
+  return tags.slice(0, 4);
 }
 
 export function ModelsTable({
@@ -103,6 +117,15 @@ export function ModelsTable({
     return Array.from(set).sort((a, b) => a.localeCompare(b));
   }, [initialModels]);
 
+  const categoryCounts = useMemo(() => {
+    const counts: Record<string, number> = { "": initialModels.length };
+    for (const tab of CATEGORY_TABS) {
+      if (!tab.key) continue;
+      counts[tab.key] = initialModels.filter((m) => matchesModelCategory(m, tab.key)).length;
+    }
+    return counts;
+  }, [initialModels]);
+
   const filteredModels = useMemo(() => {
     return initialModels
       .filter((m) => {
@@ -118,14 +141,9 @@ export function ModelsTable({
             return false;
           }
         }
-        if (selectedCategory && m.category !== selectedCategory) return false;
+        if (selectedCategory && !matchesModelCategory(m, selectedCategory)) return false;
         if (selectedDeveloper && dev !== selectedDeveloper) return false;
-        if (selectedCapability) {
-          if (selectedCapability === "reasoning" && !m.capabilities?.reasoning) return false;
-          if (selectedCapability === "vision" && !m.capabilities?.vision) return false;
-          if (selectedCapability === "toolCalls" && !m.capabilities?.toolCalls) return false;
-          if (selectedCapability === "streaming" && !m.capabilities?.streaming) return false;
-        }
+        if (selectedCapability && !matchesModelCapability(m, selectedCapability)) return false;
         const isDailyFree = freeSet.has(m.slug);
         const isPassEligible = isUnlimitedPassEligibleModel(m.slug);
         if (tierFilter === "promo_free" && !isDailyFree) return false;
@@ -387,6 +405,9 @@ export function ModelsTable({
               className="rounded-lg border border-line bg-ink2 px-2.5 py-1 text-xs text-fg focus:outline-hidden cursor-pointer"
             >
               <option value="" className="bg-panel text-fg">All Capabilities</option>
+              <option value="uncensored" className="bg-panel text-fg">Uncensored / Abliterated</option>
+              <option value="imageGeneration" className="bg-panel text-fg">Image Generation</option>
+              <option value="videoGeneration" className="bg-panel text-fg">Video Generation</option>
               <option value="reasoning" className="bg-panel text-fg">Reasoning</option>
               <option value="toolCalls" className="bg-panel text-fg">Tools / Function Calling</option>
               <option value="vision" className="bg-panel text-fg">Vision</option>
@@ -421,19 +442,23 @@ export function ModelsTable({
         <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 no-scrollbar">
           {CATEGORY_TABS.map((cat) => {
             const isActive = selectedCategory === cat.key;
+            const count = categoryCounts[cat.key] ?? 0;
             return (
               <button
                 key={cat.key || "all"}
                 type="button"
                 onClick={() => { setSelectedCategory(cat.key); setCurrentPage(1); }}
                 className={cx(
-                  "whitespace-nowrap rounded-md px-2.5 py-1 text-xs font-medium transition-colors shrink-0 cursor-pointer",
+                  "whitespace-nowrap rounded-md px-2.5 py-1 text-xs font-medium transition-colors shrink-0 cursor-pointer inline-flex items-center gap-1.5",
                   isActive
                     ? "bg-accent text-accent-ink font-semibold"
                     : "border border-line bg-ink2 text-mut hover:text-fg"
                 )}
               >
-                {cat.label}
+                <span>{cat.label}</span>
+                <span className={cx("font-mono text-[10px] tabular-nums", isActive ? "opacity-85" : "text-mut2")}>
+                  {count}
+                </span>
               </button>
             );
           })}
@@ -903,43 +928,35 @@ export function ModelsTable({
         title={curlModel ? `Quickstart: ${curlModel.name}` : "Agent & API Quickstart"}
       >
         {curlModel && (
-          <div className="space-y-4">
-            <div>
-              <p className="text-xs text-mut">
-                Compatible with OpenAI and Anthropic SDK clients used by <strong className="text-fg">Cline, Kilo Code, Claude Code, Cursor, and Aider</strong>.
+          <div className="space-y-3 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-[11.5px] text-mut">
+                Works with <strong className="text-fg">Cline, Kilo Code, Claude Code, Cursor &amp; OpenAI SDK</strong>.
               </p>
-              <div className="mt-2 flex items-center gap-2">
-                <span className="text-[11px] font-mono text-mut">Model Slug:</span>
-                <code className="rounded bg-panel2 px-2 py-0.5 font-mono text-xs text-accent border border-line">
-                  {curlModel.canonicalModelId || curlModel.slug}
-                </code>
+              <code className="rounded bg-panel2 px-2 py-0.5 font-mono text-[11px] text-accent border border-line">
+                {curlModel.canonicalModelId || curlModel.slug}
+              </code>
+            </div>
+
+            <div className="space-y-1">
+              <div className="text-[11px] font-semibold text-fg">OpenAI SDK / Cline / Roo Code</div>
+              <div className="rounded-lg border border-line bg-panel2/90 p-2 font-mono text-[11px] text-mut space-y-0.5">
+                <div>Base URL: <span className="text-fg font-semibold">https://www.prorouter.in/v1</span></div>
+                <div>Model ID: <span className="text-accent font-semibold">{curlModel.canonicalModelId || curlModel.slug}</span></div>
               </div>
             </div>
 
-            <div className="space-y-1.5">
-              <div className="text-[11px] font-semibold text-fg">Cline / Kilo Code / Roo Code / OpenAI SDK:</div>
-              <div className="rounded-xl border border-line bg-panel2/90 p-2.5 font-mono text-[11px] text-mut space-y-1">
-                <div>Base URL: <span className="text-fg font-bold">https://www.prorouter.in/v1</span></div>
-                <div>API Key: <span className="text-fg font-bold">pro_sk_...</span> (Your ProRouter Key)</div>
-                <div>Model ID: <span className="text-accent font-bold">{curlModel.canonicalModelId || curlModel.slug}</span></div>
-              </div>
-            </div>
-
-            <div className="space-y-1.5">
-              <div className="text-[11px] font-semibold text-fg">Claude Code CLI:</div>
-              <div className="rounded-xl border border-line bg-panel2/90 p-2.5 font-mono text-[11px] text-mut space-y-1">
+            <div className="space-y-1">
+              <div className="text-[11px] font-semibold text-fg">Claude Code CLI</div>
+              <div className="rounded-lg border border-line bg-panel2/90 p-2 font-mono text-[11px] text-mut space-y-0.5 overflow-x-auto">
                 <div>export ANTHROPIC_BASE_URL=&quot;<span className="text-fg">https://www.prorouter.in/v1</span>&quot;</div>
-                <div>export ANTHROPIC_API_KEY=&quot;<span className="text-fg">pro_sk_...</span>&quot;</div>
-                <div>claude --model <span className="text-accent font-bold">{curlModel.canonicalModelId || curlModel.slug}</span></div>
+                <div>claude --model <span className="text-accent font-semibold">{curlModel.canonicalModelId || curlModel.slug}</span></div>
               </div>
             </div>
 
-            <div className="space-y-1.5">
-              <div className="text-[11px] font-semibold text-fg">curl:</div>
-              <div className="relative rounded-xl border border-line bg-panel2/90 p-3 font-mono text-xs text-fg overflow-x-auto">
-                <pre className="text-[11.5px] leading-relaxed">
-                  {getCurlSnippet(curlModel.canonicalModelId || curlModel.slug)}
-                </pre>
+            <div className="space-y-1">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-semibold text-fg">curl</span>
                 <button
                   type="button"
                   onClick={() => {
@@ -947,18 +964,23 @@ export function ModelsTable({
                     setCurlCopied(true);
                     setTimeout(() => setCurlCopied(false), 2000);
                   }}
-                  className="absolute top-2.5 right-2.5 rounded-lg border border-line bg-panel px-2.5 py-1 text-xs text-mut hover:text-fg transition-colors flex items-center gap-1.5 cursor-pointer"
+                  className="inline-flex items-center gap-1 rounded border border-line bg-ink2 px-2 py-0.5 text-[11px] text-mut hover:text-fg transition-colors cursor-pointer"
                 >
                   {curlCopied ? <Check className="size-3 text-good" /> : <Copy className="size-3" />}
                   <span>{curlCopied ? "Copied" : "Copy curl"}</span>
                 </button>
               </div>
+              <div className="rounded-lg border border-line bg-panel2/90 p-2.5 font-mono text-fg overflow-x-auto">
+                <pre className="text-[11px] leading-snug">
+                  {getCurlSnippet(curlModel.canonicalModelId || curlModel.slug)}
+                </pre>
+              </div>
             </div>
 
-            <div className="flex justify-between items-center pt-2">
+            <div className="flex justify-between items-center border-t border-line pt-2.5">
               <Link
                 href={`/chat?model=${curlModel.slug}`}
-                className="text-xs text-accent hover:underline flex items-center gap-1"
+                className="text-xs font-medium text-accent hover:underline flex items-center gap-1"
               >
                 <span>Open in Playground</span>
                 <ArrowRight className="size-3" />

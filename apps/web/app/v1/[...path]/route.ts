@@ -560,8 +560,11 @@ import { LLMTR_FRONTEND_MODELS } from "@/lib/llmtr-catalog";
 import { VLMRUN_FRONTEND_MODELS } from "@/lib/vlmrun-catalog";
 import { BEATAPI_FRONTEND_MODELS } from "@/lib/beatapi-catalog";
 import { ROUTEWAY_FRONTEND_MODELS } from "@/lib/routeway-catalog";
+import { UNRESTRICTABLE_FRONTEND_MODELS } from "@/lib/unrestrictable-catalog";
+import { FREEAI_FRONTEND_MODELS } from "@/lib/freeai-catalog";
+import { NOKEEP_FRONTEND_MODELS } from "@/lib/nokeep-catalog";
 
-const EXTERNAL_CATALOG_ENTRIES: ModelEntry[] = [...HACKCLUB_FRONTEND_MODELS, ...LLMTR_FRONTEND_MODELS, ...VLMRUN_FRONTEND_MODELS, ...BEATAPI_FRONTEND_MODELS, ...ROUTEWAY_FRONTEND_MODELS].map((m) => ({
+const EXTERNAL_CATALOG_ENTRIES: ModelEntry[] = [...HACKCLUB_FRONTEND_MODELS, ...LLMTR_FRONTEND_MODELS, ...VLMRUN_FRONTEND_MODELS, ...BEATAPI_FRONTEND_MODELS, ...ROUTEWAY_FRONTEND_MODELS, ...UNRESTRICTABLE_FRONTEND_MODELS, ...FREEAI_FRONTEND_MODELS, ...NOKEEP_FRONTEND_MODELS].map((m) => ({
   id: m.slug,
   name: m.name,
   object: "model",

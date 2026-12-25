@@ -7,11 +7,17 @@ import {
   BEATAPI_RAW_MODELS,
   LLMTR_DEFAULT_BASE_URL,
   LLMTR_RAW_MODELS,
+  NOKEEP_DEFAULT_BASE_URL,
+  NOKEEP_RAW_MODELS,
   ROUTEWAY_DEFAULT_BASE_URL,
   ROUTEWAY_RAW_MODELS,
+  UNRESTRICTABLE_DEFAULT_BASE_URL,
+  UNRESTRICTABLE_RAW_MODELS,
   VLMRUN_DEFAULT_BASE_URL,
   VLMRUN_RAW_MODELS,
+  isUncensoredModelSlug,
   isUnlimited100PassEligibleSlug,
+  resolveNokeepUncensoredFallback,
 } from "@pro/shared";
 
 const TEST_DB = ".data/llmtr-fallback-test-db";
@@ -368,6 +374,188 @@ describe("LLMTR 435-Model Catalog & Fallback Provider Integration", () => {
       else process.env.PROVIDER_ROUTEWAY_BASE_URL = prevBase;
       if (prevKey === undefined) delete process.env.PROVIDER_ROUTEWAY_API_KEY;
       else process.env.PROVIDER_ROUTEWAY_API_KEY = prevKey;
+    }
+  });
+
+  it("seeds Unrestrictable 524-model uncensored & frontier catalog, excludes new additions from the 100-INR pass, and falls back with Bearer auth", async () => {
+    expect(UNRESTRICTABLE_DEFAULT_BASE_URL).toBe("https://api.unrestrictable.ai/v1");
+    expect(UNRESTRICTABLE_RAW_MODELS).toHaveLength(524);
+    expect(isUnlimited100PassEligibleSlug("claude-opus-5.5-uncensored")).toBe(false);
+
+    const database = await import("@pro/database");
+    const pipeline = await import("../apps/api/src/lib/pipeline.js");
+    const { eq, and } = await import("drizzle-orm");
+    const db = await database.getDb();
+
+    const [urProvider] = await db.select().from(database.providers).where(eq(database.providers.slug, "unrestrictable"));
+    expect(urProvider).toBeDefined();
+    expect(urProvider!.status).toBe("active");
+
+    const [deepseekFlash] = await db.select().from(database.models).where(eq(database.models.slug, "deepseek-v4.1-flash"));
+    expect(deepseekFlash).toBeDefined();
+    const [urFallback] = await db
+      .select()
+      .from(database.modelProviders)
+      .where(and(eq(database.modelProviders.modelId, deepseekFlash!.id), eq(database.modelProviders.providerId, urProvider!.id)));
+    expect(urFallback).toBeDefined();
+
+    const [uncensoredOpus] = await db.select().from(database.models).where(eq(database.models.slug, "claude-opus-5.5-uncensored"));
+    expect(uncensoredOpus).toBeDefined();
+    expect(uncensoredOpus!.status).toBe("active");
+
+    const [brokenProv] = await db.select().from(database.providers).where(eq(database.providers.slug, "cantrustai"));
+
+    const prevBase = process.env.PROVIDER_UNRESTRICTABLE_BASE_URL;
+    const prevKey = process.env.PROVIDER_UNRESTRICTABLE_API_KEY;
+    process.env.PROVIDER_UNRESTRICTABLE_BASE_URL = llmtrBaseUrl;
+    process.env.PROVIDER_UNRESTRICTABLE_API_KEY = "ur_test_key_789";
+    receivedBodies.length = 0;
+
+    try {
+      const res = await pipeline.executeChat(
+        {
+          modelSlug: "claude-opus-5.5-uncensored",
+          primary: {
+            providerId: brokenProv!.id,
+            providerSlug: "cantrustai",
+            upstreamModelId: "claude-opus-5.5-uncensored",
+            priority: 1,
+            timeoutMs: 1000,
+          },
+          fallbackChain: [
+            {
+              providerId: urProvider!.id,
+              providerSlug: "unrestrictable",
+              upstreamModelId: "claude-opus-5.5-uncensored",
+              priority: 75,
+              timeoutMs: 5000,
+            },
+          ],
+          reason: "test_fallback_to_unrestrictable",
+        } as any,
+        {
+          model: "claude-opus-5.5-uncensored",
+          messages: [{ role: "user", content: "ping unrestrictable fallback" }],
+          maxTokens: 32,
+        },
+      );
+
+      expect(res.providerSlug).toBe("unrestrictable");
+      expect(res.providerModelId).toBe("claude-opus-5.5-uncensored");
+      expect(receivedBodies[0]?.model).toBe("claude-opus-5.5-uncensored");
+      expect(receivedBodies[0]?.auth).toBe("Bearer ur_test_key_789");
+    } finally {
+      if (prevBase === undefined) delete process.env.PROVIDER_UNRESTRICTABLE_BASE_URL;
+      else process.env.PROVIDER_UNRESTRICTABLE_BASE_URL = prevBase;
+      if (prevKey === undefined) delete process.env.PROVIDER_UNRESTRICTABLE_API_KEY;
+      else process.env.PROVIDER_UNRESTRICTABLE_API_KEY = prevKey;
+    }
+  });
+
+  it("seeds NoKeep 10-model uncensored pool, restricts fallback strictly to uncensored models, and blocks nokeep on normal models", async () => {
+    expect(NOKEEP_DEFAULT_BASE_URL).toBe("https://nokeep.ai/v1");
+    expect(NOKEEP_RAW_MODELS).toHaveLength(10);
+    expect(isUnlimited100PassEligibleSlug("glistening-gem-31b-v2.2")).toBe(false);
+    expect(resolveNokeepUncensoredFallback("deepseek-v4.1-flash")).toBeNull();
+    expect(resolveNokeepUncensoredFallback("claude-sonnet-5.5")).toBeNull();
+    expect(resolveNokeepUncensoredFallback("glm-5.3-flash-uncensored")).toBe("glm-5.3-flash-uncensored");
+    expect(isUncensoredModelSlug("deepseek-v4.1-flash")).toBe(false);
+    expect(isUncensoredModelSlug("glm-5.3-flash-uncensored")).toBe(true);
+
+    const database = await import("@pro/database");
+    const pipeline = await import("../apps/api/src/lib/pipeline.js");
+    const { eq, and } = await import("drizzle-orm");
+    const db = await database.getDb();
+
+    const [nkProvider] = await db.select().from(database.providers).where(eq(database.providers.slug, "nokeep"));
+    expect(nkProvider).toBeDefined();
+    expect(nkProvider!.status).toBe("active");
+
+    // Normal models must NOT have a nokeep fallback link
+    const [normalModel] = await db.select().from(database.models).where(eq(database.models.slug, "deepseek-v4.1-flash"));
+    const [normalNkLink] = await db
+      .select()
+      .from(database.modelProviders)
+      .where(and(eq(database.modelProviders.modelId, normalModel!.id), eq(database.modelProviders.providerId, nkProvider!.id)));
+    expect(normalNkLink).toBeUndefined();
+
+    // Uncensored models DO receive nokeep fallback link and new NoKeep models are seeded active
+    const [glisteningGem] = await db.select().from(database.models).where(eq(database.models.slug, "glistening-gem-31b-v2.2"));
+    expect(glisteningGem?.status).toBe("active");
+    const [glmUncensored] = await db.select().from(database.models).where(eq(database.models.slug, "glm-5.3-flash-uncensored"));
+    const [glmNkLink] = await db
+      .select()
+      .from(database.modelProviders)
+      .where(and(eq(database.modelProviders.modelId, glmUncensored!.id), eq(database.modelProviders.providerId, nkProvider!.id)));
+    expect(glmNkLink?.providerModelId).toBe("glm-5.3-flash-uncensored");
+
+    const [brokenProv] = await db.select().from(database.providers).where(eq(database.providers.slug, "cantrustai"));
+    const prevBase = process.env.PROVIDER_NOKEEP_BASE_URL;
+    process.env.PROVIDER_NOKEEP_BASE_URL = llmtrBaseUrl;
+    const prevKey = process.env.PROVIDER_NOKEEP_API_KEY;
+    process.env.PROVIDER_NOKEEP_API_KEY = "sk-nokeep-test-999";
+    receivedBodies.length = 0;
+
+    try {
+      // Uncensored model routes to nokeep fallback
+      const res = await pipeline.executeChat(
+        {
+          modelSlug: "glm-5.3-flash-uncensored",
+          primary: {
+            providerId: brokenProv!.id,
+            providerSlug: "cantrustai",
+            upstreamModelId: "glm-5.3-flash-uncensored",
+            priority: 1,
+            timeoutMs: 1000,
+          },
+          fallbackChain: [
+            {
+              providerId: nkProvider!.id,
+              providerSlug: "nokeep",
+              upstreamModelId: "glm-5.3-flash-uncensored",
+              priority: 75,
+              timeoutMs: 5000,
+            },
+          ],
+          reason: "test_fallback_to_nokeep_uncensored",
+        } as any,
+        {
+          model: "glm-5.3-flash-uncensored",
+          messages: [{ role: "user", content: "ping nokeep" }],
+          maxTokens: 32,
+        },
+      );
+      expect(res.providerSlug).toBe("nokeep");
+      expect(res.providerModelId).toBe("glm-5.3-flash-uncensored");
+      expect(receivedBodies[0]?.auth).toBe("Bearer sk-nokeep-test-999");
+
+      // Normal model must skip nokeep even if passed in a manual fallbackChain
+      await expect(
+        pipeline.executeChat(
+          {
+            modelSlug: "deepseek-v4.1-flash",
+            primary: {
+              providerId: nkProvider!.id,
+              providerSlug: "nokeep",
+              upstreamModelId: "deepseek-v4.1-flash-1214-uncensored",
+              priority: 75,
+              timeoutMs: 5000,
+            },
+            fallbackChain: [],
+            reason: "test_block_nokeep_on_normal_model",
+          } as any,
+          {
+            model: "deepseek-v4.1-flash",
+            messages: [{ role: "user", content: "should not hit nokeep" }],
+            maxTokens: 32,
+          },
+        ),
+      ).rejects.toThrow();
+    } finally {
+      if (prevBase === undefined) delete process.env.PROVIDER_NOKEEP_BASE_URL;
+      else process.env.PROVIDER_NOKEEP_BASE_URL = prevBase;
+      if (prevKey === undefined) delete process.env.PROVIDER_NOKEEP_API_KEY;
+      else process.env.PROVIDER_NOKEEP_API_KEY = prevKey;
     }
   });
 });
