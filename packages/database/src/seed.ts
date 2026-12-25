@@ -44,15 +44,23 @@ import {
   LLMTR_RAW_MODELS,
   VLMRUN_DEFAULT_BASE_URL,
   VLMRUN_RAW_MODELS,
+  BEATAPI_DEFAULT_BASE_URL,
+  BEATAPI_RAW_MODELS,
+  ROUTEWAY_DEFAULT_BASE_URL,
+  ROUTEWAY_RAW_MODELS,
   KEYLESS_LLM_DEFAULT_BASE_URL,
   resolveGrexlabsPrimaryModel,
   buildHackClubDatabaseSpecs,
   buildLlmtrDatabaseSpecs,
   buildVlmRunDatabaseSpecs,
+  buildBeatApiDatabaseSpecs,
+  buildRoutewayDatabaseSpecs,
   buildSybilDatabaseSpecs,
   toHackClubSlug,
   toLlmtrSlug,
   toVlmRunSlug,
+  toBeatApiSlug,
+  toRoutewaySlug,
   canonicalizeEmail,
   DEFAULT_USD_TO_INR_MARKET_RATE,
   encryptSecret,
@@ -780,6 +788,26 @@ export async function seedDatabase(closeAtEnd = false): Promise<void> {
       description: "VLM Run OpenAI-compatible multimodal & OCR gateway fallback (34 models).",
     },
     {
+      slug: "beatapi",
+      name: "BeatAPI Gateway",
+      endpointUrl: process.env.PROVIDER_BEATAPI_BASE_URL || BEATAPI_DEFAULT_BASE_URL,
+      adapterType: "openai",
+      priority: isVitest ? 75 : 22,
+      region: "global",
+      capabilities: ["chat", "tool_calls", "vision", "reasoning", "structured"],
+      description: "BeatAPI OpenAI-compatible 62-model fallback & flagship routing gateway.",
+    },
+    {
+      slug: "routeway",
+      name: "Routeway AI",
+      endpointUrl: process.env.PROVIDER_ROUTEWAY_BASE_URL || ROUTEWAY_DEFAULT_BASE_URL,
+      adapterType: "openai",
+      priority: isVitest ? 75 : 23,
+      region: "global",
+      capabilities: ["chat", "tool_calls", "vision", "reasoning", "structured"],
+      description: "Routeway AI OpenAI-compatible 192-model fallback & catalog gateway.",
+    },
+    {
       slug: "100milionseek",
       name: "100MilionSeek",
       endpointUrl: process.env.PROVIDER_100MILIONSEEK_BASE_URL || "https://100milionseek.top/v1",
@@ -893,8 +921,8 @@ export async function seedDatabase(closeAtEnd = false): Promise<void> {
   }
 
   const activeSlugs = process.env.VITEST
-    ? ["tokenrouter", "packet", "sandbase", "sybil", "hackclub", "llmtr", "vlmrun", "grexlabs", "keyless-llm", "100milionseek", "ovh-kepler", "cantrustai", "blockrun", "aihorde", "prorouter-gateway", "freemodels", "requesty", "groq", "openrouter", "nabh", "openai"]
-    : ["tokenrouter", "packet", "sandbase", "sybil", "hackclub", "llmtr", "vlmrun", "grexlabs", "keyless-llm", "100milionseek", "ovh-kepler", "cantrustai", "blockrun", "aihorde"];
+    ? ["tokenrouter", "packet", "sandbase", "sybil", "hackclub", "llmtr", "vlmrun", "beatapi", "routeway", "grexlabs", "keyless-llm", "100milionseek", "ovh-kepler", "cantrustai", "blockrun", "aihorde", "prorouter-gateway", "freemodels", "requesty", "groq", "openrouter", "nabh", "openai"]
+    : ["tokenrouter", "packet", "sandbase", "sybil", "hackclub", "llmtr", "vlmrun", "beatapi", "routeway", "grexlabs", "keyless-llm", "100milionseek", "ovh-kepler", "cantrustai", "blockrun", "aihorde"];
 
   for (const slug of activeSlugs) {
     await db
@@ -918,6 +946,8 @@ export async function seedDatabase(closeAtEnd = false): Promise<void> {
       llmtr: 19,
       hackclub: 20,
       vlmrun: 21,
+      beatapi: 22,
+      routeway: 23,
     };
     for (const [slug, priority] of Object.entries(priorityMap)) {
       await db.update(providers).set({ priority }).where(eq(providers.slug, slug));
@@ -948,6 +978,8 @@ export async function seedDatabase(closeAtEnd = false): Promise<void> {
     hackclub: splitKeys(process.env.PROVIDER_HACKCLUB_API_KEY),
     llmtr: splitKeys(process.env.PROVIDER_LLMTR_API_KEY),
     vlmrun: splitKeys(process.env.PROVIDER_VLMRUN_API_KEY),
+    beatapi: splitKeys(process.env.PROVIDER_BEATAPI_API_KEY),
+    routeway: splitKeys(process.env.PROVIDER_ROUTEWAY_API_KEY),
     grexlabs: splitKeys(process.env.PROVIDER_GREXLABS_API_KEY),
     "100milionseek": splitKeys(process.env.PROVIDER_100MILIONSEEK_API_KEY),
     cantrustai: splitKeys(process.env.PROVIDER_CANTRUST_API_KEY),
@@ -1628,6 +1660,20 @@ export async function seedDatabase(closeAtEnd = false): Promise<void> {
     const vrSlug = toVlmRunSlug(upstreamId);
     if (!vlmrunModelBySlug.has(vrSlug)) vlmrunModelBySlug.set(vrSlug, upstreamId);
   }
+  const beatapiModelBySlug = new Map<string, string>();
+  for (const [upstreamId] of BEATAPI_RAW_MODELS) {
+    const rawKey = upstreamId.toLowerCase();
+    const dotKey = toBeatApiSlug(upstreamId);
+    if (!beatapiModelBySlug.has(rawKey)) beatapiModelBySlug.set(rawKey, upstreamId);
+    if (!beatapiModelBySlug.has(dotKey)) beatapiModelBySlug.set(dotKey, upstreamId);
+  }
+  const routewayModelBySlug = new Map<string, string>();
+  for (const [upstreamId] of ROUTEWAY_RAW_MODELS) {
+    const rawKey = upstreamId.toLowerCase();
+    const rwKey = toRoutewaySlug(upstreamId);
+    if (!routewayModelBySlug.has(rawKey)) routewayModelBySlug.set(rawKey, upstreamId);
+    if (!routewayModelBySlug.has(rwKey)) routewayModelBySlug.set(rwKey, upstreamId);
+  }
 
   for (const m of catalog) {
     const providerRow = providerBySlug.get(m.provider);
@@ -1719,6 +1765,14 @@ export async function seedDatabase(closeAtEnd = false): Promise<void> {
     const catalogVlmId = vlmrunModelBySlug.get(m.slug.toLowerCase());
     if (catalogVlmId && !catalogLinks.some((l) => l.provider === "vlmrun")) {
       catalogLinks.push({ provider: "vlmrun", providerModelId: catalogVlmId, priority: isVitest ? 74 : 21 });
+    }
+    const catalogBeatId = beatapiModelBySlug.get(m.slug.toLowerCase());
+    if (catalogBeatId && !catalogLinks.some((l) => l.provider === "beatapi")) {
+      catalogLinks.push({ provider: "beatapi", providerModelId: catalogBeatId, priority: isVitest ? 75 : 22 });
+    }
+    const catalogRoutewayId = routewayModelBySlug.get(m.slug.toLowerCase());
+    if (catalogRoutewayId && !catalogLinks.some((l) => l.provider === "routeway")) {
+      catalogLinks.push({ provider: "routeway", providerModelId: catalogRoutewayId, priority: isVitest ? 75 : 23 });
     }
 
     for (const link of catalogLinks) {
@@ -2370,6 +2424,30 @@ export async function seedDatabase(closeAtEnd = false): Promise<void> {
     ...verifiedModelSpecs.map((v) => v.slug.toLowerCase()),
   ]);
   verifiedModelSpecs.push(...buildVlmRunDatabaseSpecs(preVlmRunSlugs));
+
+  for (const spec of verifiedModelSpecs) {
+    const baId = beatapiModelBySlug.get(spec.slug.toLowerCase());
+    if (baId && !spec.links.some((l) => l.provider === "beatapi")) {
+      spec.links.push({ provider: "beatapi", providerModelId: baId, priority: isVitest ? 75 : 22 });
+    }
+  }
+  const preBeatApiSlugs = new Set<string>([
+    ...catalog.map((c) => c.slug.toLowerCase()),
+    ...verifiedModelSpecs.map((v) => v.slug.toLowerCase()),
+  ]);
+  verifiedModelSpecs.push(...buildBeatApiDatabaseSpecs(preBeatApiSlugs));
+
+  for (const spec of verifiedModelSpecs) {
+    const rwId = routewayModelBySlug.get(spec.slug.toLowerCase());
+    if (rwId && !spec.links.some((l) => l.provider === "routeway")) {
+      spec.links.push({ provider: "routeway", providerModelId: rwId, priority: isVitest ? 75 : 23 });
+    }
+  }
+  const preRoutewaySlugs = new Set<string>([
+    ...catalog.map((c) => c.slug.toLowerCase()),
+    ...verifiedModelSpecs.map((v) => v.slug.toLowerCase()),
+  ]);
+  verifiedModelSpecs.push(...buildRoutewayDatabaseSpecs(preRoutewaySlugs));
 
   for (const spec of verifiedModelSpecs) {
     const providerRow = providerBySlug.get(spec.links[0]!.provider) ?? null;

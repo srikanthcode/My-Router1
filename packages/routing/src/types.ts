@@ -121,6 +121,8 @@ export interface BackendModel {
   | "hackclub"
   | "llmtr"
   | "vlmrun"
+  | "beatapi"
+  | "routeway"
   | "grexlabs"
   | "keyless-llm"
   | "100milionseek"

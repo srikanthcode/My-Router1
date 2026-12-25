@@ -3,8 +3,12 @@ import fs from "node:fs";
 import path from "node:path";
 import http from "node:http";
 import {
+  BEATAPI_DEFAULT_BASE_URL,
+  BEATAPI_RAW_MODELS,
   LLMTR_DEFAULT_BASE_URL,
   LLMTR_RAW_MODELS,
+  ROUTEWAY_DEFAULT_BASE_URL,
+  ROUTEWAY_RAW_MODELS,
   VLMRUN_DEFAULT_BASE_URL,
   VLMRUN_RAW_MODELS,
   isUnlimited100PassEligibleSlug,
@@ -56,7 +60,7 @@ describe("LLMTR 435-Model Catalog & Fallback Provider Integration", () => {
     const database = await import("@pro/database");
     await database.runMigrations();
     await database.seedDatabase(false);
-  }, 120_000);
+  }, 300_000);
 
   afterAll(async () => {
     llmtrServer?.close();
@@ -212,6 +216,158 @@ describe("LLMTR 435-Model Catalog & Fallback Provider Integration", () => {
     } finally {
       if (prevBase === undefined) delete process.env.PROVIDER_VLMRUN_BASE_URL;
       else process.env.PROVIDER_VLMRUN_BASE_URL = prevBase;
+    }
+  });
+
+  it("seeds BeatAPI 62-model catalog, keeps new additions excluded from the 100-INR pass, and falls back with Bearer auth", async () => {
+    expect(BEATAPI_DEFAULT_BASE_URL).toBe("https://api.beatapi.io/v1");
+    expect(BEATAPI_RAW_MODELS).toHaveLength(62);
+    expect(isUnlimited100PassEligibleSlug("kimi-k3.2-flash")).toBe(false);
+
+    const database = await import("@pro/database");
+    const pipeline = await import("../apps/api/src/lib/pipeline.js");
+    const { eq, and } = await import("drizzle-orm");
+    const db = await database.getDb();
+
+    const [beatapiProvider] = await db.select().from(database.providers).where(eq(database.providers.slug, "beatapi"));
+    expect(beatapiProvider).toBeDefined();
+    expect(beatapiProvider!.status).toBe("active");
+
+    const [opusModel] = await db.select().from(database.models).where(eq(database.models.slug, "claude-opus-5.5"));
+    expect(opusModel).toBeDefined();
+    const [beatapiFallback] = await db
+      .select()
+      .from(database.modelProviders)
+      .where(and(eq(database.modelProviders.modelId, opusModel!.id), eq(database.modelProviders.providerId, beatapiProvider!.id)));
+    expect(beatapiFallback).toBeDefined();
+    expect(beatapiFallback!.providerModelId).toBe("claude-opus-5-5");
+
+    const [kimiFlash] = await db.select().from(database.models).where(eq(database.models.slug, "kimi-k3.2-flash"));
+    expect(kimiFlash).toBeDefined();
+    expect(kimiFlash!.status).toBe("active");
+
+    const [brokenProv] = await db.select().from(database.providers).where(eq(database.providers.slug, "cantrustai"));
+
+    const prevBase = process.env.PROVIDER_BEATAPI_BASE_URL;
+    const prevKey = process.env.PROVIDER_BEATAPI_API_KEY;
+    process.env.PROVIDER_BEATAPI_BASE_URL = llmtrBaseUrl;
+    process.env.PROVIDER_BEATAPI_API_KEY = "beat_test_key_123";
+    receivedBodies.length = 0;
+
+    try {
+      const res = await pipeline.executeChat(
+        {
+          modelSlug: "claude-opus-5.5",
+          primary: {
+            providerId: brokenProv!.id,
+            providerSlug: "cantrustai",
+            upstreamModelId: "claude-opus-5.5",
+            priority: 1,
+            timeoutMs: 1000,
+          },
+          fallbackChain: [
+            {
+              providerId: beatapiProvider!.id,
+              providerSlug: "beatapi",
+              upstreamModelId: "claude-opus-5-5",
+              priority: 75,
+              timeoutMs: 5000,
+            },
+          ],
+          reason: "test_fallback_to_beatapi",
+        } as any,
+        {
+          model: "claude-opus-5.5",
+          messages: [{ role: "user", content: "ping beatapi fallback" }],
+          maxTokens: 32,
+        },
+      );
+
+      expect(res.providerSlug).toBe("beatapi");
+      expect(res.providerModelId).toBe("claude-opus-5-5");
+      expect(receivedBodies[0]?.model).toBe("claude-opus-5-5");
+      expect(receivedBodies[0]?.auth).toBe("Bearer beat_test_key_123");
+    } finally {
+      if (prevBase === undefined) delete process.env.PROVIDER_BEATAPI_BASE_URL;
+      else process.env.PROVIDER_BEATAPI_BASE_URL = prevBase;
+      if (prevKey === undefined) delete process.env.PROVIDER_BEATAPI_API_KEY;
+      else process.env.PROVIDER_BEATAPI_API_KEY = prevKey;
+    }
+  });
+
+  it("seeds Routeway AI 192-model catalog, excludes new additions from the 100-INR pass, and falls back with Bearer auth", async () => {
+    expect(ROUTEWAY_DEFAULT_BASE_URL).toBe("https://api.routeway.ai/v1");
+    expect(ROUTEWAY_RAW_MODELS).toHaveLength(192);
+    expect(isUnlimited100PassEligibleSlug("sarvam-105b")).toBe(false);
+
+    const database = await import("@pro/database");
+    const pipeline = await import("../apps/api/src/lib/pipeline.js");
+    const { eq, and } = await import("drizzle-orm");
+    const db = await database.getDb();
+
+    const [routewayProvider] = await db.select().from(database.providers).where(eq(database.providers.slug, "routeway"));
+    expect(routewayProvider).toBeDefined();
+    expect(routewayProvider!.status).toBe("active");
+
+    const [minimaxM4] = await db.select().from(database.models).where(eq(database.models.slug, "minimax-m4"));
+    expect(minimaxM4).toBeDefined();
+    const [routewayFallback] = await db
+      .select()
+      .from(database.modelProviders)
+      .where(and(eq(database.modelProviders.modelId, minimaxM4!.id), eq(database.modelProviders.providerId, routewayProvider!.id)));
+    expect(routewayFallback).toBeDefined();
+    expect(routewayFallback!.providerModelId).toBe("minimax-m4");
+
+    const [sarvam105b] = await db.select().from(database.models).where(eq(database.models.slug, "sarvam-105b"));
+    expect(sarvam105b).toBeDefined();
+    expect(sarvam105b!.status).toBe("active");
+
+    const [brokenProv] = await db.select().from(database.providers).where(eq(database.providers.slug, "cantrustai"));
+
+    const prevBase = process.env.PROVIDER_ROUTEWAY_BASE_URL;
+    const prevKey = process.env.PROVIDER_ROUTEWAY_API_KEY;
+    process.env.PROVIDER_ROUTEWAY_BASE_URL = llmtrBaseUrl;
+    process.env.PROVIDER_ROUTEWAY_API_KEY = "rw_test_key_456";
+    receivedBodies.length = 0;
+
+    try {
+      const res = await pipeline.executeChat(
+        {
+          modelSlug: "minimax-m4",
+          primary: {
+            providerId: brokenProv!.id,
+            providerSlug: "cantrustai",
+            upstreamModelId: "minimax-m4",
+            priority: 1,
+            timeoutMs: 1000,
+          },
+          fallbackChain: [
+            {
+              providerId: routewayProvider!.id,
+              providerSlug: "routeway",
+              upstreamModelId: "minimax-m4",
+              priority: 75,
+              timeoutMs: 5000,
+            },
+          ],
+          reason: "test_fallback_to_routeway",
+        } as any,
+        {
+          model: "minimax-m4",
+          messages: [{ role: "user", content: "ping routeway fallback" }],
+          maxTokens: 32,
+        },
+      );
+
+      expect(res.providerSlug).toBe("routeway");
+      expect(res.providerModelId).toBe("minimax-m4");
+      expect(receivedBodies[0]?.model).toBe("minimax-m4");
+      expect(receivedBodies[0]?.auth).toBe("Bearer rw_test_key_456");
+    } finally {
+      if (prevBase === undefined) delete process.env.PROVIDER_ROUTEWAY_BASE_URL;
+      else process.env.PROVIDER_ROUTEWAY_BASE_URL = prevBase;
+      if (prevKey === undefined) delete process.env.PROVIDER_ROUTEWAY_API_KEY;
+      else process.env.PROVIDER_ROUTEWAY_API_KEY = prevKey;
     }
   });
 });

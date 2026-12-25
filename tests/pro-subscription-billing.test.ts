@@ -120,7 +120,7 @@ describe("Free Plan 1M/Day Quota, Key Isolation, & ₹199 AI Text Combo Subscrip
     });
     comboUserCookie = comboReg.headers["set-cookie"]!.toString().split(";")[0]!;
     comboUserId = comboReg.json().user.id;
-  }, 120_000);
+  }, 300_000);
 
   afterAll(async () => {
     await app?.close();

@@ -1,5 +1,5 @@
 import { and, desc, eq, inArray, or, sql } from "drizzle-orm";
-import { decryptSecret, env, ApiError, usdToPaise, GREXLABS_DEFAULT_BASE_URL, HACKCLUB_DEFAULT_BASE_URL, HACKCLUB_RAW_MODELS, KEYLESS_LLM_DEFAULT_BASE_URL, LLMTR_DEFAULT_BASE_URL, LLMTR_RAW_MODELS, VLMRUN_DEFAULT_BASE_URL, VLMRUN_RAW_MODELS, resolveGrexlabsFallbackModels, resolveKeylessLlmFallbackModels, SYBIL_EXISTING_MODEL_LINKS, SYBIL_RAW_MODELS, toHackClubSlug, toLlmtrSlug, toSybilSlug, toVlmRunSlug, type ChatMessage, type Usage, type UsageSource } from "@pro/shared";
+import { decryptSecret, env, ApiError, usdToPaise, BEATAPI_DEFAULT_BASE_URL, BEATAPI_RAW_MODELS, GREXLABS_DEFAULT_BASE_URL, HACKCLUB_DEFAULT_BASE_URL, HACKCLUB_RAW_MODELS, KEYLESS_LLM_DEFAULT_BASE_URL, LLMTR_DEFAULT_BASE_URL, LLMTR_RAW_MODELS, ROUTEWAY_DEFAULT_BASE_URL, ROUTEWAY_RAW_MODELS, VLMRUN_DEFAULT_BASE_URL, VLMRUN_RAW_MODELS, resolveGrexlabsFallbackModels, resolveKeylessLlmFallbackModels, SYBIL_EXISTING_MODEL_LINKS, SYBIL_RAW_MODELS, toBeatApiSlug, toHackClubSlug, toLlmtrSlug, toRoutewaySlug, toSybilSlug, toVlmRunSlug, type ChatMessage, type Usage, type UsageSource } from "@pro/shared";
 import { createAdapter, ProviderError, type AdapterChatParams, type ProviderAdapter, type StreamEvent } from "@pro/providers";
 import { routeRequest, selectAutoModel, type RouteCandidate, type RouteDecision, ModelProfileRegistry, IntelligentModelRouter, ProviderHealthMonitor, ModelBehaviorEngine, resolveProfilePricingInr } from "@pro/routing";
 import { getDb, modelProviders, models, providerCredentials, providers, providerHealth, modelPricing, modelCapabilities, modelLimits, pricingTiers } from "@pro/database";
@@ -200,6 +200,20 @@ for (const [upstreamId] of VLMRUN_RAW_MODELS) {
   if (!MODEL_ALIASES[vlmSlug]) MODEL_ALIASES[vlmSlug] = vlmSlug;
 }
 
+for (const [upstreamId] of BEATAPI_RAW_MODELS) {
+  const baSlug = toBeatApiSlug(upstreamId);
+  const fullLower = upstreamId.toLowerCase();
+  if (!MODEL_ALIASES[fullLower]) MODEL_ALIASES[fullLower] = baSlug;
+  if (!MODEL_ALIASES[baSlug]) MODEL_ALIASES[baSlug] = baSlug;
+}
+
+for (const [upstreamId] of ROUTEWAY_RAW_MODELS) {
+  const rwSlug = toRoutewaySlug(upstreamId);
+  const fullLower = upstreamId.toLowerCase();
+  if (!MODEL_ALIASES[fullLower]) MODEL_ALIASES[fullLower] = rwSlug;
+  if (!MODEL_ALIASES[rwSlug]) MODEL_ALIASES[rwSlug] = rwSlug;
+}
+
 /** Resolve user-supplied model id: "slug", "prorouter/slug", "provider/slug" or "prorouter/auto". */
 export async function resolveModelInput(input: string): Promise<{ auto: boolean; slug: string; forcedProvider?: string }> {
   let raw = input.trim();
@@ -229,6 +243,8 @@ export async function resolveModelInput(input: string): Promise<{ auto: boolean;
       "hackclub",
       "llmtr",
       "vlmrun",
+      "beatapi",
+      "routeway",
       "grexlabs",
       "keyless-llm",
       "packet",
@@ -623,6 +639,8 @@ const REQUIRES_API_KEY = new Set([
   "sybil",
   "hackclub",
   "llmtr",
+  "beatapi",
+  "routeway",
 ]);
 
 const credentialCursor = new Map<string, number>();
@@ -731,6 +749,12 @@ export async function getCandidateKeyPool(candidate: RouteCandidate): Promise<st
     if (raw) envPool = raw.split(/[\s,;\n]+/).map((k) => k.trim()).filter(Boolean);
   } else if (candidate.providerSlug === "vlmrun") {
     const raw = process.env.PROVIDER_VLMRUN_API_KEY?.trim();
+    if (raw) envPool = raw.split(/[\s,;\n]+/).map((k) => k.trim()).filter(Boolean);
+  } else if (candidate.providerSlug === "beatapi") {
+    const raw = process.env.PROVIDER_BEATAPI_API_KEY?.trim();
+    if (raw) envPool = raw.split(/[\s,;\n]+/).map((k) => k.trim()).filter(Boolean);
+  } else if (candidate.providerSlug === "routeway") {
+    const raw = process.env.PROVIDER_ROUTEWAY_API_KEY?.trim();
     if (raw) envPool = raw.split(/[\s,;\n]+/).map((k) => k.trim()).filter(Boolean);
   } else if (candidate.providerSlug === "grexlabs") {
     const raw = process.env.PROVIDER_GREXLABS_API_KEY?.trim();
@@ -865,6 +889,18 @@ export async function getAdapter(candidate: RouteCandidate, apiKeyOverride?: str
         .map((k) => k.trim())
         .filter(Boolean);
       apiKey = pool[0] || apiKey;
+    } else if (candidate.providerSlug === "beatapi") {
+      const pool = (process.env.PROVIDER_BEATAPI_API_KEY || "")
+        .split(/[\s,;\n]+/)
+        .map((k) => k.trim())
+        .filter(Boolean);
+      apiKey = pool[0] || apiKey;
+    } else if (candidate.providerSlug === "routeway") {
+      const pool = (process.env.PROVIDER_ROUTEWAY_API_KEY || "")
+        .split(/[\s,;\n]+/)
+        .map((k) => k.trim())
+        .filter(Boolean);
+      apiKey = pool[0] || apiKey;
     } else if (candidate.providerSlug === "grexlabs") {
       const pool = (process.env.PROVIDER_GREXLABS_API_KEY || "")
         .split(/[\s,;\n]+/)
@@ -911,6 +947,10 @@ export async function getAdapter(candidate: RouteCandidate, apiKeyOverride?: str
     endpointUrl = process.env.PROVIDER_LLMTR_BASE_URL || endpointUrl || LLMTR_DEFAULT_BASE_URL;
   } else if (candidate.providerSlug === "vlmrun") {
     endpointUrl = process.env.PROVIDER_VLMRUN_BASE_URL || endpointUrl || VLMRUN_DEFAULT_BASE_URL;
+  } else if (candidate.providerSlug === "beatapi") {
+    endpointUrl = process.env.PROVIDER_BEATAPI_BASE_URL || endpointUrl || BEATAPI_DEFAULT_BASE_URL;
+  } else if (candidate.providerSlug === "routeway") {
+    endpointUrl = process.env.PROVIDER_ROUTEWAY_BASE_URL || endpointUrl || ROUTEWAY_DEFAULT_BASE_URL;
   } else if (candidate.providerSlug === "grexlabs") {
     endpointUrl = process.env.PROVIDER_GREXLABS_BASE_URL || endpointUrl || GREXLABS_DEFAULT_BASE_URL;
   } else if (candidate.providerSlug === "keyless-llm") {
