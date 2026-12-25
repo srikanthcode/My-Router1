@@ -274,7 +274,6 @@ export default function ActivityPage() {
                   <tr>
                     <th scope="col" className="px-5 py-3 font-medium">Time</th>
                     <th scope="col" className="px-3 py-3 font-medium">Model</th>
-                    <th scope="col" className="px-3 py-3 font-medium">Provider</th>
                     <th scope="col" className="px-3 py-3 font-medium">Tokens</th>
                     <th scope="col" className="px-3 py-3 font-medium">Cost</th>
                     <th scope="col" className="px-3 py-3 font-medium">TTFT</th>
@@ -316,10 +315,6 @@ export default function ActivityPage() {
                             <span>streaming</span>
                           </div>
                         )}
-                      </td>
-
-                      <td className="whitespace-nowrap px-3 py-3.5 font-mono text-[12px] text-mut">
-                        {a.provider ?? "—"}
                       </td>
 
                       <td className="whitespace-nowrap px-3 py-3.5 font-mono tabular-nums">

@@ -347,20 +347,11 @@ export default function UsagePage() {
       </Card>
 
       <div className="grid gap-4 lg:grid-cols-2">
-        <Card className="p-5">
+        <Card className="p-5 md:col-span-2">
           <h2 className="mb-1 text-sm font-semibold">By model · {days} days</h2>
           <p className="mb-4 text-[12.5px] text-mut2">Share of your real requests per model.</p>
           <UsageBars
             items={usage.byModel.filter((m) => m.model).map((m) => ({ label: m.model!, value: m.n, hint: `${compact(m.tokens)} tok` }))}
-            total={modelTotalRequests}
-          />
-        </Card>
-
-        <Card className="p-5">
-          <h2 className="mb-1 text-sm font-semibold">By provider · {days} days</h2>
-          <p className="mb-4 text-[12.5px] text-mut2">Upstream providers serving your requests.</p>
-          <UsageBars
-            items={usage.byProvider.filter((p) => p.provider).map((p) => ({ label: p.provider!, value: p.n, hint: `${compact(p.tokens)} tok` }))}
             total={modelTotalRequests}
           />
         </Card>
@@ -388,7 +379,6 @@ export default function UsagePage() {
             <thead className="text-[11px] uppercase tracking-wide text-mut2">
               <tr className="border-b border-line">
                 <th scope="col" className="px-5 py-2.5 font-medium">Model</th>
-                <th scope="col" className="px-3 py-2.5 font-medium">Provider</th>
                 <th scope="col" className="px-3 py-2.5 font-medium">Requests</th>
                 <th scope="col" className="px-3 py-2.5 font-medium">Input Tokens</th>
                 <th scope="col" className="px-3 py-2.5 font-medium">Output Tokens</th>
@@ -400,7 +390,7 @@ export default function UsagePage() {
             <tbody>
               {usage.byModel.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="px-5 py-8 text-center text-mut text-xs">
+                  <td colSpan={7} className="px-5 py-8 text-center text-mut text-xs">
                     No model usage recorded in this window yet.
                   </td>
                 </tr>
@@ -408,7 +398,6 @@ export default function UsagePage() {
                 usage.byModel.map((m) => (
                   <tr key={m.model ?? "unknown"} className="border-b border-line/60 transition-colors duration-200 last:border-0 hover:bg-white/[0.03]">
                     <td className="whitespace-nowrap px-5 py-2.5 font-mono text-[12.5px]">{m.model ?? "unknown"}</td>
-                    <td className="whitespace-nowrap px-3 py-2.5 font-mono text-[12px] text-mut">{m.provider ?? "prorouter"}</td>
                     <td className="whitespace-nowrap px-3 py-2.5 font-mono tabular-nums">{m.n.toLocaleString("en-IN")}</td>
                     <td className="whitespace-nowrap px-3 py-2.5 font-mono tabular-nums text-mut">{(m.inputTokens ?? 0).toLocaleString("en-IN")}</td>
                     <td className="whitespace-nowrap px-3 py-2.5 font-mono tabular-nums text-mut">{(m.outputTokens ?? 0).toLocaleString("en-IN")}</td>
@@ -425,7 +414,6 @@ export default function UsagePage() {
               <tfoot>
                 <tr className="border-t border-line">
                   <td className="px-5 py-2.5 text-[12px] uppercase tracking-wide text-mut2">Total</td>
-                  <td className="px-3 py-2.5" />
                   <td className="whitespace-nowrap px-3 py-2.5 font-mono tabular-nums">{modelTotalRequests.toLocaleString("en-IN")}</td>
                   <td className="whitespace-nowrap px-3 py-2.5 font-mono tabular-nums text-mut">{windowInput.toLocaleString("en-IN")}</td>
                   <td className="whitespace-nowrap px-3 py-2.5 font-mono tabular-nums text-mut">{windowOutput.toLocaleString("en-IN")}</td>
@@ -485,7 +473,6 @@ export default function UsagePage() {
               <tr className="border-b border-line">
                 <th className="px-5 py-2.5 font-medium">Time</th>
                 <th className="px-3 py-2.5 font-medium">Model</th>
-                <th className="px-3 py-2.5 font-medium">Provider</th>
                 <th className="px-3 py-2.5 font-medium">Status</th>
                 <th className="px-3 py-2.5 font-medium text-right">Input</th>
                 <th className="px-3 py-2.5 font-medium text-right">Output</th>
@@ -495,7 +482,7 @@ export default function UsagePage() {
             <tbody>
               {activity.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="px-5 py-8 text-center text-mut text-xs">
+                  <td colSpan={6} className="px-5 py-8 text-center text-mut text-xs">
                     No recent API requests recorded for this filter.
                   </td>
                 </tr>
@@ -506,7 +493,6 @@ export default function UsagePage() {
                       {new Date(item.createdAt).toLocaleString()}
                     </td>
                     <td className="whitespace-nowrap px-3 py-2.5 text-fg">{item.model ?? "unknown"}</td>
-                    <td className="whitespace-nowrap px-3 py-2.5 text-mut">{item.provider ?? "prorouter"}</td>
                     <td className="whitespace-nowrap px-3 py-2.5">
                       <Badge tone={item.status === "success" ? "good" : "bad"}>
                         {item.errorCode || item.status}
