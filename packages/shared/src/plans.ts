@@ -13,23 +13,23 @@ export const FREE_QUOTA_TIMEZONE = "Asia/Kolkata";
 /** Two designated free models included in the Free Developer plan. */
 export const FREE_PLAN_MODELS = ["deepseek-v4.1-flash", "qwen3.8-27b"] as const;
 
-/** Four verified text models included in Text Combo 4. */
+/** Four verified ProRouter models included in Text Combo 4. */
 export const COMBO_4_MODELS = [
-  "deepseek-v4.1-flash",
-  "qwen3.8-27b",
-  "glm-5.3-flash",
-  "gpt-oss-20b",
+  "prorouter/atlas-chat",
+  "prorouter/axiom-reasoner",
+  "prorouter/forge-coder",
+  "prorouter/bolt-flash",
 ] as const;
 
-/** Ten verified text models included in Text Combo 10 (superset of Combo 4). */
+/** Ten verified ProRouter models included in Text Combo 10 (superset of Combo 4). */
 export const COMBO_10_MODELS = [
   ...COMBO_4_MODELS,
-  "gpt-oss-120b",
-  "claude-haiku-5.5",
-  "gpt-6-luna",
-  "mimo-v2.6-flash",
-  "qwen3.6-27b",
-  "mistral-small-3.2",
+  "prorouter/euclid-math",
+  "prorouter/quill-prose",
+  "prorouter/beacon-research",
+  "prorouter/sentinel-code",
+  "prorouter/polyglot",
+  "prorouter/sovereign",
 ] as const;
 
 export const VERIFIED_CATALOG_MODELS = [...COMBO_10_MODELS] as const;

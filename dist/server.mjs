@@ -621,19 +621,19 @@ var PROMO_DURATION_MS = 24 * 60 * 60 * 1e3;
 // packages/shared/src/plans.ts
 var FREE_PLAN_MODELS = ["deepseek-v4.1-flash", "qwen3.8-27b"];
 var COMBO_4_MODELS = [
-  "deepseek-v4.1-flash",
-  "qwen3.8-27b",
-  "glm-5.3-flash",
-  "gpt-oss-20b"
+  "prorouter/atlas-chat",
+  "prorouter/axiom-reasoner",
+  "prorouter/forge-coder",
+  "prorouter/bolt-flash"
 ];
 var COMBO_10_MODELS = [
   ...COMBO_4_MODELS,
-  "gpt-oss-120b",
-  "claude-haiku-5.5",
-  "gpt-6-luna",
-  "mimo-v2.6-flash",
-  "qwen3.6-27b",
-  "mistral-small-3.2"
+  "prorouter/euclid-math",
+  "prorouter/quill-prose",
+  "prorouter/beacon-research",
+  "prorouter/sentinel-code",
+  "prorouter/polyglot",
+  "prorouter/sovereign"
 ];
 var VERIFIED_CATALOG_MODELS = [...COMBO_10_MODELS];
 var TEXT_COMBO_4_PRICE_PAISE = 1e4;
@@ -22715,7 +22715,7 @@ async function seedDatabase(closeAtEnd = false) {
       },
       features: [
         `\u20B9${TEXT_COMBO_4_PRICE_PAISE / 100}/month \xB7 \u20B9${TEXT_COMBO_4_ALLOWANCE_PAISE / 100} included metered usage allowance`,
-        "4 verified text models: DeepSeek V4.1 Flash, Qwen3.8 27B, GLM-5.3 Flash, GPT-OSS 20B",
+        "4 ProRouter models: Atlas Chat, Axiom Reasoner, Forge Coder, Bolt Flash",
         "Unified API, API key management, streaming where supported",
         "Coding assistance, Playground and usage analytics",
         "20 RPM \xB7 3 concurrent streams \xB7 optional wallet overage"
@@ -22748,7 +22748,7 @@ async function seedDatabase(closeAtEnd = false) {
       features: [
         `\u20B9${TEXT_COMBO_10_PRICE_PAISE / 100}/month \xB7 \u20B9${TEXT_COMBO_10_ALLOWANCE_PAISE / 100} included metered usage allowance`,
         "Everything in Text Combo 4, plus 6 more verified text models",
-        "Includes Claude Haiku 5.5, GPT-6 Luna, GPT-OSS 120B and MiMo V2.6 Flash routes",
+        "Includes Euclid Math, Quill Prose, Beacon Research, Sentinel Code, Polyglot & Sovereign",
         "Reasoning and tool-calling models where supported by the route",
         "40 RPM \xB7 6 concurrent streams \xB7 advanced usage analytics",
         "Optional wallet overage when the allowance runs out"
@@ -30757,6 +30757,306 @@ var BackendModelRegistry = class {
 
 // packages/routing/src/model-alias-registry.ts
 var CURATED_MODELS = [
+  {
+    slug: "prorouter/atlas-chat",
+    name: "ProRouter Atlas Chat",
+    displayName: "ProRouter Atlas Chat",
+    family: "ProRouter",
+    category: "text",
+    categoryLabel: "Text & Chat",
+    description: "Everyday conversational assistant for Q&A, drafting, summaries, and structured workflows.",
+    contextWindow: 32768,
+    maxOutputTokens: 8192,
+    backendTarget: "ovh-kepler/Qwen3.8-27B",
+    fallbackChain: [
+      "ovh-kepler/Qwen3.8-27B",
+      "tokenrouter/deepseek/deepseek-v4.1-flash-1214-free",
+      "sandbase/google/gemini-4-carbon"
+    ],
+    isFree: false,
+    freeDailyTokens: 0,
+    aliases: ["atlas-chat", "pro-router-atlas-chat"],
+    recommendedForAgents: true,
+    supportsNativeTools: true,
+    supportsStreamingTools: true,
+    supportsVision: false,
+    supportsReasoning: false,
+    pricing: {
+      inr: { prompt: 800, completion: 1600 },
+      usd: { prompt: 10, completion: 20 },
+      freeDailyTokens: 0
+    }
+  },
+  {
+    slug: "prorouter/axiom-reasoner",
+    name: "ProRouter Axiom Reasoner",
+    displayName: "ProRouter Axiom Reasoner",
+    family: "ProRouter",
+    category: "reasoning",
+    categoryLabel: "Reasoning",
+    description: "Step-by-step analytical reasoning model for logic chains, trade-off analysis, and planning.",
+    contextWindow: 262144,
+    maxOutputTokens: 32768,
+    backendTarget: "tokenrouter/deepseek/deepseek-v4.1-flash-1214-free",
+    fallbackChain: [
+      "tokenrouter/deepseek/deepseek-v4.1-flash-1214-free",
+      "ovh-kepler/Qwen3.5-397B-A17B",
+      "sandbase/google/gemini-4-carbon"
+    ],
+    isFree: false,
+    freeDailyTokens: 0,
+    aliases: ["axiom-reasoner", "pro-router-axiom-reasoner"],
+    recommendedForAgents: true,
+    supportsNativeTools: true,
+    supportsStreamingTools: true,
+    supportsVision: false,
+    supportsReasoning: true,
+    pricing: {
+      inr: { prompt: 1200, completion: 2400 },
+      usd: { prompt: 15, completion: 30 },
+      freeDailyTokens: 0
+    }
+  },
+  {
+    slug: "prorouter/forge-coder",
+    name: "ProRouter Forge Coder",
+    displayName: "ProRouter Forge Coder",
+    family: "ProRouter",
+    category: "coding",
+    categoryLabel: "Coding & Agentic",
+    description: "Developer assistant for generating clean snippets, functions, SQL, and boilerplate code.",
+    contextWindow: 32768,
+    maxOutputTokens: 16384,
+    backendTarget: "ovh-kepler/Qwen3.8-27B",
+    fallbackChain: [
+      "ovh-kepler/Qwen3.8-27B",
+      "tokenrouter/deepseek/deepseek-v4.1-flash-1214-free",
+      "sandbase/google/gemini-4-carbon"
+    ],
+    isFree: false,
+    freeDailyTokens: 0,
+    aliases: ["forge-coder", "pro-router-forge-coder"],
+    recommendedForAgents: true,
+    supportsNativeTools: true,
+    supportsStreamingTools: true,
+    supportsVision: false,
+    supportsReasoning: false,
+    pricing: {
+      inr: { prompt: 1e3, completion: 2e3 },
+      usd: { prompt: 12, completion: 25 },
+      freeDailyTokens: 0
+    }
+  },
+  {
+    slug: "prorouter/bolt-flash",
+    name: "ProRouter Bolt Flash",
+    displayName: "ProRouter Bolt Flash",
+    family: "ProRouter",
+    category: "fast",
+    categoryLabel: "Fast",
+    description: "Low-latency lightweight model for quick replies, classification, and instant formatting.",
+    contextWindow: 32768,
+    maxOutputTokens: 8192,
+    backendTarget: "ovh-kepler/Qwen3.8-27B",
+    fallbackChain: [
+      "ovh-kepler/Qwen3.8-27B",
+      "100milionseek/deepseek-v4.1-flash-free",
+      "sandbase/google/gemini-4-carbon"
+    ],
+    isFree: false,
+    freeDailyTokens: 0,
+    aliases: ["bolt-flash", "pro-router-bolt-flash"],
+    recommendedForAgents: false,
+    supportsNativeTools: true,
+    supportsStreamingTools: true,
+    supportsVision: false,
+    supportsReasoning: false,
+    pricing: {
+      inr: { prompt: 500, completion: 1e3 },
+      usd: { prompt: 6, completion: 12 },
+      freeDailyTokens: 0
+    }
+  },
+  {
+    slug: "prorouter/euclid-math",
+    name: "ProRouter Euclid Math",
+    displayName: "ProRouter Euclid Math",
+    family: "ProRouter",
+    category: "reasoning",
+    categoryLabel: "Reasoning",
+    description: "Structured mathematical problem solver for equations, proofs, algorithms, and quantitative logic.",
+    contextWindow: 40960,
+    maxOutputTokens: 16384,
+    backendTarget: "ovh-kepler/Qwen3.5-397B-A17B",
+    fallbackChain: [
+      "ovh-kepler/Qwen3.5-397B-A17B",
+      "tokenrouter/deepseek/deepseek-v4.1-flash-1214-free",
+      "sandbase/google/gemini-4-carbon"
+    ],
+    isFree: false,
+    freeDailyTokens: 0,
+    aliases: ["euclid-math", "pro-router-euclid-math"],
+    recommendedForAgents: false,
+    supportsNativeTools: true,
+    supportsStreamingTools: true,
+    supportsVision: false,
+    supportsReasoning: true,
+    pricing: {
+      inr: { prompt: 1200, completion: 2400 },
+      usd: { prompt: 15, completion: 30 },
+      freeDailyTokens: 0
+    }
+  },
+  {
+    slug: "prorouter/quill-prose",
+    name: "ProRouter Quill Prose",
+    displayName: "ProRouter Quill Prose",
+    family: "ProRouter",
+    category: "text",
+    categoryLabel: "Text & Chat",
+    description: "Long-context writing assistant for blog posts, emails, UX copy, and structured articles.",
+    contextWindow: 131072,
+    maxOutputTokens: 16384,
+    backendTarget: "ovh-kepler/Qwen3.8-27B",
+    fallbackChain: [
+      "ovh-kepler/Qwen3.8-27B",
+      "tokenrouter/deepseek/deepseek-v4.1-flash-1214-free",
+      "sandbase/google/gemini-4-carbon"
+    ],
+    isFree: false,
+    freeDailyTokens: 0,
+    aliases: ["quill-prose", "pro-router-quill-prose"],
+    recommendedForAgents: false,
+    supportsNativeTools: false,
+    supportsStreamingTools: false,
+    supportsVision: false,
+    supportsReasoning: false,
+    pricing: {
+      inr: { prompt: 900, completion: 1800 },
+      usd: { prompt: 11, completion: 22 },
+      freeDailyTokens: 0
+    }
+  },
+  {
+    slug: "prorouter/beacon-research",
+    name: "ProRouter Beacon Research",
+    displayName: "ProRouter Beacon Research",
+    family: "ProRouter",
+    category: "long_context",
+    categoryLabel: "Long Context",
+    description: "Long-document synthesis and structured extraction model for reports and multi-turn research.",
+    contextWindow: 131072,
+    maxOutputTokens: 32768,
+    backendTarget: "ovh-kepler/Qwen3.5-397B-A17B",
+    fallbackChain: [
+      "ovh-kepler/Qwen3.5-397B-A17B",
+      "tokenrouter/deepseek/deepseek-v4.1-flash-1214-free",
+      "sandbase/google/gemini-4-carbon"
+    ],
+    isFree: false,
+    freeDailyTokens: 0,
+    aliases: ["beacon-research", "pro-router-beacon-research"],
+    recommendedForAgents: true,
+    supportsNativeTools: true,
+    supportsStreamingTools: true,
+    supportsVision: false,
+    supportsReasoning: true,
+    pricing: {
+      inr: { prompt: 1500, completion: 3e3 },
+      usd: { prompt: 18, completion: 36 },
+      freeDailyTokens: 0
+    }
+  },
+  {
+    slug: "prorouter/sentinel-code",
+    name: "ProRouter Sentinel Code",
+    displayName: "ProRouter Sentinel Code",
+    family: "ProRouter",
+    category: "coding",
+    categoryLabel: "Coding & Agentic",
+    description: "Deep code review, stack-trace debugging, and repository-level refactoring assistant.",
+    contextWindow: 32768,
+    maxOutputTokens: 16384,
+    backendTarget: "tokenrouter/deepseek/deepseek-v4.1-flash-1214-free",
+    fallbackChain: [
+      "tokenrouter/deepseek/deepseek-v4.1-flash-1214-free",
+      "ovh-kepler/Qwen3.5-397B-A17B",
+      "sandbase/google/gemini-4-carbon"
+    ],
+    isFree: false,
+    freeDailyTokens: 0,
+    aliases: ["sentinel-code", "pro-router-sentinel-code"],
+    recommendedForAgents: true,
+    supportsNativeTools: true,
+    supportsStreamingTools: true,
+    supportsVision: false,
+    supportsReasoning: true,
+    pricing: {
+      inr: { prompt: 1400, completion: 2800 },
+      usd: { prompt: 17, completion: 34 },
+      freeDailyTokens: 0
+    }
+  },
+  {
+    slug: "prorouter/polyglot",
+    name: "ProRouter Polyglot",
+    displayName: "ProRouter Polyglot",
+    family: "ProRouter",
+    category: "vision",
+    categoryLabel: "Vision",
+    description: "Natural multilingual chat and accurate translation across Tamil, English, Tanglish, and global languages.",
+    contextWindow: 262144,
+    maxOutputTokens: 16384,
+    backendTarget: "ovh-kepler/Qwen3.8-27B",
+    fallbackChain: [
+      "ovh-kepler/Qwen3.8-27B",
+      "tokenrouter/deepseek/deepseek-v4.1-flash-1214-free",
+      "sandbase/google/gemini-4-carbon"
+    ],
+    isFree: false,
+    freeDailyTokens: 0,
+    aliases: ["polyglot", "pro-router-polyglot"],
+    recommendedForAgents: false,
+    supportsNativeTools: true,
+    supportsStreamingTools: true,
+    supportsVision: true,
+    supportsReasoning: false,
+    pricing: {
+      inr: { prompt: 1100, completion: 2200 },
+      usd: { prompt: 14, completion: 28 },
+      freeDailyTokens: 0
+    }
+  },
+  {
+    slug: "prorouter/sovereign",
+    name: "ProRouter Sovereign",
+    displayName: "ProRouter Sovereign",
+    family: "ProRouter",
+    category: "vision",
+    categoryLabel: "Vision",
+    description: "Flagship multi-capability ProRouter model balancing reasoning, coding, vision, and long context.",
+    contextWindow: 262144,
+    maxOutputTokens: 32768,
+    backendTarget: "ovh-kepler/Qwen3.5-397B-A17B",
+    fallbackChain: [
+      "ovh-kepler/Qwen3.5-397B-A17B",
+      "tokenrouter/deepseek/deepseek-v4.1-flash-1214-free",
+      "sandbase/google/gemini-4-carbon"
+    ],
+    isFree: false,
+    freeDailyTokens: 0,
+    aliases: ["sovereign", "pro-router-sovereign"],
+    recommendedForAgents: true,
+    supportsNativeTools: true,
+    supportsStreamingTools: true,
+    supportsVision: true,
+    supportsReasoning: true,
+    pricing: {
+      inr: { prompt: 1800, completion: 3600 },
+      usd: { prompt: 22, completion: 44 },
+      freeDailyTokens: 0
+    }
+  },
   {
     slug: "deepseek-v4.1-flash-1214-free",
     name: "deepseek-v4.1-flash-1214-free",

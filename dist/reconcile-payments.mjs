@@ -1464,19 +1464,19 @@ var PROMO_DURATION_MS = 24 * 60 * 60 * 1e3;
 // packages/shared/src/plans.ts
 var FREE_PLAN_MODELS = ["deepseek-v4.1-flash", "qwen3.8-27b"];
 var COMBO_4_MODELS = [
-  "deepseek-v4.1-flash",
-  "qwen3.8-27b",
-  "glm-5.3-flash",
-  "gpt-oss-20b"
+  "prorouter/atlas-chat",
+  "prorouter/axiom-reasoner",
+  "prorouter/forge-coder",
+  "prorouter/bolt-flash"
 ];
 var COMBO_10_MODELS = [
   ...COMBO_4_MODELS,
-  "gpt-oss-120b",
-  "claude-haiku-5.5",
-  "gpt-6-luna",
-  "mimo-v2.6-flash",
-  "qwen3.6-27b",
-  "mistral-small-3.2"
+  "prorouter/euclid-math",
+  "prorouter/quill-prose",
+  "prorouter/beacon-research",
+  "prorouter/sentinel-code",
+  "prorouter/polyglot",
+  "prorouter/sovereign"
 ];
 var VERIFIED_CATALOG_MODELS = [...COMBO_10_MODELS];
 var TEXT_COMBO_4_PRICE_PAISE = 1e4;
@@ -22324,7 +22324,7 @@ async function seedDatabase(closeAtEnd = false) {
       },
       features: [
         `\u20B9${TEXT_COMBO_4_PRICE_PAISE / 100}/month \xB7 \u20B9${TEXT_COMBO_4_ALLOWANCE_PAISE / 100} included metered usage allowance`,
-        "4 verified text models: DeepSeek V4.1 Flash, Qwen3.8 27B, GLM-5.3 Flash, GPT-OSS 20B",
+        "4 ProRouter models: Atlas Chat, Axiom Reasoner, Forge Coder, Bolt Flash",
         "Unified API, API key management, streaming where supported",
         "Coding assistance, Playground and usage analytics",
         "20 RPM \xB7 3 concurrent streams \xB7 optional wallet overage"
@@ -22357,7 +22357,7 @@ async function seedDatabase(closeAtEnd = false) {
       features: [
         `\u20B9${TEXT_COMBO_10_PRICE_PAISE / 100}/month \xB7 \u20B9${TEXT_COMBO_10_ALLOWANCE_PAISE / 100} included metered usage allowance`,
         "Everything in Text Combo 4, plus 6 more verified text models",
-        "Includes Claude Haiku 5.5, GPT-6 Luna, GPT-OSS 120B and MiMo V2.6 Flash routes",
+        "Includes Euclid Math, Quill Prose, Beacon Research, Sentinel Code, Polyglot & Sovereign",
         "Reasoning and tool-calling models where supported by the route",
         "40 RPM \xB7 6 concurrent streams \xB7 advanced usage analytics",
         "Optional wallet overage when the allowance runs out"
