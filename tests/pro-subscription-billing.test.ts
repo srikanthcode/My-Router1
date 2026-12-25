@@ -476,4 +476,148 @@ describe("Free Plan 1M/Day Quota, Key Isolation, & ₹199 AI Text Combo Subscrip
     });
     expect(meAfterCancel.json().plan.slug).toBe("free");
   });
+
+  it("Unlocks all active models end-to-end after ₹100 payment for 5-Day Unlimited Pass (unlimited-5day-100)", async () => {
+    const walletLib = await import("../apps/api/src/lib/wallet.js");
+    const subLib = await import("../apps/api/src/lib/subscription.js");
+
+    const regRes = await app.inject({
+      method: "POST",
+      url: "/auth/register",
+      payload: { email: "pass5day.user@gmail.com", password: "Pass5Day123!", name: "5-Day Pass Buyer" },
+    });
+    expect(regRes.statusCode).toBe(201);
+    const passUserId = regRes.json().user.id as string;
+    const cookieHeader = regRes.headers["set-cookie"];
+    const passCookie = (Array.isArray(cookieHeader) ? cookieHeader[0] : cookieHeader!).split(";")[0];
+
+    // 1. Before paying ₹100: zero balance cannot invoke paid model `gpt-oss-120b`
+    const beforePayCall = await app.inject({
+      method: "POST",
+      url: "/v1/chat/completions",
+      headers: { cookie: passCookie },
+      payload: {
+        model: "gpt-oss-120b",
+        messages: [{ role: "user", content: "Test before pass" }],
+        max_tokens: 64,
+      },
+    });
+    expect(beforePayCall.statusCode).toBe(402);
+
+    // 2. Create checkout order for ₹100 5-Day Unlimited Pass
+    const order = await subLib.createProCheckoutOrder({
+      userId: passUserId,
+      planSlug: "unlimited-5day-100",
+      currency: "INR",
+      idempotencyKey: "pass5day-order-test-1",
+      fetchImpl: (async () =>
+        new Response(JSON.stringify({ id: "order_rzp_pass5day_100" }), { status: 200 })) as any,
+    });
+    expect(order.amountPaise).toBe(10000);
+    expect(order.durationDays).toBe(5);
+    expect(order.gatewayOrderId).toBe("order_rzp_pass5day_100");
+
+    // 3. Verify Razorpay payment signature + captured status activates the 5-day pass
+    const validSig = createHmac("sha256", process.env.RAZORPAY_KEY_SECRET!)
+      .update("order_rzp_pass5day_100|pay_pass5day_1")
+      .digest("hex");
+
+    const origFetch = globalThis.fetch;
+    vi.stubGlobal("fetch", (async (url: string | URL, init?: RequestInit) => {
+      if (String(url) === "https://api.razorpay.com/v1/orders/order_rzp_pass5day_100/payments") {
+        return new Response(
+          JSON.stringify({
+            items: [
+              {
+                id: "pay_pass5day_1",
+                order_id: "order_rzp_pass5day_100",
+                status: "captured",
+                amount: 10000,
+                currency: "INR",
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      return origFetch(url, init);
+    }) as typeof fetch);
+
+    let verifyRes: any;
+    try {
+      verifyRes = await app.inject({
+        method: "POST",
+        url: "/subscriptions/verify",
+        headers: { cookie: passCookie },
+        payload: {
+          paymentId: order.paymentId,
+          razorpayPaymentId: "pay_pass5day_1",
+          razorpayOrderId: "order_rzp_pass5day_100",
+          razorpaySignature: validSig,
+        },
+      });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    expect(verifyRes.statusCode).toBe(200);
+    expect(verifyRes.json().status).toBe("activated");
+    expect(verifyRes.json().planSlug).toBe("unlimited-5day-100");
+
+    // 4. `/auth/me` immediately reflects unlocked all-models status
+    const meRes = await app.inject({
+      method: "GET",
+      url: "/auth/me",
+      headers: { cookie: passCookie },
+    });
+    expect(meRes.statusCode).toBe(200);
+    expect(meRes.json().plan.slug).toBe("unlimited-5day-100");
+    expect(meRes.json().plan.isProUnlimited).toBe(true);
+    expect(meRes.json().subscription.eligibleModels).toContain("*");
+
+    // 5. After payment: signed-in user works seamlessly on paid model `gpt-oss-120b`
+    // even when Playground placeholder header is sent alongside session cookie
+    const playgroundPaidCall = await app.inject({
+      method: "POST",
+      url: "/v1/chat/completions",
+      headers: {
+        cookie: passCookie,
+        authorization: "Bearer pro_sk_live_playground_default",
+      },
+      payload: {
+        model: "gpt-oss-120b",
+        messages: [{ role: "user", content: "Hello after ₹100 pass!" }],
+        max_tokens: 128,
+      },
+    });
+    expect(playgroundPaidCall.statusCode).toBe(200);
+    expect(playgroundPaidCall.json().choices[0].message.content).toBe("Billing test OK");
+    expect(playgroundPaidCall.json().uno.billing_source).toBe("subscription_allowance");
+
+    // 6. Real API key also unlocks unlimited usage across models with 0 wallet deduction
+    const keyRes = await app.inject({
+      method: "POST",
+      url: "/keys",
+      headers: { cookie: passCookie },
+      payload: { name: "5-day pass key" },
+    });
+    expect(keyRes.statusCode).toBe(201);
+    const passApiKey = keyRes.json().secret as string;
+
+    for (const modelSlug of ["gpt-oss-120b", "gpt-oss-20b", "deepseek-v4.1-flash"]) {
+      const apiCall = await app.inject({
+        method: "POST",
+        url: "/v1/chat/completions",
+        headers: { authorization: `Bearer ${passApiKey}` },
+        payload: {
+          model: modelSlug,
+          messages: [{ role: "user", content: `Verify ${modelSlug}` }],
+          max_tokens: 64,
+        },
+      });
+      expect(apiCall.statusCode).toBe(200);
+      expect(apiCall.json().uno.billing_source).toBe("subscription_allowance");
+    }
+
+    expect(await walletLib.getBalance(passUserId)).toBe(0);
+  });
 });

@@ -14613,24 +14613,31 @@ function createAdapter(adapterType, config) {
 
 // apps/api/src/lib/request-auth.ts
 async function authenticateRequest(request, opts = {}) {
+  const rawToken = [
+    request.headers["x-api-key"],
+    request.headers["api-key"],
+    typeof request.headers.authorization === "string" ? request.headers.authorization.replace(/^Bearer\s+/i, "") : void 0
+  ].find((val) => typeof val === "string" && val.trim().length > 0)?.trim();
   let fromKey = null;
-  try {
-    fromKey = await resolveApiKey(request);
-  } catch (err) {
-    if (opts.optional && err instanceof ApiError && err.code === "invalid_api_key") {
-      fromKey = null;
-    } else {
-      throw err;
+  if (rawToken && rawToken !== "pro_sk_live_playground_default") {
+    try {
+      fromKey = await resolveApiKey(request);
+    } catch (err) {
+      if (opts.optional && err instanceof ApiError && err.code === "invalid_api_key") {
+        fromKey = null;
+      } else {
+        throw err;
+      }
     }
   }
   if (fromKey) return { user: fromKey.user, apiKey: fromKey.apiKey };
   const session = await resolveSessionUser(request);
   if (session) return { user: session, apiKey: null };
   if (opts.optional) return null;
-  const hasBearer = !!request.headers.authorization || !!request.headers["x-api-key"] || !!request.headers["api-key"];
+  const hasRealBearer = Boolean(rawToken && rawToken !== "pro_sk_live_playground_default");
   throw new ApiError(
-    hasBearer ? "invalid_api_key" : "unauthenticated",
-    hasBearer ? "Invalid API key provided." : "Authentication required. Use an API key or sign in."
+    hasRealBearer ? "invalid_api_key" : "unauthenticated",
+    hasRealBearer ? "Invalid API key provided." : "Authentication required. Use an API key or sign in."
   );
 }
 function enforceRateLimits(request, auth) {
@@ -14914,7 +14921,7 @@ async function reserveGatewayBilling(params) {
       isFree = true;
     }
   }
-  const billingSource = coveredByMeteredPlan ? "subscription_allowance" : promoTokensReserved > 0 ? "promotional_tokens" : isFree ? "free_tier" : "wallet";
+  const billingSource = coveredByMeteredPlan || coveredByProUnlimited ? "subscription_allowance" : promoTokensReserved > 0 ? "promotional_tokens" : isFree ? "free_tier" : "wallet";
   return {
     userId,
     requestId,

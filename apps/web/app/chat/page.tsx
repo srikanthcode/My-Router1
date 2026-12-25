@@ -14,6 +14,7 @@ import {
   ChevronDown,
   Info,
   Search,
+  Unlock,
   Zap,
 } from "lucide-react";
 import { PublicNav } from "@/components/PublicNav";
@@ -334,9 +335,9 @@ export default function ChatPage() {
   const FREE_LIMIT = 10;
   const [freeUsed, setFreeUsed] = useState<number>(0);
   const [userSession, setUserSession] = useState<{
-    user?: any;
+    user?: { id?: string; email?: string; name?: string } | null;
     balancePaise?: number;
-    plan?: { slug: string; name: string };
+    plan?: { slug: string; name: string; isProUnlimited?: boolean; expiresAt?: string | null };
   } | null>(null);
   const [showUpgradeModal, setShowUpgradeModal] = useState<boolean>(false);
 
@@ -409,6 +410,11 @@ export default function ChatPage() {
       })
       .catch(() => { });
   }, []);
+
+  const isAllModelsUnlimited = useMemo(() => {
+    const slug = userSession?.plan?.slug || "";
+    return Boolean(userSession?.user?.id && (slug === "unlimited-5day-100" || slug === "pro-unlimited" || userSession?.plan?.isProUnlimited));
+  }, [userSession]);
 
   const isPayAsYouGo = useMemo(() => {
     // 1. User has positive wallet balance
@@ -539,12 +545,20 @@ export default function ChatPage() {
 
       try {
         const startTime = performance.now();
+        const hasCustomKey = Boolean(keyToUse && keyToUse !== "pro_sk_live_playground_default");
+        const requestHeaders: Record<string, string> = {
+          "Content-Type": "application/json",
+        };
+        if (hasCustomKey) {
+          requestHeaders.Authorization = `Bearer ${keyToUse}`;
+        } else if (!userSession?.user?.id) {
+          requestHeaders.Authorization = `Bearer ${keyToUse}`;
+        }
+
         const res = await fetch("/v1/chat/completions", {
           method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${keyToUse}`,
-          },
+          credentials: "include",
+          headers: requestHeaders,
           body: JSON.stringify({
             model: selectedModelMeta.slug,
             messages: historyToSend,
@@ -688,7 +702,7 @@ export default function ChatPage() {
         setStreaming(false);
       }
     },
-    [apiKey, executionMode, freeUsed, input, isPayAsYouGo, messages, orchestratorEnabled, selectedModelMeta, streaming, toast]
+    [apiKey, executionMode, freeUsed, input, isPayAsYouGo, messages, orchestratorEnabled, selectedModelMeta, streaming, toast, userSession]
   );
 
   const curlSnippet = useMemo(() => {
@@ -755,6 +769,27 @@ export default function ChatPage() {
           </div>
 
           <div className="flex items-center gap-2">
+            {isAllModelsUnlimited ? (
+              <Link
+                href="/dashboard/subscriptions"
+                className="inline-flex h-7.5 items-center gap-1.5 rounded-md border border-good/40 bg-good/10 px-2.5 text-[11px] font-semibold text-good transition-colors hover:bg-good/15"
+                title="5-Day All-Models Unlimited Pass active"
+              >
+                <Check className="size-3" />
+                <span className="hidden sm:inline">All Models Unlocked · Unlimited</span>
+                <span className="sm:hidden">Unlocked</span>
+              </Link>
+            ) : (
+              <Link
+                href={userSession?.user?.id ? "/dashboard/subscriptions?plan=unlimited-5day-100" : `/signup?next=${encodeURIComponent("/dashboard/subscriptions?plan=unlimited-5day-100")}`}
+                className="inline-flex h-7.5 items-center gap-1.5 rounded-md border border-accent/40 bg-accent/12 px-2.5 text-[11px] font-semibold text-accent transition-colors hover:bg-accent hover:text-accent-ink"
+                title="Unlock 139+ AI models unlimited for 5 days (₹100)"
+              >
+                <Unlock className="size-3" />
+                <span>Unlock All · ₹100 / 5d</span>
+              </Link>
+            )}
+
             <Link
               href="/dashboard/keys"
               className={cx(
@@ -1297,8 +1332,9 @@ export default function ChatPage() {
             You can continue using <strong className="text-fg">DeepSeek V4.1 Flash</strong> and <strong className="text-fg">Qwen3.8-27B</strong> with 1M free tokens daily, or unlock the full catalog:
           </p>
           <ul className="list-disc pl-4 space-y-1 text-fg/90">
+            <li>Unlock all 139+ AI models unlimited for 5 days with the ₹100 Launch Pass</li>
             <li>Top up your Pay-As-You-Go wallet starting from ₹1 via UPI or cards</li>
-            <li>Subscribe to the ₹199/mo AI Text Combo for 4 verified tool-capable models</li>
+            <li>Subscribe to Text Combo 4 (₹100/mo) or Text Combo 10 (₹300/mo)</li>
             <li>Connect your own ProRouter API key (<code className="font-mono text-accent">pro_sk_live_...</code>) in the sidebar</li>
           </ul>
           <div className="flex flex-wrap justify-end gap-2 pt-2">
@@ -1306,16 +1342,17 @@ export default function ChatPage() {
               Close
             </Button>
             <Link
-              href="/pricing"
+              href="/dashboard/wallet"
               className="inline-flex h-8 items-center rounded-lg border border-line2 px-3 text-xs font-medium text-fg hover:border-accent/50"
             >
-              View Plans
+              Add Wallet Credits
             </Link>
             <Link
-              href="/dashboard/wallet"
-              className="inline-flex h-8 items-center rounded-lg bg-accent px-3.5 text-xs font-medium text-accent-ink hover:bg-accent2"
+              href={userSession?.user?.id ? "/dashboard/subscriptions?plan=unlimited-5day-100" : `/signup?next=${encodeURIComponent("/dashboard/subscriptions?plan=unlimited-5day-100")}`}
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-accent px-3.5 text-xs font-semibold text-accent-ink hover:bg-accent2"
             >
-              Add Wallet Credits
+              <Unlock className="size-3" />
+              Unlock All 5 Days · ₹100
             </Link>
           </div>
         </div>

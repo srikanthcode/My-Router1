@@ -7,6 +7,7 @@ import {
   Check,
   Copy,
   GitCompare,
+  LockOpen,
   Search,
   SlidersHorizontal,
   Terminal,
@@ -15,6 +16,7 @@ import {
 import type { ModelSummary, ProviderSummary } from "@/lib/server-api";
 import { compactNumber } from "@/lib/server-api";
 import { getDeveloperBrand } from "@/lib/developer-brand";
+import { useUnlimitedPassStatus } from "@/components/ModelPassAction";
 import { DEFAULT_USD_TO_INR_RATE } from "@/lib/pricing-engine";
 import { cx } from "@/lib/api";
 import { Button, Modal } from "@/components/ui";
@@ -79,6 +81,7 @@ export function ModelsTable({
   const [curlModel, setCurlModel] = useState<ModelSummary | null>(null);
   const [curlCopied, setCurlCopied] = useState(false);
   const [compareSlugs, setCompareSlugs] = useState<string[]>([]);
+  const passStatus = useUnlimitedPassStatus();
 
   const toggleCompare = (slug: string) => {
     setCompareSlugs((prev) => {
@@ -188,6 +191,43 @@ export function ModelsTable({
 
   return (
     <div className="space-y-5">
+      {/* ── 5-Day All-Models Unlimited Pass Status Strip ── */}
+      {passStatus.hasAllModelsPass ? (
+        <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-good/35 bg-good/8 px-4 py-2.5 text-xs">
+          <div className="flex items-center gap-2 text-fg">
+            <span className="inline-flex size-6 items-center justify-center rounded-md border border-good/40 bg-good/15 text-good">
+              <Check className="size-3.5" />
+            </span>
+            <span>
+              <strong className="font-semibold text-good">5-Day All-Models Pass Active</strong> — All{" "}
+              <strong className="font-mono tabular-nums">{initialModels.length}</strong> models below are unlocked for unlimited Playground &amp; API usage.
+            </span>
+          </div>
+          <Link href="/dashboard/subscriptions" className="font-mono text-[11px] font-semibold text-good hover:underline">
+            Manage pass →
+          </Link>
+        </div>
+      ) : (
+        <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-accent/30 bg-panel px-4 py-2.5 text-xs">
+          <div className="flex items-center gap-2 text-mut">
+            <span className="inline-flex size-6 items-center justify-center rounded-md border border-accent/35 bg-accent/12 text-accent">
+              <LockOpen className="size-3.5" />
+            </span>
+            <span>
+              <strong className="font-semibold text-fg">5-Day Limited Offer: ₹100</strong> unlocks all{" "}
+              <strong className="font-mono tabular-nums text-fg">{initialModels.length}+</strong> AI models unlimited — click any model&apos;s unlock icon to subscribe.
+            </span>
+          </div>
+          <Link
+            href={passStatus.checkoutHref}
+            className="inline-flex h-7 items-center gap-1.5 rounded-md bg-accent px-3 text-[11.5px] font-semibold text-accent-ink hover:bg-accent2 transition-colors"
+          >
+            <LockOpen className="size-3" />
+            <span>Unlock All · ₹100</span>
+          </Link>
+        </div>
+      )}
+
       {/* ── Search & Filters Toolbar ── */}
       <div className="rounded-xl border border-line bg-panel p-4 space-y-3.5">
         <div className="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3">
@@ -425,6 +465,9 @@ export function ModelsTable({
             const capTags = getCapabilityTags(m);
             const isLaunchOffer = m.slug === "deepseek-v4.1-flash-1214-free";
             const isDailyFree = !isLaunchOffer && freeSet.has(m.slug);
+            const isRowUnlocked =
+              passStatus.hasAllModelsPass ||
+              (isLaunchOffer && passStatus.hasDeepSeekLaunchPass);
             const canonicalId = m.canonicalModelId || m.slug;
             const inputUsd = m.customerPricingUsd?.inputPerMillion ?? m.pricing.inputPerMillion / paisePerUsd;
             const outputUsd = m.customerPricingUsd?.outputPerMillion ?? m.pricing.outputPerMillion / paisePerUsd;
@@ -456,6 +499,24 @@ export function ModelsTable({
                         <Link href={`/models/${m.slug}`} className="font-semibold text-[14px] text-fg hover:text-accent">
                           {m.name}
                         </Link>
+                        {isRowUnlocked ? (
+                          <span
+                            title={`${m.name} unlocked — Unlimited 5-day usage active`}
+                            className="inline-flex items-center gap-1 rounded border border-good/40 bg-good/12 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-good"
+                          >
+                            <Check className="size-2.5" />
+                            <span>Unlocked · Unlimited</span>
+                          </span>
+                        ) : (
+                          <Link
+                            href={passStatus.checkoutHref}
+                            title={`Pay ₹100 to unlock ${m.name} + all ${initialModels.length}+ models unlimited for 5 days`}
+                            className="inline-flex items-center gap-1 rounded border border-accent/40 bg-accent/12 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-accent hover:bg-accent hover:text-accent-ink transition-colors"
+                          >
+                            <LockOpen className="size-2.5" />
+                            <span>Buy Unlimited · ₹100</span>
+                          </Link>
+                        )}
                         {isLaunchOffer ? (
                           <span className="rounded border border-accent/35 bg-accent/12 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-accent">
                             ₹1 Launch
@@ -483,7 +544,13 @@ export function ModelsTable({
                   <div>
                     <div className="text-[11px] text-mut2">Input / Output (1M)</div>
                     <div className="font-mono font-semibold text-fg tabular-nums">
-                      {isLaunchOffer ? "₹1 / mo · Unlimited" : isDailyFree ? "Free · 1M/day" : `${inStr} · ${outStr}`}
+                      {isRowUnlocked
+                        ? <span className="text-good">Unlimited · Unlocked</span>
+                        : isLaunchOffer
+                          ? "₹1 / mo · Unlimited"
+                          : isDailyFree
+                            ? "Free · 1M/day"
+                            : `${inStr} · ${outStr}`}
                     </div>
                   </div>
                   <div className="text-right">
@@ -498,7 +565,7 @@ export function ModelsTable({
 
                 <div className="flex items-center justify-between gap-2 border-t border-line pt-2.5">
                   <div className="flex items-center gap-2">
-                    {isLaunchOffer && (
+                    {isLaunchOffer && !isRowUnlocked && (
                       <Link
                         href="/dashboard/subscriptions?plan=deepseek-launch-1"
                         className="rounded-md bg-accent px-2.5 py-1 text-[11px] font-semibold text-accent-ink hover:bg-accent2"
@@ -574,6 +641,9 @@ export function ModelsTable({
                   const capTags = getCapabilityTags(m);
                   const isLaunchOffer = m.slug === "deepseek-v4.1-flash-1214-free";
                   const isDailyFree = !isLaunchOffer && freeSet.has(m.slug);
+                  const isRowUnlocked =
+                    passStatus.hasAllModelsPass ||
+                    (isLaunchOffer && passStatus.hasDeepSeekLaunchPass);
                   const canonicalId = m.canonicalModelId || m.slug;
                   const isCompared = compareSlugs.includes(m.slug);
 
@@ -615,6 +685,24 @@ export function ModelsTable({
                               >
                                 {m.name}
                               </Link>
+                              {isRowUnlocked ? (
+                                <span
+                                  title={`${m.name} unlocked — Unlimited 5-day usage active`}
+                                  className="inline-flex items-center gap-1 rounded border border-good/40 bg-good/12 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-good whitespace-nowrap"
+                                >
+                                  <Check className="size-2.5" />
+                                  <span>Unlocked · Unlimited</span>
+                                </span>
+                              ) : (
+                                <Link
+                                  href={passStatus.checkoutHref}
+                                  title={`Pay ₹100 to unlock ${m.name} + all ${initialModels.length}+ models unlimited for 5 days`}
+                                  className="inline-flex items-center gap-1 rounded border border-accent/40 bg-accent/12 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-accent hover:bg-accent hover:text-accent-ink transition-colors whitespace-nowrap"
+                                >
+                                  <LockOpen className="size-2.5" />
+                                  <span>Buy Unlimited · ₹100</span>
+                                </Link>
+                              )}
                               {isLaunchOffer && (
                                 <span className="inline-flex items-center rounded border border-accent/35 bg-accent/12 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-accent">
                                   Launch Offer
@@ -665,7 +753,12 @@ export function ModelsTable({
 
                       {/* 6. Clean Input / Output Pricing */}
                       <td className="py-3.5 px-3 text-right font-mono tabular-nums">
-                        {isLaunchOffer ? (
+                        {isRowUnlocked ? (
+                          <div className="inline-flex items-center gap-1.5">
+                            <span className="text-[12.5px] font-semibold text-good">Unlimited</span>
+                            <span className="text-[11px] text-good/80">· Unlocked</span>
+                          </div>
+                        ) : isLaunchOffer ? (
                           <div className="inline-flex items-center gap-1.5">
                             <span className="text-[12.5px] font-semibold text-accent">₹1 / mo</span>
                             <span className="text-[11px] text-good">· Unlimited</span>
@@ -690,7 +783,7 @@ export function ModelsTable({
                       {/* 8. Clear Actions */}
                       <td className="py-3.5 pl-3 pr-4 text-right">
                         <div className="flex items-center justify-end gap-1.5">
-                          {isLaunchOffer && (
+                          {isLaunchOffer && !isRowUnlocked && (
                             <Link
                               href="/dashboard/subscriptions?plan=deepseek-launch-1"
                               className="inline-flex h-7 items-center rounded-md bg-accent px-2 text-[11px] font-semibold text-accent-ink hover:bg-accent2 transition-colors whitespace-nowrap"

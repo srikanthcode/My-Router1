@@ -306,13 +306,14 @@ export async function reserveGatewayBilling(params: {
     }
   }
 
-  const billingSource: GatewayBillingSource = coveredByMeteredPlan
-    ? "subscription_allowance"
-    : promoTokensReserved > 0
-      ? "promotional_tokens"
-      : isFree
-        ? "free_tier"
-        : "wallet";
+  const billingSource: GatewayBillingSource =
+    coveredByMeteredPlan || coveredByProUnlimited
+      ? "subscription_allowance"
+      : promoTokensReserved > 0
+        ? "promotional_tokens"
+        : isFree
+          ? "free_tier"
+          : "wallet";
 
   return {
     userId,

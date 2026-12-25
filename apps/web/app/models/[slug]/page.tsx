@@ -3,6 +3,7 @@ import type { Metadata } from "next";
 import { notFound, permanentRedirect } from "next/navigation";
 import { ArrowLeft, Check, GitCompare, Minus, Route } from "lucide-react";
 import { PublicShell } from "@/components/PublicShell";
+import { ModelPassAction } from "@/components/ModelPassAction";
 import { Badge, Breadcrumbs, CopyButton, EmptyState } from "@/components/ui";
 import { compactNumber, DEFAULT_MODELS, fetchJson, formatPerMillion, getDefaultModelDetail, type ModelSummary, type PlansApiResponse } from "@/lib/server-api";
 import { DEFAULT_USD_TO_INR_RATE } from "@/lib/pricing-engine";
@@ -339,6 +340,7 @@ const response = await client.chat.completions.create({
             <p className="mt-3 text-[14px] leading-relaxed text-mut">{m.description}</p>
           </div>
           <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            <ModelPassAction modelSlug={m.slug} modelName={m.name} />
             <Link
               href={`/compare?models=${encodeURIComponent(m.slug)}`}
               className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-line bg-panel px-3.5 text-[13px] font-medium text-fg hover:bg-panel2 transition-colors"
