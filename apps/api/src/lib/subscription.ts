@@ -78,7 +78,7 @@ export interface ActiveSubscriptionInfo {
   fairUsePolicy: ProFairUsePolicy;
 }
 
-const LEGACY_UNLIMITED_SLUGS = new Set(["pro-unlimited", "ultra", "deepseek-launch-1"]);
+const LEGACY_UNLIMITED_SLUGS = new Set(["pro-unlimited", "ultra", "deepseek-launch-1", "unlimited-5day-100"]);
 
 function parseModelList(raw: unknown, fallback: readonly string[]): string[] {
   const parsed = Array.isArray(raw)
@@ -275,9 +275,11 @@ export async function getActiveSubscriptionState(userId: string): Promise<Active
                   : ["*"];
 
   const planEligible =
-    isProUnlimited && rawPlanEligible.length === 1 && rawPlanEligible[0] === "*"
-      ? proCfg.eligibleModels
-      : rawPlanEligible;
+    slug === "unlimited-5day-100"
+      ? ["*"]
+      : isProUnlimited && rawPlanEligible.length === 1 && rawPlanEligible[0] === "*"
+        ? proCfg.eligibleModels
+        : rawPlanEligible;
 
   let allowanceSummary: AllowanceSummary | null = null;
   if (hasMeteredAllowance) {
@@ -392,9 +394,16 @@ export function isModelCoveredByPlan(modelSlug: string, eligibleModels: string[]
   });
 }
 
-export function isModelCoveredByProUnlimited(modelSlug: string, eligibleModels: string[]): boolean {
+export function isModelCoveredByProUnlimited(
+  modelSlug: string,
+  eligibleModels: string[],
+  planSlug?: string,
+): boolean {
   if (!eligibleModels || eligibleModels.length === 0) return false;
   const cleanEligible = eligibleModels.map((m) => m.trim().toLowerCase()).filter(Boolean);
+  if (planSlug === "unlimited-5day-100" && cleanEligible.includes("*")) {
+    return true;
+  }
   if (cleanEligible.length === 0 || (cleanEligible.length === 1 && cleanEligible[0] === "*")) {
     return resolveDailyFreeEligibleId(modelSlug, DAILY_FREE_ELIGIBLE_MODELS) !== null;
   }
@@ -953,14 +962,19 @@ export async function createProCheckoutOrder(params: {
   const requestedSlug = (params.planSlug || "text-combo-4").trim().toLowerCase();
   const planRows = await db.select().from(plans).where(eq(plans.slug, requestedSlug));
   const plan = planRows[0];
-  const isLaunchOfferPlan = requestedSlug === "deepseek-launch-1";
+  const isLaunchOfferPlan = requestedSlug === "deepseek-launch-1" || requestedSlug === "unlimited-5day-100";
   if (!plan || (!plan.active && !isLaunchOfferPlan)) {
     throw new ApiError("not_found", `Subscription plan '${requestedSlug}' not found or unavailable.`);
   }
   if (isLaunchOfferPlan) {
     const activeSub = await getActiveSubscriptionState(params.userId);
-    if (activeSub.hasSubscription && activeSub.planSlug === "deepseek-launch-1") {
-      throw new ApiError("invalid_request", "Your ₹1 DeepSeek V4.1 Flash Launch Pass is already active for this month.");
+    if (activeSub.hasSubscription && activeSub.planSlug === requestedSlug) {
+      throw new ApiError(
+        "invalid_request",
+        requestedSlug === "unlimited-5day-100"
+          ? "Your ₹100 5-Day All-Models Unlimited Pass is already active."
+          : "Your ₹1 DeepSeek V4.1 Flash Launch Pass is already active for this month.",
+      );
     }
   }
   if (plan.isCustom) {

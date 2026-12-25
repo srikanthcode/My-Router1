@@ -2,10 +2,11 @@
 
 import { useEffect, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
-import { ArrowRight, CheckCircle2, X } from "lucide-react";
+import { ArrowRight, CheckCircle2, Layers, X } from "lucide-react";
+import { DEFAULT_MODELS } from "@/lib/server-api";
 
-const DISMISS_STORAGE_KEY = "prorouter_launch_offer_v1_dismissed";
-const ALLOWED_PREFIXES = ["/", "/models", "/pricing", "/chat", "/providers", "/free-ai-models", "/compare"];
+const DISMISS_STORAGE_KEY = "prorouter_launch_offer_v2_dismissed";
+const ALLOWED_PREFIXES = ["/", "/models", "/pricing", "/chat", "/providers", "/free-ai-models", "/compare", "/ai-api-india"];
 
 function isEligiblePublicRoute(pathname: string): boolean {
   if (!pathname) return false;
@@ -18,6 +19,7 @@ export function LaunchOfferModal() {
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [isSignedIn, setIsSignedIn] = useState(false);
+  const [modelCount, setModelCount] = useState<number>(DEFAULT_MODELS.length);
 
   useEffect(() => {
     if (!isEligiblePublicRoute(pathname)) return;
@@ -30,10 +32,19 @@ export function LaunchOfferModal() {
     let cancelled = false;
     const timer = window.setTimeout(async () => {
       try {
-        const res = await fetch("/api/auth/me", { credentials: "include", cache: "no-store" });
+        const [meRes, modelsRes] = await Promise.all([
+          fetch("/api/auth/me", { credentials: "include", cache: "no-store" }),
+          fetch("/api/models?limit=1", { cache: "no-store" }).catch(() => null),
+        ]);
         if (cancelled) return;
-        if (res.ok) {
-          const data = (await res.json().catch(() => null)) as {
+        if (modelsRes && modelsRes.ok) {
+          const mData = (await modelsRes.json().catch(() => null)) as { total?: number; items?: unknown[] } | null;
+          if (typeof mData?.total === "number" && mData.total > 0) {
+            setModelCount(mData.total);
+          }
+        }
+        if (meRes.ok) {
+          const data = (await meRes.json().catch(() => null)) as {
             user?: { id?: string } | null;
             plan?: { slug?: string } | null;
           } | null;
@@ -79,9 +90,9 @@ export function LaunchOfferModal() {
     }
   }
 
-  function claimOffer() {
+  function claimOffer(planSlug: "unlimited-5day-100" | "deepseek-launch-1") {
     dismiss();
-    const target = "/dashboard/subscriptions?plan=deepseek-launch-1";
+    const target = `/dashboard/subscriptions?plan=${planSlug}`;
     if (isSignedIn) {
       router.push(target);
     } else {
@@ -104,12 +115,12 @@ export function LaunchOfferModal() {
         aria-hidden="true"
       />
 
-      <div className="fade-up relative w-full max-w-md overflow-hidden rounded-xl border border-line2 bg-panel shadow-2xl">
+      <div className="fade-up relative w-full max-w-lg overflow-hidden rounded-xl border border-line2 bg-panel shadow-2xl">
         <div className="flex items-center justify-between border-b border-line bg-panel2/60 px-5 py-3.5">
           <div className="flex items-center gap-2">
             <span className="inline-block size-2 rounded-full bg-accent" aria-hidden="true" />
             <span className="font-mono text-[11px] font-semibold uppercase tracking-wider text-accent">
-              ProRouter Launch Offer
+              ProRouter Launch Offer · {modelCount}+ Models
             </span>
           </div>
           <button
@@ -124,60 +135,78 @@ export function LaunchOfferModal() {
 
         <div className="p-5 sm:p-6">
           <h2 id="launch-offer-title" className="text-lg font-semibold tracking-tight text-fg">
-            Unlimited deepseek-v4.1-flash-1214-free for ₹1 this month
+            Unlimited AI API Access Across {modelCount}+ Models
           </h2>
-          <p className="mt-2 text-[13px] leading-relaxed text-mut">
-            Pay <span className="font-semibold text-fg">₹1</span> once via Razorpay to unlock full monthly access to{" "}
-            <span className="font-mono font-medium text-fg">deepseek-v4.1-flash-1214-free</span> for 30 days under standard fair-use guardrails.
+          <p className="mt-1.5 text-[13px] leading-relaxed text-mut">
+            Start with <span className="font-semibold text-fg">DeepSeek V4.1, Claude 5.5, GPT-6.2, Gemini 4, Kimi K3.1, GLM 5.4, Qwen4, Nemotron, Llama</span> and more via one OpenAI-compatible endpoint.
           </p>
 
-          <div className="mt-4 divide-y divide-line rounded-lg border border-line bg-ink2/60 text-xs">
-            <div className="flex items-center justify-between px-3.5 py-2.5">
-              <span className="text-mut">Model</span>
-              <span className="font-mono font-medium text-fg">deepseek-v4.1-flash-1214-free</span>
+          {/* Option 1: ₹100 for 5 Days All-Models Unlimited */}
+          <div className="mt-4 rounded-lg border border-accent/45 bg-ink2/70 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="inline-flex items-center gap-2">
+                <Layers className="size-4 text-accent" aria-hidden="true" />
+                <span className="text-[13.5px] font-semibold text-fg">
+                  All {modelCount}+ Models · 5-Day Unlimited Pass
+                </span>
+              </div>
+              <span className="rounded border border-accent/35 bg-accent/15 px-2 py-0.5 font-mono text-xs font-semibold tabular-nums text-accent">
+                ₹100 · 5 Days
+              </span>
             </div>
-            <div className="flex items-center justify-between px-3.5 py-2.5">
-              <span className="text-mut">Capabilities</span>
-              <span className="text-fg">1M context · Tools · Reasoning · Stream</span>
-            </div>
-            <div className="flex items-center justify-between px-3.5 py-2.5">
-              <span className="text-mut">Access window</span>
-              <span className="font-medium text-fg">30 days (this month)</span>
-            </div>
-            <div className="flex items-center justify-between px-3.5 py-2.5">
-              <span className="text-mut">Launch price</span>
-              <span className="font-mono font-semibold tabular-nums text-accent">₹1 one-time</span>
+            <p className="mt-1.5 text-[12px] leading-relaxed text-mut">
+              Send unlimited requests &amp; responses across every active model in the ProRouter catalog for 5 full days under standard fair-use concurrency (60 RPM · 8 concurrent streams).
+            </p>
+            <button
+              type="button"
+              onClick={() => claimOffer("unlimited-5day-100")}
+              className="mt-3 inline-flex h-9 w-full cursor-pointer items-center justify-center gap-2 rounded-md bg-accent px-4 text-[12.5px] font-semibold text-accent-ink transition-colors hover:bg-accent2"
+            >
+              <span>{isSignedIn ? `Pay ₹100 & Unlock All ${modelCount}+ Models (5 Days)` : `Sign Up & Pay ₹100 for All ${modelCount}+ Models`}</span>
+              <ArrowRight className="size-3.5" aria-hidden="true" />
+            </button>
+          </div>
+
+          {/* Option 2: ₹1 for 30 Days DeepSeek V4.1 */}
+          <div className="mt-3 rounded-lg border border-line bg-ink2/40 p-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div className="font-mono text-[12.5px] font-semibold text-fg">
+                  deepseek-v4.1-flash-1214-free (1M Context)
+                </div>
+                <div className="mt-0.5 text-[11.5px] text-mut">
+                  30-day unlimited monthly pass for DeepSeek V4.1 Flash 1214
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => claimOffer("deepseek-launch-1")}
+                className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md border border-accent/40 bg-panel px-3 font-mono text-[11.5px] font-semibold text-accent transition-colors hover:bg-accent hover:text-accent-ink"
+              >
+                <span>Pay ₹1 · 30d</span>
+                <ArrowRight className="size-3" aria-hidden="true" />
+              </button>
             </div>
           </div>
 
           <ul className="mt-4 space-y-1.5 text-[12px] text-mut">
             <li className="flex items-center gap-2">
               <CheckCircle2 className="size-3.5 shrink-0 text-good" aria-hidden="true" />
-              <span>OpenAI-compatible API, Playground chat, and coding agents</span>
+              <span>Instant Razorpay UPI, RuPay, cards &amp; NetBanking activation</span>
             </li>
             <li className="flex items-center gap-2">
               <CheckCircle2 className="size-3.5 shrink-0 text-good" aria-hidden="true" />
-              <span>Up to 60 RPM and 8 concurrent streams · Manual renewal</span>
+              <span>OpenAI SDK, Anthropic messages, Playground &amp; coding agents</span>
             </li>
           </ul>
 
-          <div className="mt-5 flex flex-col gap-2">
-            <button
-              type="button"
-              onClick={claimOffer}
-              className="inline-flex h-10 w-full cursor-pointer items-center justify-center gap-2 rounded-md bg-accent px-4 text-[13px] font-semibold text-accent-ink transition-colors hover:bg-accent2"
-            >
-              <span>{isSignedIn ? "Pay ₹1 & Activate Offer" : "Create Free Account & Pay ₹1"}</span>
-              <ArrowRight className="size-3.5" aria-hidden="true" />
-            </button>
-            <button
-              type="button"
-              onClick={dismiss}
-              className="inline-flex h-9 w-full cursor-pointer items-center justify-center rounded-md border border-line bg-panel2 px-4 text-[12.5px] font-medium text-mut transition-colors hover:text-fg"
-            >
-              Continue with Free Tier (1M tokens/day)
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={dismiss}
+            className="mt-4 inline-flex h-9 w-full cursor-pointer items-center justify-center rounded-md border border-line bg-panel2 px-4 text-[12.5px] font-medium text-mut transition-colors hover:text-fg"
+          >
+            Continue with Free Tier (1M tokens/day)
+          </button>
         </div>
       </div>
     </div>

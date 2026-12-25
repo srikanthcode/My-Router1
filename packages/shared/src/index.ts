@@ -7,3 +7,4 @@ export * from "./crypto.js";
 export * from "./persona.js";
 export * from "./pricing-engine.js";
 export * from "./plans.js";
+export * from "./sybil-models.js";

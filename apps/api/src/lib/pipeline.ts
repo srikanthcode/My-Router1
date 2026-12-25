@@ -1,5 +1,5 @@
 import { and, desc, eq, inArray, or, sql } from "drizzle-orm";
-import { decryptSecret, env, ApiError, usdToPaise, type ChatMessage, type Usage, type UsageSource } from "@pro/shared";
+import { decryptSecret, env, ApiError, usdToPaise, SYBIL_EXISTING_MODEL_LINKS, SYBIL_RAW_MODELS, toSybilSlug, type ChatMessage, type Usage, type UsageSource } from "@pro/shared";
 import { createAdapter, ProviderError, type AdapterChatParams, type ProviderAdapter, type StreamEvent } from "@pro/providers";
 import { routeRequest, selectAutoModel, type RouteCandidate, type RouteDecision, ModelProfileRegistry, IntelligentModelRouter, ProviderHealthMonitor, ModelBehaviorEngine, resolveProfilePricingInr } from "@pro/routing";
 import { getDb, modelProviders, models, providerCredentials, providers, providerHealth, modelPricing, modelCapabilities, modelLimits, pricingTiers } from "@pro/database";
@@ -171,6 +171,14 @@ export const MODEL_ALIASES: Record<string, string> = {
   "openai/gpt-oss-120b": "gpt-oss-120b",
 };
 
+for (const [upstreamId] of SYBIL_RAW_MODELS) {
+  const mappedSlug = SYBIL_EXISTING_MODEL_LINKS[upstreamId] ?? toSybilSlug(upstreamId);
+  const fullLower = upstreamId.toLowerCase();
+  if (!MODEL_ALIASES[fullLower]) MODEL_ALIASES[fullLower] = mappedSlug;
+  const slugLower = toSybilSlug(upstreamId);
+  if (!MODEL_ALIASES[slugLower]) MODEL_ALIASES[slugLower] = mappedSlug;
+}
+
 /** Resolve user-supplied model id: "slug", "prorouter/slug", "provider/slug" or "prorouter/auto". */
 export async function resolveModelInput(input: string): Promise<{ auto: boolean; slug: string; forcedProvider?: string }> {
   let raw = input.trim();
@@ -196,6 +204,7 @@ export async function resolveModelInput(input: string): Promise<{ auto: boolean;
       "nabh",
       "groq",
       "sandbase",
+      "sybil",
       "packet",
       "tokenrouter",
       "100milionseek",
@@ -585,6 +594,7 @@ const REQUIRES_API_KEY = new Set([
   "tokenrouter",
   "packet",
   "sandbase",
+  "sybil",
 ]);
 
 const credentialCursor = new Map<string, number>();
@@ -681,6 +691,9 @@ export async function getCandidateKeyPool(candidate: RouteCandidate): Promise<st
     if (raw) envPool = raw.split(/[\s,;\n]+/).map((k) => k.trim()).filter(Boolean);
   } else if (candidate.providerSlug === "sandbase") {
     const raw = process.env.PROVIDER_SANDBASE_API_KEY?.trim();
+    if (raw) envPool = raw.split(/[\s,;\n]+/).map((k) => k.trim()).filter(Boolean);
+  } else if (candidate.providerSlug === "sybil") {
+    const raw = process.env.PROVIDER_SYBIL_API_KEY?.trim();
     if (raw) envPool = raw.split(/[\s,;\n]+/).map((k) => k.trim()).filter(Boolean);
   } else if (ENV_KEY_MAP[candidate.providerSlug]) {
     envPool = [ENV_KEY_MAP[candidate.providerSlug]!];
@@ -785,6 +798,12 @@ export async function getAdapter(candidate: RouteCandidate, apiKeyOverride?: str
         .map((k) => k.trim())
         .filter(Boolean);
       apiKey = pool[0] || apiKey;
+    } else if (candidate.providerSlug === "sybil") {
+      const pool = (process.env.PROVIDER_SYBIL_API_KEY || "")
+        .split(/[\s,;\n]+/)
+        .map((k) => k.trim())
+        .filter(Boolean);
+      apiKey = pool[0] || apiKey;
     } else if (!apiKey) {
       apiKey = ENV_KEY_MAP[candidate.providerSlug];
     }
@@ -811,6 +830,8 @@ export async function getAdapter(candidate: RouteCandidate, apiKeyOverride?: str
     endpointUrl = process.env.PROVIDER_PACKET_BASE_URL;
   } else if (candidate.providerSlug === "sandbase" && process.env.PROVIDER_SANDBASE_BASE_URL) {
     endpointUrl = process.env.PROVIDER_SANDBASE_BASE_URL;
+  } else if (candidate.providerSlug === "sybil" && process.env.PROVIDER_SYBIL_BASE_URL) {
+    endpointUrl = process.env.PROVIDER_SYBIL_BASE_URL;
   } else if (candidate.providerSlug === "aihorde" && process.env.PROVIDER_AIHORDE_BASE_URL) {
     endpointUrl = process.env.PROVIDER_AIHORDE_BASE_URL;
   } else if (candidate.providerSlug === "openai") {

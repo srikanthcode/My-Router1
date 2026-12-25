@@ -1,3 +1,4 @@
+import { SYBIL_RAW_MODELS, toSybilSlug } from "@pro/shared";
 import { VERIFIED_BACKEND_MODELS } from "./backend-registry.js";
 import type { BackendModel } from "./types.js";
 
@@ -1153,6 +1154,59 @@ export const CURATED_MODELS: CuratedModelEntry[] = [
     },
   },
 ];
+
+function appendVerifiedSybilCuratedModels(): void {
+  const existingIds = new Set<string>();
+  for (const m of CURATED_MODELS) {
+    existingIds.add(m.slug.toLowerCase());
+    for (const a of m.aliases) existingIds.add(a.toLowerCase());
+  }
+
+  for (const [upstreamId, displayName, family, ctx, tags] of SYBIL_RAW_MODELS) {
+    const slug = toSybilSlug(upstreamId);
+    const backendId = `sybil/${upstreamId}`;
+    if (!VERIFIED_BACKEND_MODELS[backendId] || existingIds.has(slug)) continue;
+    existingIds.add(slug);
+
+    const aliases: string[] = [];
+    for (const cand of [upstreamId, backendId]) {
+      const norm = cand.toLowerCase();
+      if (!existingIds.has(norm)) {
+        existingIds.add(norm);
+        aliases.push(cand);
+      }
+    }
+
+    CURATED_MODELS.push({
+      slug,
+      name: displayName,
+      displayName,
+      family,
+      category: tags.includes("v") ? "vision" : tags.includes("c") ? "coding" : tags.includes("r") ? "reasoning" : "fast",
+      categoryLabel: tags.includes("v") ? "Vision & Multimodal" : tags.includes("c") ? "Coding & Agentic" : "General & Reasoning",
+      description: `${displayName} (${family}) with ${Math.round(ctx / 1000)}K context window.`,
+      contextWindow: ctx,
+      maxOutputTokens: Math.min(32768, Math.max(4096, Math.floor(ctx / 4))),
+      backendTarget: backendId,
+      fallbackChain: [backendId],
+      isFree: false,
+      freeDailyTokens: 0,
+      aliases,
+      recommendedForAgents: tags.includes("t"),
+      supportsNativeTools: tags.includes("t"),
+      supportsStreamingTools: tags.includes("t"),
+      supportsVision: tags.includes("v"),
+      supportsReasoning: tags.includes("r"),
+      pricing: {
+        inr: { prompt: 900, completion: 2700 },
+        usd: { prompt: 0.1, completion: 0.3 },
+        freeDailyTokens: 0,
+      },
+    });
+  }
+}
+
+appendVerifiedSybilCuratedModels();
 
 function assertRegistryIntegrity(): void {
   const seen = new Set<string>();

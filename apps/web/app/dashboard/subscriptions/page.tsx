@@ -735,6 +735,62 @@ function SubscriptionsContent() {
         </Card>
       )}
 
+      {(!sub?.hasSubscription || sub?.planSlug === "free" || requestedPlan === "unlimited-5day-100") && sub?.planSlug !== "unlimited-5day-100" && (
+        <Card className="flex flex-wrap items-center justify-between gap-4 border-accent/45 bg-panel p-4 text-xs shadow-sm">
+          <div className="space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <Badge tone="accent">All-Access Pass</Badge>
+              <span className="text-sm font-semibold text-fg">
+                All ProRouter AI Models — ₹100 for 5 Days Unlimited
+              </span>
+            </div>
+            <p className="max-w-2xl text-mut">
+              Unlock unlimited requests &amp; responses across every active model in the ProRouter catalog (DeepSeek V4.1, Claude 5.5, GPT-6.2, Gemini 4, Kimi K3.1, Qwen, GLM, Nemotron, Llama &amp; more) for 5 full days via Razorpay under standard fair-use guardrails (60 RPM, 8 concurrent streams).
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {currency === "USD" ? (
+              <Button size="sm" onClick={() => setCurrency("INR")}>
+                Switch to INR to Claim ₹100 Pass
+              </Button>
+            ) : (
+              <Button
+                size="sm"
+                loading={busyPlanSlug === "unlimited-5day-100"}
+                disabled={Boolean(busyPlanSlug) || blockingSubPayment}
+                onClick={() =>
+                  void checkoutPlan({
+                    id: "unlimited-5day-100",
+                    slug: "unlimited-5day-100",
+                    name: "5-Day All-Models Unlimited Pass",
+                    tagline: "5-day unlimited access across all active ProRouter models for ₹100.",
+                    pricePaise: 10000,
+                    currency: "INR",
+                    priceFormatted: "₹100",
+                    period: "5 days",
+                    durationDays: 5,
+                    billingMode: "legacy_pass",
+                    features: [
+                      "5-day unlimited requests & responses across all models",
+                      "60 RPM · 8 concurrent streams · Manual renewal",
+                    ],
+                    freeRpm: 60,
+                    freeRph: 2000,
+                    freeRpd: 25000,
+                    concurrency: 8,
+                    queuePriority: 1,
+                    sortOrder: 997,
+                    eligibleModels: ["*"],
+                  })
+                }
+              >
+                Pay ₹100 & Unlock All Models (5 Days)
+              </Button>
+            )}
+          </div>
+        </Card>
+      )}
+
       {(!sub?.hasSubscription || sub?.planSlug === "free" || requestedPlan === "deepseek-launch-1") && sub?.planSlug !== "deepseek-launch-1" && (
         <Card className="flex flex-wrap items-center justify-between gap-4 border-accent/40 bg-panel p-4 text-xs shadow-sm">
           <div className="space-y-1">

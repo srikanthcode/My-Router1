@@ -790,8 +790,13 @@ export const DEFAULT_PROVIDERS: ProviderSummary[] = [
 ];
 
 import { MODEL_PROFILES_500 } from "./model-profiles-data";
+import { SYBIL_FRONTEND_MODELS } from "./sybil-catalog";
 
-export const DEFAULT_MODELS: ModelSummary[] = MODEL_PROFILES_500;
+const existingDefaultSlugs = new Set(MODEL_PROFILES_500.map((m) => m.slug.toLowerCase()));
+export const DEFAULT_MODELS: ModelSummary[] = [
+  ...MODEL_PROFILES_500,
+  ...SYBIL_FRONTEND_MODELS.filter((m) => !existingDefaultSlugs.has(m.slug.toLowerCase())),
+];
 
 export function getFilteredDefaultModels(filters: {
   q?: string;

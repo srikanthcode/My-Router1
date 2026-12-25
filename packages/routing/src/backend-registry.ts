@@ -1,5 +1,6 @@
 import type { BackendModel, CapabilityProfile } from "./types.js";
 import { getUsdToInrRate } from "@pro/shared";
+import { buildSybilBackendModels } from "./sybil-models.js";
 
 const BASE_BACKEND_FX_RATE = 80;
 
@@ -1827,6 +1828,7 @@ export const VERIFIED_BACKEND_MODELS: Record<string, BackendModel> = {
     supportsStreamingTools: true,
     supportsReasoning: true,
   },
+  ...buildSybilBackendModels(makeCaps),
 };
 
 export class BackendModelRegistry {

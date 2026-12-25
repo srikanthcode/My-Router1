@@ -37,6 +37,7 @@ import {
   TEXT_COMBO_10_ANNUAL_PRICE_PAISE,
   TEXT_COMBO_10_PRICE_PAISE,
   VERIFIED_CATALOG_MODELS,
+  buildSybilDatabaseSpecs,
   canonicalizeEmail,
   DEFAULT_USD_TO_INR_MARKET_RATE,
   encryptSecret,
@@ -497,6 +498,40 @@ export async function seedDatabase(closeAtEnd = false): Promise<void> {
           "Manual renewal — no automatic charge",
         ],
       },
+      // All-models 5-day ₹100 launch pass
+      {
+        slug: "unlimited-5day-100",
+        name: "5-Day All-Models Unlimited Pass",
+        tagline: "ProRouter Launch Offer — ₹100 for 5 days of unlimited access across all ProRouter models.",
+        pricePaise: 10_000,
+        period: "5 days",
+        durationDays: 5,
+        monthlyAllowancePaise: 0,
+        monthlyTokenLimit: null,
+        billingMode: "legacy_pass",
+        freeRpm: 60,
+        freeRph: 2000,
+        freeRpd: 25000,
+        concurrency: 8,
+        queuePriority: 1,
+        sortOrder: 997,
+        active: false,
+        eligibleModels: ["*"],
+        fairUsePolicy: {
+          rpmLimit: 60,
+          concurrencyLimit: 8,
+          dailySoftTokenCap: 50_000_000,
+          maxContextTokens: 1_048_576,
+          maxOutputTokens: 65_536,
+          policySummary: "ProRouter All-Access Launch Offer: ₹100 for 5-day unlimited requests & responses across all ProRouter models under fair-use safeguards (60 RPM, 8 concurrent streams).",
+        },
+        features: [
+          "₹100 one-time pass for 5 full days",
+          "Unlimited requests & responses across all active ProRouter models",
+          "Includes DeepSeek V4.1, Claude 5.5, GPT-6.2, Gemini 4, Kimi K3.1, Qwen & more",
+          "Up to 60 RPM & 8 concurrent streams · Manual renewal",
+        ],
+      },
       // Legacy pass preserved inactive for new signups without revoking existing subscribers
       {
         slug: "pro-unlimited",
@@ -670,6 +705,16 @@ export async function seedDatabase(closeAtEnd = false): Promise<void> {
       description: "Verified DeepSeek V4.1 Flash & 1214 fallback gateway (deepseek/deepseek-v4.1-flash:free & deepseek/deepseek-v4.1-flash-1214:free).",
     },
     {
+      slug: "sybil",
+      name: "Sybil AI Hub",
+      endpointUrl: process.env.PROVIDER_SYBIL_BASE_URL || "https://api.hub.sybil.com/v1",
+      adapterType: "openai",
+      priority: isVitest ? 68 : 15,
+      region: "global",
+      capabilities: ["chat", "tool_calls", "vision", "reasoning", "structured"],
+      description: "Sybil AI Hub OpenAI-compatible multi-model inference gateway.",
+    },
+    {
       slug: "100milionseek",
       name: "100MilionSeek",
       endpointUrl: process.env.PROVIDER_100MILIONSEEK_BASE_URL || "https://100milionseek.top/v1",
@@ -783,8 +828,8 @@ export async function seedDatabase(closeAtEnd = false): Promise<void> {
   }
 
   const activeSlugs = process.env.VITEST
-    ? ["tokenrouter", "packet", "sandbase", "100milionseek", "ovh-kepler", "cantrustai", "blockrun", "aihorde", "prorouter-gateway", "freemodels", "requesty", "groq", "openrouter", "nabh", "openai"]
-    : ["tokenrouter", "packet", "sandbase", "100milionseek", "ovh-kepler", "cantrustai", "blockrun", "aihorde"];
+    ? ["tokenrouter", "packet", "sandbase", "sybil", "100milionseek", "ovh-kepler", "cantrustai", "blockrun", "aihorde", "prorouter-gateway", "freemodels", "requesty", "groq", "openrouter", "nabh", "openai"]
+    : ["tokenrouter", "packet", "sandbase", "sybil", "100milionseek", "ovh-kepler", "cantrustai", "blockrun", "aihorde"];
 
   for (const slug of activeSlugs) {
     await db
@@ -830,6 +875,7 @@ export async function seedDatabase(closeAtEnd = false): Promise<void> {
     tokenrouter: splitKeys(process.env.PROVIDER_TOKENROUTER_API_KEY),
     packet: splitKeys(process.env.PROVIDER_PACKET_API_KEY),
     sandbase: splitKeys(process.env.PROVIDER_SANDBASE_API_KEY),
+    sybil: splitKeys(process.env.PROVIDER_SYBIL_API_KEY),
     "100milionseek": splitKeys(process.env.PROVIDER_100MILIONSEEK_API_KEY),
     cantrustai: splitKeys(process.env.PROVIDER_CANTRUST_API_KEY),
     "ovh-kepler": splitKeys(process.env.PROVIDER_OVH_API_KEY),
@@ -1645,6 +1691,7 @@ export async function seedDatabase(closeAtEnd = false): Promise<void> {
           { provider: "100milionseek", providerModelId: "deepseek-v4.1-flash-free", priority: 4 },
           { provider: "cantrustai", providerModelId: "deepseek/deepseek-v4.1-flash", priority: 5 },
           { provider: "ovh-kepler", providerModelId: "DeepSeek-V4.1-Flash-1017", priority: 6 },
+          { provider: "sybil", providerModelId: "deepseek-ai/DeepSeek-V4.1-Flash-1214", priority: 15 },
         ],
       },
       {
@@ -1672,6 +1719,7 @@ export async function seedDatabase(closeAtEnd = false): Promise<void> {
           { provider: "cantrustai", providerModelId: "deepseek/deepseek-v4.1-flash", priority: 5 },
           { provider: "ovh-kepler", providerModelId: "DeepSeek-V4.1-Flash-1017", priority: 6 },
           { provider: "prorouter-gateway", providerModelId: "deepseek-ai/DeepSeek-V4.1-Flash-1017", priority: 10 },
+          { provider: "sybil", providerModelId: "deepseek-ai/DeepSeek-V4.1-Flash-1017", priority: 15 },
         ],
       },
       {
@@ -1694,6 +1742,7 @@ export async function seedDatabase(closeAtEnd = false): Promise<void> {
         links: [
           { provider: "ovh-kepler", providerModelId: "Qwen3.8-27B", priority: 5 },
           { provider: "groq", providerModelId: "qwen/qwen3.8-27b", priority: 10 },
+          { provider: "sybil", providerModelId: "Qwen/Qwen3.8-27B-FP8", priority: 15 },
         ],
       },
       {
@@ -2175,6 +2224,7 @@ export async function seedDatabase(closeAtEnd = false): Promise<void> {
         popularity: 91,
         links: [{ provider: "sandbase", providerModelId: "google/gemini-4-carbon", priority: 1 }],
       },
+      ...buildSybilDatabaseSpecs(),
     ];
 
   for (const spec of verifiedModelSpecs) {
@@ -2290,28 +2340,7 @@ export async function seedDatabase(closeAtEnd = false): Promise<void> {
   await db
     .update(models)
     .set({ status: "disabled" })
-    .where(
-      notInArray(models.slug, [
-        ...VERIFIED_CATALOG_MODELS,
-        "deepseek-v4.1-flash-1214-free",
-        "qwen2.5-1.5b-instruct",
-        "kimi-k3.1-pro",
-        "kimi-k3",
-        "glm-5.4",
-        "glm-5.3",
-        "qwen4-max",
-        "qwen4-35b-a3b",
-        "qwen3.7-plus",
-        "qwen3.7-flash",
-        "minimax-m4",
-        "minimax-m3.1-flash",
-        "step-5",
-        "gpt-6.2-sol",
-        "claude-sonnet-5.5",
-        "claude-opus-5.5",
-        "gemini-4-carbon",
-      ]),
-    );
+    .where(notInArray(models.slug, [...VERIFIED_CATALOG_MODELS, ...verifiedModelSpecs.map((s) => s.slug)]));
 
   // Remove deceptive catch-all aliases that mapped frontier names to DeepSeek.
   await db.delete(modelAliases);

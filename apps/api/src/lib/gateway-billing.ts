@@ -120,7 +120,7 @@ export async function reserveGatewayBilling(params: {
 
   const configuredFreeModelSlug = await resolveConfiguredFreeModelSlug(slug);
   const coveredByProUnlimited =
-    subState.isProUnlimited && isModelCoveredByProUnlimited(slug, subState.eligibleModels);
+    subState.isProUnlimited && isModelCoveredByProUnlimited(slug, subState.eligibleModels, subState.planSlug);
   const coveredByMeteredPlan =
     !coveredByProUnlimited &&
     subState.hasMeteredAllowance &&

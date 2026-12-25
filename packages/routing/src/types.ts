@@ -117,6 +117,7 @@ export interface BackendModel {
   | "tokenrouter"
   | "packet"
   | "sandbase"
+  | "sybil"
   | "100milionseek"
   | "cantrustai"
   | "ovh-kepler"

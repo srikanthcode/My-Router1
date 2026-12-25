@@ -4,24 +4,19 @@ import { useState, useMemo } from "react";
 import Link from "next/link";
 import {
   ArrowRight,
-  Brain,
   Check,
-  Code2,
   Copy,
-  Eye,
   GitCompare,
-  Play,
   Search,
   SlidersHorizontal,
   Terminal,
   X,
-  Zap,
 } from "lucide-react";
 import type { ModelSummary, ProviderSummary } from "@/lib/server-api";
 import { compactNumber } from "@/lib/server-api";
 import { DEFAULT_USD_TO_INR_RATE } from "@/lib/pricing-engine";
 import { cx } from "@/lib/api";
-import { Badge, Button, Modal } from "@/components/ui";
+import { Button, Modal } from "@/components/ui";
 
 interface ModelsTableProps {
   initialModels: ModelSummary[];
@@ -34,18 +29,87 @@ interface ModelsTableProps {
 }
 
 const CATEGORY_TABS = [
-  { key: "", label: "All Curated Models" },
+  { key: "", label: "All Models" },
   { key: "coding", label: "Coding & Agentic" },
-  { key: "text", label: "Text & General Chat" },
-  { key: "reasoning", label: "Deep Reasoning & Math" },
-  { key: "fast", label: "Fast & Low-Latency" },
-  { key: "vision", label: "Vision & Multimodal" },
-  { key: "long_context", label: "Long-Context & Multilingual" },
+  { key: "text", label: "Text & Chat" },
+  { key: "reasoning", label: "Reasoning" },
+  { key: "fast", label: "Fast" },
+  { key: "vision", label: "Vision" },
+  { key: "long_context", label: "Long Context" },
 ];
+
+interface DeveloperBrand {
+  label: string;
+  short: string;
+  badgeClass: string;
+}
+
+function getDeveloperBrand(m: ModelSummary): DeveloperBrand {
+  const hay = `${m.slug} ${m.canonicalModelId || ""} ${m.name}`.toLowerCase();
+  if (hay.includes("deepseek")) {
+    return { label: "DeepSeek", short: "DS", badgeClass: "border-sky-500/35 bg-sky-500/12 text-sky-500" };
+  }
+  if (hay.includes("claude") || hay.includes("anthropic")) {
+    return { label: "Anthropic", short: "AN", badgeClass: "border-amber-500/35 bg-amber-500/12 text-amber-500" };
+  }
+  if (hay.includes("gpt-") || hay.includes("openai")) {
+    return { label: "OpenAI", short: "OA", badgeClass: "border-emerald-500/35 bg-emerald-500/12 text-emerald-500" };
+  }
+  if (hay.includes("gemini") || hay.includes("gemma") || hay.includes("google")) {
+    return { label: "Google", short: "GG", badgeClass: "border-blue-500/35 bg-blue-500/12 text-blue-500" };
+  }
+  if (hay.includes("qwen") || hay.includes("qwq") || hay.includes("alibaba")) {
+    return { label: "Qwen", short: "QW", badgeClass: "border-indigo-500/35 bg-indigo-500/12 text-indigo-500" };
+  }
+  if (hay.includes("glm") || hay.includes("zai") || hay.includes("z-ai")) {
+    return { label: "Z.ai", short: "Z", badgeClass: "border-cyan-500/35 bg-cyan-500/12 text-cyan-500" };
+  }
+  if (hay.includes("kimi") || hay.includes("moonshot")) {
+    return { label: "Moonshot", short: "KM", badgeClass: "border-violet-500/35 bg-violet-500/12 text-violet-500" };
+  }
+  if (hay.includes("minimax")) {
+    return { label: "MiniMax", short: "MM", badgeClass: "border-rose-500/35 bg-rose-500/12 text-rose-500" };
+  }
+  if (hay.includes("nemotron") || hay.includes("nvidia")) {
+    return { label: "NVIDIA", short: "NV", badgeClass: "border-lime-500/35 bg-lime-500/12 text-lime-500" };
+  }
+  if (hay.includes("llama") || hay.includes("muse") || hay.includes("meta")) {
+    return { label: "Meta", short: "MT", badgeClass: "border-sky-500/35 bg-sky-500/12 text-sky-500" };
+  }
+  if (hay.includes("mistral") || hay.includes("devstral") || hay.includes("leanstral") || hay.includes("dolphin")) {
+    return { label: "Mistral", short: "MS", badgeClass: "border-orange-500/35 bg-orange-500/12 text-orange-500" };
+  }
+  if (hay.includes("mimo") || hay.includes("xiaomi")) {
+    return { label: "MiMo", short: "MI", badgeClass: "border-fuchsia-500/35 bg-fuchsia-500/12 text-fuchsia-500" };
+  }
+  if (hay.includes("step")) {
+    return { label: "StepFun", short: "SF", badgeClass: "border-teal-500/35 bg-teal-500/12 text-teal-500" };
+  }
+  if (hay.includes("granite") || hay.includes("ibm")) {
+    return { label: "IBM", short: "IB", badgeClass: "border-blue-500/35 bg-blue-500/12 text-blue-500" };
+  }
+  if (hay.includes("phi-") || hay.includes("microsoft")) {
+    return { label: "Microsoft", short: "MC", badgeClass: "border-cyan-500/35 bg-cyan-500/12 text-cyan-500" };
+  }
+  if (hay.includes("cohere") || hay.includes("north-mini")) {
+    return { label: "Cohere", short: "CH", badgeClass: "border-emerald-500/35 bg-emerald-500/12 text-emerald-500" };
+  }
+  return { label: "ProRouter", short: "PR", badgeClass: "border-accent/35 bg-accent/12 text-accent" };
+}
+
+function getCapabilityTags(m: ModelSummary): string[] {
+  const tags: string[] = [];
+  if (m.capabilities?.reasoning) tags.push("Reasoning");
+  if (m.category === "coding" || m.slug.includes("code") || m.slug.includes("coder")) tags.push("Coding");
+  if (m.capabilities?.toolCalls) tags.push("Tools");
+  if (m.capabilities?.vision) tags.push("Vision");
+  if (tags.length === 0 && m.capabilities?.streaming) tags.push("Streaming");
+  if (tags.length === 0) tags.push("General");
+  return tags;
+}
 
 export function ModelsTable({
   initialModels,
-  initialProviders = [],
   initialCurrency = "INR",
   initialCategory = "",
   initialQuery = "",
@@ -62,7 +126,7 @@ export function ModelsTable({
   const [searchQuery, setSearchQuery] = useState(initialQuery);
   const [selectedCategory, setSelectedCategory] = useState(initialCategory);
   const [tierFilter, setTierFilter] = useState<"all" | "promo_free" | "paid">("all");
-  const [selectedProvider, setSelectedProvider] = useState<string>("");
+  const [selectedDeveloper, setSelectedDeveloper] = useState<string>("");
   const [selectedCapability, setSelectedCapability] = useState<string>("");
   const [sortBy, setSortBy] = useState<"rank" | "score" | "lowest_input" | "lowest_output" | "highest_context" | "alphabetical">("rank");
   const [pageSize, setPageSize] = useState<number>(50);
@@ -80,93 +144,78 @@ export function ModelsTable({
     });
   };
 
-  // Compute unique providers for dropdown filter
-  const uniqueProviders = useMemo(() => {
-    const map = new Map<string, string>();
+  const uniqueDevelopers = useMemo(() => {
+    const set = new Set<string>();
     for (const m of initialModels) {
-      if (m.providerSlug && m.providerName) {
-        map.set(m.providerSlug, m.providerName);
-      }
+      set.add(getDeveloperBrand(m).label);
     }
-    return Array.from(map.entries()).sort((a, b) => a[1].localeCompare(b[1]));
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
   }, [initialModels]);
 
-  // Filter and sort models
   const filteredModels = useMemo(() => {
-    return initialModels.filter((m) => {
-      // 1. Text search
-      if (searchQuery.trim()) {
-        const q = searchQuery.toLowerCase().trim();
-        const matchesName = m.name.toLowerCase().includes(q);
-        const matchesSlug = m.slug.toLowerCase().includes(q);
-        const matchesDesc = m.description.toLowerCase().includes(q);
-        const matchesProvider = m.providerName?.toLowerCase().includes(q) || m.providerSlug?.toLowerCase().includes(q);
-        const matchesCanonical = m.canonicalModelId?.toLowerCase().includes(q);
-        if (!matchesName && !matchesSlug && !matchesDesc && !matchesProvider && !matchesCanonical) {
-          return false;
+    return initialModels
+      .filter((m) => {
+        const dev = getDeveloperBrand(m).label;
+        if (searchQuery.trim()) {
+          const q = searchQuery.toLowerCase().trim();
+          const matchesName = m.name.toLowerCase().includes(q);
+          const matchesSlug = m.slug.toLowerCase().includes(q);
+          const matchesDesc = m.description.toLowerCase().includes(q);
+          const matchesDev = dev.toLowerCase().includes(q);
+          const matchesCanonical = m.canonicalModelId?.toLowerCase().includes(q);
+          if (!matchesName && !matchesSlug && !matchesDesc && !matchesDev && !matchesCanonical) {
+            return false;
+          }
         }
-      }
+        if (selectedCategory && m.category !== selectedCategory) return false;
+        if (selectedDeveloper && dev !== selectedDeveloper) return false;
+        if (selectedCapability) {
+          if (selectedCapability === "reasoning" && !m.capabilities?.reasoning) return false;
+          if (selectedCapability === "vision" && !m.capabilities?.vision) return false;
+          if (selectedCapability === "toolCalls" && !m.capabilities?.toolCalls) return false;
+          if (selectedCapability === "streaming" && !m.capabilities?.streaming) return false;
+        }
+        const isDailyFree = freeSet.has(m.slug);
+        if (tierFilter === "promo_free" && !isDailyFree) return false;
+        if (tierFilter === "paid" && isDailyFree) return false;
+        return true;
+      })
+      .sort((a, b) => {
+        const isLaunchA = a.slug === "deepseek-v4.1-flash-1214-free";
+        const isLaunchB = b.slug === "deepseek-v4.1-flash-1214-free";
+        const isPromoA = freeSet.has(a.slug);
+        const isPromoB = freeSet.has(b.slug);
 
-      // 2. Category
-      if (selectedCategory && m.category !== selectedCategory) {
-        return false;
-      }
+        if (sortBy === "rank") {
+          if (isLaunchA && !isLaunchB) return -1;
+          if (!isLaunchA && isLaunchB) return 1;
+          if (isPromoA && !isPromoB) return -1;
+          if (!isPromoA && isPromoB) return 1;
+          return a.rank - b.rank;
+        }
+        if (sortBy === "score") {
+          return (b.benchmarks?.[0]?.score ?? b.rating ?? 0) - (a.benchmarks?.[0]?.score ?? a.rating ?? 0);
+        }
+        if (sortBy === "lowest_input") {
+          const inA = a.customerPricingUsd?.inputPerMillion ?? a.pricing.inputPerMillion / paisePerUsd;
+          const inB = b.customerPricingUsd?.inputPerMillion ?? b.pricing.inputPerMillion / paisePerUsd;
+          return inA - inB;
+        }
+        if (sortBy === "lowest_output") {
+          const outA = a.customerPricingUsd?.outputPerMillion ?? a.pricing.outputPerMillion / paisePerUsd;
+          const outB = b.customerPricingUsd?.outputPerMillion ?? b.pricing.outputPerMillion / paisePerUsd;
+          return outA - outB;
+        }
+        if (sortBy === "highest_context") {
+          return b.contextWindow - a.contextWindow;
+        }
+        if (sortBy === "alphabetical") {
+          return a.name.localeCompare(b.name);
+        }
+        return 0;
+      });
+  }, [initialModels, searchQuery, selectedCategory, selectedDeveloper, selectedCapability, tierFilter, sortBy, paisePerUsd, freeSet]);
 
-      // 3. Provider
-      if (selectedProvider && m.providerSlug !== selectedProvider && m.providerName?.toLowerCase() !== selectedProvider.toLowerCase()) {
-        return false;
-      }
-
-      // 4. Capability filter
-      if (selectedCapability) {
-        if (selectedCapability === "reasoning" && !m.capabilities?.reasoning) return false;
-        if (selectedCapability === "vision" && !m.capabilities?.vision) return false;
-        if (selectedCapability === "toolCalls" && !m.capabilities?.toolCalls) return false;
-        if (selectedCapability === "streaming" && !m.capabilities?.streaming) return false;
-      }
-
-      // 5. Tier filter
-      const isDailyFree = freeSet.has(m.slug);
-      if (tierFilter === "promo_free" && !isDailyFree) return false;
-      if (tierFilter === "paid" && isDailyFree) return false;
-
-      return true;
-    }).sort((a, b) => {
-      const isPromoA = freeSet.has(a.slug);
-      const isPromoB = freeSet.has(b.slug);
-
-      // Keep designated daily free models prioritized on default sort
-      if (sortBy === "rank") {
-        if (isPromoA && !isPromoB) return -1;
-        if (!isPromoA && isPromoB) return 1;
-        return a.rank - b.rank;
-      }
-      if (sortBy === "score") {
-        const scoreA = a.benchmarks?.[0]?.score ?? a.rating ?? 0;
-        const scoreB = b.benchmarks?.[0]?.score ?? b.rating ?? 0;
-        return scoreB - scoreA;
-      }
-      if (sortBy === "lowest_input") {
-        const inA = a.customerPricingUsd?.inputPerMillion ?? (a.pricing.inputPerMillion / paisePerUsd);
-        const inB = b.customerPricingUsd?.inputPerMillion ?? (b.pricing.inputPerMillion / paisePerUsd);
-        return inA - inB;
-      }
-      if (sortBy === "lowest_output") {
-        const outA = a.customerPricingUsd?.outputPerMillion ?? (a.pricing.outputPerMillion / paisePerUsd);
-        const outB = b.customerPricingUsd?.outputPerMillion ?? (b.pricing.outputPerMillion / paisePerUsd);
-        return outA - outB;
-      }
-      if (sortBy === "highest_context") {
-        return b.contextWindow - a.contextWindow;
-      }
-      if (sortBy === "alphabetical") {
-        return a.name.localeCompare(b.name);
-      }
-      return 0;
-    });
-  }, [initialModels, searchQuery, selectedCategory, selectedProvider, selectedCapability, tierFilter, sortBy, paisePerUsd, freeSet]);
-
-  // Pagination calculation
   const totalItems = filteredModels.length;
   const totalPages = Math.ceil(totalItems / pageSize) || 1;
   const paginatedModels = useMemo(() => {
@@ -174,16 +223,6 @@ export function ModelsTable({
     const start = (currentPage - 1) * pageSize;
     return filteredModels.slice(start, start + pageSize);
   }, [filteredModels, currentPage, pageSize]);
-
-  const handleCategoryChange = (cat: string) => {
-    setSelectedCategory(cat);
-    setCurrentPage(1);
-  };
-
-  const handleTierChange = (tier: "all" | "promo_free" | "paid") => {
-    setTierFilter(tier);
-    setCurrentPage(1);
-  };
 
   const copyToClipboard = (text: string, id: string) => {
     if (typeof navigator !== "undefined" && navigator.clipboard) {
@@ -193,8 +232,7 @@ export function ModelsTable({
     }
   };
 
-  const getCurlSnippet = (modelId: string) => {
-    return `curl https://www.prorouter.in/v1/chat/completions \\
+  const getCurlSnippet = (modelId: string) => `curl https://www.prorouter.in/v1/chat/completions \\
   -H "Content-Type: application/json" \\
   -H "Authorization: Bearer $PROROUTER_API_KEY" \\
   -d '{
@@ -203,13 +241,11 @@ export function ModelsTable({
       {"role": "user", "content": "Hello ProRouter!"}
     ]
   }'`;
-  };
 
   return (
-    <div className="space-y-6">
-      {/* ── Search, Controls & Filters Bar ── */}
-      <div className="rounded-2xl border border-line/80 bg-panel/90 p-4 shadow-sm backdrop-blur-xs space-y-4">
-        {/* Top Search & Primary Controls */}
+    <div className="space-y-5">
+      {/* ── Search & Filters Toolbar ── */}
+      <div className="rounded-xl border border-line bg-panel p-4 space-y-3.5">
         <div className="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3">
           <div className="relative flex-1">
             <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 size-4 text-mut2" />
@@ -220,31 +256,29 @@ export function ModelsTable({
                 setSearchQuery(e.target.value);
                 setCurrentPage(1);
               }}
-              placeholder="Search models by official name, canonical ID, provider, or capability…"
-              className="w-full rounded-xl border border-line bg-panel2/60 pl-10 pr-4 py-2.5 text-xs sm:text-sm text-fg placeholder:text-mut2 focus:outline-hidden focus:border-accent/80 transition-colors font-mono"
+              placeholder="Search models by name, ID, developer, or capability…"
+              className="w-full rounded-lg border border-line bg-ink2 pl-10 pr-14 py-2 text-sm text-fg placeholder:text-mut2 focus:outline-hidden focus:border-accent font-mono"
             />
             {searchQuery && (
               <button
+                type="button"
                 onClick={() => setSearchQuery("")}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-xs text-mut hover:text-fg font-mono"
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-xs text-mut hover:text-fg font-mono cursor-pointer"
               >
                 Clear
               </button>
             )}
           </div>
 
-          {/* Currency Toggle & Quick Sort */}
-          <div className="flex items-center gap-2.5 shrink-0 self-end lg:self-auto">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
             {/* Currency Switcher */}
-            <div className="inline-flex rounded-xl border border-line bg-panel2/80 p-1 shadow-inner">
+            <div className="inline-flex rounded-lg border border-line bg-ink2 p-0.5">
               <button
                 type="button"
                 onClick={() => setCurrency("INR")}
                 className={cx(
-                  "flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-all duration-150 cursor-pointer",
-                  currency === "INR"
-                    ? "bg-accent text-accent-ink shadow-xs"
-                    : "text-mut hover:text-fg"
+                  "rounded-md px-2.5 py-1 text-xs font-semibold transition-colors cursor-pointer",
+                  currency === "INR" ? "bg-accent text-accent-ink" : "text-mut hover:text-fg"
                 )}
               >
                 INR (₹)
@@ -253,99 +287,106 @@ export function ModelsTable({
                 type="button"
                 onClick={() => setCurrency("USD")}
                 className={cx(
-                  "flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-all duration-150 cursor-pointer",
-                  currency === "USD"
-                    ? "bg-accent text-accent-ink shadow-xs"
-                    : "text-mut hover:text-fg"
+                  "rounded-md px-2.5 py-1 text-xs font-semibold transition-colors cursor-pointer",
+                  currency === "USD" ? "bg-accent text-accent-ink" : "text-mut hover:text-fg"
                 )}
               >
                 USD ($)
               </button>
             </div>
 
+            {/* Developer Filter */}
+            <select
+              value={selectedDeveloper}
+              onChange={(e) => {
+                setSelectedDeveloper(e.target.value);
+                setCurrentPage(1);
+              }}
+              className="rounded-lg border border-line bg-ink2 px-2.5 py-1.5 text-xs text-fg focus:outline-hidden cursor-pointer"
+            >
+              <option value="" className="bg-panel text-fg">All Developers</option>
+              {uniqueDevelopers.map((d) => (
+                <option key={d} value={d} className="bg-panel text-fg">{d}</option>
+              ))}
+            </select>
+
             {/* Sort Selector */}
-            <div className="flex items-center gap-1.5 bg-panel2/80 border border-line rounded-xl px-2.5 py-1.5">
+            <div className="flex items-center gap-1.5 rounded-lg border border-line bg-ink2 px-2.5 py-1.5">
               <SlidersHorizontal className="size-3.5 text-mut2" />
               <select
                 value={sortBy}
                 onChange={(e) => setSortBy(e.target.value as any)}
                 className="bg-transparent text-xs font-medium text-fg focus:outline-hidden cursor-pointer"
               >
-                <option value="rank" className="bg-panel text-fg">Rank (Default)</option>
-                <option value="score" className="bg-panel text-fg">Intelligence Score</option>
+                <option value="rank" className="bg-panel text-fg">Default Rank</option>
+                <option value="highest_context" className="bg-panel text-fg">Highest Context</option>
                 <option value="lowest_input" className="bg-panel text-fg">Lowest Input Price</option>
                 <option value="lowest_output" className="bg-panel text-fg">Lowest Output Price</option>
-                <option value="highest_context" className="bg-panel text-fg">Highest Context</option>
+                <option value="score" className="bg-panel text-fg">Intelligence Score</option>
                 <option value="alphabetical" className="bg-panel text-fg">Alphabetical</option>
               </select>
             </div>
           </div>
         </div>
 
-        {/* Filters Row: Tier, Provider, Capability, Page Size */}
-        <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-line/50">
+        {/* Tier, Capability, Category & Count */}
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line pt-3">
           <div className="flex flex-wrap items-center gap-2">
-            {/* Entitlement Filter */}
-            <div className="inline-flex rounded-lg border border-line bg-panel2/50 p-0.5">
+            <div className="inline-flex rounded-lg border border-line bg-ink2 p-0.5">
               <button
-                onClick={() => handleTierChange("all")}
+                type="button"
+                onClick={() => { setTierFilter("all"); setCurrentPage(1); }}
                 className={cx(
                   "rounded-md px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer",
-                  tierFilter === "all"
-                    ? "bg-accent text-accent-ink shadow-xs font-semibold"
-                    : "text-mut hover:text-fg"
+                  tierFilter === "all" ? "bg-accent text-accent-ink font-semibold" : "text-mut hover:text-fg"
                 )}
               >
-                All Models ({initialModels.length})
+                All ({initialModels.length})
               </button>
               <button
-                onClick={() => handleTierChange("promo_free")}
-                className={cx(
-                  "inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-semibold transition-colors cursor-pointer",
-                  tierFilter === "promo_free"
-                    ? "bg-accent text-accent-ink shadow-xs"
-                    : "text-accent hover:bg-accent/10"
-                )}
-              >
-                1M Free/Day ({dailyFreeCount})
-              </button>
-              <button
-                onClick={() => handleTierChange("paid")}
+                type="button"
+                onClick={() => { setTierFilter("promo_free"); setCurrentPage(1); }}
                 className={cx(
                   "rounded-md px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer",
-                  tierFilter === "paid"
-                    ? "bg-accent text-accent-ink shadow-xs font-semibold"
-                    : "text-mut hover:text-fg"
+                  tierFilter === "promo_free" ? "bg-accent text-accent-ink font-semibold" : "text-accent hover:bg-accent/10"
+                )}
+              >
+                Free Tier ({dailyFreeCount})
+              </button>
+              <button
+                type="button"
+                onClick={() => { setTierFilter("paid"); setCurrentPage(1); }}
+                className={cx(
+                  "rounded-md px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer",
+                  tierFilter === "paid" ? "bg-accent text-accent-ink font-semibold" : "text-mut hover:text-fg"
                 )}
               >
                 Paid ({Math.max(initialModels.length - dailyFreeCount, 0)})
               </button>
             </div>
 
-            {/* Capability Filter */}
             <select
               value={selectedCapability}
               onChange={(e) => {
                 setSelectedCapability(e.target.value);
                 setCurrentPage(1);
               }}
-              className="rounded-lg border border-line bg-panel2/60 px-2.5 py-1 text-xs text-fg focus:outline-hidden cursor-pointer"
+              className="rounded-lg border border-line bg-ink2 px-2.5 py-1 text-xs text-fg focus:outline-hidden cursor-pointer"
             >
-              <option value="">All Capabilities</option>
+              <option value="" className="bg-panel text-fg">All Capabilities</option>
               <option value="reasoning" className="bg-panel text-fg">Reasoning</option>
-              <option value="toolCalls" className="bg-panel text-fg">Tool Calling</option>
-              <option value="vision" className="bg-panel text-fg">Vision / Multimodal</option>
+              <option value="toolCalls" className="bg-panel text-fg">Tools / Function Calling</option>
+              <option value="vision" className="bg-panel text-fg">Vision</option>
               <option value="streaming" className="bg-panel text-fg">Streaming</option>
             </select>
           </div>
 
-          {/* Model Count & Page Sizer */}
           <div className="flex items-center gap-3 text-xs text-mut">
             <span>
-              Showing <strong className="text-fg font-mono">{filteredModels.length}</strong> models
+              <strong className="font-mono text-fg">{filteredModels.length}</strong> models available
             </span>
-            <div className="flex items-center gap-1 border border-line rounded-lg bg-panel2/60 px-2 py-0.5">
-              <span className="text-[11px] text-mut2">Page:</span>
+            <div className="flex items-center gap-1 rounded-lg border border-line bg-ink2 px-2 py-0.5">
+              <span className="text-[11px] text-mut2">Show:</span>
               <select
                 value={pageSize}
                 onChange={(e) => {
@@ -357,25 +398,26 @@ export function ModelsTable({
                 <option value={25} className="bg-panel text-fg">25</option>
                 <option value={50} className="bg-panel text-fg">50</option>
                 <option value={100} className="bg-panel text-fg">100</option>
-                <option value={600} className="bg-panel text-fg">All ({initialModels.length})</option>
+                <option value={600} className="bg-panel text-fg">All</option>
               </select>
             </div>
           </div>
         </div>
 
-        {/* Category Horizontal Filter Chips */}
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
+        {/* Category Filter Tabs */}
+        <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 no-scrollbar">
           {CATEGORY_TABS.map((cat) => {
             const isActive = selectedCategory === cat.key;
             return (
               <button
                 key={cat.key || "all"}
-                onClick={() => handleCategoryChange(cat.key)}
+                type="button"
+                onClick={() => { setSelectedCategory(cat.key); setCurrentPage(1); }}
                 className={cx(
-                  "whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-medium transition-colors shrink-0 cursor-pointer",
+                  "whitespace-nowrap rounded-md px-2.5 py-1 text-xs font-medium transition-colors shrink-0 cursor-pointer",
                   isActive
-                    ? "bg-accent text-accent-ink font-semibold shadow-xs"
-                    : "bg-panel2/80 text-mut hover:text-fg hover:bg-panel2 border border-line/60"
+                    ? "bg-accent text-accent-ink font-semibold"
+                    : "border border-line bg-ink2 text-mut hover:text-fg"
                 )}
               >
                 {cat.label}
@@ -385,7 +427,7 @@ export function ModelsTable({
         </div>
       </div>
 
-      {/* Compare selection bar */}
+      {/* Compare bar */}
       {compareSlugs.length > 0 && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-accent/40 bg-accent/10 px-4 py-2.5 text-xs">
           <div className="flex flex-wrap items-center gap-2">
@@ -394,7 +436,7 @@ export function ModelsTable({
             {compareSlugs.map((slug) => (
               <span
                 key={slug}
-                className="inline-flex items-center gap-1 rounded-md border border-line bg-panel px-2 py-0.5 font-mono text-[11px] text-fg"
+                className="inline-flex items-center gap-1 rounded border border-line bg-panel px-2 py-0.5 font-mono text-[11px] text-fg"
               >
                 {slug}
                 <button
@@ -418,7 +460,7 @@ export function ModelsTable({
             </button>
             <Link
               href={`/compare?models=${compareSlugs.join(",")}`}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-3 py-1.5 text-xs font-semibold text-accent-ink hover:bg-accent2 transition-colors"
+              className="inline-flex items-center gap-1.5 rounded-md bg-accent px-3 py-1.5 text-xs font-semibold text-accent-ink hover:bg-accent2 transition-colors"
             >
               <span>Compare selected</span>
               <ArrowRight className="size-3" />
@@ -427,7 +469,7 @@ export function ModelsTable({
         </div>
       )}
 
-      {/* Mobile Card List (< md) */}
+      {/* ── Mobile Card List (< md) ── */}
       <div className="md:hidden space-y-3">
         {paginatedModels.length === 0 ? (
           <div className="rounded-xl border border-line bg-panel p-6 text-center text-xs text-mut">
@@ -435,15 +477,15 @@ export function ModelsTable({
           </div>
         ) : (
           paginatedModels.map((m) => {
+            const dev = getDeveloperBrand(m);
+            const capTags = getCapabilityTags(m);
             const isLaunchOffer = m.slug === "deepseek-v4.1-flash-1214-free";
             const isDailyFree = !isLaunchOffer && freeSet.has(m.slug);
             const canonicalId = m.canonicalModelId || m.slug;
-            const inputUsd = m.customerPricingUsd?.inputPerMillion ?? (m.pricing.inputPerMillion / paisePerUsd);
-            const outputUsd = m.customerPricingUsd?.outputPerMillion ?? (m.pricing.outputPerMillion / paisePerUsd);
-            const inputInr = m.pricing.inputPerMillion / 100;
-            const outputInr = m.pricing.outputPerMillion / 100;
-            const inStr = currency === "INR" ? `₹${inputInr.toFixed(2)}` : `$${inputUsd.toFixed(2)}`;
-            const outStr = currency === "INR" ? `₹${outputInr.toFixed(2)}` : `$${outputUsd.toFixed(2)}`;
+            const inputUsd = m.customerPricingUsd?.inputPerMillion ?? m.pricing.inputPerMillion / paisePerUsd;
+            const outputUsd = m.customerPricingUsd?.outputPerMillion ?? m.pricing.outputPerMillion / paisePerUsd;
+            const inStr = currency === "INR" ? `₹${(m.pricing.inputPerMillion / 100).toFixed(2)}` : `$${inputUsd.toFixed(2)}`;
+            const outStr = currency === "INR" ? `₹${(m.pricing.outputPerMillion / 100).toFixed(2)}` : `$${outputUsd.toFixed(2)}`;
             const isCompared = compareSlugs.includes(m.slug);
 
             return (
@@ -451,70 +493,89 @@ export function ModelsTable({
                 key={`mob-${m.slug}`}
                 className={cx(
                   "rounded-xl border border-line bg-panel p-4 space-y-3",
-                  isDailyFree && "border-l-2 border-l-accent"
+                  (isLaunchOffer || isDailyFree) && "border-l-2 border-l-accent"
                 )}
               >
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <Link href={`/models/${m.slug}`} className="font-semibold text-sm text-fg hover:text-accent">
-                        {m.name}
-                      </Link>
-                      {isLaunchOffer ? (
-                        <span className="rounded bg-accent/15 border border-accent/30 px-1.5 py-0.5 text-[10px] font-semibold text-accent">
-                          ₹1 Launch Offer
-                        </span>
-                      ) : isDailyFree && (
-                        <span className="rounded bg-accent/15 border border-accent/30 px-1.5 py-0.5 text-[10px] font-semibold text-accent">
-                          1M Free / Day
-                        </span>
+                <div className="flex items-start justify-between gap-2.5">
+                  <div className="flex items-start gap-2.5 min-w-0">
+                    <span
+                      className={cx(
+                        "mt-0.5 inline-flex size-7 shrink-0 items-center justify-center rounded-md border font-mono text-[10.5px] font-semibold",
+                        dev.badgeClass
                       )}
-                    </div>
-                    <div className="mt-1 font-mono text-[11px] text-mut truncate">
-                      {canonicalId}
+                      aria-hidden="true"
+                    >
+                      {dev.short}
+                    </span>
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <Link href={`/models/${m.slug}`} className="font-semibold text-[14px] text-fg hover:text-accent">
+                          {m.name}
+                        </Link>
+                        {isLaunchOffer ? (
+                          <span className="rounded border border-accent/35 bg-accent/12 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-accent">
+                            ₹1 Launch
+                          </span>
+                        ) : isDailyFree && (
+                          <span className="rounded border border-good/30 bg-good/10 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-good">
+                            Free
+                          </span>
+                        )}
+                      </div>
+                      <div className="mt-0.5 flex items-center gap-2 font-mono text-[11px] text-mut2">
+                        <span>{dev.label}</span>
+                        <span>·</span>
+                        <span className="truncate">{canonicalId}</span>
+                      </div>
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => toggleCompare(m.slug)}
-                    className={cx(
-                      "rounded-md border px-2 py-1 text-[11px] font-medium shrink-0 cursor-pointer",
-                      isCompared ? "border-accent bg-accent/15 text-accent" : "border-line bg-panel2 text-mut"
-                    )}
-                  >
-                    {isCompared ? "Added" : "Compare"}
-                  </button>
+                  <span className="inline-flex shrink-0 items-center gap-1 rounded border border-good/30 bg-good/10 px-2 py-0.5 font-mono text-[10.5px] font-medium text-good">
+                    <span className="size-1.5 rounded-full bg-good" />
+                    Live
+                  </span>
                 </div>
 
-                <div className="flex items-center justify-between text-xs border-t border-line/60 pt-2.5">
+                <div className="flex items-center justify-between border-t border-line pt-2.5 text-xs">
                   <div>
-                    <div className="text-[11px] text-mut2">Pricing / 1M</div>
+                    <div className="text-[11px] text-mut2">Input / Output (1M)</div>
                     <div className="font-mono font-semibold text-fg tabular-nums">
-                      {isLaunchOffer ? "₹1 / month · Unlimited" : isDailyFree ? (currency === "INR" ? "₹0.00" : "$0.00") : `${inStr} / ${outStr}`}
+                      {isLaunchOffer ? "₹1 / mo · Unlimited" : isDailyFree ? "Free · 1M/day" : `${inStr} · ${outStr}`}
                     </div>
                   </div>
                   <div className="text-right">
                     <div className="text-[11px] text-mut2">Context</div>
-                    <div className="font-mono text-fg">{compactNumber(m.contextWindow)}</div>
+                    <div className="font-mono font-semibold text-fg tabular-nums">{compactNumber(m.contextWindow)}</div>
                   </div>
                 </div>
 
-                <div className="flex items-center justify-between gap-2 pt-1">
+                <div className="text-[11.5px] font-mono text-mut">
+                  {capTags.join(" · ")}
+                </div>
+
+                <div className="flex items-center justify-between gap-2 border-t border-line pt-2.5">
                   <div className="flex items-center gap-2">
                     {isLaunchOffer && (
                       <Link
                         href="/dashboard/subscriptions?plan=deepseek-launch-1"
-                        className="rounded bg-accent px-2 py-1 text-[11px] font-semibold text-accent-ink hover:bg-accent2"
+                        className="rounded-md bg-accent px-2.5 py-1 text-[11px] font-semibold text-accent-ink hover:bg-accent2"
                       >
                         Pay ₹1
                       </Link>
                     )}
-                    <Link href={`/chat?model=${m.slug}`} className="text-xs font-medium text-accent hover:underline">
-                      Open in Playground
-                    </Link>
+                    <button
+                      type="button"
+                      onClick={() => toggleCompare(m.slug)}
+                      className={cx(
+                        "rounded-md border px-2 py-1 text-[11px] font-medium cursor-pointer",
+                        isCompared ? "border-accent bg-accent/15 text-accent" : "border-line bg-ink2 text-mut"
+                      )}
+                    >
+                      {isCompared ? "Added" : "Compare"}
+                    </button>
                   </div>
-                  <Link href={`/models/${m.slug}`} className="text-xs font-medium text-fg hover:text-accent">
-                    Model details →
+                  <Link href={`/chat?model=${m.slug}`} className="inline-flex items-center gap-1 text-xs font-semibold text-accent hover:text-accent2">
+                    <span>Chat</span>
+                    <ArrowRight className="size-3.5" />
                   </Link>
                 </div>
               </div>
@@ -523,41 +584,40 @@ export function ModelsTable({
         )}
       </div>
 
-      {/* ── Structured Desktop Data Table ── */}
-      <div className="hidden md:block rounded-xl border border-line bg-panel shadow-sm overflow-hidden">
+      {/* ── Scannable Desktop Model Directory Table (>= md) ── */}
+      <div className="hidden md:block rounded-xl border border-line bg-panel overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse">
             <thead>
-              <tr className="border-b border-line bg-panel2 text-[11px] font-mono uppercase tracking-wider text-mut2">
-                <th scope="col" className="py-3 px-3 w-12 text-center">#</th>
-                <th scope="col" className="py-3 px-4 min-w-[260px]">Model &amp; Canonical ID</th>
-                <th scope="col" className="py-3 px-4 min-w-[190px]">
-                  Pricing / 1M Tokens
-                  <span className="block text-[10px] lowercase text-mut normal-case font-sans">
-                    {currency === "INR" ? "Input / Output (₹ INR)" : "Input / Output ($ USD)"}
-                  </span>
+              <tr className="border-b border-line bg-ink2 text-[11px] font-mono uppercase tracking-wider text-mut2">
+                <th scope="col" className="py-3 pl-4 pr-2 w-10 text-center">#</th>
+                <th scope="col" className="py-3 px-3 min-w-[280px]">Model</th>
+                <th scope="col" className="py-3 px-3 w-[96px]">Status</th>
+                <th scope="col" className="py-3 px-3 w-[112px]">Developer</th>
+                <th scope="col" className="py-3 px-3 w-[84px] text-right">Context</th>
+                <th scope="col" className="py-3 px-3 min-w-[165px] text-right">
+                  {currency === "INR" ? "In / Out (₹ / 1M)" : "In / Out ($ / 1M)"}
                 </th>
-                <th scope="col" className="py-3 px-3 min-w-[90px] text-center">Context</th>
-                <th scope="col" className="py-3 px-3 min-w-[130px]">Capabilities</th>
-                <th scope="col" className="py-3 px-3 min-w-[85px] text-center">Status</th>
-                <th scope="col" className="py-3 px-4 w-40 text-right">Actions</th>
+                <th scope="col" className="py-3 px-4 min-w-[220px]">Capabilities</th>
+                <th scope="col" className="py-3 pl-3 pr-4 w-[160px] text-right">Actions</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-line/60 text-xs">
+            <tbody className="divide-y divide-line text-[13px]">
               {paginatedModels.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="py-12 text-center text-mut">
+                  <td colSpan={8} className="py-14 text-center text-mut">
                     <p className="text-sm font-medium text-fg">No models found matching your filters.</p>
-                    <p className="text-xs text-mut2 mt-1">Try clearing your search terms or selecting another category.</p>
+                    <p className="text-xs text-mut2 mt-1">Try clearing your search or selecting another developer or category.</p>
                     <button
+                      type="button"
                       onClick={() => {
                         setSearchQuery("");
                         setSelectedCategory("");
                         setTierFilter("all");
-                        setSelectedProvider("");
+                        setSelectedDeveloper("");
                         setSelectedCapability("");
                       }}
-                      className="mt-3 inline-flex items-center gap-1.5 text-xs text-accent hover:underline font-medium"
+                      className="mt-3 inline-flex items-center gap-1.5 text-xs text-accent hover:underline font-medium cursor-pointer"
                     >
                       Reset all filters
                     </button>
@@ -566,75 +626,74 @@ export function ModelsTable({
               ) : (
                 paginatedModels.map((m, idx) => {
                   const globalIdx = (currentPage - 1) * pageSize + idx + 1;
+                  const dev = getDeveloperBrand(m);
+                  const capTags = getCapabilityTags(m);
                   const isLaunchOffer = m.slug === "deepseek-v4.1-flash-1214-free";
                   const isDailyFree = !isLaunchOffer && freeSet.has(m.slug);
                   const canonicalId = m.canonicalModelId || m.slug;
                   const isCompared = compareSlugs.includes(m.slug);
 
-                  // Extract prices
-                  const inputUsd = m.customerPricingUsd?.inputPerMillion ?? (m.pricing.inputPerMillion / paisePerUsd);
-                  const outputUsd = m.customerPricingUsd?.outputPerMillion ?? (m.pricing.outputPerMillion / paisePerUsd);
-                  const cachedUsd = m.customerPricingUsd?.cachedInputPerMillion ?? (inputUsd * 0.5);
-                  const inputInr = (m.pricing.inputPerMillion / 100);
-                  const outputInr = (m.pricing.outputPerMillion / 100);
-                  const cachedInr = (inputInr * 0.5);
-
-                  // Formatting display string
-                  const formattedInPrice = currency === "INR" ? `₹${inputInr.toFixed(2)}` : `$${inputUsd.toFixed(2)}`;
-                  const formattedOutPrice = currency === "INR" ? `₹${outputInr.toFixed(2)}` : `$${outputUsd.toFixed(2)}`;
-                  const formattedCachedPrice = currency === "INR" ? `₹${cachedInr.toFixed(2)}` : `$${cachedUsd.toFixed(2)}`;
-                  const secondaryInPrice = currency === "INR" ? `$${inputUsd.toFixed(2)}` : `₹${inputInr.toFixed(2)}`;
-                  const secondaryOutPrice = currency === "INR" ? `$${outputUsd.toFixed(2)}` : `₹${outputInr.toFixed(2)}`;
+                  const inputUsd = m.customerPricingUsd?.inputPerMillion ?? m.pricing.inputPerMillion / paisePerUsd;
+                  const outputUsd = m.customerPricingUsd?.outputPerMillion ?? m.pricing.outputPerMillion / paisePerUsd;
+                  const formattedIn = currency === "INR" ? `₹${(m.pricing.inputPerMillion / 100).toFixed(2)}` : `$${inputUsd.toFixed(2)}`;
+                  const formattedOut = currency === "INR" ? `₹${(m.pricing.outputPerMillion / 100).toFixed(2)}` : `$${outputUsd.toFixed(2)}`;
 
                   return (
                     <tr
                       key={m.slug}
                       className={cx(
-                        "group hover:bg-panel2/60 transition-colors duration-150",
-                        isDailyFree && "bg-accent/[0.04] border-l-2 border-l-accent"
+                        "group transition-colors duration-150 odd:bg-panel even:bg-ink2/40 hover:bg-panel2",
+                        (isLaunchOffer || isDailyFree) && "border-l-2 border-l-accent bg-accent/[0.035]!"
                       )}
                     >
-                      {/* 1. Rank Column */}
-                      <td className="py-3 px-3 text-center font-mono text-[11px] text-mut2">
+                      {/* 1. Row Index */}
+                      <td className="py-3.5 pl-4 pr-2 text-center font-mono text-[11.5px] tabular-nums text-mut2">
                         {globalIdx}
                       </td>
 
-                      {/* 2. Model & Canonical ID */}
-                      <td className="py-3 px-4">
-                        <div className="flex items-start gap-2.5">
+                      {/* 2. Developer Icon + Distinct Model Name + Canonical Slug */}
+                      <td className="py-3.5 px-3">
+                        <div className="flex items-center gap-3 min-w-0">
+                          <span
+                            className={cx(
+                              "inline-flex size-8 shrink-0 items-center justify-center rounded-md border font-mono text-[11px] font-semibold",
+                              dev.badgeClass
+                            )}
+                            aria-hidden="true"
+                          >
+                            {dev.short}
+                          </span>
                           <div className="min-w-0 flex-1">
-                            <div className="flex flex-wrap items-center gap-1.5">
+                            <div className="flex flex-wrap items-center gap-2">
                               <Link
                                 href={`/models/${m.slug}`}
-                                className="font-semibold text-fg hover:text-accent transition-colors duration-150 text-[13.5px]"
+                                className="font-semibold text-[13.5px] text-fg hover:text-accent transition-colors truncate"
                               >
                                 {m.name}
                               </Link>
-
-                              {/* Daily Free / Launch Offer Badge */}
-                              {isLaunchOffer ? (
-                                <span className="inline-flex items-center rounded bg-accent/15 border border-accent/35 px-1.5 py-0.5 text-[10px] font-semibold text-accent tracking-wide">
-                                  ₹1 / month · Launch Offer
+                              {isLaunchOffer && (
+                                <span className="inline-flex items-center rounded border border-accent/35 bg-accent/12 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-accent">
+                                  Launch Offer
                                 </span>
-                              ) : isDailyFree && (
-                                <span className="inline-flex items-center rounded bg-accent/15 border border-accent/35 px-1.5 py-0.5 text-[10px] font-semibold text-accent tracking-wide">
-                                  1M Free / Day
+                              )}
+                              {isDailyFree && (
+                                <span className="inline-flex items-center rounded border border-good/30 bg-good/10 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-good">
+                                  Free Tier
                                 </span>
                               )}
                             </div>
-
-                            {/* Canonical ID with 1-Click Copy */}
-                            <div className="flex items-center gap-1.5 mt-1">
+                            <div className="mt-0.5 flex items-center gap-1.5">
                               <button
+                                type="button"
                                 onClick={() => copyToClipboard(canonicalId, `copy-${m.slug}`)}
-                                title="Click to copy canonical model ID"
-                                className="group/copy inline-flex items-center gap-1 font-mono text-[11px] text-mut hover:text-fg transition-colors rounded px-1 py-0.5 hover:bg-panel2 border border-transparent hover:border-line cursor-pointer"
+                                title="Copy canonical model ID"
+                                className="group/copy inline-flex items-center gap-1 font-mono text-[11px] text-mut2 hover:text-fg transition-colors cursor-pointer truncate max-w-[260px]"
                               >
-                                <span>{canonicalId}</span>
+                                <span className="truncate">{canonicalId}</span>
                                 {copiedId === `copy-${m.slug}` ? (
-                                  <Check className="size-3 text-good" />
+                                  <Check className="size-3 shrink-0 text-good" />
                                 ) : (
-                                  <Copy className="size-3 opacity-0 group-hover/copy:opacity-100 transition-opacity text-mut2" />
+                                  <Copy className="size-3 shrink-0 opacity-40 group-hover/copy:opacity-100 transition-opacity" />
                                 )}
                               </button>
                             </div>
@@ -642,149 +701,89 @@ export function ModelsTable({
                         </div>
                       </td>
 
-                      {/* 3. Pricing / 1M Tokens */}
-                      <td className="py-3 px-4">
+                      {/* 3. Status Pill */}
+                      <td className="py-3.5 px-3">
+                        <span className="inline-flex items-center gap-1.5 rounded-md border border-good/30 bg-good/10 px-2 py-0.5 font-mono text-[11px] font-medium text-good">
+                          <span className="size-1.5 rounded-full bg-good" aria-hidden="true" />
+                          Live
+                        </span>
+                      </td>
+
+                      {/* 4. Developer / Publisher */}
+                      <td className="py-3.5 px-3 text-[12.5px] font-medium text-mut">
+                        {dev.label}
+                      </td>
+
+                      {/* 5. Context Window */}
+                      <td className="py-3.5 px-3 text-right font-mono text-[12.5px] font-semibold tabular-nums text-fg">
+                        {compactNumber(m.contextWindow)}
+                      </td>
+
+                      {/* 6. Clean Input / Output Pricing */}
+                      <td className="py-3.5 px-3 text-right font-mono tabular-nums">
                         {isLaunchOffer ? (
-                          <div className="space-y-0.5">
-                            <div className="flex items-center gap-1.5">
-                              <span className="font-bold text-accent font-mono text-[13px]">
-                                ₹1 / month
-                              </span>
-                              <span className="rounded bg-good/15 text-good px-1 py-0.2 text-[9.5px] font-bold">
-                                Unlimited
-                              </span>
-                            </div>
-                            <div className="text-[10px] text-mut font-mono">
-                              Limited-time launch offer · this month
-                            </div>
+                          <div className="inline-flex items-center gap-1.5">
+                            <span className="text-[12.5px] font-semibold text-accent">₹1 / mo</span>
+                            <span className="text-[11px] text-good">· Unlimited</span>
                           </div>
                         ) : isDailyFree ? (
-                          <div className="space-y-0.5">
-                            <div className="flex items-center gap-1.5">
-                              <span className="font-bold text-accent font-mono text-[13px]">
-                                {currency === "INR" ? "₹0.00" : "$0.00"}
-                              </span>
-                              <span className="rounded bg-accent/20 text-accent px-1 py-0.2 text-[9.5px] font-bold">
-                                1M / day
-                              </span>
-                            </div>
-                            <div className="text-[10px] text-mut font-mono">
-                              spillover: {formattedInPrice} in / {formattedOutPrice} out
-                            </div>
+                          <div className="inline-flex items-center gap-1.5">
+                            <span className="text-[12.5px] font-semibold text-good">Free</span>
+                            <span className="text-[11px] text-mut2">· 1M/day</span>
                           </div>
                         ) : (
-                          <div className="space-y-1">
-                            <div className="flex items-baseline gap-1.5 font-mono text-[12.5px] font-semibold text-fg tabular-nums">
-                              <span className="text-fg">{formattedInPrice}</span>
-                              <span className="text-mut2 text-[10.5px] font-normal">in</span>
-                              <span className="text-mut2">/</span>
-                              <span className="text-fg">{formattedOutPrice}</span>
-                              <span className="text-mut2 text-[10.5px] font-normal">out</span>
-                            </div>
-                            <div className="text-[10px] text-mut2 flex items-center gap-1 font-mono">
-                              <span className="text-accent/80">({secondaryInPrice} in / {secondaryOutPrice} out)</span>
-                              <span>·</span>
-                              <span>cached: {formattedCachedPrice}</span>
-                            </div>
-                          </div>
+                          <span className="text-[12.5px] font-medium text-fg">
+                            {formattedIn} <span className="text-mut2">/</span> {formattedOut}
+                          </span>
                         )}
                       </td>
 
-                      {/* 4. Context Window */}
-                      <td className="py-3 px-3 text-center">
-                        <span className="inline-flex items-center justify-center rounded-md bg-panel2/80 border border-line px-2 py-0.5 font-mono text-[11px] text-fg">
-                          {compactNumber(m.contextWindow)}
-                        </span>
+                      {/* 7. Crisp Scannable Capabilities */}
+                      <td className="py-3.5 px-4 font-mono text-[11.5px] text-mut">
+                        {capTags.join(" · ")}
                       </td>
 
-                      {/* 5. Capabilities */}
-                      <td className="py-3 px-3">
-                        <div className="flex flex-wrap items-center gap-1">
-                          {m.capabilities?.toolCalls && (
-                            <span className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.2 text-[9.5px] bg-good/15 text-good border border-good/30 font-medium">
-                              <Code2 className="size-2.5 text-good" /> Agent Ready
-                            </span>
-                          )}
-                          {m.capabilities?.reasoning && (
-                            <span className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.2 text-[9.5px] bg-panel2 text-fg border border-line">
-                              <Brain className="size-2.5 text-accent" /> Reasoning
-                            </span>
-                          )}
-                          {m.capabilities?.vision && (
-                            <span className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.2 text-[9.5px] bg-panel2 text-fg border border-line">
-                              <Eye className="size-2.5 text-accent" /> Vision
-                            </span>
-                          )}
-                          {m.capabilities?.streaming && (
-                            <span className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.2 text-[9.5px] bg-panel2 text-fg border border-line">
-                              <Zap className="size-2.5 text-accent" /> Stream
-                            </span>
-                          )}
-                        </div>
-                      </td>
-
-                      {/* 6. Availability Status */}
-                      <td className="py-3 px-3 text-center">
-                        <span className="inline-flex items-center gap-1 text-[11px] text-good font-mono">
-                          <span className="size-1.5 rounded-full bg-good" />
-                          Active
-                        </span>
-                      </td>
-
-                      {/* 7. Action Column */}
-                      <td className="py-3 px-4 text-right">
+                      {/* 8. Clear Actions */}
+                      <td className="py-3.5 pl-3 pr-4 text-right">
                         <div className="flex items-center justify-end gap-1.5">
                           {isLaunchOffer && (
                             <Link
                               href="/dashboard/subscriptions?plan=deepseek-launch-1"
-                              className="inline-flex h-7 items-center rounded-lg bg-accent px-2 text-[11px] font-semibold text-accent-ink hover:bg-accent2 transition-colors whitespace-nowrap"
+                              className="inline-flex h-7 items-center rounded-md bg-accent px-2 text-[11px] font-semibold text-accent-ink hover:bg-accent2 transition-colors whitespace-nowrap"
                             >
                               Pay ₹1
                             </Link>
                           )}
-                          {/* Compare Toggle */}
                           <button
                             type="button"
                             onClick={() => toggleCompare(m.slug)}
                             title={isCompared ? "Remove from comparison" : "Add to comparison"}
                             className={cx(
-                              "inline-flex size-7 items-center justify-center rounded-lg border transition-colors cursor-pointer",
+                              "inline-flex size-7 items-center justify-center rounded-md border transition-colors cursor-pointer",
                               isCompared
                                 ? "border-accent bg-accent/15 text-accent"
-                                : "border-line bg-panel2/80 text-mut hover:text-fg hover:border-line2"
+                                : "border-line bg-ink2 text-mut hover:text-fg hover:border-line2"
                             )}
                           >
-                            <GitCompare className="size-3" />
+                            <GitCompare className="size-3.5" />
                           </button>
-
-                          {/* Quick API Curl Modal Button */}
                           <button
+                            type="button"
                             onClick={() => {
                               setCurlModel(m);
                               setCurlCopied(false);
                             }}
-                            title="View API curl example"
-                            className="inline-flex size-7 items-center justify-center rounded-lg border border-line bg-panel2/80 text-mut hover:text-fg hover:border-line2 transition-colors cursor-pointer"
+                            title="View API curl snippet"
+                            className="inline-flex size-7 items-center justify-center rounded-md border border-line bg-ink2 text-mut hover:text-fg hover:border-line2 transition-colors cursor-pointer"
                           >
-                            <Terminal className="size-3" />
+                            <Terminal className="size-3.5" />
                           </button>
-
-                          {/* Playground Link */}
                           <Link
                             href={`/chat?model=${m.slug}`}
-                            title="Test model in playground"
-                            className="inline-flex size-7 items-center justify-center rounded-lg border border-line bg-panel2/80 text-mut hover:text-accent hover:border-accent/40 transition-colors cursor-pointer"
+                            className="inline-flex h-7 items-center gap-1 rounded-md border border-line bg-ink2 px-2.5 text-[12px] font-semibold text-accent hover:border-accent/50 hover:bg-accent hover:text-accent-ink transition-colors whitespace-nowrap"
                           >
-                            <Play className="size-3 fill-current" />
-                          </Link>
-
-                          {/* Detail Link */}
-                          <Link
-                            href={`/models/${m.slug}`}
-                            className="inline-flex items-center gap-1 rounded-lg border border-line bg-panel2 px-2 py-1 text-xs font-medium text-fg hover:border-accent/50 transition-colors cursor-pointer"
-                          >
-                            <span>View</span>
-                            <ArrowRight className="size-3 text-mut2 group-hover:text-accent transition-colors" />
+                            <span>Chat</span>
+                            <ArrowRight className="size-3" />
                           </Link>
                         </div>
                       </td>
@@ -796,32 +795,31 @@ export function ModelsTable({
           </table>
         </div>
 
-        {/* ── Table Pagination Controls ── */}
+        {/* ── Pagination Controls ── */}
         {totalPages > 1 && (
-          <div className="flex flex-col sm:flex-row items-center justify-between gap-3 px-4 py-3 border-t border-line bg-panel2/40 text-xs text-mut">
+          <div className="flex flex-col sm:flex-row items-center justify-between gap-3 px-4 py-3 border-t border-line bg-ink2 text-xs text-mut">
             <div>
               Showing <strong className="text-fg font-mono">{(currentPage - 1) * pageSize + 1}</strong> to{" "}
               <strong className="text-fg font-mono">{Math.min(currentPage * pageSize, totalItems)}</strong> of{" "}
               <strong className="text-fg font-mono">{totalItems}</strong> models
             </div>
-
             <div className="flex items-center gap-1.5">
               <button
+                type="button"
                 onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
                 disabled={currentPage === 1}
-                className="rounded-lg border border-line bg-panel2 px-3 py-1 font-medium text-fg disabled:opacity-40 disabled:pointer-events-none hover:bg-panel transition-colors cursor-pointer"
+                className="rounded-md border border-line bg-panel px-3 py-1 font-medium text-fg disabled:opacity-40 disabled:pointer-events-none hover:bg-panel2 transition-colors cursor-pointer"
               >
                 Previous
               </button>
-
               <span className="px-2 font-mono text-xs text-mut2">
                 Page <strong className="text-fg">{currentPage}</strong> of <strong>{totalPages}</strong>
               </span>
-
               <button
+                type="button"
                 onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
                 disabled={currentPage === totalPages}
-                className="rounded-lg border border-line bg-panel2 px-3 py-1 font-medium text-fg disabled:opacity-40 disabled:pointer-events-none hover:bg-panel transition-colors cursor-pointer"
+                className="rounded-md border border-line bg-panel px-3 py-1 font-medium text-fg disabled:opacity-40 disabled:pointer-events-none hover:bg-panel2 transition-colors cursor-pointer"
               >
                 Next
               </button>
@@ -854,7 +852,7 @@ export function ModelsTable({
               <div className="text-[11px] font-semibold text-fg">Cline / Kilo Code / Roo Code / OpenAI SDK:</div>
               <div className="rounded-xl border border-line bg-panel2/90 p-2.5 font-mono text-[11px] text-mut space-y-1">
                 <div>Base URL: <span className="text-fg font-bold">https://www.prorouter.in/v1</span></div>
-                <div>API Key:  <span className="text-fg font-bold">pro_sk_...</span> (Your ProRouter Key)</div>
+                <div>API Key: <span className="text-fg font-bold">pro_sk_...</span> (Your ProRouter Key)</div>
                 <div>Model ID: <span className="text-accent font-bold">{curlModel.canonicalModelId || curlModel.slug}</span></div>
               </div>
             </div>
@@ -862,8 +860,8 @@ export function ModelsTable({
             <div className="space-y-1.5">
               <div className="text-[11px] font-semibold text-fg">Claude Code CLI:</div>
               <div className="rounded-xl border border-line bg-panel2/90 p-2.5 font-mono text-[11px] text-mut space-y-1">
-                <div>export ANTHROPIC_BASE_URL="<span className="text-fg">https://www.prorouter.in/v1</span>"</div>
-                <div>export ANTHROPIC_API_KEY="<span className="text-fg">pro_sk_...</span>"</div>
+                <div>export ANTHROPIC_BASE_URL=&quot;<span className="text-fg">https://www.prorouter.in/v1</span>&quot;</div>
+                <div>export ANTHROPIC_API_KEY=&quot;<span className="text-fg">pro_sk_...</span>&quot;</div>
                 <div>claude --model <span className="text-accent font-bold">{curlModel.canonicalModelId || curlModel.slug}</span></div>
               </div>
             </div>
@@ -875,6 +873,7 @@ export function ModelsTable({
                   {getCurlSnippet(curlModel.canonicalModelId || curlModel.slug)}
                 </pre>
                 <button
+                  type="button"
                   onClick={() => {
                     copyToClipboard(getCurlSnippet(curlModel.canonicalModelId || curlModel.slug), "modal-curl");
                     setCurlCopied(true);
