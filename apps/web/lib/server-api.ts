@@ -1062,7 +1062,7 @@ const PROROUTER_CUSTOM_MODELS: ModelSummary[] = [
 
 const existingDefaultSlugs = new Set<string>();
 export const DEFAULT_MODELS: ModelSummary[] = [];
-for (const m of [...PROROUTER_CUSTOM_MODELS, ...MODEL_PROFILES_500, ...SYBIL_FRONTEND_MODELS, ...HACKCLUB_FRONTEND_MODELS, ...LLMTR_FRONTEND_MODELS, ...VLMRUN_FRONTEND_MODELS, ...BEATAPI_FRONTEND_MODELS, ...ROUTEWAY_FRONTEND_MODELS, ...UNRESTRICTABLE_FRONTEND_MODELS, ...FREEAI_FRONTEND_MODELS, ...NOKEEP_FRONTEND_MODELS]) {
+for (const m of [...PROROUTER_CUSTOM_MODELS, ...MODEL_PROFILES_500, ...SYBIL_FRONTEND_MODELS, ...FREEAI_FRONTEND_MODELS, ...NOKEEP_FRONTEND_MODELS]) {
   const key = m.slug.toLowerCase();
   if (existingDefaultSlugs.has(key)) continue;
   existingDefaultSlugs.add(key);
