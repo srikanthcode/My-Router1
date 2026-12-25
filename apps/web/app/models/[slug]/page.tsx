@@ -1,10 +1,10 @@
 import Link from "next/link";
 import type { Metadata } from "next";
 import { notFound, permanentRedirect } from "next/navigation";
-import { ArrowLeft, Check, GitCompare, Minus, Route } from "lucide-react";
+import { ArrowLeft, Check, GitCompare, Minus } from "lucide-react";
 import { PublicShell } from "@/components/PublicShell";
 import { ModelPassAction } from "@/components/ModelPassAction";
-import { Badge, Breadcrumbs, CopyButton, EmptyState } from "@/components/ui";
+import { Badge, Breadcrumbs, CopyButton } from "@/components/ui";
 import { compactNumber, DEFAULT_MODELS, fetchJson, formatPerMillion, getDefaultModelDetail, type ModelSummary, type PlansApiResponse } from "@/lib/server-api";
 import { DEFAULT_USD_TO_INR_RATE } from "@/lib/pricing-engine";
 import { buildPageMetadata, NOINDEX_ROBOTS, SITE_URL } from "@/lib/seo";
@@ -218,7 +218,7 @@ export default async function ModelDetailPage({ params }: { params: Promise<{ sl
   const detail = normalizeModelDetailResponse(rawDetail, usdToInrRate) || getDefaultModelDetail(slug);
   if (!detail) notFound();
 
-  const { model: m, limits, routes } = detail;
+  const { model: m, limits } = detail;
   const paisePerUsd = Math.max(100, usdToInrRate * 100);
   const apiBase = (process.env.PUBLIC_API_BASE_URL || "https://www.prorouter.in")
     .replace(/\/v1\/?$/i, "")
@@ -450,42 +450,6 @@ const response = await client.chat.completions.create({
               <p className="mt-4 text-[13px] text-mut">No specific limits configured — your plan's default limits apply.</p>
             )}
           </div>
-        </div>
-
-        {/* Routing */}
-        <div className="mt-6 rounded-xl border border-line bg-panel">
-          <div className="border-b border-line px-5 py-3.5">
-            <h2 className="text-sm font-semibold">Upstream routes</h2>
-            <p className="mt-0.5 text-[12.5px] text-mut">Tried in priority order; the router fails over automatically when one degrades.</p>
-          </div>
-          {routes.length === 0 ? (
-            <div className="p-5">
-              <EmptyState icon={<Route className="size-6" strokeWidth={1.75} />} title="No upstream routes configured for this model yet." />
-            </div>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-[13px]">
-                <thead className="text-[11px] uppercase tracking-wide text-mut2">
-                  <tr className="border-b border-line">
-                    <th scope="col" className="px-5 py-2.5 font-medium">Priority</th>
-                    <th scope="col" className="px-3 py-2.5 font-medium">Gateway Route</th>
-                    <th scope="col" className="px-3 py-2.5 font-medium">Route status</th>
-                    <th scope="col" className="px-5 py-2.5 font-medium">Health</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {routes.map((r, i) => (
-                    <tr key={`${r.providerSlug}-${i}`} className="border-b border-line/60 transition-colors duration-150 last:border-0 hover:bg-panel2/60">
-                      <td className="whitespace-nowrap px-5 py-2.5 font-mono tabular-nums text-mut">{r.priority}</td>
-                      <td className="px-3 py-2.5">ProRouter Route #{i + 1}</td>
-                      <td className="px-3 py-2.5"><Badge tone={r.status === "active" ? "good" : "neutral"}>{r.status}</Badge></td>
-                      <td className="px-5 py-2.5"><Badge tone={r.healthy ? "good" : "warn"}>{r.healthy ? "healthy" : "degraded"}</Badge></td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
         </div>
 
         {/* Usage */}
