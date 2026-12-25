@@ -1,12 +1,13 @@
-# ProRouter — Unified AI API Gateway
+# ProRouter (Pro Router) — 1,000+ AI Models Unified API Gateway
 
-> ProRouter (https://www.prorouter.in) is a unified OpenAI- and Anthropic-compatible AI model gateway with transparent Indian Rupee (INR via Razorpay UPI, RuPay, domestic cards, NetBanking from ₹1) and USD billing.
+> ProRouter (also searched as "Pro Router", https://www.prorouter.in) is India's unified OpenAI- and Anthropic-compatible AI API gateway offering 1,000+ AI models (chat, coding, reasoning, vision, image generation, video generation, and uncensored models) with transparent Indian Rupee (INR via Razorpay UPI, RuPay, domestic cards, NetBanking from ₹1) and USD billing.
 
 ## Core Capabilities
+- **1,000+ AI Models**: Unified access to DeepSeek V3, DeepSeek V4.1 Flash, Claude, GPT, Gemini, Qwen, Kimi, GLM, MiniMax, Llama, Mistral, and more.
 - **Base URL (OpenAI-compatible)**: `https://www.prorouter.in/v1` (`POST /v1/chat/completions`, `POST /v1/responses`, `GET /v1/models`)
 - **Base URL (Anthropic-compatible bridge)**: `https://www.prorouter.in` (`POST /v1/messages`)
 - **Authentication**: `Authorization: Bearer pro_sk_live_...` or `x-api-key`
-- **Free Developer Tier (₹0)**: 1,000,000 free tokens/day shared across designated free models (`deepseek-v4.1-flash` and `qwen3.8-27b`), resetting at midnight `Asia/Kolkata`.
+- **Free Developer Tier (₹0)**: 1,000,000 free tokens/day shared across designated free models (`deepseek-v4.1-flash` and `qwen3.8-27b`), plus DeepSeek V3 / free-tier model access, resetting at midnight `Asia/Kolkata`.
 - **Launch Offer (`deepseek-v4.1-flash-1214-free`)**: 1M context window (`1,000,000` tokens), native tool calling, reasoning, and streaming — available for ₹1 via Razorpay for 30 days under fair-use safeguards (60 RPM, 8 concurrent streams).
 - **Pay-As-You-Go Wallet**: Prepaid credits starting from ₹1 INR ($1 USD) via Razorpay, billed per token using catalog rates without credit expiration.
 - **Monthly Subscription Bundles**: Text Combo 4 (₹100/month with ₹60 metered allowance) and Text Combo 10 (₹300/month with ₹200 metered allowance), plus annual plans and opt-in wallet overage protection.

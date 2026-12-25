@@ -23,17 +23,21 @@ export const revalidate = 0;
 
 export const metadata: Metadata = {
   title: {
-    absolute: "ProRouter — Unified AI API Gateway (INR, UPI & Free Models)",
+    absolute: "ProRouter (Pro Router) — 1,000+ AI Models API Gateway | INR, UPI & Free DeepSeek",
   },
   description:
-    "Unified OpenAI-compatible AI API gateway with native INR UPI billing via Razorpay, 1M free daily tokens, and 1M-context DeepSeek V4.1 Flash 1214 access.",
+    "ProRouter (Pro Router) provides 1,000+ AI models through one OpenAI-compatible API with Indian currency (INR & UPI via Razorpay from ₹1), free DeepSeek V3 & DeepSeek V4.1 Flash models, and 1M free daily tokens.",
   keywords: [
     "ProRouter",
+    "Pro Router",
+    "1000+ AI models",
     "AI API India",
-    "Indian payment accepting AI API provider",
+    "Indian currency accepting AI API provider",
     "UPI AI API gateway",
     "OpenRouter alternative India",
     "free AI models API",
+    "deepseek-v3",
+    "deepseek-v3 free",
     "DeepSeek V4.1 Flash 1214 API",
     "deepseek-v4.1-flash-1214-free",
     "cheapest DeepSeek API India",

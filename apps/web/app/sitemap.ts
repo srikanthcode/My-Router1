@@ -44,7 +44,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     { url: `${SITE_URL}/refund`, lastModified: STATIC_RELEASE_DATE, changeFrequency: "monthly", priority: 0.3 },
   ];
 
-  const liveRes = await fetchJson<{ items?: Array<ModelSummary & { updatedAt?: string }> }>("/models?limit=500");
+  const liveRes = await fetchJson<{ items?: Array<ModelSummary & { updatedAt?: string }> }>("/models?limit=2500");
   const liveModels = Array.isArray(liveRes?.items) ? liveRes.items : [];
 
   const slugMap = new Map<string, string>();
