@@ -135,7 +135,7 @@ export default async function LandingPage() {
   ]);
 
   const rawModels = modelsRes?.items && modelsRes.items.length > 0 ? modelsRes.items : DEFAULT_MODELS;
-  const totalModelCount = Math.max(modelsRes?.total ?? 0, DEFAULT_MODELS.length);
+  const totalModelCount = DEFAULT_MODELS.length;
   const seen = new Set<string>();
   const previewModels = rawModels
     .filter((m) => {
