@@ -70,10 +70,7 @@ export default async function ModelsPage({ searchParams }: { searchParams: Searc
     fetchJson<PlansApiResponse>("/plans"),
   ]);
 
-  const allowedSlugs = new Set(DEFAULT_MODELS.map((m) => m.slug.toLowerCase()));
-  const filteredApiModels = modelsRes?.items?.filter((m) => allowedSlugs.has(m.slug.toLowerCase())) ?? [];
-  const defaultModels = getFilteredDefaultModels({ q, provider, free, category, sort });
-  const rawModels = filteredApiModels.length > 0 ? [...defaultModels.filter((m) => m.slug.startsWith("prorouter/")), ...filteredApiModels] : defaultModels;
+  const rawModels = getFilteredDefaultModels({ q, provider, free, category, sort });
   // Deduplicate models by slug so no duplicate data is ever displayed
   const seenSlugs = new Set<string>();
   const models = rawModels.filter((m) => {
