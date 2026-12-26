@@ -63,6 +63,7 @@ export const CURATED_MODELS: CuratedModelEntry[] = [
     fallbackChain: [
       "ovh-kepler/Qwen3.8-27B",
       "tokenrouter/deepseek/deepseek-v4.1-flash-1214-free",
+      "freeaicom/auto-chat-free",
       "sandbase/google/gemini-4-carbon",
     ],
     isFree: false,
@@ -94,6 +95,8 @@ export const CURATED_MODELS: CuratedModelEntry[] = [
     fallbackChain: [
       "tokenrouter/deepseek/deepseek-v4.1-flash-1214-free",
       "ovh-kepler/Qwen3.5-397B-A17B",
+      "freeaicom/auto-reasoning-free",
+      "freeaicom/nemotron-3.5-lightning-free",
       "sandbase/google/gemini-4-carbon",
     ],
     isFree: false,
@@ -125,6 +128,7 @@ export const CURATED_MODELS: CuratedModelEntry[] = [
     fallbackChain: [
       "ovh-kepler/Qwen3.8-27B",
       "tokenrouter/deepseek/deepseek-v4.1-flash-1214-free",
+      "freeaicom/auto-chat-free",
       "sandbase/google/gemini-4-carbon",
     ],
     isFree: false,
@@ -156,6 +160,7 @@ export const CURATED_MODELS: CuratedModelEntry[] = [
     fallbackChain: [
       "ovh-kepler/Qwen3.8-27B",
       "100milionseek/deepseek-v4.1-flash-free",
+      "freeaicom/auto-chat-free",
       "sandbase/google/gemini-4-carbon",
     ],
     isFree: false,
@@ -187,6 +192,7 @@ export const CURATED_MODELS: CuratedModelEntry[] = [
     fallbackChain: [
       "ovh-kepler/Qwen3.5-397B-A17B",
       "tokenrouter/deepseek/deepseek-v4.1-flash-1214-free",
+      "freeaicom/auto-reasoning-free",
       "sandbase/google/gemini-4-carbon",
     ],
     isFree: false,
@@ -218,6 +224,7 @@ export const CURATED_MODELS: CuratedModelEntry[] = [
     fallbackChain: [
       "ovh-kepler/Qwen3.8-27B",
       "tokenrouter/deepseek/deepseek-v4.1-flash-1214-free",
+      "freeaicom/auto-chat-free",
       "sandbase/google/gemini-4-carbon",
     ],
     isFree: false,
@@ -249,6 +256,7 @@ export const CURATED_MODELS: CuratedModelEntry[] = [
     fallbackChain: [
       "ovh-kepler/Qwen3.5-397B-A17B",
       "tokenrouter/deepseek/deepseek-v4.1-flash-1214-free",
+      "freeaicom/auto-reasoning-free",
       "sandbase/google/gemini-4-carbon",
     ],
     isFree: false,
@@ -280,6 +288,8 @@ export const CURATED_MODELS: CuratedModelEntry[] = [
     fallbackChain: [
       "tokenrouter/deepseek/deepseek-v4.1-flash-1214-free",
       "ovh-kepler/Qwen3.5-397B-A17B",
+      "freeaicom/auto-reasoning-free",
+      "freeaicom/nemotron-3.5-lightning-free",
       "sandbase/google/gemini-4-carbon",
     ],
     isFree: false,
@@ -311,6 +321,7 @@ export const CURATED_MODELS: CuratedModelEntry[] = [
     fallbackChain: [
       "ovh-kepler/Qwen3.8-27B",
       "tokenrouter/deepseek/deepseek-v4.1-flash-1214-free",
+      "freeaicom/auto-chat-free",
       "sandbase/google/gemini-4-carbon",
     ],
     isFree: false,
@@ -342,6 +353,7 @@ export const CURATED_MODELS: CuratedModelEntry[] = [
     fallbackChain: [
       "ovh-kepler/Qwen3.5-397B-A17B",
       "tokenrouter/deepseek/deepseek-v4.1-flash-1214-free",
+      "freeaicom/auto-reasoning-free",
       "sandbase/google/gemini-4-carbon",
     ],
     isFree: false,
