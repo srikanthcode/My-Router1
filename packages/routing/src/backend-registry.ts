@@ -40,6 +40,55 @@ function makeCaps(overrides: Partial<CapabilityProfile> = {}): CapabilityProfile
  * 2. groq/qwen3.8-27b
  */
 export const VERIFIED_BACKEND_MODELS: Record<string, BackendModel> = {
+  // ── Inferbase (20 Verified Working Models) ──
+  ...Object.fromEntries(
+    [
+      ["auto", "Auto (Inferbase)", 131072, true, true],
+      ["deepseek-v3", "DeepSeek V3 (Inferbase)", 131072, true, false],
+      ["deepseek-v3:fp4", "DeepSeek V3 FP4 (Inferbase)", 131072, true, false],
+      ["deepseek-v3-1", "DeepSeek V3.1 (Inferbase)", 131072, true, true],
+      ["deepseek-v3-1:fp4", "DeepSeek V3.1 FP4 (Inferbase)", 131072, true, true],
+      ["deepseek-v3-2", "DeepSeek V3.2 (Inferbase)", 131072, true, true],
+      ["deepseek-v3-2:fp4", "DeepSeek V3.2 FP4 (Inferbase)", 131072, true, true],
+      ["deepseek-v4-1-flash", "DeepSeek V4.1 Flash (Inferbase)", 262144, true, true],
+      ["deepseek-v4-1-flash:fp8", "DeepSeek V4.1 Flash FP8 (Inferbase)", 262144, true, true],
+      ["deepseek-v4-1-flash-1017", "DeepSeek V4.1 Flash 1017 (Inferbase)", 262144, true, true],
+      ["qwen3-14b", "Qwen3 14B (Inferbase)", 131072, false, true],
+      ["qwen3-14b:fp8", "Qwen3 14B FP8 (Inferbase)", 131072, false, true],
+      ["qwen3-235b-a22b-2507", "Qwen3 235B A22B (Inferbase)", 131072, true, true],
+      ["qwen3-235b-a22b-2507:fp8", "Qwen3 235B A22B FP8 (Inferbase)", 131072, true, true],
+      ["qwen3-30b-a3b", "Qwen3 30B A3B (Inferbase)", 131072, false, true],
+      ["qwen3-30b-a3b:fp8", "Qwen3 30B A3B FP8 (Inferbase)", 131072, false, true],
+      ["qwen3-32b", "Qwen3 32B (Inferbase)", 131072, true, true],
+      ["qwen3-32b:fp8", "Qwen3 32B FP8 (Inferbase)", 131072, true, true],
+      ["qwen3-5-35b-a3b", "Qwen3.5 35B A3B (Inferbase)", 262144, true, true],
+      ["qwen3-5-35b-a3b:fp8", "Qwen3.5 35B A3B FP8 (Inferbase)", 262144, true, true],
+    ].map(([id, name, ctx, coding, reasoning]) => [
+      `inferbase/${id}`,
+      {
+        id: `inferbase/${id}`,
+        name: name as string,
+        provider: "inferbase",
+        upstreamModelId: id as string,
+        tier: "fast" as const,
+        contextWindow: ctx as number,
+        maxOutputTokens: 16384,
+        capabilities: makeCaps({
+          coding: coding ? "supported" : "unknown",
+          reasoning: reasoning ? "supported" : "unknown",
+          long_context: "supported",
+        }),
+        verified: true,
+        healthStatus: "active" as const,
+        isFree: true,
+        costPaisePerMillion: { input: 0, output: 0 },
+        supportsNativeTools: true,
+        supportsStreamingTools: true,
+        supportsVision: false,
+        supportsReasoning: reasoning as boolean,
+      },
+    ])
+  ),
   // ── FreeAI.com (Universal Capability-Aware Fallback Pool) ──
   "freeaicom/auto-coding-free": {
     id: "freeaicom/auto-coding-free",
