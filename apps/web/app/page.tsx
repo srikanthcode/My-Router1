@@ -134,7 +134,7 @@ export default async function LandingPage() {
     fetchJson<PlatformStats>("/public/stats"),
   ]);
 
-  const rawModels = modelsRes?.items && modelsRes.items.length > 0 ? modelsRes.items : DEFAULT_MODELS;
+  const rawModels = DEFAULT_MODELS;
   const totalModelCount = DEFAULT_MODELS.length;
   const seen = new Set<string>();
   const previewModels = rawModels
