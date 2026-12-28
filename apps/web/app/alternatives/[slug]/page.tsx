@@ -180,7 +180,7 @@ print(response.choices[0].message.content)`;
 
       <PageHeader
         eyebrow={`${provider.category} Comparison`}
-        title={`ProRouter vs. ${provider.name}`}
+        title={`${provider.name} Alternative: ProRouter vs ${provider.name}`}
         subtitle={`An India-native ${provider.name} alternative featuring Razorpay UPI/INR billing from ₹1, 1M daily free tokens, and drop-in OpenAI/Anthropic API compatibility.`}
         actions={
           <div className="flex flex-wrap gap-2">
@@ -296,7 +296,18 @@ print(response.choices[0].message.content)`;
               >
                 AI API India (UPI)
               </Link>
+              {provider.slug === "openrouter" && (
+                <Link
+                  href="/docs/migration/openrouter"
+                  className="rounded-lg border border-accent/40 bg-accent/10 px-3 py-1.5 text-xs font-medium text-accent hover:bg-accent/20"
+                >
+                  OpenRouter Migration Guide →
+                </Link>
+              )}
             </div>
+            <p className="pt-2 text-[11.5px] text-mut2">
+              Disclosure: This comparison is published by ProRouter (operated by Aixphonic). ProRouter is not affiliated with {provider.name}.
+            </p>
           </section>
         )}
       </div>

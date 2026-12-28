@@ -110,6 +110,12 @@ const organizationJsonLd = {
   description:
     "ProRouter (Pro Router) is a unified OpenAI- and Anthropic-compatible AI API gateway offering 188+ AI models, Indian Rupee (INR via Razorpay UPI, RuPay, cards, NetBanking) and USD billing, free daily AI models including DeepSeek V3 and DeepSeek V4.1 Flash, and coding agent routing.",
   areaServed: ["IN", "Worldwide"],
+  parentOrganization: {
+    "@type": "Organization",
+    "@id": "https://www.aixphonic.com/#organization",
+    name: "Aixphonic",
+    url: "https://www.aixphonic.com/",
+  },
   contactPoint: {
     "@type": "ContactPoint",
     contactType: "customer support",

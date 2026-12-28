@@ -28,9 +28,11 @@ const columns = [
     title: "Compare & Guides",
     links: [
       { label: "AI API for India (INR/UPI)", href: "/ai-api-india" },
+      { label: "AI Gateways", href: "/ai-gateways" },
       { label: "Free AI Router", href: "/free-ai-router" },
       { label: "Gateway Alternatives", href: "/alternatives" },
       { label: "ProRouter vs OpenRouter", href: "/compare/openrouter" },
+      { label: "OpenRouter Migration", href: "/docs/migration/openrouter" },
       { label: "OpenCode Integration", href: "/integrations/opencode" },
       { label: "Model Rankings", href: "/rankings" },
       { label: "Changelog", href: "/changelog" },
