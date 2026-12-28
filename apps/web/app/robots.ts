@@ -13,7 +13,10 @@ export default function robots(): MetadataRoute.Robots {
     };
   }
 
-  const privatePaths = ["/api/", "/v1/", "/dashboard/", "/admin/", "/login", "/signup"];
+  // Note: /login, /signup, and /redeem intentionally send `noindex` headers/meta
+  // instead of being blocked here, so Googlebot can crawl and honor `noindex`
+  // without raising "Blocked by robots.txt" warnings in Search Console.
+  const privatePaths = ["/api/", "/v1/", "/dashboard/", "/admin/"];
 
   return {
     rules: [
@@ -37,12 +40,17 @@ export default function robots(): MetadataRoute.Robots {
       {
         userAgent: [
           "OAI-SearchBot",
+          "GPTBot",
           "ChatGPT-User",
           "PerplexityBot",
           "Claude-SearchBot",
           "ClaudeBot",
+          "Claude-Web",
+          "Google-Extended",
+          "Applebot-Extended",
+          "cohere-ai",
         ],
-        allow: ["/", "/llms.txt", "/llms-full.txt"],
+        allow: ["/", "/llms.txt", "/llms-full.txt", "/alternatives", "/free-ai-router"],
         disallow: privatePaths,
       },
       {

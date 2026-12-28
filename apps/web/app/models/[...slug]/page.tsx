@@ -176,6 +176,7 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
   }
 
   const m = detail.model;
+  const ctxWindow = Number.isFinite(m.contextWindow) ? m.contextWindow : 0;
   const isLaunchModel = m.slug === "deepseek-v4.1-flash-1214-free";
   const isDailyFreeModel = m.slug === "deepseek-v4.1-flash" || m.slug === "qwen3.8-27b";
   const title = isLaunchModel
@@ -185,7 +186,7 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
       : `${m.name} API — Low Latency Inference & INR/USD Pricing`;
   const description = isLaunchModel
     ? `Use ${m.name} on ProRouter with a 1M context window, native tool calling, reasoning, and streaming. Available in India via INR UPI for ₹1 this month.`
-    : `Access ${m.name} via ProRouter using one unified OpenAI-compatible API key with INR UPI and USD billing. Context window: ${m.contextWindow.toLocaleString()} tokens, streaming, and automatic failover.`;
+    : `Access ${m.name} via ProRouter using one unified OpenAI-compatible API key with INR UPI and USD billing. Context window: ${ctxWindow.toLocaleString()} tokens, streaming, and automatic failover.`;
 
   return buildPageMetadata({
     title,
@@ -225,9 +226,9 @@ export default async function ModelDetailPage({ params }: { params: Promise<{ sl
   const apiBase = (process.env.PUBLIC_API_BASE_URL || "https://www.prorouter.in")
     .replace(/\/v1\/?$/i, "")
     .replace(/\/+$/, "");
-  const inputUsd = m.customerPricingUsd?.inputPerMillion ?? (m.pricing.inputPerMillion / paisePerUsd);
-  const outputUsd = m.customerPricingUsd?.outputPerMillion ?? (m.pricing.outputPerMillion / paisePerUsd);
-  const cachedUsd = m.customerPricingUsd?.cachedInputPerMillion ?? (m.pricing.cachedInputPerMillion ? m.pricing.cachedInputPerMillion / paisePerUsd : undefined);
+  const inputUsd = m.customerPricingUsd?.inputPerMillion ?? ((m.pricing?.inputPerMillion ?? 0) / paisePerUsd);
+  const outputUsd = m.customerPricingUsd?.outputPerMillion ?? ((m.pricing?.outputPerMillion ?? 0) / paisePerUsd);
+  const cachedUsd = m.customerPricingUsd?.cachedInputPerMillion ?? (m.pricing?.cachedInputPerMillion ? m.pricing.cachedInputPerMillion / paisePerUsd : undefined);
   const curl = `curl ${apiBase}/v1/chat/completions \\
   -H "Authorization: Bearer $PROROUTER_API_KEY" \\
   -H "Content-Type: application/json" \\

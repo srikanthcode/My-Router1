@@ -1,11 +1,12 @@
 import type { MetadataRoute } from "next";
+import { ALTERNATIVE_PROVIDERS } from "@/lib/alternatives-data";
 import { DEFAULT_MODELS, fetchJson, type ModelSummary } from "@/lib/server-api";
 import { MODEL_PROFILES_500 } from "@/lib/model-profiles-data";
 import { isPreviewDeployment, SITE_URL } from "@/lib/seo";
 
 export const revalidate = 3600;
 
-const STATIC_RELEASE_DATE = "2026-12-14T00:00:00.000Z";
+const STATIC_RELEASE_DATE = "2026-12-28T00:00:00.000Z";
 
 function safeLastModified(raw?: string | null): string {
   if (!raw) return STATIC_RELEASE_DATE;
@@ -25,6 +26,8 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     { url: `${SITE_URL}/pricing`, lastModified: STATIC_RELEASE_DATE, changeFrequency: "weekly", priority: 0.9 },
     { url: `${SITE_URL}/pricing-calculator`, lastModified: STATIC_RELEASE_DATE, changeFrequency: "weekly", priority: 0.8 },
     { url: `${SITE_URL}/free-ai-models`, lastModified: STATIC_RELEASE_DATE, changeFrequency: "weekly", priority: 0.85 },
+    { url: `${SITE_URL}/free-ai-router`, lastModified: STATIC_RELEASE_DATE, changeFrequency: "weekly", priority: 0.9 },
+    { url: `${SITE_URL}/alternatives`, lastModified: STATIC_RELEASE_DATE, changeFrequency: "weekly", priority: 0.9 },
     { url: `${SITE_URL}/ai-api-india`, lastModified: STATIC_RELEASE_DATE, changeFrequency: "weekly", priority: 0.9 },
     { url: `${SITE_URL}/coding-models`, lastModified: STATIC_RELEASE_DATE, changeFrequency: "weekly", priority: 0.85 },
     { url: `${SITE_URL}/compare/openrouter`, lastModified: STATIC_RELEASE_DATE, changeFrequency: "monthly", priority: 0.8 },
@@ -77,5 +80,12 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     priority: 0.8,
   }));
 
-  return [...coreRoutes, ...modelRoutes];
+  const alternativeRoutes: MetadataRoute.Sitemap = ALTERNATIVE_PROVIDERS.map((p) => ({
+    url: `${SITE_URL}/alternatives/${p.slug}`,
+    lastModified: STATIC_RELEASE_DATE,
+    changeFrequency: "weekly",
+    priority: p.popular ? 0.85 : 0.75,
+  }));
+
+  return [...coreRoutes, ...alternativeRoutes, ...modelRoutes];
 }

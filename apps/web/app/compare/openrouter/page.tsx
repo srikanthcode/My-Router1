@@ -93,6 +93,18 @@ export default function CompareOpenRouterPage() {
         <div className="rounded-xl border border-line bg-panel2 p-5 text-xs text-mut leading-relaxed">
           <strong className="text-fg">Transparency Note:</strong> Feature comparisons reflect publicly documented billing models and ProRouter&apos;s implemented capabilities. Developers who rely on an enormous long-tail marketplace of niche community models may prefer OpenRouter, while teams looking for native INR UPI billing from ₹1, 1M daily free tokens on designated models, and predictable monthly bundles may prefer ProRouter.
         </div>
+
+        <div className="flex flex-wrap gap-2 text-xs">
+          <Link href="/alternatives" className="rounded-lg border border-line bg-panel px-3 py-1.5 font-medium text-fg hover:border-accent/50 hover:text-accent">
+            Compare 60+ AI Gateways &amp; Providers →
+          </Link>
+          <Link href="/free-ai-router" className="rounded-lg border border-accent/40 bg-accent/10 px-3 py-1.5 font-medium text-accent hover:bg-accent/20">
+            Free AI Router (1M Tokens/Day) →
+          </Link>
+          <Link href="/ai-api-india" className="rounded-lg border border-line bg-panel px-3 py-1.5 font-medium text-fg hover:border-accent/50 hover:text-accent">
+            INR &amp; UPI AI API India →
+          </Link>
+        </div>
       </div>
     </PublicShell>
   );
