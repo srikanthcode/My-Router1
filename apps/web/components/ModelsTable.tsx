@@ -71,7 +71,6 @@ const PROMO_7DAY_UNLIMITED_SLUGS = new Set([
   "deepseek-v4.1-flash-1214-batch-free",
   "deepseek-v4.1-flash-1214-flex-free",
   "muse-ember-1.1-free",
-  "muse-ember-1.1",
 ]);
 const PROMO_7DAY_UNLIMITED_END_MS = Date.parse("2027-01-07T18:29:59.000Z");
 
@@ -242,9 +241,8 @@ export function ModelsTable({
             <span>
               <strong className="font-semibold text-good">New Year Offer: 7 Days Unlimited Free (Dec 31 – Jan 7)</strong> —{" "}
               <code className="font-mono text-[11px]">deepseek-v4.1-flash-1214-batch:free</code>,{" "}
-              <code className="font-mono text-[11px]">deepseek-v4.1-flash-1214-flex:free</code>,{" "}
-              <code className="font-mono text-[11px]">muse-ember-1.1:free</code>, and{" "}
-              <code className="font-mono text-[11px]">muse-ember-1.1</code> are unlimited until Jan 7, 2027.
+              <code className="font-mono text-[11px]">deepseek-v4.1-flash-1214-flex:free</code>, and{" "}
+              <code className="font-mono text-[11px]">muse-ember-1.1:free</code> are unlimited until Jan 7, 2027.
             </span>
           </div>
           <Link href="/free-ai-models" className="font-mono text-[11px] font-semibold text-good hover:underline">

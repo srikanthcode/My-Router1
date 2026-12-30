@@ -347,9 +347,6 @@ export const PROMOTIONAL_7DAY_UNLIMITED_MODELS = new Set<string>([
   "inferdex-muse-ember-1.1-free",
   "muse-ember-1.1:free",
   "muse-ember-1.1-free",
-  "inferdex/muse-ember-1.1",
-  "inferdex-muse-ember-1.1",
-  "muse-ember-1.1",
 ]);
 
 export function isActive7DayUnlimitedModel(identifier: string, now = new Date()): boolean {

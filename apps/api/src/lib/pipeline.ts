@@ -28,9 +28,6 @@ export const MODEL_ALIASES: Record<string, string> = {
   "inferdex/muse-ember-1.1:free": "muse-ember-1.1-free",
   "prorouter/muse-ember-1.1:free": "muse-ember-1.1-free",
   "muse-ember-1.1:free": "muse-ember-1.1-free",
-  "inferdex/muse-ember-1.1": "muse-ember-1.1",
-  "prorouter/muse-ember-1.1": "muse-ember-1.1",
-  "muse-ember-1.1": "muse-ember-1.1",
 
   // DeepSeek
   "deepseek-v4.1-flash-1214-free": "deepseek-v4.1-flash-1214-free",

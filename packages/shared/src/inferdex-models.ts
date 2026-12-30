@@ -50,18 +50,6 @@ export const INFERDEX_RAW_MODELS: readonly InferdexRawTuple[] = [
     "rvs",
     "ProRouter Muse Ember 1.1 Free — ~1M context, 65K output, internal reasoning, and vision support. Unlimited free usage for 7 days.",
   ],
-  [
-    "inferdex/muse-ember-1.1",
-    "prorouter/muse-ember-1.1",
-    "ProRouter Muse Ember 1.1",
-    "ProRouter",
-    1048570,
-    65536,
-    0,
-    0,
-    "rvs",
-    "ProRouter Muse Ember 1.1 — ~1M context, 65K output, internal reasoning, and vision support. Unlimited free usage for 7 days.",
-  ],
 ] as const;
 
 export function toInferdexSlug(upstreamId: string): string {
@@ -79,7 +67,6 @@ export function resolveInferdexFallbackModels(modelSlug: string, limit = 3): str
     candidates.push(
       "inferdex/deepseek-v4.1-flash-1214-batch:free",
       "inferdex/muse-ember-1.1:free",
-      "inferdex/muse-ember-1.1",
     );
   } else if (/code|coder|tool|agent/.test(lower)) {
     candidates.push(

@@ -41,7 +41,6 @@ export default async function FreeAiModelsPage() {
     "deepseek-v4.1-flash-1214-batch-free",
     "deepseek-v4.1-flash-1214-flex-free",
     "muse-ember-1.1-free",
-    "muse-ember-1.1",
   ]);
   const unlimited7DayModels = getFilteredDefaultModels({ sort: "rank" }).filter((m) => unlimited7DaySlugs.has(m.slug));
   const dailyTokens = plansRes?.config?.dailyAllowanceTokens ?? 1_000_000;

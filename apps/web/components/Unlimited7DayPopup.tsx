@@ -25,11 +25,6 @@ const PROMO_MODELS = [
     name: "ProRouter Muse Ember 1.1 (Free)",
     meta: "1M · Vision · Reasoning",
   },
-  {
-    slug: "muse-ember-1.1",
-    name: "ProRouter Muse Ember 1.1",
-    meta: "1M · Vision · Reasoning",
-  },
 ] as const;
 
 export function Unlimited7DayPopup() {
@@ -86,7 +81,7 @@ export function Unlimited7DayPopup() {
               New Year Offer · Dec 31 – Jan 7
             </div>
             <div className="text-sm font-semibold text-fg leading-tight">
-              4 AI Models — 7 Days Unlimited Free
+              3 AI Models — 7 Days Unlimited Free
             </div>
           </div>
         </div>
@@ -101,7 +96,7 @@ export function Unlimited7DayPopup() {
       </div>
 
       <p className="mt-2 text-[11.5px] text-mut leading-relaxed">
-        New Year Special (Dec 31 – Jan 7, 2027): Use these 4 models with <strong className="text-fg">₹0 cost &amp; unlimited usage</strong> via ProRouter API and Chat:
+        New Year Special (Dec 31 – Jan 7, 2027): Use these 3 models with <strong className="text-fg">₹0 cost &amp; unlimited usage</strong> via ProRouter API and Chat:
       </p>
 
       <ul className="mt-2.5 space-y-1.5">

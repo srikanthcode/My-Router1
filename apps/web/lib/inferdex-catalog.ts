@@ -36,17 +36,6 @@ const INFERDEX_CATALOG_TUPLES: readonly RawTuple[] = [
     "rvs",
     "ProRouter Muse Ember 1.1 Free — ~1M context, 65K output, internal reasoning, and vision support. Unlimited free usage for 7 days.",
   ],
-  [
-    "prorouter/muse-ember-1.1",
-    "ProRouter Muse Ember 1.1",
-    "ProRouter",
-    1048570,
-    65536,
-    0,
-    0,
-    "rvs",
-    "ProRouter Muse Ember 1.1 — ~1M context, 65K output, internal reasoning, and vision support. Unlimited free usage for 7 days.",
-  ],
 ];
 
 export const INFERDEX_FRONTEND_MODELS: ModelSummary[] = INFERDEX_CATALOG_TUPLES.map(
