@@ -52,6 +52,7 @@ import {
   UNRESTRICTABLE_RAW_MODELS,
   FREEAI_DEFAULT_BASE_URL,
   FREEAI_RAW_MODELS,
+  INFERDEX_DEFAULT_BASE_URL,
   NOKEEP_DEFAULT_BASE_URL,
   NOKEEP_RAW_MODELS,
   KEYLESS_LLM_DEFAULT_BASE_URL,
@@ -65,6 +66,7 @@ import {
   buildRoutewayDatabaseSpecs,
   buildUnrestrictableDatabaseSpecs,
   buildFreeAiDatabaseSpecs,
+  buildInferdexDatabaseSpecs,
   buildNokeepDatabaseSpecs,
   buildSybilDatabaseSpecs,
   toHackClubSlug,
@@ -844,6 +846,16 @@ export async function seedDatabase(closeAtEnd = false): Promise<void> {
       description: "Keyless OpenAI-compatible 14-model fallback & fast inference gateway.",
     },
     {
+      slug: "inferdex",
+      name: "Inferdex",
+      endpointUrl: process.env.PROVIDER_INFERDEX_BASE_URL || INFERDEX_DEFAULT_BASE_URL,
+      adapterType: "openai",
+      priority: isVitest ? 77 : 10,
+      region: "global",
+      capabilities: ["chat", "tool_calls", "reasoning", "vision", "structured"],
+      description: "Inferdex OpenAI-compatible gateway hosting DeepSeek V4.1 Flash (Batch/Flex) and Muse Ember 1.1.",
+    },
+    {
       slug: "nokeep",
       name: "NoKeep Uncensored Pool",
       endpointUrl: process.env.PROVIDER_NOKEEP_BASE_URL || NOKEEP_DEFAULT_BASE_URL,
@@ -967,8 +979,8 @@ export async function seedDatabase(closeAtEnd = false): Promise<void> {
   }
 
   const activeSlugs = process.env.VITEST
-    ? ["tokenrouter", "packet", "sandbase", "sybil", "hackclub", "llmtr", "vlmrun", "beatapi", "routeway", "unrestrictable", "freeai", "nokeep", "grexlabs", "keyless-llm", "100milionseek", "ovh-kepler", "cantrustai", "blockrun", "aihorde", "prorouter-gateway", "freemodels", "requesty", "groq", "openrouter", "nabh", "openai"]
-    : ["tokenrouter", "packet", "sandbase", "sybil", "hackclub", "llmtr", "vlmrun", "beatapi", "routeway", "unrestrictable", "freeai", "nokeep", "grexlabs", "keyless-llm", "100milionseek", "ovh-kepler", "cantrustai", "blockrun", "aihorde"];
+    ? ["tokenrouter", "packet", "sandbase", "sybil", "hackclub", "llmtr", "vlmrun", "beatapi", "routeway", "unrestrictable", "freeai", "inferdex", "nokeep", "grexlabs", "keyless-llm", "100milionseek", "ovh-kepler", "cantrustai", "blockrun", "aihorde", "prorouter-gateway", "freemodels", "requesty", "groq", "openrouter", "nabh", "openai"]
+    : ["tokenrouter", "packet", "sandbase", "sybil", "hackclub", "llmtr", "vlmrun", "beatapi", "routeway", "unrestrictable", "freeai", "inferdex", "nokeep", "grexlabs", "keyless-llm", "100milionseek", "ovh-kepler", "cantrustai", "blockrun", "aihorde"];
 
   for (const slug of activeSlugs) {
     await db
@@ -988,6 +1000,7 @@ export async function seedDatabase(closeAtEnd = false): Promise<void> {
       "100milionseek": 4,
       cantrustai: 5,
       "ovh-kepler": 6,
+      inferdex: 10,
       freeai: 17,
       grexlabs: 18,
       llmtr: 19,
@@ -1031,6 +1044,7 @@ export async function seedDatabase(closeAtEnd = false): Promise<void> {
     routeway: splitKeys(process.env.PROVIDER_ROUTEWAY_API_KEY),
     unrestrictable: splitKeys(process.env.PROVIDER_UNRESTRICTABLE_API_KEY),
     freeai: splitKeys(process.env.PROVIDER_FREEAI_API_KEY),
+    inferdex: splitKeys(process.env.PROVIDER_INFERDEX_API_KEY),
     nokeep: splitKeys(process.env.PROVIDER_NOKEEP_API_KEY),
     grexlabs: splitKeys(process.env.PROVIDER_GREXLABS_API_KEY),
     "100milionseek": splitKeys(process.env.PROVIDER_100MILIONSEEK_API_KEY),
@@ -2561,6 +2575,12 @@ export async function seedDatabase(closeAtEnd = false): Promise<void> {
     ...verifiedModelSpecs.map((v) => v.slug.toLowerCase()),
   ]);
   verifiedModelSpecs.push(...buildNokeepDatabaseSpecs(preNokeepSlugs));
+
+  const preInferdexSlugs = new Set<string>([
+    ...catalog.map((c) => c.slug.toLowerCase()),
+    ...verifiedModelSpecs.map((v) => v.slug.toLowerCase()),
+  ]);
+  verifiedModelSpecs.push(...buildInferdexDatabaseSpecs(preInferdexSlugs));
 
   for (const spec of verifiedModelSpecs) {
     const providerRow = providerBySlug.get(spec.links[0]!.provider) ?? null;

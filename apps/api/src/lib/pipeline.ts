@@ -1,5 +1,5 @@
 import { and, desc, eq, inArray, or, sql } from "drizzle-orm";
-import { decryptSecret, env, ApiError, usdToPaise, BEATAPI_DEFAULT_BASE_URL, BEATAPI_RAW_MODELS, FREEAI_DEFAULT_BASE_URL, FREEAI_RAW_MODELS, GREXLABS_DEFAULT_BASE_URL, HACKCLUB_DEFAULT_BASE_URL, HACKCLUB_RAW_MODELS, KEYLESS_LLM_DEFAULT_BASE_URL, LLMTR_DEFAULT_BASE_URL, LLMTR_RAW_MODELS, NOKEEP_DEFAULT_BASE_URL, NOKEEP_RAW_MODELS, ROUTEWAY_DEFAULT_BASE_URL, ROUTEWAY_RAW_MODELS, UNRESTRICTABLE_DEFAULT_BASE_URL, UNRESTRICTABLE_RAW_MODELS, VLMRUN_DEFAULT_BASE_URL, VLMRUN_RAW_MODELS, isUncensoredModelSlug, resolveFreeAiFallbackModels, resolveGrexlabsFallbackModels, resolveKeylessLlmFallbackModels, SYBIL_EXISTING_MODEL_LINKS, SYBIL_RAW_MODELS, toBeatApiSlug, toFreeAiSlug, toHackClubSlug, toLlmtrSlug, toNokeepSlug, toRoutewaySlug, toSybilSlug, toUnrestrictableSlug, toVlmRunSlug, type ChatMessage, type Usage, type UsageSource } from "@pro/shared";
+import { decryptSecret, env, ApiError, usdToPaise, BEATAPI_DEFAULT_BASE_URL, BEATAPI_RAW_MODELS, FREEAI_DEFAULT_BASE_URL, FREEAI_RAW_MODELS, GREXLABS_DEFAULT_BASE_URL, HACKCLUB_DEFAULT_BASE_URL, HACKCLUB_RAW_MODELS, INFERDEX_DEFAULT_BASE_URL, INFERDEX_RAW_MODELS, KEYLESS_LLM_DEFAULT_BASE_URL, LLMTR_DEFAULT_BASE_URL, LLMTR_RAW_MODELS, NOKEEP_DEFAULT_BASE_URL, NOKEEP_RAW_MODELS, ROUTEWAY_DEFAULT_BASE_URL, ROUTEWAY_RAW_MODELS, UNRESTRICTABLE_DEFAULT_BASE_URL, UNRESTRICTABLE_RAW_MODELS, VLMRUN_DEFAULT_BASE_URL, VLMRUN_RAW_MODELS, isUncensoredModelSlug, resolveFreeAiFallbackModels, resolveGrexlabsFallbackModels, resolveKeylessLlmFallbackModels, SYBIL_EXISTING_MODEL_LINKS, SYBIL_RAW_MODELS, toBeatApiSlug, toFreeAiSlug, toHackClubSlug, toInferdexSlug, toLlmtrSlug, toNokeepSlug, toRoutewaySlug, toSybilSlug, toUnrestrictableSlug, toVlmRunSlug, type ChatMessage, type Usage, type UsageSource } from "@pro/shared";
 import { createAdapter, ProviderError, type AdapterChatParams, type ProviderAdapter, type StreamEvent } from "@pro/providers";
 import { routeRequest, selectAutoModel, type RouteCandidate, type RouteDecision, ModelProfileRegistry, IntelligentModelRouter, ProviderHealthMonitor, ModelBehaviorEngine, resolveProfilePricingInr } from "@pro/routing";
 import { getDb, modelProviders, models, providerCredentials, providers, providerHealth, modelPricing, modelCapabilities, modelLimits, pricingTiers } from "@pro/database";
@@ -17,6 +17,12 @@ export const MODEL_ALIASES: Record<string, string> = {
   "swift": "deepseek-v4.1-flash",
   "pr-echo": "deepseek-v4.1-flash",
   "echo": "deepseek-v4.1-flash",
+
+  // Inferdex
+  "inferdex/deepseek-v4.1-flash-1214-batch:free": "inferdex-deepseek-v4.1-flash-1214-batch-free",
+  "inferdex/deepseek-v4.1-flash-1214-flex:free": "inferdex-deepseek-v4.1-flash-1214-flex-free",
+  "inferdex/muse-ember-1.1:free": "inferdex-muse-ember-1.1-free",
+  "inferdex/muse-ember-1.1": "inferdex-muse-ember-1.1",
 
   // DeepSeek
   "deepseek-v4.1-flash-1214-free": "deepseek-v4.1-flash-1214-free",
@@ -788,6 +794,9 @@ export async function getCandidateKeyPool(candidate: RouteCandidate): Promise<st
   } else if (candidate.providerSlug === "freeai") {
     const raw = process.env.PROVIDER_FREEAI_API_KEY?.trim();
     if (raw) envPool = raw.split(/[\s,;\n]+/).map((k) => k.trim()).filter(Boolean);
+  } else if (candidate.providerSlug === "inferdex") {
+    const raw = process.env.PROVIDER_INFERDEX_API_KEY?.trim();
+    if (raw) envPool = raw.split(/[\s,;\n]+/).map((k) => k.trim()).filter(Boolean);
   } else if (candidate.providerSlug === "nokeep") {
     const raw = process.env.PROVIDER_NOKEEP_API_KEY?.trim();
     if (raw) envPool = raw.split(/[\s,;\n]+/).map((k) => k.trim()).filter(Boolean);
@@ -944,6 +953,12 @@ export async function getAdapter(candidate: RouteCandidate, apiKeyOverride?: str
       apiKey = pool[0] || apiKey;
     } else if (candidate.providerSlug === "freeai") {
       const pool = (process.env.PROVIDER_FREEAI_API_KEY || "")
+        .split(/[\s,;\n]+/)
+        .map((k) => k.trim())
+        .filter(Boolean);
+      apiKey = pool[0] || apiKey;
+    } else if (candidate.providerSlug === "inferdex") {
+      const pool = (process.env.PROVIDER_INFERDEX_API_KEY || "")
         .split(/[\s,;\n]+/)
         .map((k) => k.trim())
         .filter(Boolean);

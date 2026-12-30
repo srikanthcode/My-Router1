@@ -17,3 +17,4 @@ export * from "./routeway-models.js";
 export * from "./unrestrictable-models.js";
 export * from "./freeai-models.js";
 export * from "./nokeep-models.js";
+export * from "./inferdex-models.js";

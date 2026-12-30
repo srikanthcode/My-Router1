@@ -798,6 +798,7 @@ import { BEATAPI_FRONTEND_MODELS } from "./beatapi-catalog";
 import { ROUTEWAY_FRONTEND_MODELS } from "./routeway-catalog";
 import { UNRESTRICTABLE_FRONTEND_MODELS } from "./unrestrictable-catalog";
 import { FREEAI_FRONTEND_MODELS } from "./freeai-catalog";
+import { INFERDEX_FRONTEND_MODELS } from "./inferdex-catalog";
 import { NOKEEP_FRONTEND_MODELS } from "./nokeep-catalog";
 
 const CURATED_PASS_SLUGS = new Set([
@@ -1062,7 +1063,7 @@ const PROROUTER_CUSTOM_MODELS: ModelSummary[] = [
 
 const existingDefaultSlugs = new Set<string>();
 export const DEFAULT_MODELS: ModelSummary[] = [];
-for (const m of [...PROROUTER_CUSTOM_MODELS, ...MODEL_PROFILES_500, ...SYBIL_FRONTEND_MODELS, ...FREEAI_FRONTEND_MODELS, ...NOKEEP_FRONTEND_MODELS]) {
+for (const m of [...PROROUTER_CUSTOM_MODELS, ...MODEL_PROFILES_500, ...SYBIL_FRONTEND_MODELS, ...FREEAI_FRONTEND_MODELS, ...INFERDEX_FRONTEND_MODELS, ...NOKEEP_FRONTEND_MODELS]) {
   const key = m.slug.toLowerCase();
   if (existingDefaultSlugs.has(key)) continue;
   existingDefaultSlugs.add(key);

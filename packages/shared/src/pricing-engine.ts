@@ -327,6 +327,35 @@ export function isStrictlyPromotionalEligible(identifier: string): boolean {
   return resolveDailyFreeEligibleId(identifier) !== null;
 }
 
+/**
+ * 7-Day Unlimited Promotional Models (active 2026-12-30T11:53:00Z -> 2027-01-06T11:53:00Z).
+ * Models in this set receive unlimited usage (0 cost, no daily/free quota cap) for 7 days.
+ */
+export const PROMOTIONAL_7DAY_UNLIMITED_START_ISO = "2026-12-30T11:53:00.000Z";
+export const PROMOTIONAL_7DAY_UNLIMITED_END_ISO = "2027-01-06T11:53:00.000Z";
+
+export const PROMOTIONAL_7DAY_UNLIMITED_MODELS = new Set<string>([
+  "inferdex/deepseek-v4.1-flash-1214-batch:free",
+  "inferdex-deepseek-v4.1-flash-1214-batch-free",
+  "inferdex/deepseek-v4.1-flash-1214-flex:free",
+  "inferdex-deepseek-v4.1-flash-1214-flex-free",
+  "inferdex/muse-ember-1.1:free",
+  "inferdex-muse-ember-1.1-free",
+  "inferdex/muse-ember-1.1",
+  "inferdex-muse-ember-1.1",
+]);
+
+export function isActive7DayUnlimitedModel(identifier: string, now = new Date()): boolean {
+  if (!identifier) return false;
+  const startMs = Date.parse(PROMOTIONAL_7DAY_UNLIMITED_START_ISO);
+  const endMs = Date.parse(PROMOTIONAL_7DAY_UNLIMITED_END_ISO);
+  const nowMs = now.getTime();
+  if (nowMs < startMs || nowMs > endMs) return false;
+  const clean = identifier.trim().toLowerCase();
+  const stripped = clean.startsWith("prorouter/") ? clean.slice("prorouter/".length) : clean;
+  return PROMOTIONAL_7DAY_UNLIMITED_MODELS.has(clean) || PROMOTIONAL_7DAY_UNLIMITED_MODELS.has(stripped);
+}
+
 const IST_OFFSET_MS = (5 * 60 + 30) * 60 * 1000;
 
 function getTzDateParts(timeZone: string, d = new Date()): { year: number; month: number; day: number; hour: number; minute: number; second: number } {

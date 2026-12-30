@@ -1,6 +1,7 @@
 import {
   ApiError,
   formatMoney,
+  isActive7DayUnlimitedModel,
   requestCost,
   type ChatMessage,
   type Usage,
@@ -118,9 +119,11 @@ export async function reserveGatewayBilling(params: {
     maxOut,
   } = params;
 
-  const configuredFreeModelSlug = await resolveConfiguredFreeModelSlug(slug);
+  const isUnlimited7DayPromo = isActive7DayUnlimitedModel(slug);
+  const configuredFreeModelSlug = isUnlimited7DayPromo ? null : await resolveConfiguredFreeModelSlug(slug);
   const coveredByProUnlimited =
-    subState.isProUnlimited && isModelCoveredByProUnlimited(slug, subState.eligibleModels, subState.planSlug);
+    isUnlimited7DayPromo ||
+    (subState.isProUnlimited && isModelCoveredByProUnlimited(slug, subState.eligibleModels, subState.planSlug));
   const coveredByMeteredPlan =
     !coveredByProUnlimited &&
     subState.hasMeteredAllowance &&
@@ -186,6 +189,8 @@ export async function reserveGatewayBilling(params: {
       }
     }
     isFree = false;
+  } else if (isUnlimited7DayPromo) {
+    isFree = true;
   } else if (coveredByProUnlimited) {
     const fairUse = await checkProFairUse({
       userId,

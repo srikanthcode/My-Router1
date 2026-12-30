@@ -30,6 +30,7 @@ import { BEATAPI_FRONTEND_MODELS } from "@/lib/beatapi-catalog";
 import { ROUTEWAY_FRONTEND_MODELS } from "@/lib/routeway-catalog";
 import { UNRESTRICTABLE_FRONTEND_MODELS } from "@/lib/unrestrictable-catalog";
 import { FREEAI_FRONTEND_MODELS } from "@/lib/freeai-catalog";
+import { INFERDEX_FRONTEND_MODELS } from "@/lib/inferdex-catalog";
 import { NOKEEP_FRONTEND_MODELS } from "@/lib/nokeep-catalog";
 import { SYBIL_FRONTEND_MODELS } from "@/lib/sybil-catalog";
 
@@ -104,7 +105,7 @@ const PRO_ROUTER_TIERED_MODELS: ModelMeta[] = [
   },
 ];
 
-const mappedProfiles: ModelMeta[] = [...MODEL_PROFILES_500, ...SYBIL_FRONTEND_MODELS, ...HACKCLUB_FRONTEND_MODELS, ...LLMTR_FRONTEND_MODELS, ...VLMRUN_FRONTEND_MODELS, ...BEATAPI_FRONTEND_MODELS, ...ROUTEWAY_FRONTEND_MODELS, ...UNRESTRICTABLE_FRONTEND_MODELS, ...FREEAI_FRONTEND_MODELS, ...NOKEEP_FRONTEND_MODELS].map((m) => ({
+const mappedProfiles: ModelMeta[] = [...MODEL_PROFILES_500, ...SYBIL_FRONTEND_MODELS, ...HACKCLUB_FRONTEND_MODELS, ...LLMTR_FRONTEND_MODELS, ...VLMRUN_FRONTEND_MODELS, ...BEATAPI_FRONTEND_MODELS, ...ROUTEWAY_FRONTEND_MODELS, ...UNRESTRICTABLE_FRONTEND_MODELS, ...FREEAI_FRONTEND_MODELS, ...INFERDEX_FRONTEND_MODELS, ...NOKEEP_FRONTEND_MODELS].map((m) => ({
   slug: m.slug || m.id,
   name: m.name,
   provider: m.providerName || "ProRouter",
