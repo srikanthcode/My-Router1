@@ -1014,13 +1014,13 @@ export async function seedDatabase(closeAtEnd = false): Promise<void> {
   }
   if (!process.env.VITEST) {
     const priorityMap: Record<string, number> = {
-      inferbase: 1,
-      sandbase: 2,
-      "100milionseek": 3,
-      sybil: 4,
-      inferdex: 5,
-      freeai: 6,
-      freeaicom: 15,
+      inferbase: 1,       // ~1.18s (fastest measured)
+      freeai: 2,          // ~1.58s
+      inferdex: 3,        // ~2.49s flex / ~3.49s batch
+      sybil: 4,           // ~2.06s
+      freeaicom: 5,
+      sandbase: 12,       // intermittent 503
+      "100milionseek": 14, // ~12.14s (slow — keep as late fallback)
       "ovh-kepler": 18,
       aihorde: 30,
     };

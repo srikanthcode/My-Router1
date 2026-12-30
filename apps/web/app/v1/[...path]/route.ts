@@ -45,28 +45,13 @@ function buildVerifiedRescuePools(
   const hasVision = messagesContainVision(msgs);
   const pools: Array<{ tag: string; baseUrl: string; apiKey: string; models: string[] }> = [];
 
-  const inferdexKey = firstEnvKey(process.env.PROVIDER_INFERDEX_API_KEY);
-  const inferdexUrl = (process.env.PROVIDER_INFERDEX_BASE_URL || "https://inferdex.dev/v1").replace(/\/+$/, "");
-  if (inferdexKey) {
-    const inferdexModels = hasVision
-      ? (hasTools
-        ? ["inferdex/deepseek-v4.1-flash-1214-batch:free"]
-        : ["inferdex/deepseek-v4.1-flash-1214-batch:free", "inferdex/muse-ember-1.1:free"])
-      : ["inferdex/deepseek-v4.1-flash-1214-batch:free", "inferdex/deepseek-v4.1-flash-1214-flex:free"];
-    pools.push({ tag: "inferdex", baseUrl: inferdexUrl, apiKey: inferdexKey, models: inferdexModels });
-  }
-
+  // Order by measured live latency (fastest first):
+  // inferbase (~1.18s) -> freeai (~1.58s) -> inferdex flex/batch (~2.49-3.49s) -> freeaicom -> sandbase -> 100milionseek (~12.14s)
   if (!hasVision) {
     const inferbaseKey = firstEnvKey(process.env.PROVIDER_INFERBASE_API_KEY);
     const inferbaseUrl = (process.env.PROVIDER_INFERBASE_BASE_URL || "https://api.inferbase.ai/v1").replace(/\/+$/, "");
     if (inferbaseKey) {
       pools.push({ tag: "inferbase", baseUrl: inferbaseUrl, apiKey: inferbaseKey, models: ["deepseek-v4.1-flash", "qwen3.8-27b"] });
-    }
-
-    const sandbaseKey = firstEnvKey(process.env.PROVIDER_SANDBASE_API_KEY);
-    const sandbaseUrl = (process.env.PROVIDER_SANDBASE_BASE_URL || "https://api.sandbase.ai/v1").replace(/\/+$/, "");
-    if (sandbaseKey) {
-      pools.push({ tag: "sandbase", baseUrl: sandbaseUrl, apiKey: sandbaseKey, models: ["deepseek/deepseek-v4.1-flash:free", "deepseek-v4.1-flash"] });
     }
 
     const freeaiKey = firstEnvKey(process.env.PROVIDER_FREEAI_API_KEY);
@@ -76,16 +61,23 @@ function buildVerifiedRescuePools(
         tag: "freeai",
         baseUrl: freeaiUrl,
         apiKey: freeaiKey,
-        models: hasTools ? ["auto-coding", "auto"] : ["auto", "auto-chat"],
+        models: hasTools ? ["auto-coding", "auto"] : ["auto-fast", "auto"],
       });
     }
+  }
 
-    const seek100Key = firstEnvKey(process.env.PROVIDER_100MILIONSEEK_API_KEY);
-    const seek100Url = (process.env.PROVIDER_100MILIONSEEK_BASE_URL || "https://100milionseek.top/v1").replace(/\/+$/, "");
-    if (seek100Key) {
-      pools.push({ tag: "100milionseek", baseUrl: seek100Url, apiKey: seek100Key, models: ["deepseek-v4.1-flash-free"] });
-    }
+  const inferdexKey = firstEnvKey(process.env.PROVIDER_INFERDEX_API_KEY);
+  const inferdexUrl = (process.env.PROVIDER_INFERDEX_BASE_URL || "https://inferdex.dev/v1").replace(/\/+$/, "");
+  if (inferdexKey) {
+    const inferdexModels = hasVision
+      ? (hasTools
+        ? ["inferdex/deepseek-v4.1-flash-1214-batch:free"]
+        : ["inferdex/deepseek-v4.1-flash-1214-batch:free", "inferdex/muse-ember-1.1:free"])
+      : ["inferdex/deepseek-v4.1-flash-1214-flex:free", "inferdex/deepseek-v4.1-flash-1214-batch:free"];
+    pools.push({ tag: "inferdex", baseUrl: inferdexUrl, apiKey: inferdexKey, models: inferdexModels });
+  }
 
+  if (!hasVision) {
     const freeaicomKey = firstEnvKey(process.env.PROVIDER_FREEAICOM_API_KEY);
     const freeaicomUrl = (process.env.PROVIDER_FREEAICOM_BASE_URL || "https://www.freeai.com/api/v1").replace(/\/+$/, "");
     if (freeaicomKey) {
@@ -95,8 +87,20 @@ function buildVerifiedRescuePools(
         apiKey: freeaicomKey,
         models: hasTools
           ? ["auto/coding:free", "auto/reasoning:free", "nemotron-3.5-lightning-free"]
-          : ["auto/coding:free", "auto/chat:free", "auto/reasoning:free", "nemotron-3.5-lightning-free"],
+          : ["auto/chat:free", "auto/coding:free", "nemotron-3.5-lightning-free"],
       });
+    }
+
+    const sandbaseKey = firstEnvKey(process.env.PROVIDER_SANDBASE_API_KEY);
+    const sandbaseUrl = (process.env.PROVIDER_SANDBASE_BASE_URL || "https://api.sandbase.ai/v1").replace(/\/+$/, "");
+    if (sandbaseKey) {
+      pools.push({ tag: "sandbase", baseUrl: sandbaseUrl, apiKey: sandbaseKey, models: ["deepseek/deepseek-v4.1-flash:free", "deepseek-v4.1-flash"] });
+    }
+
+    const seek100Key = firstEnvKey(process.env.PROVIDER_100MILIONSEEK_API_KEY);
+    const seek100Url = (process.env.PROVIDER_100MILIONSEEK_BASE_URL || "https://100milionseek.top/v1").replace(/\/+$/, "");
+    if (seek100Key) {
+      pools.push({ tag: "100milionseek", baseUrl: seek100Url, apiKey: seek100Key, models: ["deepseek-v4.1-flash-free"] });
     }
   }
 
