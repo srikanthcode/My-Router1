@@ -588,42 +588,42 @@ export function ModelsTable({
                     </span>
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-1.5">
-                        <Link href={`/models/${m.slug}`} className="font-semibold text-[13px] text-fg hover:text-accent">
+                        <Link href={`/models/${m.slug}`} className="font-semibold text-[15px] leading-snug text-fg hover:text-accent">
                           {m.name}
                         </Link>
                         {isRowUnlocked ? (
                           <span
                             title={`${m.name} unlocked — Unlimited 5-day usage active`}
-                            className="inline-flex items-center gap-1 rounded border border-good/40 bg-good/12 px-1.5 py-0.5 font-mono text-[9.5px] leading-none font-semibold text-good"
+                            className="inline-flex items-center gap-1 rounded border border-good/40 bg-good/12 px-2 py-0.5 font-mono text-[12px] leading-none font-medium text-good"
                           >
-                            <Check className="size-2.5" />
+                            <Check className="size-3" />
                             <span>Unlocked · Unlimited</span>
                           </span>
                         ) : isPassEligible ? (
                           <Link
                             href={passStatus.checkoutHref}
                             title={`Pay ₹100 to unlock ${m.name} + ${passEligibleCount} curated & Sybil models unlimited for 5 days`}
-                            className="inline-flex items-center gap-1 rounded border border-accent/40 bg-accent/12 px-1.5 py-0.5 font-mono text-[9.5px] leading-none font-semibold text-accent hover:bg-accent hover:text-accent-ink transition-colors"
+                            className="inline-flex items-center gap-1 rounded border border-accent/40 bg-accent/12 px-2 py-0.5 font-mono text-[12px] leading-none font-medium text-accent hover:bg-accent hover:text-accent-ink transition-colors"
                           >
-                            <LockOpen className="size-2.5" />
+                            <LockOpen className="size-3" />
                             <span>₹100 Unlimited</span>
                           </Link>
                         ) : null}
                         {is7DayUnlimited ? (
-                          <span className="rounded border border-good/40 bg-good/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-good">
-                            7 Days Unlimited · Free
+                          <span className="rounded border border-good/40 bg-good/15 px-2 py-0.5 font-mono text-[12px] font-medium text-good">
+                            7 Days Unlimited
                           </span>
                         ) : isLaunchOffer ? (
-                          <span className="rounded border border-accent/35 bg-accent/12 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-accent">
+                          <span className="rounded border border-accent/35 bg-accent/12 px-2 py-0.5 font-mono text-[12px] font-medium text-accent">
                             ₹1 Launch
                           </span>
                         ) : isDailyFree && (
-                          <span className="rounded border border-good/30 bg-good/10 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-good">
+                          <span className="rounded border border-good/30 bg-good/10 px-2 py-0.5 font-mono text-[12px] font-medium text-good">
                             Free
                           </span>
                         )}
                       </div>
-                      <div className="mt-0.5 flex items-center gap-2 font-mono text-[11px] text-mut2">
+                      <div className="mt-1 flex items-center gap-2 font-mono text-[12px] text-mut2">
                         <span>{dev.label}</span>
                         <span>·</span>
                         <span className="truncate">{canonicalId}</span>
@@ -779,50 +779,50 @@ export function ModelsTable({
                             <div className="flex items-center gap-1.5 min-w-0">
                               <Link
                                 href={`/models/${m.slug}`}
-                                className="font-semibold text-[13px] leading-snug text-fg hover:text-accent transition-colors truncate"
+                                className="font-semibold text-[15px] leading-snug text-fg hover:text-accent transition-colors truncate"
                               >
                                 {m.name}
                               </Link>
                               {isRowUnlocked ? (
                                 <span
                                   title={`${m.name} unlocked — Unlimited 5-day usage active`}
-                                  className="inline-flex shrink-0 items-center gap-1 rounded border border-good/40 bg-good/12 px-1.5 py-0.5 font-mono text-[9.5px] leading-none font-semibold text-good whitespace-nowrap"
+                                  className="inline-flex shrink-0 items-center gap-1 rounded border border-good/40 bg-good/12 px-2 py-0.5 font-mono text-[12px] leading-none font-medium text-good whitespace-nowrap"
                                 >
-                                  <Check className="size-2.5" />
-                                  <span>Unlocked · Unlimited</span>
+                                  <Check className="size-3" />
+                                  <span>Unlocked</span>
                                 </span>
                               ) : isPassEligible ? (
                                 <Link
                                   href={passStatus.checkoutHref}
                                   title={`Pay ₹100 to unlock ${m.name} + ${passEligibleCount} curated & Sybil models unlimited for 5 days`}
-                                  className="inline-flex shrink-0 items-center gap-1 rounded border border-accent/40 bg-accent/12 px-1.5 py-0.5 font-mono text-[9.5px] leading-none font-semibold text-accent hover:bg-accent hover:text-accent-ink transition-colors whitespace-nowrap"
+                                  className="inline-flex shrink-0 items-center gap-1 rounded border border-accent/40 bg-accent/12 px-2 py-0.5 font-mono text-[12px] leading-none font-medium text-accent hover:bg-accent hover:text-accent-ink transition-colors whitespace-nowrap"
                                 >
-                                  <LockOpen className="size-2.5" />
-                                  <span>₹100 Unlimited</span>
+                                  <LockOpen className="size-3" />
+                                  <span>₹100 Pass</span>
                                 </Link>
                               ) : null}
                               {is7DayUnlimited && (
-                                <span className="inline-flex shrink-0 items-center rounded border border-good/40 bg-good/15 px-1.5 py-0.5 font-mono text-[9.5px] leading-none font-semibold text-good whitespace-nowrap">
-                                  7 Days Unlimited · Free
+                                <span className="inline-flex shrink-0 items-center rounded border border-good/40 bg-good/15 px-2 py-0.5 font-mono text-[12px] leading-none font-medium text-good whitespace-nowrap">
+                                  7d Unlimited
                                 </span>
                               )}
                               {isLaunchOffer && (
-                                <span className="inline-flex shrink-0 items-center rounded border border-accent/35 bg-accent/12 px-1.5 py-0.5 font-mono text-[9.5px] leading-none font-semibold text-accent">
+                                <span className="inline-flex shrink-0 items-center rounded border border-accent/35 bg-accent/12 px-2 py-0.5 font-mono text-[12px] leading-none font-medium text-accent">
                                   Launch
                                 </span>
                               )}
                               {isDailyFree && (
-                                <span className="inline-flex shrink-0 items-center rounded border border-good/30 bg-good/10 px-1.5 py-0.5 font-mono text-[9.5px] leading-none font-semibold text-good">
+                                <span className="inline-flex shrink-0 items-center rounded border border-good/30 bg-good/10 px-2 py-0.5 font-mono text-[12px] leading-none font-medium text-good">
                                   Free
                                 </span>
                               )}
                             </div>
-                            <div className="flex items-center gap-1">
+                            <div className="mt-0.5 flex items-center gap-1">
                               <button
                                 type="button"
                                 onClick={() => copyToClipboard(canonicalId, `copy-${m.slug}`)}
                                 title="Copy canonical model ID"
-                                className="group/copy inline-flex items-center gap-1 font-mono text-[10.5px] leading-tight text-mut2 hover:text-fg transition-colors cursor-pointer truncate max-w-[260px]"
+                                className="group/copy inline-flex items-center gap-1.5 font-mono text-[12px] leading-tight text-mut2 hover:text-fg transition-colors cursor-pointer truncate max-w-[280px]"
                               >
                                 <span className="truncate">{canonicalId}</span>
                                 {copiedId === `copy-${m.slug}` ? (

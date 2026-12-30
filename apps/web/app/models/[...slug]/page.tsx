@@ -7,7 +7,7 @@ import { ModelPassAction } from "@/components/ModelPassAction";
 import { Badge, Breadcrumbs, CopyButton } from "@/components/ui";
 import { compactNumber, DEFAULT_MODELS, fetchJson, formatPerMillion, getDefaultModelDetail, type ModelSummary, type PlansApiResponse } from "@/lib/server-api";
 import { DEFAULT_USD_TO_INR_RATE } from "@/lib/pricing-engine";
-import { buildPageMetadata, NOINDEX_ROBOTS, SITE_URL } from "@/lib/seo";
+import { buildPageMetadata, getProductionApiBaseUrl, NOINDEX_ROBOTS, SITE_URL } from "@/lib/seo";
 
 interface RawProfileShape {
   id?: string;
@@ -223,9 +223,7 @@ export default async function ModelDetailPage({ params }: { params: Promise<{ sl
 
   const { model: m, limits } = detail;
   const paisePerUsd = Math.max(100, usdToInrRate * 100);
-  const apiBase = (process.env.PUBLIC_API_BASE_URL || "https://www.prorouter.in")
-    .replace(/\/v1\/?$/i, "")
-    .replace(/\/+$/, "");
+  const apiBase = getProductionApiBaseUrl();
   const inputUsd = m.customerPricingUsd?.inputPerMillion ?? ((m.pricing?.inputPerMillion ?? 0) / paisePerUsd);
   const outputUsd = m.customerPricingUsd?.outputPerMillion ?? ((m.pricing?.outputPerMillion ?? 0) / paisePerUsd);
   const cachedUsd = m.customerPricingUsd?.cachedInputPerMillion ?? (m.pricing?.cachedInputPerMillion ? m.pricing.cachedInputPerMillion / paisePerUsd : undefined);

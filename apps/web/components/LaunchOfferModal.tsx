@@ -7,7 +7,7 @@ import { UNLIMITED_PASS_MODEL_COUNT } from "@/lib/server-api";
 
 const MODAL_DISMISS_KEY = "prorouter_launch_offer_v2_dismissed";
 const DOCK_MUTE_KEY = "prorouter_launch_dock_muted";
-const ALLOWED_PREFIXES = ["/", "/models", "/pricing", "/chat", "/providers", "/free-ai-models", "/compare", "/ai-api-india"];
+const ALLOWED_PREFIXES = ["/", "/pricing", "/free-ai-models", "/compare", "/ai-api-india"];
 
 function isEligiblePublicRoute(pathname: string): boolean {
   if (!pathname) return false;

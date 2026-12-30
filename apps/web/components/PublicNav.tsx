@@ -12,11 +12,12 @@ const primaryLinks = [
   { href: "/providers", label: "Providers" },
   { href: "/pricing", label: "Pricing" },
   { href: "/chat", label: "Playground" },
+  { href: "/compare", label: "Compare" },
   { href: "/docs", label: "Docs" },
 ];
 
 const resourceLinks = [
-  { href: "/compare", label: "Compare Models", desc: "Side-by-side latency, cost & capability matrix" },
+  { href: "/free-ai-models", label: "Free AI Models", desc: "1M daily free tokens & active New Year unlimited models" },
   { href: "/pricing-calculator", label: "Pricing Calculator", desc: "Estimate monthly & annual API spend" },
   { href: "/model-benchmarks", label: "Benchmarks", desc: "Verified throughput and evaluation notes" },
   { href: "/rankings", label: "Rankings", desc: "Catalog rankings across categories" },

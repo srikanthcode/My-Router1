@@ -1,18 +1,32 @@
-# ProRouter UI/UX Audit Report
+# ProRouter UI/UX Audit
 
 ## Scope
-Baseline inspection across public routes (`/`, `/models`, `/models/[slug]`, `/providers`, `/pricing`, `/chat`, `/docs`, `/login`, `/status`) and authenticated dashboard shell (`apps/web`), benchmarked against developer infrastructure standards (Stripe, Vercel, Linear, Cloudflare, OpenRouter).
+Audited the production Next.js App Router frontend (`apps/web`) for visual hierarchy, theme readability, promotional clutter, API example accuracy, navigation discoverability, mobile usability, and data consistency.
 
-## Baseline Findings & Remediation Status
+## Key Findings
 
-| Route | Issue | Severity | Resolution | Status |
-| --- | --- | --- | --- | --- |
-| Global / Theme | Legacy dark-only surface colors (`#020617`), neon green accent (`#22c55e`), translucent white overlays (`bg-white/[0.04]`) invisible in Light mode, `.glass`, and `pulseGlow`/`radarScan` animations | High | Replaced with semantic Light/Dark CSS tokens in `apps/web/app/globals.css`, `ThemeToggle.tsx`, `ui.tsx`, `PublicNav.tsx`, `DashboardShell.tsx`, `Charts.tsx` | Resolved |
-| `/` | Unverified `"zero-downtime"` / `#1` SEO claims, animated ping dot in `LiveNetworkStats.tsx`, and mobile grid overflow from `<pre>` without `min-w-0` | High | Rebuilt `apps/web/app/page.tsx` with restrained developer hero, live model table, TypeScript/Python SDK panels with `min-w-0`, verifiable trust links, and removed `animate-ping` | Resolved |
-| `/models` | 3 stacked promo banners pushed catalog table below fold; free counter showed 4+ models while `promo_free` filtered to 2; `<Sparkles />` badges; unverified `"Zero latency overhead"` copy; no mobile card layout | High | Removed stacked banners, kept compact single backend-synced entitlement strip, passed `freeEligibleSlugs`, added mobile cards + 4-model comparison bar | Resolved |
-| `/models/[slug]` | Missing breadcrumbs, `"zero downtime"` claim in metadata, and generic hover state in Light mode | Medium | Added `Breadcrumbs`, Copy Canonical ID, Compare link, and semantic hover states | Resolved |
-| `/providers` | Internal routing priority numbers displayed prominently; unknown retention policies lacked explicit disclosure; disabled routes could appear | Medium | Filtered active providers, separated customer view from internal priority, labeled unknown retention explicitly | Resolved |
-| `/pricing` | Displayed `60 RPM / 8 concurrent` for `ai-text-combo` while authoritative `packages/database/src/seed.ts` sets `40 RPM / 6 concurrent` | Critical | Synchronized `server-api.ts` and `PricingContent.tsx` to derive RPM/concurrency from plan data (`40 RPM / 6 concurrent` for `ai-text-combo`) and added comparison table | Resolved |
-| `/chat` | Missing `<h1>` landmark; `DEFAULT_USD_TO_INR_RATE` paise conversion bug displayed `$18.48 / $35.93` (`100x` inflated) on free models; pulsing idle indicator | Critical | Added `<h1>Playground</h1>`, fixed paise-to-USD division (`* 100`), displayed `$0.00 (1M free/day)` for free models, removed `Sparkles` & idle pulse | Resolved |
-| `/docs` | `hover:bg-white/[0.04]` sidebar highlight invisible in Light mode | Low | Switched to semantic `hover:bg-panel2` | Resolved |
-| `/dashboard` | Empty usage state used `animate-ping` dot | Low | Replaced in `Charts.tsx` with factual `"Zero Usage Recorded Yet"` message | Resolved |
+### Critical Issues
+1. **Production API URL leak (`localhost:4100`)**
+   - `apps/web/app/models/[...slug]/page.tsx` read `process.env.PUBLIC_API_BASE_URL` directly without rejecting `localhost` / `127.0.0.1`, causing development endpoints to leak into public cURL examples when `PUBLIC_API_BASE_URL=http://localhost:4100` was present in environment files.
+   - **Status:** Fixed via `getProductionApiBaseUrl()` in `apps/web/lib/seo.ts` (defaults to `https://www.prorouter.in`).
+2. **Simultaneous floating promotional popups**
+   - `LaunchOfferModal` and `Unlimited7DayPopup` were both mounted globally in `apps/web/app/layout.tsx`, allowing overlapping overlays to obscure model rows, pricing controls, and chat input.
+   - **Status:** Fixed — removed global `Unlimited7DayPopup` mount, scoped `LaunchOfferModal` off `/models`, `/chat`, and `/providers`, and introduced a single compact announcement bar in `PublicShell`.
+3. **Signed-out `"Key Connected"` false state**
+   - `/chat` previously auto-saved `pro_sk_live_playground_default` to `localStorage` and displayed `"Key Connected"` / `"Connected & Saved"` before sign-in.
+   - **Status:** Fixed in earlier commit `e2be9cf` (`hasOwnApiKey` + `isAuthenticated` gating).
+
+### Typography & Contrast Issues
+- `ModelsTable.tsx` contained 48 occurrences of undersized text classes (`9px`–`11.5px`) for model names (`13px`), IDs (`10.5px`), and badges (`9.5px`–`10px`).
+- **Status:** Upgraded model names to `15px`, model IDs to `12px`, badges to `12px`, and page eyebrows to `12px`.
+- Updated `globals.css` dark and light semantic palettes to match WCAG 2.2 AA contrast targets (`#0B0D12` / `#12161E` / `#F4F7FB` / `#C0CAD9` / `#9AA9BE` dark; `#F8FAFC` / `#FFFFFF` / `#0F172A` / `#475569` / `#64748B` light).
+
+### Navigation & Mobile Issues
+- **Compare** was buried inside the **Resources** dropdown rather than promoted to top-level navigation.
+  - **Status:** Promoted `/compare` to `primaryLinks` in `PublicNav.tsx` and added `/free-ai-models` to `Resources`.
+- Mobile `/chat` API key entry and `/dashboard/keys` table layout were previously inaccessible or cramped.
+  - **Status:** Fixed in `e2be9cf` (mobile API Key & Inspector sheet on `/chat`, responsive card list on `/dashboard/keys`).
+
+### Remaining Backend-Dependent Items
+- Unifying model count definitions across homepage titles, `/models`, `/providers`, and `/v1/models` requires confirming whether counts reflect unique canonical models, aliases, or provider deployments (see `DATA_CONSISTENCY_REPORT.md`).
+- Live Playwright visual diffs and Lighthouse audits should be run against the rebuilt local or staging server before production deployment.

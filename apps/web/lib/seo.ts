@@ -1,6 +1,18 @@
 import type { Metadata } from "next";
 
 export const SITE_URL = "https://www.prorouter.in";
+
+/**
+ * Returns the public-facing production API base URL for documentation and
+ * code examples. Never leaks localhost or 127.0.0.1 into public snippets.
+ */
+export function getProductionApiBaseUrl(): string {
+  const raw = (process.env.PUBLIC_API_BASE_URL || "").trim().replace(/\/v1\/?$/i, "").replace(/\/+$/, "");
+  if (!raw || /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(raw)) {
+    return SITE_URL;
+  }
+  return raw;
+}
 export const SITE_NAME = "ProRouter";
 
 export function isPreviewDeployment(): boolean {

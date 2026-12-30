@@ -1,13 +1,26 @@
 import type { ReactNode } from "react";
+import Link from "next/link";
 import { Footer } from "./Footer";
 import { PublicNav } from "./PublicNav";
 
+const NEW_YEAR_OFFER_END_MS = Date.parse("2027-01-07T18:29:59.000Z");
+
 /**
- * Shared chrome for public pages: navigation, main content, and footer.
+ * Shared chrome for public pages: single compact announcement bar, navigation, main content, and footer.
  */
 export function PublicShell({ children }: { children: ReactNode }) {
+  const showAnnouncement = Date.now() <= NEW_YEAR_OFFER_END_MS;
   return (
     <div className="flex min-h-screen flex-col bg-ink text-fg">
+      {showAnnouncement && (
+        <div className="border-b border-good/25 bg-good/10 px-4 py-1.5 text-center text-[12px] text-fg">
+          <span className="font-semibold text-good">New Year Offer (Dec 31 – Jan 7):</span>{" "}
+          3 models with unlimited free usage —{" "}
+          <Link href="/free-ai-models" className="font-medium text-accent hover:underline">
+            Explore free models →
+          </Link>
+        </div>
+      )}
       <PublicNav />
       <main className="flex-1">{children}</main>
       <Footer />
@@ -35,7 +48,7 @@ export function PageHeader({
         <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
           <div>
             {eyebrow && (
-              <div className="mb-2 font-mono text-[11px] font-medium uppercase tracking-wider text-accent">
+              <div className="mb-2 font-mono text-[12px] font-medium uppercase tracking-wider text-accent">
                 {eyebrow}
               </div>
             )}
