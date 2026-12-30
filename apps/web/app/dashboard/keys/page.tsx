@@ -95,7 +95,7 @@ export default function KeysPage() {
           <h1 className="text-xl font-semibold tracking-tight sm:text-2xl">API Keys</h1>
           <p className="mt-1 text-[13.5px] text-mut">Keys authenticate your requests. The secret is shown once — store it in a secret manager.</p>
         </div>
-        <Button onClick={() => setCreateOpen(true)}>Create API key</Button>
+        <Button className="w-full sm:w-auto" onClick={() => setCreateOpen(true)}>Create API key</Button>
       </div>
 
       {error && (
@@ -133,7 +133,51 @@ export default function KeysPage() {
             })}
           </div>
 
-          <Card>
+          {/* Mobile card list */}
+          <div className="space-y-3 md:hidden">
+            {keys.map((k) => (
+              <Card key={`mob-${k.id}`} className="p-4 space-y-3">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="truncate text-sm font-semibold text-fg">{k.name}</div>
+                    <div className="mt-0.5 font-mono text-xs text-mut">{k.prefix}…</div>
+                  </div>
+                  <Badge tone={k.revokedAt ? "bad" : "good"}>{k.revokedAt ? "revoked" : "active"}</Badge>
+                </div>
+                <div className="grid grid-cols-2 gap-2 rounded-lg border border-line bg-ink2/50 p-2.5 text-xs">
+                  <div>
+                    <div className="text-[10.5px] uppercase text-mut2">Requests</div>
+                    <div className="font-mono font-medium tabular-nums text-fg">{k.requestCount.toLocaleString()}</div>
+                  </div>
+                  <div>
+                    <div className="text-[10.5px] uppercase text-mut2">Spend</div>
+                    <div className="font-mono font-medium tabular-nums text-fg">
+                      {formatINR(k.spendPaise)}
+                      {k.spendingLimitPaise != null && <span className="text-[10px] text-mut2"> / {formatINR(k.spendingLimitPaise)}</span>}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[10.5px] uppercase text-mut2">Created</div>
+                    <div className="text-mut">{timeAgo(k.createdAt)}</div>
+                  </div>
+                  <div>
+                    <div className="text-[10.5px] uppercase text-mut2">Last used</div>
+                    <div className="text-mut">{k.lastUsedAt ? timeAgo(k.lastUsedAt) : "never"}</div>
+                  </div>
+                </div>
+                <div className="flex gap-2">
+                  <Button size="sm" variant="secondary" className="flex-1" onClick={() => void rotate(k)} disabled={!!k.revokedAt}>
+                    Rotate
+                  </Button>
+                  <Button size="sm" variant="danger" className="flex-1" onClick={() => setConfirmRevoke(k)} disabled={!!k.revokedAt}>
+                    Revoke
+                  </Button>
+                </div>
+              </Card>
+            ))}
+          </div>
+
+          <Card className="hidden md:block">
             <div className="overflow-x-auto">
               <table className="w-full text-left text-[13px]">
                 <thead className="text-[11px] uppercase tracking-wide text-mut2">
@@ -204,9 +248,9 @@ export default function KeysPage() {
         <p className="text-[13px] text-mut">
           {secret?.rotated ? "The previous secret is now invalid. Copy the new one." : "Copy this secret now — it will not be shown again."}
         </p>
-        <div className="mt-3 flex items-center gap-2">
+        <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center">
           <Input readOnly value={secret?.value ?? ""} aria-label="API key secret" className="font-mono text-[12.5px] text-accent" />
-          <CopyButton value={secret?.value ?? ""} label="Copy API key" className="shrink-0" />
+          <CopyButton value={secret?.value ?? ""} label="Copy API key" className="w-full shrink-0 justify-center sm:w-auto" />
         </div>
         <div className="mt-4 flex justify-end">
           <Button onClick={() => setSecret(null)}>Done</Button>

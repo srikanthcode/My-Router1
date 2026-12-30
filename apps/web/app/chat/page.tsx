@@ -479,6 +479,7 @@ export default function ChatPage() {
   const [error, setError] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<"model" | "telemetry" | "curl">("model");
+  const [mobilePanelOpen, setMobilePanelOpen] = useState(false);
 
   // Free Tier vs Pay-As-You-Go Rate Limiting
   const FREE_LIMIT = 10;
@@ -552,16 +553,20 @@ export default function ChatPage() {
     return Boolean(userSession?.user?.id && (slug === "unlimited-5day-100" || slug === "pro-unlimited" || userSession?.plan?.isProUnlimited));
   }, [userSession]);
 
+  const isAuthenticated = Boolean(userSession?.user?.id);
+  const hasOwnApiKey = Boolean(
+    apiKey.trim() && apiKey.trim() !== "pro_sk_live_playground_default"
+  );
+
   const isPayAsYouGo = useMemo(() => {
     // 1. User has positive wallet balance
     if (userSession?.balancePaise && userSession.balancePaise > 0) return true;
     // 2. User is on a paid plan
     if (userSession?.plan?.slug && userSession.plan.slug !== "free") return true;
     // 3. User entered their own live API key (not the default guest key)
-    const key = apiKey.trim();
-    if (key && key !== "pro_sk_live_playground_default") return true;
+    if (hasOwnApiKey) return true;
     return false;
-  }, [userSession, apiKey]);
+  }, [userSession, hasOwnApiKey]);
 
   const abortRef = useRef<AbortController | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -580,15 +585,17 @@ export default function ChatPage() {
         "";
     } catch { }
 
-    if (saved && saved.trim()) {
-      setApiKey(saved.trim());
+    const cleanSaved = saved.trim();
+    if (cleanSaved && cleanSaved !== "pro_sk_live_playground_default") {
+      setApiKey(cleanSaved);
     } else {
-      // Auto-connect with default persistent playground key so user is NEVER blocked!
-      const defaultKey = "pro_sk_live_playground_default";
-      setApiKey(defaultKey);
+      // Never auto-populate a fake "connected" key for signed-out guests.
+      setApiKey("");
       try {
-        window.localStorage.setItem("prorouter_playground_key", defaultKey);
-        window.localStorage.setItem("prorouter_api_key", defaultKey);
+        if (cleanSaved === "pro_sk_live_playground_default") {
+          window.localStorage.removeItem("prorouter_playground_key");
+          window.localStorage.removeItem("prorouter_api_key");
+        }
       } catch { }
     }
   }, []);
@@ -1005,17 +1012,61 @@ export default function ChatPage() {
               </Link>
             ) : null}
 
-            <Link
-              href="/dashboard/keys"
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab("model");
+                setMobilePanelOpen(true);
+              }}
               className={cx(
-                "inline-flex h-7.5 items-center gap-1.5 rounded-md border px-2.5 text-[11.5px] font-medium transition-colors",
-                apiKey.trim()
-                  ? "border-accent/40 bg-accent/10 text-accent hover:bg-accent/20"
-                  : "border-line bg-panel2 text-mut hover:text-fg"
+                "lg:hidden inline-flex h-7.5 cursor-pointer items-center gap-1.5 rounded-md border px-2.5 text-[11.5px] font-medium transition-colors",
+                hasOwnApiKey
+                  ? "border-good/40 bg-good/10 text-good hover:bg-good/15"
+                  : isAuthenticated
+                    ? "border-accent/40 bg-accent/10 text-accent hover:bg-accent/20"
+                    : "border-line bg-panel2 text-mut hover:text-fg"
+              )}
+              aria-label="Open API Key and Model Settings"
+            >
+              <span
+                className={cx(
+                  "size-1.5 rounded-full",
+                  hasOwnApiKey ? "bg-good" : "bg-warn"
+                )}
+              />
+              <span>
+                {hasOwnApiKey
+                  ? "Key Connected"
+                  : isAuthenticated
+                    ? "Add API Key"
+                    : "Sign in / Key"}
+              </span>
+            </button>
+
+            <Link
+              href={isAuthenticated ? "/dashboard/keys" : "/login?next=/chat"}
+              className={cx(
+                "hidden lg:inline-flex h-7.5 items-center gap-1.5 rounded-md border px-2.5 text-[11.5px] font-medium transition-colors",
+                hasOwnApiKey
+                  ? "border-good/40 bg-good/10 text-good hover:bg-good/15"
+                  : isAuthenticated
+                    ? "border-accent/40 bg-accent/10 text-accent hover:bg-accent/20"
+                    : "border-line bg-panel2 text-mut hover:text-fg"
               )}
             >
-              <span className={cx("size-1.5 rounded-full", apiKey.trim() ? "bg-good" : "bg-warn")} />
-              <span>{apiKey.trim() ? "Key Connected" : "API Key"}</span>
+              <span
+                className={cx(
+                  "size-1.5 rounded-full",
+                  hasOwnApiKey ? "bg-good" : "bg-warn"
+                )}
+              />
+              <span>
+                {hasOwnApiKey
+                  ? "Key Connected"
+                  : isAuthenticated
+                    ? "Add API Key"
+                    : "Sign in / Key"}
+              </span>
             </Link>
 
             <button
@@ -1283,10 +1334,15 @@ export default function ChatPage() {
                       <span
                         className={cx(
                           "inline-flex items-center gap-1 font-mono text-[9.5px]",
-                          apiKey.trim() ? "text-good font-medium" : "text-warn"
+                          hasOwnApiKey ? "text-good font-medium" : "text-warn"
                         )}
                       >
-                        ● {apiKey.trim() ? "Connected & Saved" : "Required"}
+                        ●{" "}
+                        {hasOwnApiKey
+                          ? "Connected & Saved"
+                          : isAuthenticated
+                            ? "Not Set"
+                            : "Sign in or paste key"}
                       </span>
                     </div>
 
@@ -1429,6 +1485,183 @@ export default function ChatPage() {
           </aside>
         </div>
       </div>
+
+      <Modal
+        open={mobilePanelOpen}
+        onClose={() => setMobilePanelOpen(false)}
+        title="API Key & Model Settings"
+      >
+        <div className="space-y-4">
+          <div className="flex rounded-lg border border-line bg-panel2/60 p-1">
+            {(["model", "telemetry", "curl"] as const).map((tab) => (
+              <button
+                key={tab}
+                type="button"
+                onClick={() => setActiveTab(tab)}
+                className={cx(
+                  "flex-1 cursor-pointer rounded-md py-1.5 text-center text-xs font-medium capitalize transition-colors",
+                  activeTab === tab ? "bg-accent text-accent-ink font-semibold" : "text-mut hover:text-fg"
+                )}
+              >
+                {tab === "model" ? "API Key & Model" : tab === "curl" ? "cURL" : "Telemetry"}
+              </button>
+            ))}
+          </div>
+
+          {activeTab === "model" && (
+            <div className="space-y-3">
+              <div className="rounded-lg border border-line bg-ink2/40 p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <label htmlFor="mobile-playground-key" className="text-xs font-semibold text-fg">
+                    ProRouter API Key
+                  </label>
+                  <span
+                    className={cx(
+                      "inline-flex items-center gap-1 font-mono text-[10px]",
+                      hasOwnApiKey ? "text-good font-medium" : "text-warn"
+                    )}
+                  >
+                    ●{" "}
+                    {hasOwnApiKey
+                      ? "Connected & Saved"
+                      : isAuthenticated
+                        ? "Not Set"
+                        : "Sign in or paste key"}
+                  </span>
+                </div>
+
+                <div className="relative mt-2">
+                  <input
+                    id="mobile-playground-key"
+                    type={showKey ? "text" : "password"}
+                    value={apiKey}
+                    onChange={(e) => persistKey(e.target.value)}
+                    placeholder="pro_sk_live_…"
+                    autoComplete="off"
+                    spellCheck={false}
+                    className="h-10 w-full rounded-lg border border-line bg-ink2 px-3 pr-16 font-mono text-xs text-fg placeholder:text-mut2 focus:border-accent focus:outline-none focus:ring-1 focus:ring-accent"
+                  />
+                  <div className="absolute right-2 top-2.5 flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (hasOwnApiKey) {
+                          navigator.clipboard.writeText(apiKey.trim());
+                          toast.push("Copied API key to clipboard", "success");
+                        }
+                      }}
+                      className="text-mut hover:text-fg p-1 cursor-pointer"
+                      aria-label="Copy API key"
+                    >
+                      <Copy className="size-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowKey(!showKey)}
+                      className="text-mut hover:text-fg p-1 cursor-pointer"
+                      aria-label="Toggle API key visibility"
+                    >
+                      {showKey ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
+                    </button>
+                  </div>
+                </div>
+
+                <p className="mt-1.5 text-[11px] leading-relaxed text-mut2">
+                  Stored locally in your browser only. Paste a key from your dashboard to track usage and unlock paid models.
+                </p>
+
+                <div className="mt-3 flex flex-wrap gap-2">
+                  {hasOwnApiKey && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => {
+                        persistKey("");
+                        toast.push("Cleared API key from this browser", "success");
+                      }}
+                    >
+                      Clear Key
+                    </Button>
+                  )}
+                  <Link
+                    href={isAuthenticated ? "/dashboard/keys" : "/login?next=/dashboard/keys"}
+                    onClick={() => setMobilePanelOpen(false)}
+                    className="inline-flex h-8 flex-1 items-center justify-center gap-1.5 rounded-lg bg-accent px-3 text-xs font-semibold text-accent-ink hover:bg-accent2 transition-colors"
+                  >
+                    <KeyRound className="size-3.5" />
+                    <span>{isAuthenticated ? "Manage / Create Key" : "Sign in to Get Key"}</span>
+                  </Link>
+                </div>
+              </div>
+
+              <div className="rounded-lg border border-line bg-ink2/40 p-3 text-xs">
+                <div className="font-semibold text-fg">{selectedModelMeta.name}</div>
+                <div className="mt-0.5 font-mono text-[11px] text-accent">{selectedModelMeta.slug}</div>
+                <div className="mt-1.5 text-[11px] text-mut">{selectedModelMeta.description}</div>
+              </div>
+            </div>
+          )}
+
+          {activeTab === "telemetry" && (
+            <div className="rounded-lg border border-line bg-ink2/40 p-3 text-xs">
+              {usage ? (
+                <dl className="space-y-1.5">
+                  {usage.ttftMs != null && (
+                    <div className="flex items-center justify-between border-b border-line pb-1">
+                      <dt className="text-mut">Latency (TTFT)</dt>
+                      <dd className="font-mono text-accent">{usage.ttftMs} ms</dd>
+                    </div>
+                  )}
+                  {usage.totalTokens != null && (
+                    <div className="flex items-center justify-between">
+                      <dt className="text-mut">Total Tokens</dt>
+                      <dd className="font-mono font-medium">{usage.totalTokens.toLocaleString()}</dd>
+                    </div>
+                  )}
+                  {usage.costPaise != null && (
+                    <div className="flex items-center justify-between border-t border-line pt-1">
+                      <dt className="text-mut">Est. Cost</dt>
+                      <dd className="font-mono text-good">{formatINR(usage.costPaise)}</dd>
+                    </div>
+                  )}
+                </dl>
+              ) : (
+                <div className="py-3 text-center text-mut2">
+                  Send a message to view TTFT and token usage.
+                </div>
+              )}
+            </div>
+          )}
+
+          {activeTab === "curl" && (
+            <div className="rounded-lg border border-line bg-ink2/40 p-3">
+              <div className="mb-2 flex items-center justify-between">
+                <span className="text-xs font-semibold text-fg">cURL Snippet</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigator.clipboard.writeText(curlSnippet);
+                    toast.push("Copied cURL snippet", "success");
+                  }}
+                  className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border border-line bg-panel2 px-2 text-[11px] font-medium text-fg hover:bg-panel transition-colors"
+                >
+                  <Copy className="size-3" />
+                  <span>Copy</span>
+                </button>
+              </div>
+              <pre className="max-h-48 overflow-auto rounded-md border border-line bg-ink p-2.5 font-mono text-[10.5px] leading-relaxed text-fg">
+                {curlSnippet}
+              </pre>
+            </div>
+          )}
+
+          <div className="flex justify-end">
+            <Button size="sm" variant="secondary" onClick={() => setMobilePanelOpen(false)}>
+              Done
+            </Button>
+          </div>
+        </div>
+      </Modal>
 
       <Modal
         open={showUpgradeModal}

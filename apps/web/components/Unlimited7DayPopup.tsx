@@ -7,7 +7,7 @@ import { ArrowRight, Sparkles, X } from "lucide-react";
 
 const DISMISS_KEY = "prorouter_7day_unlimited_popup_dismissed";
 const PROMO_END_MS = Date.parse("2027-01-07T18:29:59.000Z");
-const PUBLIC_ROUTES = ["/", "/models", "/free-ai-models", "/pricing", "/chat", "/providers"];
+const PUBLIC_ROUTES = ["/", "/models", "/free-ai-models", "/pricing", "/providers"];
 
 const PROMO_MODELS = [
   {
