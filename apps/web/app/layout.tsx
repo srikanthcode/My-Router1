@@ -3,6 +3,7 @@ import { Inter, JetBrains_Mono } from "next/font/google";
 import "./globals.css";
 import { ToastProvider } from "@/components/ui";
 import { LaunchOfferModal } from "@/components/LaunchOfferModal";
+import { Unlimited7DayPopup } from "@/components/Unlimited7DayPopup";
 import { DEFAULT_INDEXABLE_ROBOTS, SITE_URL } from "@/lib/seo";
 
 const inter = Inter({
@@ -198,6 +199,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <ToastProvider>
           {children}
           <LaunchOfferModal />
+          <Unlimited7DayPopup />
         </ToastProvider>
       </body>
     </html>

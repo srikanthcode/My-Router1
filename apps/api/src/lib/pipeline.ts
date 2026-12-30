@@ -18,11 +18,19 @@ export const MODEL_ALIASES: Record<string, string> = {
   "pr-echo": "deepseek-v4.1-flash",
   "echo": "deepseek-v4.1-flash",
 
-  // Inferdex
-  "inferdex/deepseek-v4.1-flash-1214-batch:free": "inferdex-deepseek-v4.1-flash-1214-batch-free",
-  "inferdex/deepseek-v4.1-flash-1214-flex:free": "inferdex-deepseek-v4.1-flash-1214-flex-free",
-  "inferdex/muse-ember-1.1:free": "inferdex-muse-ember-1.1-free",
-  "inferdex/muse-ember-1.1": "inferdex-muse-ember-1.1",
+  // ProRouter 7-Day Unlimited Models (internal upstream routing)
+  "inferdex/deepseek-v4.1-flash-1214-batch:free": "deepseek-v4.1-flash-1214-batch-free",
+  "prorouter/deepseek-v4.1-flash-1214-batch:free": "deepseek-v4.1-flash-1214-batch-free",
+  "deepseek-v4.1-flash-1214-batch:free": "deepseek-v4.1-flash-1214-batch-free",
+  "inferdex/deepseek-v4.1-flash-1214-flex:free": "deepseek-v4.1-flash-1214-flex-free",
+  "prorouter/deepseek-v4.1-flash-1214-flex:free": "deepseek-v4.1-flash-1214-flex-free",
+  "deepseek-v4.1-flash-1214-flex:free": "deepseek-v4.1-flash-1214-flex-free",
+  "inferdex/muse-ember-1.1:free": "muse-ember-1.1-free",
+  "prorouter/muse-ember-1.1:free": "muse-ember-1.1-free",
+  "muse-ember-1.1:free": "muse-ember-1.1-free",
+  "inferdex/muse-ember-1.1": "muse-ember-1.1",
+  "prorouter/muse-ember-1.1": "muse-ember-1.1",
+  "muse-ember-1.1": "muse-ember-1.1",
 
   // DeepSeek
   "deepseek-v4.1-flash-1214-free": "deepseek-v4.1-flash-1214-free",

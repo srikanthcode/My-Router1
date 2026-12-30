@@ -68,12 +68,12 @@ function getCapabilityTags(m: ModelSummary): string[] {
 }
 
 const PROMO_7DAY_UNLIMITED_SLUGS = new Set([
-  "inferdex-deepseek-v4.1-flash-1214-batch-free",
-  "inferdex-deepseek-v4.1-flash-1214-flex-free",
-  "inferdex-muse-ember-1.1-free",
-  "inferdex-muse-ember-1.1",
+  "deepseek-v4.1-flash-1214-batch-free",
+  "deepseek-v4.1-flash-1214-flex-free",
+  "muse-ember-1.1-free",
+  "muse-ember-1.1",
 ]);
-const PROMO_7DAY_UNLIMITED_END_MS = Date.parse("2027-01-06T11:53:00.000Z");
+const PROMO_7DAY_UNLIMITED_END_MS = Date.parse("2027-01-07T18:29:59.000Z");
 
 function is7DayUnlimitedModel(slug: string): boolean {
   return Date.now() <= PROMO_7DAY_UNLIMITED_END_MS && PROMO_7DAY_UNLIMITED_SLUGS.has(slug.toLowerCase());
@@ -240,11 +240,11 @@ export function ModelsTable({
               <Check className="size-3.5" />
             </span>
             <span>
-              <strong className="font-semibold text-good">7 Days Unlimited Usage (Free)</strong> —{" "}
+              <strong className="font-semibold text-good">New Year Offer: 7 Days Unlimited Free (Dec 31 – Jan 7)</strong> —{" "}
               <code className="font-mono text-[11px]">deepseek-v4.1-flash-1214-batch:free</code>,{" "}
               <code className="font-mono text-[11px]">deepseek-v4.1-flash-1214-flex:free</code>,{" "}
               <code className="font-mono text-[11px]">muse-ember-1.1:free</code>, and{" "}
-              <code className="font-mono text-[11px]">muse-ember-1.1</code> are unlimited for 7 days (until Jan 6, 2027).
+              <code className="font-mono text-[11px]">muse-ember-1.1</code> are unlimited until Jan 7, 2027.
             </span>
           </div>
           <Link href="/free-ai-models" className="font-mono text-[11px] font-semibold text-good hover:underline">

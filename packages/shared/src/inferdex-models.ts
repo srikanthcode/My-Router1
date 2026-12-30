@@ -2,6 +2,7 @@ export const INFERDEX_DEFAULT_BASE_URL = "https://inferdex.dev/v1";
 
 export type InferdexRawTuple = readonly [
   upstreamId: string,
+  publicCanonicalId: string,
   displayName: string,
   family: string,
   contextWindow: number,
@@ -15,6 +16,7 @@ export type InferdexRawTuple = readonly [
 export const INFERDEX_RAW_MODELS: readonly InferdexRawTuple[] = [
   [
     "inferdex/deepseek-v4.1-flash-1214-batch:free",
+    "prorouter/deepseek-v4.1-flash-1214-batch:free",
     "DeepSeek V4.1 Flash 1214 Batch (Free)",
     "DeepSeek",
     200000,
@@ -22,10 +24,11 @@ export const INFERDEX_RAW_MODELS: readonly InferdexRawTuple[] = [
     0,
     0,
     "rvts",
-    "DeepSeek V4.1 Flash 1214 Batch via Inferdex — 200K context, 65K output, reasoning_content, tool calling, and vision. Unlimited usage for 7 days.",
+    "DeepSeek V4.1 Flash 1214 Batch via ProRouter unified API — 200K context, 65K output, reasoning, tool calling, and vision. Unlimited free usage for 7 days.",
   ],
   [
     "inferdex/deepseek-v4.1-flash-1214-flex:free",
+    "prorouter/deepseek-v4.1-flash-1214-flex:free",
     "DeepSeek V4.1 Flash 1214 Flex (Free)",
     "DeepSeek",
     1000000,
@@ -33,34 +36,40 @@ export const INFERDEX_RAW_MODELS: readonly InferdexRawTuple[] = [
     0,
     0,
     "rts",
-    "DeepSeek V4.1 Flash 1214 Flex via Inferdex — 1M context, 32K output, reasoning_content, and tool calling. Unlimited usage for 7 days.",
+    "DeepSeek V4.1 Flash 1214 Flex via ProRouter unified API — 1M context, 32K output, reasoning, and tool calling. Unlimited free usage for 7 days.",
   ],
   [
     "inferdex/muse-ember-1.1:free",
-    "Muse Ember 1.1 (Free)",
-    "Muse",
+    "prorouter/muse-ember-1.1:free",
+    "ProRouter Muse Ember 1.1 (Free)",
+    "ProRouter",
     1048570,
     65536,
     0,
     0,
     "rvs",
-    "Muse Ember 1.1 Free via Inferdex — ~1M context, 65K output, internal reasoning, and vision support. Unlimited usage for 7 days.",
+    "ProRouter Muse Ember 1.1 Free — ~1M context, 65K output, internal reasoning, and vision support. Unlimited free usage for 7 days.",
   ],
   [
     "inferdex/muse-ember-1.1",
-    "Muse Ember 1.1",
-    "Muse",
+    "prorouter/muse-ember-1.1",
+    "ProRouter Muse Ember 1.1",
+    "ProRouter",
     1048570,
     65536,
     0,
     0,
     "rvs",
-    "Muse Ember 1.1 via Inferdex — ~1M context, 65K output, internal reasoning, and vision support. Unlimited usage for 7 days.",
+    "ProRouter Muse Ember 1.1 — ~1M context, 65K output, internal reasoning, and vision support. Unlimited free usage for 7 days.",
   ],
 ] as const;
 
 export function toInferdexSlug(upstreamId: string): string {
-  return upstreamId.trim().toLowerCase().replace(/[^a-z0-9._-]+/g, "-");
+  return upstreamId
+    .trim()
+    .replace(/^inferdex\//i, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]+/g, "-");
 }
 
 export function resolveInferdexFallbackModels(modelSlug: string, limit = 3): string[] {
@@ -108,7 +117,7 @@ export function buildInferdexDatabaseSpecs(existingSlugs: ReadonlySet<string>) {
     links: Array<{ provider: string; providerModelId: string; priority: number }>;
   }> = [];
 
-  INFERDEX_RAW_MODELS.forEach(([upstreamId, displayName, family, ctx, maxOut, inPaise, outPaise, tags, desc], idx) => {
+  INFERDEX_RAW_MODELS.forEach(([upstreamId, publicCanonicalId, displayName, family, ctx, maxOut, inPaise, outPaise, tags, desc], idx) => {
     const slug = toInferdexSlug(upstreamId);
     if (seen.has(slug)) return;
     seen.add(slug);
@@ -118,7 +127,7 @@ export function buildInferdexDatabaseSpecs(existingSlugs: ReadonlySet<string>) {
     const hasS = tags.includes("s");
     specs.push({
       slug,
-      canonicalId: upstreamId,
+      canonicalId: publicCanonicalId,
       name: displayName,
       description: desc || `${displayName} by ${family} via ProRouter unified API.`,
       isFree: true,

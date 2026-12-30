@@ -332,17 +332,24 @@ export function isStrictlyPromotionalEligible(identifier: string): boolean {
  * Models in this set receive unlimited usage (0 cost, no daily/free quota cap) for 7 days.
  */
 export const PROMOTIONAL_7DAY_UNLIMITED_START_ISO = "2026-12-30T11:53:00.000Z";
-export const PROMOTIONAL_7DAY_UNLIMITED_END_ISO = "2027-01-06T11:53:00.000Z";
+export const PROMOTIONAL_7DAY_UNLIMITED_END_ISO = "2027-01-07T18:29:59.000Z";
 
 export const PROMOTIONAL_7DAY_UNLIMITED_MODELS = new Set<string>([
   "inferdex/deepseek-v4.1-flash-1214-batch:free",
   "inferdex-deepseek-v4.1-flash-1214-batch-free",
+  "deepseek-v4.1-flash-1214-batch:free",
+  "deepseek-v4.1-flash-1214-batch-free",
   "inferdex/deepseek-v4.1-flash-1214-flex:free",
   "inferdex-deepseek-v4.1-flash-1214-flex-free",
+  "deepseek-v4.1-flash-1214-flex:free",
+  "deepseek-v4.1-flash-1214-flex-free",
   "inferdex/muse-ember-1.1:free",
   "inferdex-muse-ember-1.1-free",
+  "muse-ember-1.1:free",
+  "muse-ember-1.1-free",
   "inferdex/muse-ember-1.1",
   "inferdex-muse-ember-1.1",
+  "muse-ember-1.1",
 ]);
 
 export function isActive7DayUnlimitedModel(identifier: string, now = new Date()): boolean {

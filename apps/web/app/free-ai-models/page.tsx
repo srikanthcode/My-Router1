@@ -38,10 +38,10 @@ export default async function FreeAiModelsPage() {
   const freeSlugs = new Set(plansRes?.config?.freeEligibleModels ?? ["deepseek-v4.1-flash", "qwen3.8-27b"]);
   const freeModels = allModels.filter((m) => freeSlugs.has(m.slug));
   const unlimited7DaySlugs = new Set([
-    "inferdex-deepseek-v4.1-flash-1214-batch-free",
-    "inferdex-deepseek-v4.1-flash-1214-flex-free",
-    "inferdex-muse-ember-1.1-free",
-    "inferdex-muse-ember-1.1",
+    "deepseek-v4.1-flash-1214-batch-free",
+    "deepseek-v4.1-flash-1214-flex-free",
+    "muse-ember-1.1-free",
+    "muse-ember-1.1",
   ]);
   const unlimited7DayModels = getFilteredDefaultModels({ sort: "rank" }).filter((m) => unlimited7DaySlugs.has(m.slug));
   const dailyTokens = plansRes?.config?.dailyAllowanceTokens ?? 1_000_000;
@@ -93,8 +93,8 @@ export default async function FreeAiModelsPage() {
           <section className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <h2 className="text-base font-semibold text-fg">7-Day Unlimited Usage Models (Free)</h2>
-                <p className="text-xs text-mut">Unlimited API &amp; playground usage for 7 days (until Jan 6, 2027) — no daily token cap.</p>
+                <h2 className="text-base font-semibold text-fg">New Year Offer: 7-Day Unlimited Usage Models (Dec 31 – Jan 7, 2027)</h2>
+                <p className="text-xs text-mut">Unlimited API &amp; playground usage for 7 days (Dec 31, 2026 – Jan 7, 2027) — no daily token cap.</p>
               </div>
               <Badge tone="good">7 Days Unlimited</Badge>
             </div>
