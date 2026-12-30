@@ -846,6 +846,16 @@ export async function seedDatabase(closeAtEnd = false): Promise<void> {
       description: "Keyless OpenAI-compatible 14-model fallback & fast inference gateway.",
     },
     {
+      slug: "freeaicom",
+      name: "FreeAI.com Fallback Pool",
+      endpointUrl: process.env.PROVIDER_FREEAICOM_BASE_URL || "https://www.freeai.com/api/v1",
+      adapterType: "openai",
+      priority: isVitest ? 78 : 15,
+      region: "global",
+      capabilities: ["chat", "tool_calls", "reasoning", "structured"],
+      description: "FreeAI.com fallback gateway (auto/coding:free, auto/chat:free, auto/reasoning:free, nemotron-3.5-lightning-free).",
+    },
+    {
       slug: "inferdex",
       name: "Inferdex",
       endpointUrl: process.env.PROVIDER_INFERDEX_BASE_URL || INFERDEX_DEFAULT_BASE_URL,
@@ -864,6 +874,16 @@ export async function seedDatabase(closeAtEnd = false): Promise<void> {
       region: "global",
       capabilities: ["chat", "vision", "reasoning"],
       description: "Uncensored-only 10-model pool (uncensored chat, image & video generation; backs uncensored models only).",
+    },
+    {
+      slug: "inferbase",
+      name: "Inferbase AI",
+      endpointUrl: process.env.PROVIDER_INFERBASE_BASE_URL || "https://api.inferbase.ai/v1",
+      adapterType: "openai",
+      priority: isVitest ? 60 : 1,
+      region: "global",
+      capabilities: ["chat", "tool_calls", "reasoning", "structured"],
+      description: "Verified fast OpenAI-compatible 156-model inference gateway with native tool calling.",
     },
     {
       slug: "100milionseek",
@@ -902,8 +922,8 @@ export async function seedDatabase(closeAtEnd = false): Promise<void> {
       adapterType: "openai",
       priority: isVitest ? 80 : 30,
       region: "global",
-      capabilities: ["chat", "tool_calls"],
-      description: "Community GPU OpenAI-compatible queue fallback (Gemma-4-E2B, Apertus-8B).",
+      capabilities: ["chat"],
+      description: "Community GPU OpenAI-compatible text-only queue fallback (Gemma-4-E2B, Apertus-8B).",
     },
     {
       slug: "nabh",
@@ -979,8 +999,8 @@ export async function seedDatabase(closeAtEnd = false): Promise<void> {
   }
 
   const activeSlugs = process.env.VITEST
-    ? ["tokenrouter", "packet", "sandbase", "sybil", "hackclub", "llmtr", "vlmrun", "beatapi", "routeway", "unrestrictable", "freeai", "inferdex", "nokeep", "grexlabs", "keyless-llm", "100milionseek", "ovh-kepler", "cantrustai", "blockrun", "aihorde", "prorouter-gateway", "freemodels", "requesty", "groq", "openrouter", "nabh", "openai"]
-    : ["tokenrouter", "packet", "sandbase", "sybil", "hackclub", "llmtr", "vlmrun", "beatapi", "routeway", "unrestrictable", "freeai", "inferdex", "nokeep", "grexlabs", "keyless-llm", "100milionseek", "ovh-kepler", "cantrustai", "blockrun", "aihorde"];
+    ? ["inferbase", "tokenrouter", "packet", "sandbase", "sybil", "hackclub", "llmtr", "vlmrun", "beatapi", "routeway", "unrestrictable", "freeai", "freeaicom", "inferdex", "nokeep", "grexlabs", "keyless-llm", "100milionseek", "ovh-kepler", "cantrustai", "blockrun", "aihorde", "prorouter-gateway", "freemodels", "requesty", "groq", "openrouter", "nabh", "openai"]
+    : ["inferbase", "sandbase", "100milionseek", "sybil", "inferdex", "freeai", "freeaicom", "ovh-kepler", "aihorde"];
 
   for (const slug of activeSlugs) {
     await db
@@ -994,30 +1014,28 @@ export async function seedDatabase(closeAtEnd = false): Promise<void> {
   }
   if (!process.env.VITEST) {
     const priorityMap: Record<string, number> = {
-      tokenrouter: 1,
+      inferbase: 1,
       sandbase: 2,
-      packet: 3,
-      "100milionseek": 4,
-      cantrustai: 5,
-      "ovh-kepler": 6,
-      inferdex: 10,
-      freeai: 17,
-      grexlabs: 18,
-      llmtr: 19,
-      hackclub: 20,
-      vlmrun: 21,
-      beatapi: 22,
-      routeway: 23,
-      unrestrictable: 24,
-      nokeep: 25,
+      "100milionseek": 3,
+      sybil: 4,
+      inferdex: 5,
+      freeai: 6,
+      freeaicom: 15,
+      "ovh-kepler": 18,
+      aihorde: 30,
     };
     for (const [slug, priority] of Object.entries(priorityMap)) {
       await db.update(providers).set({ priority }).where(eq(providers.slug, slug));
     }
-    for (const deadSlug of ["groq", "nabh", "requesty", "openrouter", "freemodels"]) {
+    for (const deadSlug of [
+      "groq", "nabh", "requesty", "openrouter", "freemodels",
+      "tokenrouter", "packet", "cantrustai", "blockrun",
+      "grexlabs", "keyless-llm", "llmtr", "hackclub", "vlmrun",
+      "beatapi", "routeway", "unrestrictable", "nokeep",
+    ]) {
       await db
         .update(providers)
-        .set({ status: "disabled", healthMessage: "Disabled during provider cleanup (invalid/unfunded legacy credentials)" })
+        .set({ status: "disabled", healthMessage: "Disabled after live endpoint probe (401/402/403/429/500)" })
         .where(eq(providers.slug, deadSlug));
     }
     if (!process.env.PROVIDER_PROROUTER_GATEWAY_BASE_URL || process.env.PROVIDER_PROROUTER_GATEWAY_BASE_URL.includes("tokenjuice.ai")) {
@@ -1044,6 +1062,8 @@ export async function seedDatabase(closeAtEnd = false): Promise<void> {
     routeway: splitKeys(process.env.PROVIDER_ROUTEWAY_API_KEY),
     unrestrictable: splitKeys(process.env.PROVIDER_UNRESTRICTABLE_API_KEY),
     freeai: splitKeys(process.env.PROVIDER_FREEAI_API_KEY),
+    freeaicom: splitKeys(process.env.PROVIDER_FREEAICOM_API_KEY),
+    inferbase: splitKeys(process.env.PROVIDER_INFERBASE_API_KEY),
     inferdex: splitKeys(process.env.PROVIDER_INFERDEX_API_KEY),
     nokeep: splitKeys(process.env.PROVIDER_NOKEEP_API_KEY),
     grexlabs: splitKeys(process.env.PROVIDER_GREXLABS_API_KEY),

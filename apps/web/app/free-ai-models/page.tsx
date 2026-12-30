@@ -37,6 +37,13 @@ export default async function FreeAiModelsPage() {
 
   const freeSlugs = new Set(plansRes?.config?.freeEligibleModels ?? ["deepseek-v4.1-flash", "qwen3.8-27b"]);
   const freeModels = allModels.filter((m) => freeSlugs.has(m.slug));
+  const unlimited7DaySlugs = new Set([
+    "inferdex-deepseek-v4.1-flash-1214-batch-free",
+    "inferdex-deepseek-v4.1-flash-1214-flex-free",
+    "inferdex-muse-ember-1.1-free",
+    "inferdex-muse-ember-1.1",
+  ]);
+  const unlimited7DayModels = getFilteredDefaultModels({ sort: "rank" }).filter((m) => unlimited7DaySlugs.has(m.slug));
   const dailyTokens = plansRes?.config?.dailyAllowanceTokens ?? 1_000_000;
   const resetTz = plansRes?.config?.dailyQuotaTimezone ?? "Asia/Kolkata";
 
@@ -82,6 +89,43 @@ export default async function FreeAiModelsPage() {
       />
 
       <div className="mx-auto max-w-6xl px-4 py-8 sm:px-6 space-y-8">
+        {unlimited7DayModels.length > 0 && (
+          <section className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-base font-semibold text-fg">7-Day Unlimited Usage Models (Free)</h2>
+                <p className="text-xs text-mut">Unlimited API &amp; playground usage for 7 days (until Jan 6, 2027) — no daily token cap.</p>
+              </div>
+              <Badge tone="good">7 Days Unlimited</Badge>
+            </div>
+            <div className="grid gap-4 md:grid-cols-2">
+              {unlimited7DayModels.map((m) => (
+                <div key={m.slug} className="rounded-xl border border-good/35 bg-panel p-5 flex flex-col justify-between space-y-3">
+                  <div>
+                    <div className="flex items-center justify-between gap-2">
+                      <Badge tone="good">Unlimited · 7 Days</Badge>
+                      <span className="font-mono text-xs text-mut2">{compactNumber(m.contextWindow)} ctx · {compactNumber(m.maxOutputTokens)} out</span>
+                    </div>
+                    <h3 className="mt-2.5 text-base font-semibold text-fg">{m.name}</h3>
+                    <p className="mt-1 font-mono text-[11px] text-mut2">{m.canonicalModelId || m.slug}</p>
+                    <p className="mt-2 text-xs text-mut">{m.description}</p>
+                  </div>
+                  <div className="flex items-center justify-between border-t border-line pt-3 text-xs">
+                    <span className="font-mono text-good">₹0 / Unlimited for 7 days</span>
+                    <div className="flex items-center gap-3">
+                      <Link href={`/models/${m.slug}`} className="text-mut hover:text-fg">Details</Link>
+                      <Link href={`/chat?model=${m.slug}`} className="inline-flex items-center gap-1 font-medium text-accent hover:underline">
+                        <Play className="size-3" />
+                        <span>Try in Chat</span>
+                      </Link>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
+
         <div className="grid gap-4 md:grid-cols-2">
           {freeModels.map((m) => (
             <div key={m.slug} className="rounded-xl border border-line bg-panel p-6 flex flex-col justify-between space-y-4">

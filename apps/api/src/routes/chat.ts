@@ -268,9 +268,17 @@ export async function chatRoutes(app: FastifyInstance) {
       );
     }
 
+    const requiresVision = (body.messages || []).some((m) => {
+      const content = (m as { content?: unknown })?.content;
+      return (
+        Array.isArray(content) &&
+        content.some((p: { type?: string; image_url?: unknown }) => p?.type === "image_url" || Boolean(p?.image_url))
+      );
+    });
     const candidates = await hydrateCandidates(ctx.model.id, resolved.forcedProvider, {
       tools: requiresTools,
       reasoning: Boolean(ctx.caps?.reasoning),
+      vision: requiresVision,
     });
     if (candidates.length === 0) {
       if (requiresTools) {

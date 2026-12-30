@@ -21,6 +21,88 @@ import {
   resolveWebKeylessLlmFallbackModels,
 } from "@/lib/grexlabs-fallback";
 
+function firstEnvKey(val: string | undefined): string {
+  if (!val) return "";
+  return val.split(/[\s,;\n]+/).map((k) => k.trim()).filter(Boolean)[0] || "";
+}
+
+function messagesContainVision(msgs: Array<{ content?: unknown }>): boolean {
+  for (const m of msgs) {
+    if (Array.isArray(m?.content)) {
+      for (const part of m.content as Array<{ type?: string; image_url?: unknown }>) {
+        if (part?.type === "image_url" || part?.image_url) return true;
+      }
+    }
+  }
+  return false;
+}
+
+function buildVerifiedRescuePools(
+  requestedRawModel: string,
+  hasTools: boolean,
+  msgs: Array<{ content?: unknown }>,
+): Array<{ tag: string; baseUrl: string; apiKey: string; models: string[] }> {
+  const hasVision = messagesContainVision(msgs);
+  const pools: Array<{ tag: string; baseUrl: string; apiKey: string; models: string[] }> = [];
+
+  const inferdexKey = firstEnvKey(process.env.PROVIDER_INFERDEX_API_KEY);
+  const inferdexUrl = (process.env.PROVIDER_INFERDEX_BASE_URL || "https://inferdex.dev/v1").replace(/\/+$/, "");
+  if (inferdexKey) {
+    const inferdexModels = hasVision
+      ? (hasTools
+        ? ["inferdex/deepseek-v4.1-flash-1214-batch:free"]
+        : ["inferdex/deepseek-v4.1-flash-1214-batch:free", "inferdex/muse-ember-1.1:free"])
+      : ["inferdex/deepseek-v4.1-flash-1214-batch:free", "inferdex/deepseek-v4.1-flash-1214-flex:free"];
+    pools.push({ tag: "inferdex", baseUrl: inferdexUrl, apiKey: inferdexKey, models: inferdexModels });
+  }
+
+  if (!hasVision) {
+    const inferbaseKey = firstEnvKey(process.env.PROVIDER_INFERBASE_API_KEY);
+    const inferbaseUrl = (process.env.PROVIDER_INFERBASE_BASE_URL || "https://api.inferbase.ai/v1").replace(/\/+$/, "");
+    if (inferbaseKey) {
+      pools.push({ tag: "inferbase", baseUrl: inferbaseUrl, apiKey: inferbaseKey, models: ["deepseek-v4.1-flash", "qwen3.8-27b"] });
+    }
+
+    const sandbaseKey = firstEnvKey(process.env.PROVIDER_SANDBASE_API_KEY);
+    const sandbaseUrl = (process.env.PROVIDER_SANDBASE_BASE_URL || "https://api.sandbase.ai/v1").replace(/\/+$/, "");
+    if (sandbaseKey) {
+      pools.push({ tag: "sandbase", baseUrl: sandbaseUrl, apiKey: sandbaseKey, models: ["deepseek/deepseek-v4.1-flash:free", "deepseek-v4.1-flash"] });
+    }
+
+    const freeaiKey = firstEnvKey(process.env.PROVIDER_FREEAI_API_KEY);
+    const freeaiUrl = (process.env.PROVIDER_FREEAI_BASE_URL || "https://api.free.ai/v1").replace(/\/+$/, "");
+    if (freeaiKey || freeaiUrl) {
+      pools.push({
+        tag: "freeai",
+        baseUrl: freeaiUrl,
+        apiKey: freeaiKey,
+        models: hasTools ? ["auto-coding", "auto"] : ["auto", "auto-chat"],
+      });
+    }
+
+    const seek100Key = firstEnvKey(process.env.PROVIDER_100MILIONSEEK_API_KEY);
+    const seek100Url = (process.env.PROVIDER_100MILIONSEEK_BASE_URL || "https://100milionseek.top/v1").replace(/\/+$/, "");
+    if (seek100Key) {
+      pools.push({ tag: "100milionseek", baseUrl: seek100Url, apiKey: seek100Key, models: ["deepseek-v4.1-flash-free"] });
+    }
+
+    const freeaicomKey = firstEnvKey(process.env.PROVIDER_FREEAICOM_API_KEY);
+    const freeaicomUrl = (process.env.PROVIDER_FREEAICOM_BASE_URL || "https://www.freeai.com/api/v1").replace(/\/+$/, "");
+    if (freeaicomKey) {
+      pools.push({
+        tag: "freeaicom",
+        baseUrl: freeaicomUrl,
+        apiKey: freeaicomKey,
+        models: hasTools
+          ? ["auto/coding:free", "auto/reasoning:free", "nemotron-3.5-lightning-free"]
+          : ["auto/coding:free", "auto/chat:free", "auto/reasoning:free", "nemotron-3.5-lightning-free"],
+      });
+    }
+  }
+
+  return pools;
+}
+
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 export const maxDuration = 60; // Support full streaming inference duration on Vercel
@@ -2000,26 +2082,9 @@ async function streamGateway(
     } catch { }
   }
 
-  // ── Engine 4: Keyless Free-Pool Rescue Fallbacks (GrexLabs -> Keyless-LLM) ──
+  // ── Engine 4: Verified Working Rescue Fallbacks (Capability-Filtered: Vision/Tools/Text) ──
   if (!process.env.VITEST) {
-    const rescuePools = [
-      ...(process.env.PROVIDER_GREXLABS_ENABLED === "false"
-        ? []
-        : [{
-          tag: "grexlabs",
-          baseUrl: GREXLABS_BASE_URL,
-          apiKey: getGrexlabsApiKey(),
-          models: resolveWebGrexlabsFallbackModels(requestedRawModel, hasTools, 2),
-        }]),
-      ...(process.env.PROVIDER_KEYLESS_LLM_ENABLED === "false"
-        ? []
-        : [{
-          tag: "keyless-llm",
-          baseUrl: KEYLESS_LLM_BASE_URL,
-          apiKey: getKeylessLlmApiKey(),
-          models: resolveWebKeylessLlmFallbackModels(requestedRawModel, 2),
-        }]),
-    ];
+    const rescuePools = buildVerifiedRescuePools(requestedRawModel, hasTools, effectiveMessages);
     for (const pool of rescuePools) {
       for (const rescueModel of pool.models) {
         if (clientSignal?.aborted) break;
@@ -3304,26 +3369,9 @@ export async function handleV1(req: NextRequest, rawPath: string[]) {
       } catch { }
     }
 
-    // 4. Keyless Free-Pool Rescue Fallbacks (GrexLabs -> Keyless-LLM)
+    // 4. Verified Working Rescue Fallbacks (Capability-Filtered: Vision/Tools/Text)
     if (!process.env.VITEST) {
-      const rescuePools = [
-        ...(process.env.PROVIDER_GREXLABS_ENABLED === "false"
-          ? []
-          : [{
-            tag: "grexlabs",
-            baseUrl: GREXLABS_BASE_URL,
-            apiKey: getGrexlabsApiKey(),
-            models: resolveWebGrexlabsFallbackModels(requestedRawModel, hasTools, 2),
-          }]),
-        ...(process.env.PROVIDER_KEYLESS_LLM_ENABLED === "false"
-          ? []
-          : [{
-            tag: "keyless-llm",
-            baseUrl: KEYLESS_LLM_BASE_URL,
-            apiKey: getKeylessLlmApiKey(),
-            models: resolveWebKeylessLlmFallbackModels(requestedRawModel, 2),
-          }]),
-      ];
+      const rescuePools = buildVerifiedRescuePools(requestedRawModel, hasTools, dispatchMessages);
       for (const pool of rescuePools) {
         for (const rescueModel of pool.models) {
           if (req.signal?.aborted) break;

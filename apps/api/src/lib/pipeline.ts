@@ -423,7 +423,7 @@ export async function loadModelContext(slug: string): Promise<ModelContext | nul
 export async function hydrateCandidates(
   modelId: string,
   forcedProvider?: string,
-  requirements?: { tools?: boolean; reasoning?: boolean }
+  requirements?: { tools?: boolean; reasoning?: boolean; vision?: boolean }
 ): Promise<RouteCandidate[]> {
   const db = await getDb();
   const linkRows = await db.select({ link: modelProviders, provider: providers }).from(modelProviders)
@@ -504,6 +504,7 @@ export async function hydrateCandidates(
   const eligibleLinkRows = linkRows.filter((l) => {
     if (forcedProvider && l.provider.slug !== forcedProvider) return false;
     if (requirements?.tools && !l.provider.capabilities?.includes("tool_calls")) return false;
+    if (requirements?.vision && !l.provider.capabilities?.includes("vision")) return false;
     return true;
   });
 
@@ -797,6 +798,12 @@ export async function getCandidateKeyPool(candidate: RouteCandidate): Promise<st
   } else if (candidate.providerSlug === "inferdex") {
     const raw = process.env.PROVIDER_INFERDEX_API_KEY?.trim();
     if (raw) envPool = raw.split(/[\s,;\n]+/).map((k) => k.trim()).filter(Boolean);
+  } else if (candidate.providerSlug === "inferbase") {
+    const raw = process.env.PROVIDER_INFERBASE_API_KEY?.trim();
+    if (raw) envPool = raw.split(/[\s,;\n]+/).map((k) => k.trim()).filter(Boolean);
+  } else if (candidate.providerSlug === "freeaicom") {
+    const raw = process.env.PROVIDER_FREEAICOM_API_KEY?.trim();
+    if (raw) envPool = raw.split(/[\s,;\n]+/).map((k) => k.trim()).filter(Boolean);
   } else if (candidate.providerSlug === "nokeep") {
     const raw = process.env.PROVIDER_NOKEEP_API_KEY?.trim();
     if (raw) envPool = raw.split(/[\s,;\n]+/).map((k) => k.trim()).filter(Boolean);
@@ -959,6 +966,18 @@ export async function getAdapter(candidate: RouteCandidate, apiKeyOverride?: str
       apiKey = pool[0] || apiKey;
     } else if (candidate.providerSlug === "inferdex") {
       const pool = (process.env.PROVIDER_INFERDEX_API_KEY || "")
+        .split(/[\s,;\n]+/)
+        .map((k) => k.trim())
+        .filter(Boolean);
+      apiKey = pool[0] || apiKey;
+    } else if (candidate.providerSlug === "inferbase") {
+      const pool = (process.env.PROVIDER_INFERBASE_API_KEY || "")
+        .split(/[\s,;\n]+/)
+        .map((k) => k.trim())
+        .filter(Boolean);
+      apiKey = pool[0] || apiKey;
+    } else if (candidate.providerSlug === "freeaicom") {
+      const pool = (process.env.PROVIDER_FREEAICOM_API_KEY || "")
         .split(/[\s,;\n]+/)
         .map((k) => k.trim())
         .filter(Boolean);
@@ -1245,7 +1264,7 @@ export async function executeChat(decision: RouteDecision, params: AdapterChatPa
 }
 
 interface KeylessRescueTarget {
-  providerSlug: "grexlabs" | "keyless-llm" | "freeai";
+  providerSlug: "grexlabs" | "keyless-llm" | "freeai" | "freeaicom";
   providerId: string;
   endpointUrl: string;
   apiKey?: string;
@@ -1260,13 +1279,23 @@ async function resolveKeylessRescueTargets(
   attempts: ExecutionResult["attempts"],
 ): Promise<KeylessRescueTarget[]> {
   const specs: Array<{
-    providerSlug: "grexlabs" | "keyless-llm" | "freeai";
+    providerSlug: "grexlabs" | "keyless-llm" | "freeai" | "freeaicom";
     disabledEnv: string;
     baseUrlEnv: string;
     defaultBaseUrl: string;
     apiKeyEnv: string;
     models: string[];
   }> = [
+      {
+        providerSlug: "freeaicom",
+        disabledEnv: "PROVIDER_FREEAICOM_ENABLED",
+        baseUrlEnv: "PROVIDER_FREEAICOM_BASE_URL",
+        defaultBaseUrl: "https://www.freeai.com/api/v1",
+        apiKeyEnv: "PROVIDER_FREEAICOM_API_KEY",
+        models: requiresTools
+          ? ["auto/coding:free", "auto/reasoning:free", "nemotron-3.5-lightning-free"]
+          : ["auto/coding:free", "auto/chat:free", "auto/reasoning:free", "nemotron-3.5-lightning-free"],
+      },
       {
         providerSlug: "grexlabs",
         disabledEnv: "PROVIDER_GREXLABS_ENABLED",

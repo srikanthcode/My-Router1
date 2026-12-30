@@ -67,6 +67,18 @@ function getCapabilityTags(m: ModelSummary): string[] {
   return tags.slice(0, 4);
 }
 
+const PROMO_7DAY_UNLIMITED_SLUGS = new Set([
+  "inferdex-deepseek-v4.1-flash-1214-batch-free",
+  "inferdex-deepseek-v4.1-flash-1214-flex-free",
+  "inferdex-muse-ember-1.1-free",
+  "inferdex-muse-ember-1.1",
+]);
+const PROMO_7DAY_UNLIMITED_END_MS = Date.parse("2027-01-06T11:53:00.000Z");
+
+function is7DayUnlimitedModel(slug: string): boolean {
+  return Date.now() <= PROMO_7DAY_UNLIMITED_END_MS && PROMO_7DAY_UNLIMITED_SLUGS.has(slug.toLowerCase());
+}
+
 export function ModelsTable({
   initialModels,
   initialCurrency = "INR",
@@ -145,19 +157,24 @@ export function ModelsTable({
         if (selectedDeveloper && dev !== selectedDeveloper) return false;
         if (selectedCapability && !matchesModelCapability(m, selectedCapability)) return false;
         const isDailyFree = freeSet.has(m.slug);
+        const is7DayUnlimited = is7DayUnlimitedModel(m.slug);
         const isPassEligible = isUnlimitedPassEligibleModel(m.slug);
-        if (tierFilter === "promo_free" && !isDailyFree) return false;
+        if (tierFilter === "promo_free" && !isDailyFree && !is7DayUnlimited) return false;
         if (tierFilter === "pass_100" && !isPassEligible) return false;
-        if (tierFilter === "paid" && isDailyFree) return false;
+        if (tierFilter === "paid" && (isDailyFree || is7DayUnlimited)) return false;
         return true;
       })
       .sort((a, b) => {
+        const is7DayA = is7DayUnlimitedModel(a.slug);
+        const is7DayB = is7DayUnlimitedModel(b.slug);
         const isLaunchA = a.slug === "deepseek-v4.1-flash-1214-free";
         const isLaunchB = b.slug === "deepseek-v4.1-flash-1214-free";
         const isPromoA = freeSet.has(a.slug);
         const isPromoB = freeSet.has(b.slug);
 
         if (sortBy === "rank") {
+          if (is7DayA && !is7DayB) return -1;
+          if (!is7DayA && is7DayB) return 1;
           if (isLaunchA && !isLaunchB) return -1;
           if (!isLaunchA && isLaunchB) return 1;
           if (isPromoA && !isPromoB) return -1;
@@ -215,6 +232,27 @@ export function ModelsTable({
 
   return (
     <div className="space-y-5">
+      {/* ── 7-Day Unlimited Free Models Banner ── */}
+      {Date.now() <= PROMO_7DAY_UNLIMITED_END_MS && (
+        <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-good/35 bg-good/8 px-4 py-2.5 text-xs">
+          <div className="flex items-center gap-2 text-fg">
+            <span className="inline-flex size-6 items-center justify-center rounded-md border border-good/40 bg-good/15 text-good">
+              <Check className="size-3.5" />
+            </span>
+            <span>
+              <strong className="font-semibold text-good">7 Days Unlimited Usage (Free)</strong> —{" "}
+              <code className="font-mono text-[11px]">deepseek-v4.1-flash-1214-batch:free</code>,{" "}
+              <code className="font-mono text-[11px]">deepseek-v4.1-flash-1214-flex:free</code>,{" "}
+              <code className="font-mono text-[11px]">muse-ember-1.1:free</code>, and{" "}
+              <code className="font-mono text-[11px]">muse-ember-1.1</code> are unlimited for 7 days (until Jan 6, 2027).
+            </span>
+          </div>
+          <Link href="/free-ai-models" className="font-mono text-[11px] font-semibold text-good hover:underline">
+            View 7-day models →
+          </Link>
+        </div>
+      )}
+
       {/* ── 5-Day All-Models Unlimited Pass Status Strip ── */}
       {passStatus.hasAllModelsPass ? (
         <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-good/35 bg-good/8 px-4 py-2.5 text-xs">
@@ -518,7 +556,8 @@ export function ModelsTable({
             const dev = getDeveloperBrand(m);
             const capTags = getCapabilityTags(m);
             const isLaunchOffer = m.slug === "deepseek-v4.1-flash-1214-free";
-            const isDailyFree = !isLaunchOffer && freeSet.has(m.slug);
+            const is7DayUnlimited = is7DayUnlimitedModel(m.slug);
+            const isDailyFree = !isLaunchOffer && !is7DayUnlimited && freeSet.has(m.slug);
             const isPassEligible = isUnlimitedPassEligibleModel(m.slug);
             const isRowUnlocked =
               (isPassEligible && passStatus.hasAllModelsPass) ||
@@ -572,7 +611,11 @@ export function ModelsTable({
                             <span>₹100 Unlimited</span>
                           </Link>
                         ) : null}
-                        {isLaunchOffer ? (
+                        {is7DayUnlimited ? (
+                          <span className="rounded border border-good/40 bg-good/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-good">
+                            7 Days Unlimited · Free
+                          </span>
+                        ) : isLaunchOffer ? (
                           <span className="rounded border border-accent/35 bg-accent/12 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-accent">
                             ₹1 Launch
                           </span>
@@ -695,7 +738,8 @@ export function ModelsTable({
                   const dev = getDeveloperBrand(m);
                   const capTags = getCapabilityTags(m);
                   const isLaunchOffer = m.slug === "deepseek-v4.1-flash-1214-free";
-                  const isDailyFree = !isLaunchOffer && freeSet.has(m.slug);
+                  const is7DayUnlimited = is7DayUnlimitedModel(m.slug);
+                  const isDailyFree = !isLaunchOffer && !is7DayUnlimited && freeSet.has(m.slug);
                   const isPassEligible = isUnlimitedPassEligibleModel(m.slug);
                   const isRowUnlocked =
                     (isPassEligible && passStatus.hasAllModelsPass) ||
@@ -759,6 +803,11 @@ export function ModelsTable({
                                   <span>₹100 Unlimited</span>
                                 </Link>
                               ) : null}
+                              {is7DayUnlimited && (
+                                <span className="inline-flex shrink-0 items-center rounded border border-good/40 bg-good/15 px-1.5 py-0.5 font-mono text-[9.5px] leading-none font-semibold text-good whitespace-nowrap">
+                                  7 Days Unlimited · Free
+                                </span>
+                              )}
                               {isLaunchOffer && (
                                 <span className="inline-flex shrink-0 items-center rounded border border-accent/35 bg-accent/12 px-1.5 py-0.5 font-mono text-[9.5px] leading-none font-semibold text-accent">
                                   Launch
