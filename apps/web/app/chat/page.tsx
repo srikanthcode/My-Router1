@@ -105,18 +105,32 @@ const PRO_ROUTER_TIERED_MODELS: ModelMeta[] = [
   },
 ];
 
-const mappedProfiles: ModelMeta[] = [...MODEL_PROFILES_500, ...SYBIL_FRONTEND_MODELS, ...HACKCLUB_FRONTEND_MODELS, ...LLMTR_FRONTEND_MODELS, ...VLMRUN_FRONTEND_MODELS, ...BEATAPI_FRONTEND_MODELS, ...ROUTEWAY_FRONTEND_MODELS, ...UNRESTRICTABLE_FRONTEND_MODELS, ...FREEAI_FRONTEND_MODELS, ...INFERDEX_FRONTEND_MODELS, ...NOKEEP_FRONTEND_MODELS].map((m) => ({
+const VERIFIED_7DAY_SLUGS = new Set([
+  "deepseek-v4.1-flash-1214-batch-free",
+  "deepseek-v4.1-flash-1214-flex-free",
+  "muse-ember-1.1-free",
+]);
+
+const mappedProfiles: ModelMeta[] = [...INFERDEX_FRONTEND_MODELS, ...MODEL_PROFILES_500.slice(0, 40), ...FREEAI_FRONTEND_MODELS, ...SYBIL_FRONTEND_MODELS].map((m) => ({
   slug: m.slug || m.id,
   name: m.name,
   provider: m.providerName || "ProRouter",
-  category: m.categoryLabel || m.category || "General-Purpose AI",
+  category: VERIFIED_7DAY_SLUGS.has(m.slug || m.id)
+    ? "7 Days Unlimited (Free)"
+    : m.isFree
+      ? "Free Daily Models"
+      : m.categoryLabel || m.category || "General-Purpose AI",
   description: m.description || "",
   context: m.contextWindow
     ? m.contextWindow >= 1_000_000
       ? `${Math.round(m.contextWindow / 1_000_000)}M context`
       : `${Math.round(m.contextWindow / 1000)}k context`
     : "128k context",
-  badge: m.isFree ? "Free" : (m.rank && m.rank <= 10 ? "Top Pick" : undefined),
+  badge: VERIFIED_7DAY_SLUGS.has(m.slug || m.id)
+    ? "7d Unlimited"
+    : m.isFree
+      ? "Free"
+      : (m.rank && m.rank <= 10 ? "Top Pick" : undefined),
   inputPer1M: Number(((m.pricing?.inputPerMillion || 0) / (DEFAULT_USD_TO_INR_RATE * 100)).toFixed(4)),
   outputPer1M: Number(((m.pricing?.outputPerMillion || 0) / (DEFAULT_USD_TO_INR_RATE * 100)).toFixed(4)),
 }));
@@ -124,7 +138,7 @@ const mappedProfiles: ModelMeta[] = [...MODEL_PROFILES_500, ...SYBIL_FRONTEND_MO
 const seenSlugs = new Set<string>();
 const CATALOG_MODELS: ModelMeta[] = [];
 for (const m of [...mappedProfiles, ...PRO_ROUTER_TIERED_MODELS]) {
-  if (!seenSlugs.has(m.slug)) {
+  if (!seenSlugs.has(m.slug) && m.slug !== "muse-ember-1.1") {
     seenSlugs.add(m.slug);
     CATALOG_MODELS.push(m);
   }
@@ -498,35 +512,26 @@ export default function ChatPage() {
       if (requested) setModel(requested);
     } catch { }
 
-    fetch("/v1/models")
-      .then(async (res) => {
-        if (!res.ok) return null;
-        const json = await res.json();
-        return Array.isArray(json?.data) ? json.data : null;
-      })
-      .then((liveList: Array<{ id?: string; name?: string; owned_by?: string; context_length?: number }> | null) => {
-        if (!liveList || liveList.length === 0) return;
-        const known = new Map(CATALOG_MODELS.map((m) => [m.slug, m]));
-        const next: ModelMeta[] = [...CATALOG_MODELS];
-        for (const item of liveList) {
-          const slug = String(item?.id || "").trim();
-          if (!slug || known.has(slug) || /^pr-.*-pro$/.test(slug)) continue;
-          const entry: ModelMeta = {
-            slug,
-            name: String(item.name || slug),
-            provider: String(item.owned_by || "PRO ROUTER").toUpperCase(),
-            category: "General Purpose",
-            description: `${String(item.name || slug)} served through the ProRouter unified gateway.`,
-            context: item.context_length ? `${Math.round(item.context_length / 1000)}k` : "128k",
+    // Keep Playground selector focused on curated, verified chat models.
+    // If ?model=<slug> points to a valid directory model, include it dynamically.
+    try {
+      const requested = new URLSearchParams(window.location.search).get("model")?.trim();
+      if (requested && !CATALOG_MODELS.some((m) => m.slug === requested)) {
+        setCatalogModels((prev) => [
+          {
+            slug: requested,
+            name: requested,
+            provider: "ProRouter",
+            category: "Selected Model",
+            description: `${requested} served through the ProRouter unified gateway.`,
+            context: "128k context",
             inputPer1M: 0,
             outputPer1M: 0,
-          };
-          known.set(slug, entry);
-          next.push(entry);
-        }
-        setCatalogModels(next);
-      })
-      .catch(() => { });
+          },
+          ...prev,
+        ]);
+      }
+    } catch { }
 
     // Check local storage for free requests used
     try {
@@ -651,8 +656,12 @@ export default function ChatPage() {
 
       const keyToUse = apiKey.trim() || "pro_sk_live_playground_default";
 
-      // Enforce 10-request limit for free users (except 48h promotional models DeepSeek & Qwen)
-      const isPromoModel = selectedModelMeta.slug.includes("deepseek-v4.1") || selectedModelMeta.slug.includes("qwen3.8") || selectedModelMeta.slug.includes("qwen-2.5-coder-32b");
+      // Enforce 10-request limit for free users (except active promotional models)
+      const isPromoModel =
+        selectedModelMeta.slug.includes("deepseek-v4.1") ||
+        selectedModelMeta.slug.includes("qwen3.8") ||
+        selectedModelMeta.slug.includes("qwen-2.5-coder-32b") ||
+        selectedModelMeta.slug === "muse-ember-1.1-free";
       if (!isPayAsYouGo && !isPromoModel && freeUsed >= FREE_LIMIT) {
         setShowUpgradeModal(true);
         setError(`Free playground limit reached (${FREE_LIMIT}/${FREE_LIMIT} requests used). Activate Pay-As-You-Go to continue.`);
@@ -703,7 +712,7 @@ export default function ChatPage() {
           requestHeaders.Authorization = `Bearer ${keyToUse}`;
         }
 
-        const res = await fetch("/v1/chat/completions", {
+        let res = await fetch("/v1/chat/completions", {
           method: "POST",
           credentials: "include",
           headers: requestHeaders,
@@ -715,6 +724,44 @@ export default function ChatPage() {
           }),
           signal: ctrl.signal,
         });
+
+        // Automatic non-streaming fallback if upstream gateway returns a transient 502/503/504
+        if (!res.ok && (res.status === 502 || res.status === 503 || res.status === 504)) {
+          const fallbackRes = await fetch("/v1/chat/completions", {
+            method: "POST",
+            credentials: "include",
+            headers: requestHeaders,
+            body: JSON.stringify({
+              model: selectedModelMeta.slug,
+              messages: historyToSend,
+              stream: false,
+            }),
+            signal: ctrl.signal,
+          });
+          if (fallbackRes.ok) {
+            const json = await fallbackRes.json().catch(() => null);
+            const replyText =
+              json?.choices?.[0]?.message?.content ||
+              json?.choices?.[0]?.message?.reasoning_content ||
+              "";
+            if (replyText) {
+              const cleaned = cleanAsterisks(sanitizeModelPersona(String(replyText), selectedModelMeta.name, selectedModelMeta.provider));
+              setMessages((cur) =>
+                cur.map((m) => (m.id === assistantMsgId ? { ...m, content: cleaned } : m))
+              );
+              const u = json?.usage;
+              setUsage({
+                ttftMs: Math.round(performance.now() - startTime),
+                promptTokens: u?.prompt_tokens,
+                completionTokens: u?.completion_tokens,
+                totalTokens: u?.total_tokens,
+                requestId: json?.id,
+              });
+              return;
+            }
+          }
+          res = fallbackRes;
+        }
 
         if (!res.ok || !res.body) {
           const json = await res.json().catch(() => null);
@@ -1319,8 +1366,8 @@ export default function ChatPage() {
                       </div>
                     </div>
                     <div className="mt-2 text-center">
-                      <Link href="/models" className="inline-flex items-center gap-1 text-[10px] font-mono text-accent hover:underline">
-                        Browse all {catalogModels.length} models in Directory →
+                      <Link href="/models" className="inline-flex items-center gap-1 text-[11px] font-mono text-accent hover:underline whitespace-nowrap">
+                        Browse directory ({catalogModels.length} curated) →
                       </Link>
                     </div>
                   </div>

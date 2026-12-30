@@ -81,6 +81,14 @@ export function getDeveloperBrand(m: Pick<ModelSummary, "slug" | "canonicalModel
       summary: "Nemotron vision-language, omni, and high-throughput MoE models.",
     };
   }
+  if (hay.includes("muse-ember")) {
+    return {
+      label: "ProRouter",
+      short: "PR",
+      badgeClass: "border-accent/35 bg-accent/12 text-accent",
+      summary: "ProRouter-hosted long-context reasoning and vision model.",
+    };
+  }
   if (hay.includes("llama") || hay.includes("muse") || hay.includes("meta")) {
     return {
       label: "Meta",
