@@ -1,12 +1,20 @@
-# Responsive Test Report
+# Responsive Test Report (Measured via Playwright)
 
-## Implemented Responsive Behaviors
-- **Global Navigation (`PublicNav.tsx`):** Desktop inline links (`Models`, `Providers`, `Pricing`, `Playground`, `Compare`, `Docs`, `Resources`) collapse cleanly into the accessible mobile drawer below `lg`.
-- **Announcement Bar (`PublicShell.tsx`):** Single responsive strip replacing dual stacked floating popups so no mobile viewport (`320px–414px`) has overlapping overlays.
-- **Models Catalog (`ModelsTable.tsx`):** Dedicated mobile cards (`lg:hidden`) with readable `15px` model names, `12px` IDs, and `12px` badges; desktop table (`hidden lg:block`) with sticky/clean alignment.
-- **Playground (`/chat`):** Mobile top-bar button opens a dedicated **API Key & Model Settings** modal (`API Key & Model`, `Telemetry`, `cURL` tabs) with `h-10` touch-friendly inputs.
-- **Dashboard API Keys (`/dashboard/keys`):** Desktop 9-column table (`hidden md:block`) converts to stacked mobile cards (`md:hidden`) with full-width **Rotate** and **Revoke** actions and full-width **Create / Copy API key** controls.
+Tested live against the built Next.js production server (`http://127.0.0.1:3111/models`) using headless Chromium (`playwright_models_qa.py`).
 
-## Verification Status
-- **Build & TypeScript check:** Executed via `npm run build` in `apps/web` (see `UI_IMPLEMENTATION_REPORT.md` / final response for exact result).
-- **Manual / Playwright viewport sweep (`320px`–`1920px`):** Pending interactive screenshot verification against the live dev server in both light and dark modes; no fabricated screenshot scores are claimed.
+| Theme | Viewport | Doc Overflow | `scrollWidth / clientWidth` | First Row Top | Full Rows Above Fold | Visible `Chat` Links | Clipped `Chat` Links |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Dark | `1366×768` | **No** | `1366 / 1366` | `426px` | `5` | `50` | **`0`** |
+| Dark | `1440×900` | **No** | `1440 / 1440` | `426px` | `7` | `50` | **`0`** |
+| Dark | `1280×720` | **No** | `1280 / 1280` | `426px` | `4` | `50` | **`0`** |
+| Dark | `1024×768` | **No** | `1024 / 1024` | `447px` | `4` | `50` | **`0`** |
+| Dark | `768×1024` | **No** | `768 / 768` | `526px` | `7` | `50` | **`0`** |
+| Dark | `390×844` | **No** | `390 / 390` | *(mobile cards)* | — | `50` | **`0`** |
+| Light | `1366×768` | **No** | `1366 / 1366` | `426px` | `5` | `50` | **`0`** |
+| Light | `1440×900` | **No** | `1440 / 1440` | `426px` | `7` | `50` | **`0`** |
+| Light | `1280×720` | **No** | `1280 / 1280` | `426px` | `4` | `50` | **`0`** |
+| Light | `1024×768` | **No** | `1024 / 1024` | `447px` | `4` | `50` | **`0`** |
+| Light | `768×1024` | **No** | `768 / 768` | `526px` | `7` | `50` | **`0`** |
+| Light | `390×844` | **No** | `390 / 390` | *(mobile cards)* | — | `50` | **`0`** |
+
+**Result:** 12 / 12 viewport-theme runs passed with **0 document overflow** and **0 clipped `Chat` buttons** (600 / 600 button checks passed).

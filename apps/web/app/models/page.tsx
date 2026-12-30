@@ -94,53 +94,42 @@ export default async function ModelsPage({ searchParams }: { searchParams: Searc
 
   return (
     <PublicShell>
-      <PageHeader
-        eyebrow="Model Catalog"
-        title="AI Models & API Pricing"
-        subtitle="Compare verified capabilities, context windows, inference routes, and per-million token pricing in INR and USD."
-        actions={
-          <div className="flex items-center gap-2">
+      <div className="mx-auto max-w-7xl px-4 py-5 sm:px-6 lg:px-8 space-y-4">
+        {/* Compact utility header — keeps first model rows high above the fold */}
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between border-b border-line pb-4">
+          <div className="min-w-0">
+            <div className="flex items-baseline gap-2.5">
+              <h1 className="text-[28px] font-semibold tracking-tight text-fg leading-tight">
+                Models
+              </h1>
+              <span className="font-mono text-[13px] font-medium tabular-nums text-mut2">
+                {models.length}
+              </span>
+            </div>
+            <p className="mt-0.5 text-[14px] text-mut">
+              Compare verified context windows, capabilities, and per-million token pricing in INR and USD.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <Link
+              href="/free-ai-models"
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-line bg-panel px-3 text-[13px] font-medium text-good hover:bg-hover transition-colors whitespace-nowrap"
+            >
+              <ShieldCheck className="size-3.5" />
+              <span>Free &amp; Offers</span>
+            </Link>
             <Link
               href="/compare"
-              className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-panel px-3 py-1.5 text-xs font-medium text-fg hover:bg-panel2 transition-colors"
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-line bg-panel px-3 text-[13px] font-medium text-fg hover:bg-hover transition-colors whitespace-nowrap"
             >
               <GitCompare className="size-3.5 text-mut" />
-              Compare models
+              <span>Compare</span>
             </Link>
             <Link
               href="/pricing-calculator"
-              className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-panel px-3 py-1.5 text-xs font-medium text-fg hover:bg-panel2 transition-colors"
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-line bg-panel px-3 text-[13px] font-medium text-fg hover:bg-hover transition-colors whitespace-nowrap"
             >
-              Cost calculator
-            </Link>
-          </div>
-        }
-      />
-
-      <div className="mx-auto max-w-7xl px-4 py-6 sm:px-6 space-y-5">
-        {/* Compact single entitlement strip derived from backend plan config */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-lg border border-line bg-panel2 px-4 py-2.5 text-xs">
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-mut">
-            <span className="inline-flex items-center gap-1.5 font-medium text-fg">
-              <ShieldCheck className="size-3.5 text-accent" />
-              Free Tier: {compactNumber(dailyFreeAllowance)} tokens/day
-            </span>
-            <span className="text-line2">|</span>
-            <span>
-              Designated models ({freeDetails.length}): <strong className="font-medium text-fg">{freeModelNames}</strong>
-            </span>
-            <span className="text-line2 hidden md:inline">|</span>
-            <span className="hidden md:inline">
-              UPI / Razorpay from ₹1 · OpenAI &amp; Anthropic API compatible
-            </span>
-          </div>
-          <div className="flex items-center gap-3 shrink-0">
-            <Link href="/free-ai-models" className="text-accent hover:underline font-medium">
-              Free tier details
-            </Link>
-            <Link href="/pricing" className="inline-flex items-center gap-1 text-fg hover:text-accent font-medium">
-              <span>Plans &amp; pricing</span>
-              <ArrowRight className="size-3" />
+              <span>Calculator</span>
             </Link>
           </div>
         </div>

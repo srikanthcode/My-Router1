@@ -1,22 +1,17 @@
 # Visual QA Report
 
-## Verification Scope
-- **Before Screenshots**: 24 captures (`desktop 1440x900` Light/Dark + `mobile 375x812` Light across `/`, `/models`, `/pricing`, `/providers`, `/chat`, `/docs`, `/login`, `/status`).
-- **After Screenshots**: 46 Playwright captures (`desktop 1440x900` Light/Dark across 16 routes + `tablet 768x1024` Light + `mobile 375x812` Light across `/`, `/models`, `/pricing`, `/compare`, `/chat`, `/docs`, `/login`).
+## Screenshots Inspected
+All screenshots were captured directly from the rebuilt production app (`http://127.0.0.1:3111/models`) and visually reviewed:
+- `models_1366_dark.png` — Matte dark mode (`#0D0F12` canvas, `#13161A` surface, `#191D23` table header).
+- `models_1366_light.png` — Clean light mode (`#F8F9FB` canvas, `#FFFFFF` surface, `#F3F5F8` table header).
+- `models_390_dark.png` — Mobile stacked card layout (`390×844`), zero horizontal overflow.
 
-## Key Visual & Functional Checks
-| Check | Measured Result |
-| --- | --- |
-| Total Playwright Runs | 46 |
-| Horizontal Overflow (`overflowX`) | 0 / 46 (`False` across `1440px`, `768px`, and `375px` after `min-w-0` fix on `/`) |
-| Uncaught Page Errors (`pageErrors`) | 0 / 46 |
-| Light Mode Body Background | `rgb(255, 255, 255)` (`#FFFFFF`) verified |
-| Dark Mode Body Background | `rgb(13, 15, 18)` (`#0D0F12`) verified |
-| `/chat` Landmark & Pricing | `<h1>Playground</h1>` present; `$18.48` 100x bug eliminated (`has1848Bug: false`) |
-| `/pricing` Authoritative Limits | `40 RPM` / `6 concurrent` present (`has40Rpm: true`, `has60Rpm: false`) |
-| `/models` Designated Free Count | `1M Free/Day (2)` matches `freeEligibleSlugs` (`hasFree2: true`) |
-| Images Missing `alt` | `0` across all inspected routes |
+## Iteration Catch & Fix
+- **Pass 1:** Visually detected `sticky top-14 z-10` on `<thead>` overlapping the top half of Row 1 (`DeepSeek V4.1 Flash 1214 Batch (Free)`) inside the rounded `overflow-hidden` table container.
+- **Pass 2:** Removed `sticky top-14 z-10`, rebuilt (`110/110` pages), re-ran Playwright, and re-inspected both `models_1366_dark.png` and `models_1366_light.png`. **Row 1 now renders completely clear below `<thead>`** with 5 full rows visible at `1366×768`.
 
-## Screenshot Directories (Session Artifacts)
-- Before captures: `C:\Users\Lenovo\.gemini\antigravity\brain\b6b8a8ad-dd72-44bc-98f7-c15813b59e95\scratch\before_shots\`
-- After captures: `C:\Users\Lenovo\.gemini\antigravity\brain\b6b8a8ad-dd72-44bc-98f7-c15813b59e95\scratch\after_shots\`
+## Visual Quality Highlights
+- Flat, opaque matte surfaces — no glassmorphism, glow, or nested decorative panels.
+- Crisp typography: `15px` model names, `12px` copyable model IDs with developer inline, `13.5px` tabular-nums prices split into separate `Input (₹/1M)` and `Output (₹/1M)` columns.
+- Uniform `Chat →` buttons (`min-w-[76px] h-[34px]`) aligned on the right edge with zero clipping.
+- Clean `Capabilities` display (`Reasoning, Tools +1`) with full list in tooltip.

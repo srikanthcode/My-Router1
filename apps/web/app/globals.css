@@ -1,42 +1,43 @@
 @import "tailwindcss";
 
 /*
- * ProRouter Design System — Production Developer Infrastructure
- * Semantic tokens for Dark & Light themes meeting WCAG 2.2 AA contrast.
+ * ProRouter Design System — Matte Enterprise Developer Infrastructure
+ * Opaque surfaces, restrained borders, WCAG 2.2 AA validated contrast.
  */
 @theme {
-  /* ── Dark theme baseline tokens ────────────────────────────── */
-  --color-ink: #0B0D12;
-  --color-ink2: #12161E;
-  --color-panel: #12161E;
-  --color-panel2: #1A202B;
-  --color-hover: #222B38;
+  /* ── Matte Dark theme baseline tokens ──────────────────────── */
+  --color-ink: #0D0F12;
+  --color-ink2: #13161A;
+  --color-panel: #13161A;
+  --color-panel2: #191D23;
+  --color-hover: #20252D;
+  --color-selected: #222C40;
 
-  --color-line: #303846;
-  --color-line2: #3D4759;
+  --color-line: #262B33;
+  --color-line2: #3A424F;
 
-  /* ── Text hierarchy (WCAG AA validated) ────────────────────── */
-  --color-fg: #F4F7FB;
-  --color-mut: #C0CAD9;
-  --color-mut2: #9AA9BE;
+  /* ── Text hierarchy ────────────────────────────────────────── */
+  --color-fg: #F2F4F7;
+  --color-mut: #C1C9D4;
+  --color-mut2: #9BA7B7;
 
   /* ── Brand accent & semantic status ────────────────────────── */
-  --color-accent: #82A7FF;
+  --color-accent: #86A8FF;
   --color-accent2: #A3BFFF;
-  --color-accent-ink: #0B0D12;
-  --color-good: #4ADE80;
-  --color-warn: #FBBF24;
-  --color-bad: #FB7185;
-  --color-info: #82A7FF;
+  --color-accent-ink: #0D0F12;
+  --color-good: #53D99A;
+  --color-warn: #F5BC62;
+  --color-bad: #FF818E;
+  --color-info: #86A8FF;
 
   /* ── Code & chart tokens ───────────────────────────────────── */
-  --color-code-bg: #12161E;
+  --color-code-bg: #13161A;
   --color-code-fg: #E6EDF7;
-  --color-chart-1: #82A7FF;
-  --color-chart-2: #4ADE80;
-  --color-chart-3: #FBBF24;
+  --color-chart-1: #86A8FF;
+  --color-chart-2: #53D99A;
+  --color-chart-3: #F5BC62;
   --color-chart-4: #A78BFA;
-  --color-chart-5: #9AA9BE;
+  --color-chart-5: #9BA7B7;
 
   --color-scrim: rgba(0, 0, 0, 0.68);
 
@@ -54,6 +55,7 @@
 @layer base {
   * {
     border-color: var(--color-line);
+    box-sizing: border-box;
   }
 }
 
@@ -79,36 +81,37 @@ body {
 
 /* ── Light theme overrides ──────────────────────────────────── */
 html.light {
-  --color-ink: #F8FAFC;
-  --color-ink2: #F1F5F9;
+  --color-ink: #F8F9FB;
+  --color-ink2: #F3F5F8;
   --color-panel: #FFFFFF;
-  --color-panel2: #F1F5F9;
-  --color-hover: #EDF2F7;
+  --color-panel2: #F3F5F8;
+  --color-hover: #F1F4F8;
+  --color-selected: #E8EEF9;
 
-  --color-line: #E2E8F0;
-  --color-line2: #CBD5E1;
+  --color-line: #E5E9EF;
+  --color-line2: #CBD2DC;
 
-  --color-fg: #0F172A;
+  --color-fg: #111827;
   --color-mut: #475569;
   --color-mut2: #64748B;
 
-  --color-accent: #2457DB;
+  --color-accent: #2457D6;
   --color-accent2: #1D46B3;
   --color-accent-ink: #FFFFFF;
-  --color-good: #15803D;
-  --color-warn: #92400E;
+  --color-good: #147A4B;
+  --color-warn: #945600;
   --color-bad: #BE123C;
-  --color-info: #2457DB;
+  --color-info: #2457D6;
 
-  --color-code-bg: #F1F5F9;
-  --color-code-fg: #0F172A;
-  --color-chart-1: #2457DB;
-  --color-chart-2: #15803D;
-  --color-chart-3: #92400E;
+  --color-code-bg: #F3F5F8;
+  --color-code-fg: #111827;
+  --color-chart-1: #2457D6;
+  --color-chart-2: #147A4B;
+  --color-chart-3: #945600;
   --color-chart-4: #475569;
   --color-chart-5: #64748B;
 
-  --color-scrim: rgba(15, 23, 42, 0.48);
+  --color-scrim: rgba(17, 24, 39, 0.48);
 
   background: var(--color-ink);
   color: var(--color-fg);
@@ -116,39 +119,39 @@ html.light {
 
 /* Subtle tint adapters for light surfaces */
 html.light :is(.bg-white\/\[0\.02\], .bg-white\/\[0\.025\]) {
-  background-color: rgba(15, 23, 42, 0.025);
+  background-color: rgba(17, 24, 39, 0.025);
 }
 
 html.light .bg-white\/\[0\.03\] {
-  background-color: rgba(15, 23, 42, 0.035);
+  background-color: rgba(17, 24, 39, 0.035);
 }
 
 html.light .bg-white\/\[0\.04\] {
-  background-color: rgba(15, 23, 42, 0.045);
+  background-color: rgba(17, 24, 39, 0.045);
 }
 
 html.light :is(.bg-white\/\[0\.05\], .bg-white\/\[0\.06\]) {
-  background-color: rgba(15, 23, 42, 0.06);
+  background-color: rgba(17, 24, 39, 0.06);
 }
 
 html.light .bg-white\/\[0\.08\] {
-  background-color: rgba(15, 23, 42, 0.09);
+  background-color: rgba(17, 24, 39, 0.09);
 }
 
 html.light :is(.hover\:bg-white\/\[0\.02\]:hover, .hover\:bg-white\/\[0\.03\]:hover) {
-  background-color: rgba(15, 23, 42, 0.04) !important;
+  background-color: rgba(17, 24, 39, 0.04) !important;
 }
 
 html.light :is(.hover\:bg-white\/\[0\.04\]:hover, .hover\:bg-white\/\[0\.05\]:hover, .hover\:bg-white\/\[0\.06\]:hover) {
-  background-color: rgba(15, 23, 42, 0.06) !important;
+  background-color: rgba(17, 24, 39, 0.06) !important;
 }
 
 html.light :is(.hover\:bg-white\/\[0\.07\]:hover, .hover\:bg-white\/\[0\.08\]:hover) {
-  background-color: rgba(15, 23, 42, 0.09) !important;
+  background-color: rgba(17, 24, 39, 0.09) !important;
 }
 
 html.light :is(.animate-pulse.bg-white\/\[0\.04\], .animate-pulse.bg-white\/\[0\.05\]) {
-  background-color: rgba(15, 23, 42, 0.08);
+  background-color: rgba(17, 24, 39, 0.08);
 }
 
 /* Interactive cursor & focus visibility */
@@ -188,7 +191,6 @@ select {
   background: transparent;
 }
 
-/* Restrained surface & utility helpers */
 .accent-text {
   color: var(--color-accent);
 }
