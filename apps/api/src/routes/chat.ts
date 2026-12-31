@@ -581,10 +581,17 @@ export async function chatRoutes(app: FastifyInstance) {
 
       try {
         if (!stream) {
-          // Queue for free models
+          // Queue for free models — scale shared model pool so 15+ concurrent users
+          // hitting the same model execute in parallel with isolated request contexts
+          // (key rotation spreads load across upstream keys/providers).
           if (billing.isFree) {
-            const concurrency = ctx.limits?.concurrency ?? plan.concurrency;
-            const slot = await acquireSlot(slug, concurrency, plan.queuePriority, undefined, abortController.signal);
+            const perPlanConcurrency = ctx.limits?.concurrency ?? plan.concurrency;
+            const envPoolFloor = Number(process.env.GATEWAY_MODEL_CONCURRENCY || 24);
+            const poolConcurrency = Math.max(
+              perPlanConcurrency,
+              Number.isFinite(envPoolFloor) && envPoolFloor > 0 ? Math.floor(envPoolFloor) : 24,
+            );
+            const slot = await acquireSlot(slug, poolConcurrency, plan.queuePriority, undefined, abortController.signal);
             acquired = true;
             acquiredKey = slug;
             queueWaitMs = slot.queueWaitMs;
@@ -715,8 +722,13 @@ export async function chatRoutes(app: FastifyInstance) {
           if (emitQueueEvents) {
             write({ uno_queue: { model: slug, ...status, message: status.ready ? "Ready — instant response" : "Provider capacity limited" } });
           }
-          const concurrency = ctx.limits?.concurrency ?? plan.concurrency;
-          const slot = await acquireSlot(slug, concurrency, plan.queuePriority, (s: QueueStatus) => {
+          const perPlanConcurrency = ctx.limits?.concurrency ?? plan.concurrency;
+          const envPoolFloor = Number(process.env.GATEWAY_MODEL_CONCURRENCY || 24);
+          const poolConcurrency = Math.max(
+            perPlanConcurrency,
+            Number.isFinite(envPoolFloor) && envPoolFloor > 0 ? Math.floor(envPoolFloor) : 24,
+          );
+          const slot = await acquireSlot(slug, poolConcurrency, plan.queuePriority, (s: QueueStatus) => {
             if (emitQueueEvents) {
               write({ uno_queue: { model: slug, ...s, message: s.ready ? "Ready — instant response" : "Provider capacity limited" } });
             }

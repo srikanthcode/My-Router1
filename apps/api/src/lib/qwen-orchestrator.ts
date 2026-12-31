@@ -63,12 +63,12 @@ export class OrchestratorSemaphore {
   private queue: Waiter[] = [];
   private maxConcurrent: number;
 
-  constructor(maxConcurrent = 4) {
-    this.maxConcurrent = Math.max(1, Math.min(4, maxConcurrent));
+  constructor(maxConcurrent = 16) {
+    this.maxConcurrent = Math.max(1, Math.min(32, maxConcurrent));
   }
 
   setMaxConcurrent(n: number) {
-    this.maxConcurrent = Math.max(1, Math.min(4, Math.floor(n)));
+    this.maxConcurrent = Math.max(1, Math.min(32, Math.floor(n)));
     this.drain();
   }
 
@@ -148,7 +148,7 @@ export function redactSecrets(input: string): string {
 export function getOrchestratorConfig(overrides?: Partial<QwenOrchestratorConfig>): QwenOrchestratorConfig {
   const maxConcurrent = Math.max(
     1,
-    Math.min(4, Math.floor(overrides?.maxConcurrent ?? env.qwenOrchestratorMaxConcurrent ?? 4)),
+    Math.min(32, Math.floor(overrides?.maxConcurrent ?? env.qwenOrchestratorMaxConcurrent ?? 16)),
   );
   qwenSemaphore.setMaxConcurrent(maxConcurrent);
   return {
