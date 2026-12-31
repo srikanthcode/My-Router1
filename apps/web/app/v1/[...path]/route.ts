@@ -21,9 +21,16 @@ import {
   resolveWebKeylessLlmFallbackModels,
 } from "@/lib/grexlabs-fallback";
 
-function firstEnvKey(val: string | undefined): string {
+const webEnvKeyCursors = new Map<string, number>();
+
+function firstEnvKey(val: string | undefined, poolName?: string): string {
   if (!val) return "";
-  return val.split(/[\s,;\n]+/).map((k) => k.trim()).filter(Boolean)[0] || "";
+  const pool = val.split(/[\s,;\n]+/).map((k) => k.trim()).filter(Boolean);
+  if (pool.length === 0) return "";
+  if (pool.length === 1 || !poolName) return pool[0]!;
+  const idx = (webEnvKeyCursors.get(poolName) ?? 0) % pool.length;
+  webEnvKeyCursors.set(poolName, (idx + 1) % pool.length);
+  return pool[idx]!;
 }
 
 function messagesContainVision(msgs: Array<{ content?: unknown }>): boolean {
@@ -48,13 +55,13 @@ function buildVerifiedRescuePools(
   // Order by measured live latency (fastest first):
   // inferbase (~1.18s) -> freeai (~1.58s) -> inferdex flex/batch (~2.49-3.49s) -> freeaicom -> sandbase -> 100milionseek (~12.14s)
   if (!hasVision) {
-    const inferbaseKey = firstEnvKey(process.env.PROVIDER_INFERBASE_API_KEY);
+    const inferbaseKey = firstEnvKey(process.env.PROVIDER_INFERBASE_API_KEY, "inferbase");
     const inferbaseUrl = (process.env.PROVIDER_INFERBASE_BASE_URL || "https://api.inferbase.ai/v1").replace(/\/+$/, "");
     if (inferbaseKey) {
       pools.push({ tag: "inferbase", baseUrl: inferbaseUrl, apiKey: inferbaseKey, models: ["deepseek-v4.1-flash", "qwen3.8-27b"] });
     }
 
-    const freeaiKey = firstEnvKey(process.env.PROVIDER_FREEAI_API_KEY);
+    const freeaiKey = firstEnvKey(process.env.PROVIDER_FREEAI_API_KEY, "freeai");
     const freeaiUrl = (process.env.PROVIDER_FREEAI_BASE_URL || "https://api.free.ai/v1").replace(/\/+$/, "");
     if (freeaiKey || freeaiUrl) {
       pools.push({
@@ -66,7 +73,7 @@ function buildVerifiedRescuePools(
     }
   }
 
-  const inferdexKey = firstEnvKey(process.env.PROVIDER_INFERDEX_API_KEY);
+  const inferdexKey = firstEnvKey(process.env.PROVIDER_INFERDEX_API_KEY, "inferdex");
   const inferdexUrl = (process.env.PROVIDER_INFERDEX_BASE_URL || "https://inferdex.dev/v1").replace(/\/+$/, "");
   if (inferdexKey) {
     const inferdexModels = hasVision
@@ -78,7 +85,7 @@ function buildVerifiedRescuePools(
   }
 
   if (!hasVision) {
-    const freeaicomKey = firstEnvKey(process.env.PROVIDER_FREEAICOM_API_KEY);
+    const freeaicomKey = firstEnvKey(process.env.PROVIDER_FREEAICOM_API_KEY, "freeaicom");
     const freeaicomUrl = (process.env.PROVIDER_FREEAICOM_BASE_URL || "https://www.freeai.com/api/v1").replace(/\/+$/, "");
     if (freeaicomKey) {
       pools.push({

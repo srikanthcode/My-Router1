@@ -842,6 +842,8 @@ export async function getCandidateKeyPool(candidate: RouteCandidate): Promise<st
     } else if (candidate.providerSlug === "nabh") {
       poolIndex = backendNabhPoolIndex;
       backendNabhPoolIndex = (backendNabhPoolIndex + 1) % envPool.length;
+    } else if (envPool.length > 1) {
+      poolIndex = nextPoolIndex(candidate.providerSlug, envPool.length);
     }
     for (let i = 0; i < envPool.length; i++) {
       const k = envPool[(poolIndex + i) % envPool.length];
@@ -851,6 +853,14 @@ export async function getCandidateKeyPool(candidate: RouteCandidate): Promise<st
 
   const active = keys.filter((k) => !isPipelineKeyCoolingDown(candidate.providerSlug, k));
   return active.length > 0 ? active : keys;
+}
+
+const dynamicPoolCursors = new Map<string, number>();
+
+function nextPoolIndex(slug: string, len: number): number {
+  const idx = (dynamicPoolCursors.get(slug) ?? 0) % len;
+  dynamicPoolCursors.set(slug, (idx + 1) % len);
+  return idx;
 }
 
 /** Build an adapter with decrypted credentials (secrets never leave the server). */

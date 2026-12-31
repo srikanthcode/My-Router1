@@ -350,7 +350,7 @@ export function ModelsTable({
                   tierFilter === "pass_100" ? "bg-accent text-accent-ink font-semibold" : "text-accent hover:bg-accent/10"
                 )}
               >
-                ₹100 Pass ({passEligibleCount})
+                ₹105 Pass ({passEligibleCount})
               </button>
               <button
                 type="button"
@@ -534,11 +534,11 @@ export function ModelsTable({
                         ) : isPassEligible ? (
                           <Link
                             href={passStatus.checkoutHref}
-                            title={`Pay ₹100 to unlock ${m.name} + ${passEligibleCount} curated & Sybil models unlimited for 5 days`}
+                            title={`Pay ₹105 to unlock ${m.name} + ${passEligibleCount} curated & Sybil models unlimited for 5 days`}
                             className="inline-flex items-center gap-1 rounded border border-accent/40 bg-accent/12 px-2 py-0.5 font-mono text-[12px] leading-none font-medium text-accent hover:bg-accent hover:text-accent-ink transition-colors"
                           >
                             <LockOpen className="size-3" />
-                            <span>₹100 Unlimited</span>
+                            <span>₹105 Unlimited</span>
                           </Link>
                         ) : null}
                         {is7DayUnlimited ? (
@@ -652,202 +652,202 @@ export function ModelsTable({
             {paginatedModels.length === 0 ? (
               <tr>
                 <td colSpan={6} className="py-14 text-center text-mut">
-                    <p className="text-sm font-medium text-fg">No models found matching your filters.</p>
-                    <p className="text-xs text-mut2 mt-1">Try clearing your search or selecting another developer or category.</p>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSearchQuery("");
-                        setSelectedCategory("");
-                        setTierFilter("all");
-                        setSelectedDeveloper("");
-                        setSelectedCapability("");
-                      }}
-                      className="mt-3 inline-flex items-center gap-1.5 text-xs text-accent hover:underline font-medium cursor-pointer"
-                    >
-                      Reset all filters
-                    </button>
-                  </td>
-                </tr>
-              ) : (
-                paginatedModels.map((m, idx) => {
-                  const globalIdx = (currentPage - 1) * pageSize + idx + 1;
-                  const dev = getDeveloperBrand(m);
-                  const capTags = getCapabilityTags(m);
-                  const isLaunchOffer = m.slug === "deepseek-v4.1-flash-1214-free";
-                  const is7DayUnlimited = is7DayUnlimitedModel(m.slug);
-                  const isDailyFree = !isLaunchOffer && !is7DayUnlimited && freeSet.has(m.slug);
-                  const isPassEligible = isUnlimitedPassEligibleModel(m.slug);
-                  const isRowUnlocked =
-                    (isPassEligible && passStatus.hasAllModelsPass) ||
-                    (isLaunchOffer && passStatus.hasDeepSeekLaunchPass);
-                  const canonicalId = m.canonicalModelId || m.slug;
-                  const isCompared = compareSlugs.includes(m.slug);
+                  <p className="text-sm font-medium text-fg">No models found matching your filters.</p>
+                  <p className="text-xs text-mut2 mt-1">Try clearing your search or selecting another developer or category.</p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSearchQuery("");
+                      setSelectedCategory("");
+                      setTierFilter("all");
+                      setSelectedDeveloper("");
+                      setSelectedCapability("");
+                    }}
+                    className="mt-3 inline-flex items-center gap-1.5 text-xs text-accent hover:underline font-medium cursor-pointer"
+                  >
+                    Reset all filters
+                  </button>
+                </td>
+              </tr>
+            ) : (
+              paginatedModels.map((m, idx) => {
+                const globalIdx = (currentPage - 1) * pageSize + idx + 1;
+                const dev = getDeveloperBrand(m);
+                const capTags = getCapabilityTags(m);
+                const isLaunchOffer = m.slug === "deepseek-v4.1-flash-1214-free";
+                const is7DayUnlimited = is7DayUnlimitedModel(m.slug);
+                const isDailyFree = !isLaunchOffer && !is7DayUnlimited && freeSet.has(m.slug);
+                const isPassEligible = isUnlimitedPassEligibleModel(m.slug);
+                const isRowUnlocked =
+                  (isPassEligible && passStatus.hasAllModelsPass) ||
+                  (isLaunchOffer && passStatus.hasDeepSeekLaunchPass);
+                const canonicalId = m.canonicalModelId || m.slug;
+                const isCompared = compareSlugs.includes(m.slug);
 
-                  const inputUsd = m.customerPricingUsd?.inputPerMillion ?? m.pricing.inputPerMillion / paisePerUsd;
-                  const outputUsd = m.customerPricingUsd?.outputPerMillion ?? m.pricing.outputPerMillion / paisePerUsd;
-                  const formattedIn = currency === "INR" ? `₹${(m.pricing.inputPerMillion / 100).toFixed(2)}` : `$${inputUsd.toFixed(2)}`;
-                  const formattedOut = currency === "INR" ? `₹${(m.pricing.outputPerMillion / 100).toFixed(2)}` : `$${outputUsd.toFixed(2)}`;
+                const inputUsd = m.customerPricingUsd?.inputPerMillion ?? m.pricing.inputPerMillion / paisePerUsd;
+                const outputUsd = m.customerPricingUsd?.outputPerMillion ?? m.pricing.outputPerMillion / paisePerUsd;
+                const formattedIn = currency === "INR" ? `₹${(m.pricing.inputPerMillion / 100).toFixed(2)}` : `$${inputUsd.toFixed(2)}`;
+                const formattedOut = currency === "INR" ? `₹${(m.pricing.outputPerMillion / 100).toFixed(2)}` : `$${outputUsd.toFixed(2)}`;
 
-                  return (
-                    <tr
-                      key={m.slug}
-                      className="group bg-panel transition-colors duration-150 hover:bg-hover"
-                    >
-                      {/* 1. Model Identity (Logo + Name + 1 Badge + Copyable ID · Developer) */}
-                      <td className="py-3 pl-4 pr-3 align-middle">
-                        <div className="flex items-center gap-3 min-w-0">
-                          <span
-                            className={cx(
-                              "inline-flex size-8 shrink-0 items-center justify-center rounded-md border font-mono text-[11px] font-semibold",
-                              dev.badgeClass
-                            )}
-                            aria-hidden="true"
-                          >
-                            {dev.short}
-                          </span>
-                          <div className="min-w-0 flex-1">
-                            <div className="flex items-center gap-2 min-w-0">
-                              <Link
-                                href={`/models/${m.slug}`}
-                                className="font-semibold text-[15px] leading-snug text-fg hover:text-accent transition-colors truncate"
-                              >
-                                {m.name}
-                              </Link>
-                              {isRowUnlocked ? (
-                                <span className="inline-flex shrink-0 items-center gap-1 rounded border border-good/35 bg-good/10 px-1.5 py-0.5 text-[11px] leading-none font-medium text-good whitespace-nowrap">
-                                  Unlocked
-                                </span>
-                              ) : is7DayUnlimited ? (
-                                <span className="inline-flex shrink-0 items-center rounded border border-good/35 bg-good/10 px-1.5 py-0.5 text-[11px] leading-none font-medium text-good whitespace-nowrap">
-                                  7d Free
-                                </span>
-                              ) : isLaunchOffer ? (
-                                <span className="inline-flex shrink-0 items-center rounded border border-warn/35 bg-warn/10 px-1.5 py-0.5 text-[11px] leading-none font-medium text-warn whitespace-nowrap">
-                                  ₹1 Launch
-                                </span>
-                              ) : isDailyFree ? (
-                                <span className="inline-flex shrink-0 items-center rounded border border-good/30 bg-good/10 px-1.5 py-0.5 text-[11px] leading-none font-medium text-good whitespace-nowrap">
-                                  Free
-                                </span>
-                              ) : isPassEligible ? (
-                                <span className="inline-flex shrink-0 items-center rounded border border-line2 bg-panel2 px-1.5 py-0.5 text-[11px] leading-none font-medium text-mut whitespace-nowrap">
-                                  Pass
-                                </span>
-                              ) : null}
-                            </div>
-                            <div className="mt-0.5 flex items-center gap-1.5 min-w-0 text-[12px] text-mut2">
-                              <button
-                                type="button"
-                                onClick={() => copyToClipboard(canonicalId, `copy-${m.slug}`)}
-                                title={`Copy ${canonicalId}`}
-                                className="group/copy inline-flex items-center gap-1 font-mono leading-tight text-mut2 hover:text-fg transition-colors cursor-pointer truncate max-w-full"
-                              >
-                                <span className="truncate">{canonicalId}</span>
-                                {copiedId === `copy-${m.slug}` ? (
-                                  <Check className="size-3 shrink-0 text-good" />
-                                ) : (
-                                  <Copy className="size-3 shrink-0 opacity-50 group-hover/copy:opacity-100 transition-opacity" />
-                                )}
-                              </button>
-                              <span className="shrink-0 text-line2" aria-hidden="true">·</span>
-                              <span className="shrink-0 font-sans text-mut2">{dev.label}</span>
-                            </div>
+                return (
+                  <tr
+                    key={m.slug}
+                    className="group bg-panel transition-colors duration-150 hover:bg-hover"
+                  >
+                    {/* 1. Model Identity (Logo + Name + 1 Badge + Copyable ID · Developer) */}
+                    <td className="py-3 pl-4 pr-3 align-middle">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <span
+                          className={cx(
+                            "inline-flex size-8 shrink-0 items-center justify-center rounded-md border font-mono text-[11px] font-semibold",
+                            dev.badgeClass
+                          )}
+                          aria-hidden="true"
+                        >
+                          {dev.short}
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <Link
+                              href={`/models/${m.slug}`}
+                              className="font-semibold text-[15px] leading-snug text-fg hover:text-accent transition-colors truncate"
+                            >
+                              {m.name}
+                            </Link>
+                            {isRowUnlocked ? (
+                              <span className="inline-flex shrink-0 items-center gap-1 rounded border border-good/35 bg-good/10 px-1.5 py-0.5 text-[11px] leading-none font-medium text-good whitespace-nowrap">
+                                Unlocked
+                              </span>
+                            ) : is7DayUnlimited ? (
+                              <span className="inline-flex shrink-0 items-center rounded border border-good/35 bg-good/10 px-1.5 py-0.5 text-[11px] leading-none font-medium text-good whitespace-nowrap">
+                                7d Free
+                              </span>
+                            ) : isLaunchOffer ? (
+                              <span className="inline-flex shrink-0 items-center rounded border border-warn/35 bg-warn/10 px-1.5 py-0.5 text-[11px] leading-none font-medium text-warn whitespace-nowrap">
+                                ₹1 Launch
+                              </span>
+                            ) : isDailyFree ? (
+                              <span className="inline-flex shrink-0 items-center rounded border border-good/30 bg-good/10 px-1.5 py-0.5 text-[11px] leading-none font-medium text-good whitespace-nowrap">
+                                Free
+                              </span>
+                            ) : isPassEligible ? (
+                              <span className="inline-flex shrink-0 items-center rounded border border-line2 bg-panel2 px-1.5 py-0.5 text-[11px] leading-none font-medium text-mut whitespace-nowrap">
+                                Pass
+                              </span>
+                            ) : null}
+                          </div>
+                          <div className="mt-0.5 flex items-center gap-1.5 min-w-0 text-[12px] text-mut2">
+                            <button
+                              type="button"
+                              onClick={() => copyToClipboard(canonicalId, `copy-${m.slug}`)}
+                              title={`Copy ${canonicalId}`}
+                              className="group/copy inline-flex items-center gap-1 font-mono leading-tight text-mut2 hover:text-fg transition-colors cursor-pointer truncate max-w-full"
+                            >
+                              <span className="truncate">{canonicalId}</span>
+                              {copiedId === `copy-${m.slug}` ? (
+                                <Check className="size-3 shrink-0 text-good" />
+                              ) : (
+                                <Copy className="size-3 shrink-0 opacity-50 group-hover/copy:opacity-100 transition-opacity" />
+                              )}
+                            </button>
+                            <span className="shrink-0 text-line2" aria-hidden="true">·</span>
+                            <span className="shrink-0 font-sans text-mut2">{dev.label}</span>
                           </div>
                         </div>
-                      </td>
+                      </div>
+                    </td>
 
-                      {/* 2. Context Window */}
-                      <td className="py-3 px-3 text-right align-middle font-mono text-[13.5px] font-medium tabular-nums text-fg whitespace-nowrap">
-                        {compactNumber(m.contextWindow)}
-                      </td>
+                    {/* 2. Context Window */}
+                    <td className="py-3 px-3 text-right align-middle font-mono text-[13.5px] font-medium tabular-nums text-fg whitespace-nowrap">
+                      {compactNumber(m.contextWindow)}
+                    </td>
 
-                      {/* 3. Input Price / 1M */}
-                      <td className="py-3 px-3 text-right align-middle font-mono text-[13.5px] tabular-nums whitespace-nowrap">
-                        {isRowUnlocked ? (
-                          <span className="font-medium text-good">Free</span>
-                        ) : is7DayUnlimited ? (
-                          <span className="font-medium text-good">Free</span>
-                        ) : isLaunchOffer ? (
-                          <span className="font-medium text-warn">₹1/mo</span>
-                        ) : isDailyFree ? (
-                          <span className="font-medium text-good">Free</span>
-                        ) : (
-                          <span className="text-fg">{formattedIn}</span>
+                    {/* 3. Input Price / 1M */}
+                    <td className="py-3 px-3 text-right align-middle font-mono text-[13.5px] tabular-nums whitespace-nowrap">
+                      {isRowUnlocked ? (
+                        <span className="font-medium text-good">Free</span>
+                      ) : is7DayUnlimited ? (
+                        <span className="font-medium text-good">Free</span>
+                      ) : isLaunchOffer ? (
+                        <span className="font-medium text-warn">₹1/mo</span>
+                      ) : isDailyFree ? (
+                        <span className="font-medium text-good">Free</span>
+                      ) : (
+                        <span className="text-fg">{formattedIn}</span>
+                      )}
+                    </td>
+
+                    {/* 4. Output Price / 1M */}
+                    <td className="py-3 px-3 text-right align-middle font-mono text-[13.5px] tabular-nums whitespace-nowrap">
+                      {isRowUnlocked ? (
+                        <span className="text-[12px] text-mut2">Active</span>
+                      ) : is7DayUnlimited ? (
+                        <span className="text-[12px] text-good">7d Unlim</span>
+                      ) : isLaunchOffer ? (
+                        <span className="text-[12px] text-mut2">Unlimited</span>
+                      ) : isDailyFree ? (
+                        <span className="text-[12px] text-mut2">1M/day</span>
+                      ) : (
+                        <span className="text-fg">{formattedOut}</span>
+                      )}
+                    </td>
+
+                    {/* 5. Capabilities (clean 2 labels + +N overflow — never truncated ...) */}
+                    <td className="py-3 px-3 align-middle hidden lg:table-cell">
+                      <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[12px] text-mut" title={capTags.join(", ")}>
+                        <span>{capTags.slice(0, 2).join(", ")}</span>
+                        {capTags.length > 2 && (
+                          <span className="rounded bg-panel2 px-1.5 py-0.5 font-mono text-[11px] text-mut2">
+                            +{capTags.length - 2}
+                          </span>
                         )}
-                      </td>
+                      </div>
+                    </td>
 
-                      {/* 4. Output Price / 1M */}
-                      <td className="py-3 px-3 text-right align-middle font-mono text-[13.5px] tabular-nums whitespace-nowrap">
-                        {isRowUnlocked ? (
-                          <span className="text-[12px] text-mut2">Active</span>
-                        ) : is7DayUnlimited ? (
-                          <span className="text-[12px] text-good">7d Unlim</span>
-                        ) : isLaunchOffer ? (
-                          <span className="text-[12px] text-mut2">Unlimited</span>
-                        ) : isDailyFree ? (
-                          <span className="text-[12px] text-mut2">1M/day</span>
-                        ) : (
-                          <span className="text-fg">{formattedOut}</span>
-                        )}
-                      </td>
-
-                      {/* 5. Capabilities (clean 2 labels + +N overflow — never truncated ...) */}
-                      <td className="py-3 px-3 align-middle hidden lg:table-cell">
-                        <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[12px] text-mut" title={capTags.join(", ")}>
-                          <span>{capTags.slice(0, 2).join(", ")}</span>
-                          {capTags.length > 2 && (
-                            <span className="rounded bg-panel2 px-1.5 py-0.5 font-mono text-[11px] text-mut2">
-                              +{capTags.length - 2}
-                            </span>
+                    {/* 6. Always-Visible Actions (fixed width — Chat never clips) */}
+                    <td className="py-3 pl-3 pr-4 text-right align-middle whitespace-nowrap">
+                      <div className="inline-flex items-center justify-end gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => toggleCompare(m.slug)}
+                          title={isCompared ? "Remove from comparison" : "Add to comparison"}
+                          aria-label={isCompared ? `Remove ${m.name} from comparison` : `Compare ${m.name}`}
+                          className={cx(
+                            "inline-flex size-8 items-center justify-center rounded-md border transition-colors cursor-pointer",
+                            isCompared
+                              ? "border-accent bg-accent/15 text-accent"
+                              : "border-line bg-ink2 text-mut hover:text-fg hover:border-line2"
                           )}
-                        </div>
-                      </td>
-
-                      {/* 6. Always-Visible Actions (fixed width — Chat never clips) */}
-                      <td className="py-3 pl-3 pr-4 text-right align-middle whitespace-nowrap">
-                        <div className="inline-flex items-center justify-end gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => toggleCompare(m.slug)}
-                            title={isCompared ? "Remove from comparison" : "Add to comparison"}
-                            aria-label={isCompared ? `Remove ${m.name} from comparison` : `Compare ${m.name}`}
-                            className={cx(
-                              "inline-flex size-8 items-center justify-center rounded-md border transition-colors cursor-pointer",
-                              isCompared
-                                ? "border-accent bg-accent/15 text-accent"
-                                : "border-line bg-ink2 text-mut hover:text-fg hover:border-line2"
-                            )}
-                          >
-                            <GitCompare className="size-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setCurlModel(m);
-                              setCurlCopied(false);
-                            }}
-                            title="View API cURL snippet"
-                            aria-label={`View cURL snippet for ${m.name}`}
-                            className="inline-flex size-8 items-center justify-center rounded-md border border-line bg-ink2 text-mut hover:text-fg hover:border-line2 transition-colors cursor-pointer"
-                          >
-                            <Terminal className="size-3.5" />
-                          </button>
-                          <Link
-                            href={`/chat?model=${m.slug}`}
-                            className="inline-flex h-[34px] min-w-[76px] items-center justify-center gap-1.5 rounded-md bg-accent px-3 text-[13px] font-medium text-accent-ink hover:bg-accent2 transition-colors whitespace-nowrap"
-                          >
-                            <span>Chat</span>
-                            <ArrowRight className="size-3.5" />
-                          </Link>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
+                        >
+                          <GitCompare className="size-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCurlModel(m);
+                            setCurlCopied(false);
+                          }}
+                          title="View API cURL snippet"
+                          aria-label={`View cURL snippet for ${m.name}`}
+                          className="inline-flex size-8 items-center justify-center rounded-md border border-line bg-ink2 text-mut hover:text-fg hover:border-line2 transition-colors cursor-pointer"
+                        >
+                          <Terminal className="size-3.5" />
+                        </button>
+                        <Link
+                          href={`/chat?model=${m.slug}`}
+                          className="inline-flex h-[34px] min-w-[76px] items-center justify-center gap-1.5 rounded-md bg-accent px-3 text-[13px] font-medium text-accent-ink hover:bg-accent2 transition-colors whitespace-nowrap"
+                        >
+                          <span>Chat</span>
+                          <ArrowRight className="size-3.5" />
+                        </Link>
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })
+            )}
+          </tbody>
+        </table>
 
         {/* ── Pagination Controls ── */}
         {totalPages > 1 && (

@@ -202,7 +202,7 @@ export const DEFAULT_DAILY_FREE_TOKENS = DAILY_FREE_ALLOWANCE_TOKENS;
 export const DAILY_QUOTA_TIMEZONE = "Asia/Kolkata";
 
 /** 15-Day Unlimited AI Model Pass defaults (overridable in system_settings / plans). */
-export const PRO_UNLIMITED_PRICE_PAISE = 10000; // ₹100.00 INR
+export const PRO_UNLIMITED_PRICE_PAISE = 10500; // ₹105.00 INR
 export const PRO_UNLIMITED_PRICE_USD_CENTS = 100; // $1.00 USD
 export const PRO_UNLIMITED_DURATION_DAYS = 15; // 15-day one-time pass (non-recurring)
 

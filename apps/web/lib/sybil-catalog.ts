@@ -125,7 +125,7 @@ export const SYBIL_FRONTEND_MODELS: ModelSummary[] = SYBIL_CATALOG_TUPLES.map(
       name,
       category: hasV ? "vision" : hasC ? "coding" : hasR ? "reasoning" : "fast",
       categoryLabel: hasV ? "Vision & Multimodal" : hasC ? "Coding & Agentic" : "General & Reasoning",
-      description: `${name} by ${family} with ${Math.round(ctx / 1000)}K context${hasU ? " (uncensored)" : ""}. Available via ProRouter PAYG and the ₹100 5-Day All-Models Unlimited Pass.`,
+      description: `${name} by ${family} with ${Math.round(ctx / 1000)}K context${hasU ? " (uncensored)" : ""}. Available via ProRouter PAYG and the ₹105 5-Day All-Models Unlimited Pass.`,
       providerName: family,
       providerSlug: family.toLowerCase().replace(/[^a-z0-9]+/g, "-"),
       type: "chat",

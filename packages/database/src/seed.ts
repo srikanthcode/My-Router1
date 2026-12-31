@@ -126,7 +126,7 @@ export async function seedDatabase(closeAtEnd = false): Promise<void> {
     { key: "DAILY_FREE_TOKENS_ENTITLEMENT", value: 1000000, description: "Free daily tokens per registered account across the 2 eligible models" },
     { key: "DAILY_FREE_ELIGIBLE_MODELS", value: ["deepseek-v4.1-flash", "qwen3.8-27b"], description: "Two configurable canonical models included in the Free 1M tokens/day allowance" },
     { key: "DAILY_QUOTA_TIMEZONE", value: "Asia/Kolkata", description: "Default daily quota reset timezone (Asia/Kolkata IST)" },
-    { key: "PRO_UNLIMITED_PRICE_PAISE", value: 10000, description: "15-Day Unlimited Pass price in INR paise (₹100 = 10000)" },
+    { key: "PRO_UNLIMITED_PRICE_PAISE", value: 10500, description: "5-Day Unlimited Pass price in INR paise (₹105 = 10500)" },
     { key: "PRO_UNLIMITED_PRICE_USD_CENTS", value: 100, description: "15-Day Unlimited Pass price in USD cents ($1.00 = 100)" },
     { key: "PRO_UNLIMITED_DURATION_DAYS", value: 15, description: "15-Day Unlimited Pass active duration in days (one-time, non-recurring)" },
     { key: "PRO_UNLIMITED_ELIGIBLE_MODELS", value: ["deepseek-v4.1-flash", "qwen3.8-27b"], description: "Two designated canonical models eligible for the 15-Day Unlimited Pass" },
@@ -539,12 +539,12 @@ export async function seedDatabase(closeAtEnd = false): Promise<void> {
           "Manual renewal — no automatic charge",
         ],
       },
-      // All-models 5-day ₹100 launch pass
+      // All-models 5-day ₹105 launch pass
       {
         slug: "unlimited-5day-100",
         name: "5-Day All-Models Unlimited Pass",
-        tagline: "ProRouter Launch Offer — ₹100 for 5 days of unlimited access across all ProRouter models.",
-        pricePaise: 10_000,
+        tagline: "ProRouter Launch Offer — ₹105 for 5 days of unlimited access across all ProRouter models.",
+        pricePaise: 10_500,
         period: "5 days",
         durationDays: 5,
         monthlyAllowancePaise: 0,
@@ -564,10 +564,10 @@ export async function seedDatabase(closeAtEnd = false): Promise<void> {
           dailySoftTokenCap: 50_000_000,
           maxContextTokens: 1_048_576,
           maxOutputTokens: 65_536,
-          policySummary: "ProRouter All-Access Launch Offer: ₹100 for 5-day unlimited requests & responses across all ProRouter models under fair-use safeguards (60 RPM, 8 concurrent streams).",
+          policySummary: "ProRouter All-Access Launch Offer: ₹105 for 5-day unlimited requests & responses across all ProRouter models under fair-use safeguards (60 RPM, 8 concurrent streams).",
         },
         features: [
-          "₹100 one-time pass for 5 full days",
+          "₹105 one-time pass for 5 full days",
           "Unlimited requests & responses across all active ProRouter models",
           "Includes DeepSeek V4.1, Claude 5.5, GPT-6.2, Gemini 4, Kimi K3.1, Qwen & more",
           "Up to 60 RPM & 8 concurrent streams · Manual renewal",

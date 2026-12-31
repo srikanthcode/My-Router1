@@ -208,7 +208,7 @@ export function buildSybilDatabaseSpecs(): Array<{
       slug,
       canonicalId: upstreamId,
       name: displayName,
-      description: `${displayName} by ${family} with ${Math.round(ctx / 1000)}K context${hasU ? " (uncensored)" : ""}. Available via ProRouter PAYG and the ₹100 5-Day All-Models Unlimited Pass.`,
+      description: `${displayName} by ${family} with ${Math.round(ctx / 1000)}K context${hasU ? " (uncensored)" : ""}. Available via ProRouter PAYG and the ₹105 5-Day All-Models Unlimited Pass.`,
       isFree: false,
       contextWindow: ctx,
       maxOutputTokens: Math.min(32768, Math.max(4096, Math.floor(ctx / 4))),

@@ -120,14 +120,14 @@ export function ModelPassAction({
   return (
     <Link
       href={pass.checkoutHref}
-      title={`Pay ₹100 to unlock ${modelName} + ${totalModelsCount} curated & Sybil models unlimited for 5 days`}
+      title={`Pay ₹105 to unlock ${modelName} + ${totalModelsCount} curated & Sybil models unlimited for 5 days`}
       className={cx(
         "inline-flex h-9 items-center gap-1.5 rounded-lg border border-accent/40 bg-accent/12 px-3.5 text-[13px] font-semibold text-accent transition-colors hover:bg-accent hover:text-accent-ink",
         className,
       )}
     >
       <LockOpen className="size-3.5" aria-hidden="true" />
-      <span>Buy Unlimited · ₹100</span>
+      <span>Buy Unlimited · ₹105</span>
     </Link>
   );
 }

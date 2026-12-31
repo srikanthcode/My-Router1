@@ -1052,10 +1052,10 @@ export default function ChatPage() {
               <Link
                 href={userSession?.user?.id ? "/dashboard/subscriptions?plan=unlimited-5day-100" : `/signup?next=${encodeURIComponent("/dashboard/subscriptions?plan=unlimited-5day-100")}`}
                 className="inline-flex h-7.5 items-center gap-1.5 rounded-md border border-accent/40 bg-accent/12 px-2.5 text-[11px] font-semibold text-accent transition-colors hover:bg-accent hover:text-accent-ink"
-                title={`Unlock ${UNLIMITED_PASS_MODEL_COUNT} curated & Sybil models unlimited for 5 days (₹100)`}
+                title={`Unlock ${UNLIMITED_PASS_MODEL_COUNT} curated & Sybil models unlimited for 5 days (₹105)`}
               >
                 <Unlock className="size-3" />
-                <span>Unlock {UNLIMITED_PASS_MODEL_COUNT} · ₹100</span>
+                <span>Unlock {UNLIMITED_PASS_MODEL_COUNT} · ₹105</span>
               </Link>
             ) : null}
 
@@ -1721,7 +1721,7 @@ export default function ChatPage() {
             You can continue using <strong className="text-fg">DeepSeek V4.1 Flash</strong> and <strong className="text-fg">Qwen3.8-27B</strong> with 1M free tokens daily, or unlock the full catalog:
           </p>
           <ul className="list-disc pl-4 space-y-1 text-fg/90">
-            <li>Unlock {UNLIMITED_PASS_MODEL_COUNT} curated &amp; Sybil AI models unlimited for 5 days with the ₹100 Launch Pass</li>
+            <li>Unlock {UNLIMITED_PASS_MODEL_COUNT} curated &amp; Sybil AI models unlimited for 5 days with the ₹105 Launch Pass</li>
             <li>Top up your Pay-As-You-Go wallet starting from ₹1 via UPI or cards</li>
             <li>Subscribe to Text Combo 4 (₹100/mo) or Text Combo 10 (₹300/mo)</li>
             <li>Connect your own ProRouter API key (<code className="font-mono text-accent">pro_sk_live_...</code>) in the sidebar</li>
@@ -1741,7 +1741,7 @@ export default function ChatPage() {
               className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-accent px-3.5 text-xs font-semibold text-accent-ink hover:bg-accent2"
             >
               <Unlock className="size-3" />
-              Unlock All 5 Days · ₹100
+              Unlock All 5 Days · ₹105
             </Link>
           </div>
         </div>

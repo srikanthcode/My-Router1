@@ -741,7 +741,7 @@ function SubscriptionsContent() {
             <div className="flex flex-wrap items-center gap-2">
               <Badge tone="accent">All-Access Pass</Badge>
               <span className="text-sm font-semibold text-fg">
-                All ProRouter AI Models — ₹100 for 5 Days Unlimited
+                All ProRouter AI Models — ₹105 for 5 Days Unlimited
               </span>
             </div>
             <p className="max-w-2xl text-mut">
@@ -751,7 +751,7 @@ function SubscriptionsContent() {
           <div className="flex flex-wrap items-center gap-2">
             {currency === "USD" ? (
               <Button size="sm" onClick={() => setCurrency("INR")}>
-                Switch to INR to Claim ₹100 Pass
+                Switch to INR to Claim ₹105 Pass
               </Button>
             ) : (
               <Button
@@ -763,10 +763,10 @@ function SubscriptionsContent() {
                     id: "unlimited-5day-100",
                     slug: "unlimited-5day-100",
                     name: "5-Day All-Models Unlimited Pass",
-                    tagline: "5-day unlimited access across all active ProRouter models for ₹100.",
-                    pricePaise: 10000,
+                    tagline: "5-day unlimited access across all active ProRouter models for ₹105.",
+                    pricePaise: 10500,
                     currency: "INR",
-                    priceFormatted: "₹100",
+                    priceFormatted: "₹105",
                     period: "5 days",
                     durationDays: 5,
                     billingMode: "legacy_pass",

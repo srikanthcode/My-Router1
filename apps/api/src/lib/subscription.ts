@@ -973,7 +973,7 @@ export async function createProCheckoutOrder(params: {
       throw new ApiError(
         "invalid_request",
         requestedSlug === "unlimited-5day-100"
-          ? "Your ₹100 5-Day All-Models Unlimited Pass is already active."
+          ? "Your ₹105 5-Day All-Models Unlimited Pass is already active."
           : "Your ₹1 DeepSeek V4.1 Flash Launch Pass is already active for this month.",
       );
     }

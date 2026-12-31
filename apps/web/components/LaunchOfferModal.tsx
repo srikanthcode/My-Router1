@@ -186,7 +186,7 @@ export function LaunchOfferModal() {
 
             <div className="flex-1 overflow-y-auto p-3.5 sm:p-4">
               <h2 id="launch-offer-title" className="text-[15px] font-semibold tracking-tight text-fg">
-                {modelCount} AI Models Unlimited · ₹100
+                {modelCount} AI Models Unlimited · ₹105
               </h2>
               <p className="mt-1 text-[12px] leading-snug text-mut">
                 5-day unlimited access across DeepSeek V4.1, Claude 5.5, GPT-6.2, Gemini 4, Kimi K3.1 &amp; Qwen4.
@@ -195,7 +195,7 @@ export function LaunchOfferModal() {
               <div className="mt-3 rounded-lg border border-accent/40 bg-ink2/80 p-2.5">
                 <div className="flex items-center justify-between gap-2 text-xs">
                   <span className="font-semibold text-fg">5-Day Unlimited Pass</span>
-                  <span className="font-mono font-semibold tabular-nums text-accent">₹100</span>
+                  <span className="font-mono font-semibold tabular-nums text-accent">₹105</span>
                 </div>
                 <div className="mt-0.5 font-mono text-[10.5px] text-mut2">
                   {modelCount}+ models · 60 RPM fair-use
@@ -205,7 +205,7 @@ export function LaunchOfferModal() {
                   onClick={() => claimOffer("unlimited-5day-100")}
                   className="mt-2 inline-flex h-8 w-full cursor-pointer items-center justify-center gap-1.5 rounded-md bg-accent px-3 text-[12px] font-semibold text-accent-ink transition-colors hover:bg-accent2"
                 >
-                  <span>{isSignedIn ? "Unlock Unlimited · ₹100" : "Sign Up & Pay ₹100"}</span>
+                  <span>{isSignedIn ? "Unlock Unlimited · ₹105" : "Sign Up & Pay ₹105"}</span>
                   <ArrowRight className="size-3.5" aria-hidden="true" />
                 </button>
               </div>
@@ -266,7 +266,7 @@ export function LaunchOfferModal() {
 
           <div className="mt-2">
             <div className="text-[12.5px] font-semibold text-fg leading-snug">
-              {modelCount} Curated AI models · ₹100
+              {modelCount} Curated AI models · ₹105
             </div>
             <p className="mt-0.5 text-[11px] leading-snug text-mut">
               5-day unlimited requests &amp; responses · 60 RPM fair-use.
@@ -279,7 +279,7 @@ export function LaunchOfferModal() {
               onClick={() => claimOffer("unlimited-5day-100")}
               className="inline-flex flex-1 cursor-pointer items-center justify-center gap-1 rounded-md bg-accent/12 px-2.5 py-1.5 text-[11.5px] font-semibold text-accent transition-colors hover:bg-accent hover:text-accent-ink"
             >
-              <span>Unlock 5d · ₹100</span>
+              <span>Unlock 5d · ₹105</span>
               <ArrowRight className="size-3" aria-hidden="true" />
             </button>
             <button
