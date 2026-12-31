@@ -93,7 +93,7 @@ function buildVerifiedRescuePools(
         baseUrl: freeaicomUrl,
         apiKey: freeaicomKey,
         models: hasTools
-          ? ["auto/coding:free", "auto/reasoning:free", "nemotron-3.5-lightning-free"]
+          ? ["auto/coding:free", "nemotron-3.5-lightning-free", "auto/reasoning:free"]
           : ["auto/chat:free", "auto/coding:free", "nemotron-3.5-lightning-free"],
       });
     }

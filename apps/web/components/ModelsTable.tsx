@@ -534,7 +534,7 @@ export function ModelsTable({
                         ) : isPassEligible ? (
                           <Link
                             href={passStatus.checkoutHref}
-                            title={`Pay ₹105 to unlock ${m.name} + ${passEligibleCount} curated & Sybil models unlimited for 5 days`}
+                            title={`Pay ₹5005 to unlock ${m.name} + ${passEligibleCount} curated & Sybil models unlimited for 5 days`}
                             className="inline-flex items-center gap-1 rounded border border-accent/40 bg-accent/12 px-2 py-0.5 font-mono text-[12px] leading-none font-medium text-accent hover:bg-accent hover:text-accent-ink transition-colors"
                           >
                             <LockOpen className="size-3" />
@@ -547,7 +547,7 @@ export function ModelsTable({
                           </span>
                         ) : isLaunchOffer ? (
                           <span className="rounded border border-accent/35 bg-accent/12 px-2 py-0.5 font-mono text-[12px] font-medium text-accent">
-                            ₹1 Launch
+                            ₹50 Launch
                           </span>
                         ) : isDailyFree && (
                           <span className="rounded border border-good/30 bg-good/10 px-2 py-0.5 font-mono text-[12px] font-medium text-good">
@@ -598,7 +598,7 @@ export function ModelsTable({
                         href="/dashboard/subscriptions?plan=deepseek-launch-1"
                         className="rounded-md bg-accent px-2.5 py-1 text-[11px] font-semibold text-accent-ink hover:bg-accent2"
                       >
-                        Pay ₹1
+                        Pay ₹50
                       </Link>
                     )}
                     <button
@@ -724,7 +724,7 @@ export function ModelsTable({
                               </span>
                             ) : isLaunchOffer ? (
                               <span className="inline-flex shrink-0 items-center rounded border border-warn/35 bg-warn/10 px-1.5 py-0.5 text-[11px] leading-none font-medium text-warn whitespace-nowrap">
-                                ₹1 Launch
+                                ₹50 Launch
                               </span>
                             ) : isDailyFree ? (
                               <span className="inline-flex shrink-0 items-center rounded border border-good/30 bg-good/10 px-1.5 py-0.5 text-[11px] leading-none font-medium text-good whitespace-nowrap">
@@ -769,7 +769,7 @@ export function ModelsTable({
                       ) : is7DayUnlimited ? (
                         <span className="font-medium text-good">Free</span>
                       ) : isLaunchOffer ? (
-                        <span className="font-medium text-warn">₹1/mo</span>
+                        <span className="font-medium text-warn">₹50/mo</span>
                       ) : isDailyFree ? (
                         <span className="font-medium text-good">Free</span>
                       ) : (

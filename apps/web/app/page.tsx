@@ -360,7 +360,7 @@ export default async function LandingPage() {
                               href="/dashboard/subscriptions?plan=deepseek-launch-1"
                               className="inline-flex items-center rounded bg-accent px-2 py-1 text-[11.5px] font-semibold text-accent-ink transition-colors hover:bg-accent2"
                             >
-                              Pay ₹1
+                              Pay ₹50
                             </Link>
                           )}
                           <Link

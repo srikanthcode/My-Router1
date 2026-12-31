@@ -784,7 +784,7 @@ function SubscriptionsContent() {
                   })
                 }
               >
-                Pay ₹100 & Unlock All Models (5 Days)
+                Pay ₹105 & Unlock All Models (5 Days)
               </Button>
             )}
           </div>
@@ -797,18 +797,18 @@ function SubscriptionsContent() {
             <div className="flex flex-wrap items-center gap-2">
               <Badge tone="accent">Launch Offer</Badge>
               <span className="text-sm font-semibold text-fg">
-                deepseek-v4.1-flash-1214-free — ₹1 for this month
+                deepseek-v4.1-flash-1214-free — ₹50 for this month
               </span>
             </div>
             <p className="max-w-2xl text-mut">
               Activate 30-day unlimited monthly access to <span className="font-mono text-fg">deepseek-v4.1-flash-1214-free</span>{" "}
-              (1M context, tool calling, reasoning, streaming) for a one-time ₹1 Razorpay payment under standard fair-use guardrails (60 RPM, 8 concurrent streams).
+              (1M context, tool calling, reasoning, streaming) for a one-time ₹50 Razorpay payment under standard fair-use guardrails (60 RPM, 8 concurrent streams).
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             {currency === "USD" ? (
               <Button size="sm" onClick={() => setCurrency("INR")}>
-                Switch to INR to Claim ₹1 Offer
+                Switch to INR to Claim ₹50 Offer
               </Button>
             ) : (
               <Button
@@ -820,10 +820,10 @@ function SubscriptionsContent() {
                     id: "deepseek-launch-1",
                     slug: "deepseek-launch-1",
                     name: "deepseek-v4.1-flash-1214-free Launch Pass",
-                    tagline: "30-day monthly access to deepseek-v4.1-flash-1214-free for ₹1.",
-                    pricePaise: 100,
+                    tagline: "30-day monthly access to deepseek-v4.1-flash-1214-free for ₹50.",
+                    pricePaise: 5000,
                     currency: "INR",
-                    priceFormatted: "₹1",
+                    priceFormatted: "₹50",
                     period: "30 days",
                     durationDays: 30,
                     billingMode: "legacy_pass",
@@ -841,7 +841,7 @@ function SubscriptionsContent() {
                   })
                 }
               >
-                Pay ₹1 & Unlock Now
+                Pay ₹50 & Unlock Now
               </Button>
             )}
           </div>

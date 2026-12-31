@@ -505,12 +505,12 @@ export async function seedDatabase(closeAtEnd = false): Promise<void> {
           "Manual renewal — no automatic charge",
         ],
       },
-      // Launch promotional pass (30-day ₹1 deepseek-v4.1-flash-1214-free access; inactive in public /plans table)
+      // Launch promotional pass (30-day ₹50 deepseek-v4.1-flash-1214-free access; inactive in public /plans table)
       {
         slug: "deepseek-launch-1",
         name: "deepseek-v4.1-flash-1214-free Launch Pass",
-        tagline: "ProRouter Launch Offer — ₹1 for 30-day deepseek-v4.1-flash-1214-free access.",
-        pricePaise: 100,
+        tagline: "ProRouter Launch Offer — ₹50 for 30-day deepseek-v4.1-flash-1214-free access.",
+        pricePaise: 5000,
         period: "30 days",
         durationDays: 30,
         monthlyAllowancePaise: 0,
@@ -530,10 +530,10 @@ export async function seedDatabase(closeAtEnd = false): Promise<void> {
           dailySoftTokenCap: 25_000_000,
           maxContextTokens: 1_000_000,
           maxOutputTokens: 65_536,
-          policySummary: "ProRouter Launch Offer: ₹1 for 30-day unlimited monthly deepseek-v4.1-flash-1214-free access under fair-use safeguards (60 RPM, 8 concurrent streams).",
+          policySummary: "ProRouter Launch Offer: ₹50 for 30-day unlimited monthly deepseek-v4.1-flash-1214-free access under fair-use safeguards (60 RPM, 8 concurrent streams).",
         },
         features: [
-          "₹1 one-time launch offer for this month (30 days)",
+          "₹50 one-time launch offer for this month (30 days)",
           "Unlimited monthly access to deepseek-v4.1-flash-1214-free under fair-use guardrails",
           "1M context · Tools · Reasoning · Streaming",
           "Manual renewal — no automatic charge",

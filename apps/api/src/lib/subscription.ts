@@ -974,7 +974,7 @@ export async function createProCheckoutOrder(params: {
         "invalid_request",
         requestedSlug === "unlimited-5day-100"
           ? "Your ₹105 5-Day All-Models Unlimited Pass is already active."
-          : "Your ₹1 DeepSeek V4.1 Flash Launch Pass is already active for this month.",
+          : "Your ₹50 DeepSeek V4.1 Flash Launch Pass is already active for this month.",
       );
     }
   }

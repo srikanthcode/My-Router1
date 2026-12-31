@@ -1308,8 +1308,8 @@ async function resolveKeylessRescueTargets(
         defaultBaseUrl: "https://www.freeai.com/api/v1",
         apiKeyEnv: "PROVIDER_FREEAICOM_API_KEY",
         models: requiresTools
-          ? ["auto/coding:free", "auto/reasoning:free", "nemotron-3.5-lightning-free"]
-          : ["auto/coding:free", "auto/chat:free", "auto/reasoning:free", "nemotron-3.5-lightning-free"],
+          ? ["auto/coding:free", "nemotron-3.5-lightning-free", "auto/reasoning:free"]
+          : ["auto/coding:free", "nemotron-3.5-lightning-free", "auto/chat:free", "auto/reasoning:free"],
       },
       {
         providerSlug: "grexlabs",
@@ -1361,11 +1361,15 @@ async function resolveKeylessRescueTargets(
       .split(/[\s,;\n]+/)
       .map((k) => k.trim())
       .filter(Boolean);
+    const chosenKey =
+      keyPool.length > 1
+        ? keyPool[nextPoolIndex(spec.providerSlug, keyPool.length)]
+        : keyPool[0];
     targets.push({
       providerSlug: spec.providerSlug,
       providerId,
       endpointUrl: (process.env[spec.baseUrlEnv] || spec.defaultBaseUrl).replace(/\/+$/, ""),
-      apiKey: keyPool[0],
+      apiKey: chosenKey,
       timeoutMs: existing?.timeoutMs ?? 60_000,
       models: modelsToTry,
     });

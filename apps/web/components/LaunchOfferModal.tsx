@@ -222,7 +222,7 @@ export function LaunchOfferModal() {
                   onClick={() => claimOffer("deepseek-launch-1")}
                   className="inline-flex h-6.5 shrink-0 cursor-pointer items-center gap-1 rounded border border-accent/40 bg-panel px-2 font-mono text-[10.5px] font-semibold text-accent transition-colors hover:bg-accent hover:text-accent-ink"
                 >
-                  Pay ₹1
+                  Pay ₹50
                 </button>
               </div>
 
@@ -288,7 +288,7 @@ export function LaunchOfferModal() {
               className="inline-flex cursor-pointer items-center rounded-md border border-line bg-ink2 px-2 py-1.5 font-mono text-[11px] font-medium text-mut transition-colors hover:border-line2 hover:text-fg"
               title="30-day DeepSeek V4.1 Flash 1214 offer"
             >
-              ₹1 pass
+              ₹50 pass
             </button>
           </div>
         </aside>
