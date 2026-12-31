@@ -191,7 +191,11 @@ export async function buildApp(): Promise<FastifyInstance> {
     }
     if (isApiError(err)) {
       if (err.retryAfter !== undefined) reply.header("retry-after", String(err.retryAfter));
-      request.log.warn({ code: err.code, status: err.status, rid }, "api error");
+      if (err.status === 404) {
+        request.log.debug({ code: err.code, status: err.status, rid }, "resource not found");
+      } else {
+        request.log.warn({ code: err.code, status: err.status, rid }, "api error");
+      }
       return reply.status(err.status).send(err.toBody(rid));
     }
     const fastifyErr = err as { statusCode?: number; code?: string };

@@ -1,7 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import { and, gte, sql } from "drizzle-orm";
 import { z } from "zod";
-import { ApiError, calculateModelPricing, isStrictlyPromotionalEligible } from "@pro/shared";
+import { ApiError, LLMTR_RAW_MODELS, calculateModelPricing, isStrictlyPromotionalEligible, toLlmtrSlug } from "@pro/shared";
 import { getDb, requests, users } from "@pro/database";
 import { getProviderDetail, getModelDetail, listModels, listProviders } from "../lib/catalog.js";
 import { getUsdToInrRate } from "../lib/pricing.js";
@@ -313,7 +313,41 @@ export async function catalogRoutes(app: FastifyInstance) {
     const { slug, modelId } = request.params as { slug?: string; modelId?: string };
     const id = (slug || modelId || "").trim();
     const detail = await getModelDetail(id);
-    if (!detail) throw new ApiError("model_not_found", `Model '${id}' not found.`);
+    if (!detail) {
+      const idLower = id.toLowerCase();
+      const llmtrEntry = LLMTR_RAW_MODELS.find(
+        ([upstreamId]) => toLlmtrSlug(upstreamId).toLowerCase() === idLower || upstreamId.toLowerCase() === idLower,
+      );
+      if (llmtrEntry) {
+        const [upstreamId, name, org, ctxWin, maxOut, inPerM, outPerM, flags, description] = llmtrEntry;
+        const resolvedSlug = toLlmtrSlug(upstreamId);
+        return reply.send({
+          model: {
+            id: `llmtr-${resolvedSlug}`,
+            slug: resolvedSlug,
+            name,
+            description,
+            type: resolvedSlug.includes("embed") ? "embedding" : resolvedSlug.includes("rerank") ? "rerank" : "chat",
+            status: "active",
+            isFree: inPerM === 0 && outPerM === 0,
+            contextWindow: ctxWin,
+            maxOutputTokens: maxOut,
+            providerSlug: org.toLowerCase().replace(/[^a-z0-9]+/g, "-"),
+            pricing: { inputPerMillion: inPerM, outputPerMillion: outPerM, cachedInputPerMillion: 0, currency: "INR" },
+            capabilities: {
+              streaming: true,
+              toolCalls: flags.includes("t"),
+              reasoning: flags.includes("r"),
+              vision: flags.includes("v"),
+              structuredOutputs: flags.includes("j"),
+              jsonMode: flags.includes("j"),
+            },
+          },
+          providers: [{ slug: "llmtr", name: org, status: "active", latencyMs: null }],
+        });
+      }
+      throw new ApiError("model_not_found", `Model '${id}' not found.`);
+    }
 
     const profile = ModelCatalogService.get(id);
     return reply.send(profile ? { ...detail, profile } : detail);
