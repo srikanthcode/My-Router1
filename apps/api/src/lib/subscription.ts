@@ -1048,9 +1048,13 @@ export async function createProCheckoutOrder(params: {
   const effectiveInrPaise = requestedSlug === "pro-unlimited" ? proCfg.pricePaise : plan.pricePaise;
   const baseCheckoutMinor =
     currency === "USD"
-      ? requestedSlug === "pro-unlimited"
-        ? proCfg.priceUsdCents
-        : Math.max(100, Math.ceil(effectiveInrPaise / usdRate))
+      ? requestedSlug === "unlimited-5day-100"
+        ? 500
+        : requestedSlug === "deepseek-launch-1"
+          ? 100
+          : requestedSlug === "pro-unlimited"
+            ? proCfg.priceUsdCents
+            : Math.max(100, Math.ceil(effectiveInrPaise / usdRate))
       : effectiveInrPaise;
 
   const couponEval = await evaluateCouponForCheckout({

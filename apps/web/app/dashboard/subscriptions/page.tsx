@@ -751,44 +751,43 @@ function SubscriptionsContent() {
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            {currency === "USD" ? (
-              <Button size="sm" onClick={() => setCurrency("INR")}>
-                $5 USD (Switch to INR · ₹105 to pay)
-              </Button>
-            ) : (
-              <Button
-                size="sm"
-                loading={busyPlanSlug === "unlimited-5day-100"}
-                disabled={Boolean(busyPlanSlug) || blockingSubPayment}
-                onClick={() =>
-                  void checkoutPlan({
-                    id: "unlimited-5day-100",
-                    slug: "unlimited-5day-100",
-                    name: "5-Day All-Models Unlimited Pass",
-                    tagline: "5-day unlimited access across all active ProRouter models for ₹105.",
-                    pricePaise: 10500,
-                    currency: "INR",
-                    priceFormatted: "₹105",
-                    period: "5 days",
-                    durationDays: 5,
-                    billingMode: "legacy_pass",
-                    features: [
-                      "5-day unlimited requests & responses across all models",
-                      "60 RPM · 8 concurrent streams · Manual renewal",
-                    ],
-                    freeRpm: 60,
-                    freeRph: 2000,
-                    freeRpd: 25000,
-                    concurrency: 8,
-                    queuePriority: 1,
-                    sortOrder: 997,
-                    eligibleModels: ["*"],
-                  })
-                }
-              >
-                Pay ₹105 & Unlock All Models (5 Days)
-              </Button>
-            )}
+            <Button
+              size="sm"
+              loading={busyPlanSlug === "unlimited-5day-100"}
+              disabled={Boolean(busyPlanSlug) || blockingSubPayment}
+              onClick={() =>
+                void checkoutPlan({
+                  id: "unlimited-5day-100",
+                  slug: "unlimited-5day-100",
+                  name: "5-Day All-Models Unlimited Pass",
+                  tagline:
+                    currency === "USD"
+                      ? "5-day unlimited access across all active ProRouter models for $5."
+                      : "5-day unlimited access across all active ProRouter models for ₹105.",
+                  pricePaise: currency === "USD" ? 500 : 10500,
+                  currency,
+                  priceFormatted: currency === "USD" ? "$5" : "₹105",
+                  period: "5 days",
+                  durationDays: 5,
+                  billingMode: "legacy_pass",
+                  features: [
+                    "5-day unlimited requests & responses across all models",
+                    "60 RPM · 8 concurrent streams · Manual renewal",
+                  ],
+                  freeRpm: 60,
+                  freeRph: 2000,
+                  freeRpd: 25000,
+                  concurrency: 8,
+                  queuePriority: 1,
+                  sortOrder: 997,
+                  eligibleModels: ["*"],
+                })
+              }
+            >
+              {currency === "USD"
+                ? "Pay $5 & Unlock All Models (5 Days)"
+                : "Pay ₹105 & Unlock All Models (5 Days)"}
+            </Button>
           </div>
         </Card>
       )}
@@ -810,44 +809,41 @@ function SubscriptionsContent() {
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            {currency === "USD" ? (
-              <Button size="sm" onClick={() => setCurrency("INR")}>
-                $1 USD (Switch to INR · ₹50 to pay)
-              </Button>
-            ) : (
-              <Button
-                size="sm"
-                loading={busyPlanSlug === "deepseek-launch-1"}
-                disabled={Boolean(busyPlanSlug) || blockingSubPayment}
-                onClick={() =>
-                  void checkoutPlan({
-                    id: "deepseek-launch-1",
-                    slug: "deepseek-launch-1",
-                    name: "deepseek-v4.1-flash-1214-free Launch Pass",
-                    tagline: "30-day monthly access to deepseek-v4.1-flash-1214-free for ₹50.",
-                    pricePaise: 5000,
-                    currency: "INR",
-                    priceFormatted: "₹50",
-                    period: "30 days",
-                    durationDays: 30,
-                    billingMode: "legacy_pass",
-                    features: [
-                      "30-day deepseek-v4.1-flash-1214-free access",
-                      "1M context · Tools · Reasoning · Stream",
-                    ],
-                    freeRpm: 60,
-                    freeRph: 1500,
-                    freeRpd: 20000,
-                    concurrency: 8,
-                    queuePriority: 1,
-                    sortOrder: 998,
-                    eligibleModels: ["deepseek-v4.1-flash-1214-free", "deepseek-v4.1-flash"],
-                  })
-                }
-              >
-                Pay ₹50 & Unlock Now
-              </Button>
-            )}
+            <Button
+              size="sm"
+              loading={busyPlanSlug === "deepseek-launch-1"}
+              disabled={Boolean(busyPlanSlug) || blockingSubPayment}
+              onClick={() =>
+                void checkoutPlan({
+                  id: "deepseek-launch-1",
+                  slug: "deepseek-launch-1",
+                  name: "deepseek-v4.1-flash-1214-free Launch Pass",
+                  tagline:
+                    currency === "USD"
+                      ? "30-day monthly access to deepseek-v4.1-flash-1214-free for $1."
+                      : "30-day monthly access to deepseek-v4.1-flash-1214-free for ₹50.",
+                  pricePaise: currency === "USD" ? 100 : 5000,
+                  currency,
+                  priceFormatted: currency === "USD" ? "$1" : "₹50",
+                  period: "30 days",
+                  durationDays: 30,
+                  billingMode: "legacy_pass",
+                  features: [
+                    "30-day deepseek-v4.1-flash-1214-free access",
+                    "1M context · Tools · Reasoning · Stream",
+                  ],
+                  freeRpm: 60,
+                  freeRph: 1500,
+                  freeRpd: 20000,
+                  concurrency: 8,
+                  queuePriority: 1,
+                  sortOrder: 998,
+                  eligibleModels: ["deepseek-v4.1-flash-1214-free", "deepseek-v4.1-flash"],
+                })
+              }
+            >
+              {currency === "USD" ? "Pay $1 & Unlock Now" : "Pay ₹50 & Unlock Now"}
+            </Button>
           </div>
         </Card>
       )}
