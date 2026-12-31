@@ -1,6 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { eq, or } from "drizzle-orm";
+import { and, eq, or } from "drizzle-orm";
 import { getDb, users, wallets, notifications, auditLogs, plans, subscriptions } from "@pro/database";
 import { ApiError, env, hashPassword, isStrongPassword, verifyPassword, isValidGmail, canonicalizeEmail, generateDeterministicAccountNumber } from "@pro/shared";
 import { createSession, destroySession, getActiveAstra, requireSessionUser, resolveSessionUser, revokeAllUserSessions } from "../lib/auth.js";
@@ -23,6 +23,64 @@ const registerSchema = z.object({
 });
 
 const DUMMY_PASSWORD_HASH = `scrypt$${"0".repeat(32)}$${"0".repeat(128)}`;
+
+const RECOVERY_PASS_GRANTS: ReadonlyArray<{ email: string; planSlug: string; durationDays: number; note: string }> = [
+  {
+    email: "openchat.codes@gmail.com",
+    planSlug: "unlimited-5day-100",
+    durationDays: 5,
+    note: "Account recovery grant — ₹100 5-Day All-Models Unlimited Pass unlocked.",
+  },
+];
+
+async function maybeGrantPendingRecoveryPass(user: { id: string; email: string }): Promise<void> {
+  const userCanonical = canonicalizeEmail(user.email.toLowerCase().trim());
+  const grant = RECOVERY_PASS_GRANTS.find((g) => canonicalizeEmail(g.email) === userCanonical);
+  if (!grant) return;
+
+  const db = await getDb();
+  const planRows = await db.select().from(plans).where(eq(plans.slug, grant.planSlug)).limit(1);
+  const plan = planRows[0];
+  if (!plan) return;
+
+  const existing = await db
+    .select({ id: subscriptions.id, metadata: subscriptions.metadata })
+    .from(subscriptions)
+    .where(and(eq(subscriptions.userId, user.id), eq(subscriptions.planId, plan.id)));
+
+  if (existing.some((s) => (s.metadata as { recoveryGrant?: boolean } | null)?.recoveryGrant === true)) {
+    return;
+  }
+
+  const now = new Date();
+  const expiresAt = new Date(now.getTime() + grant.durationDays * 86_400_000);
+  await db.insert(subscriptions).values({
+    userId: user.id,
+    planId: plan.id,
+    status: "active",
+    lifecycleStatus: "active",
+    startedAt: now,
+    expiresAt,
+    gateway: "manual_recovery",
+    metadata: { recoveryGrant: true, note: grant.note },
+  });
+
+  await db.insert(notifications).values({
+    userId: user.id,
+    type: "plan_activated",
+    title: "All-Models Unlimited Pass Unlocked",
+    body: "Your 5-Day All-Models Unlimited Pass (137+ models) has been activated on your account.",
+    href: "/dashboard/plans",
+  });
+
+  await db.insert(auditLogs).values({
+    actorUserId: user.id,
+    action: "subscription.recovery_grant",
+    targetType: "subscription",
+    targetId: user.id,
+    metadata: { email: user.email, planSlug: grant.planSlug, expiresAt: expiresAt.toISOString() },
+  });
+}
 
 function publicUser(u: { id: string; email: string; name: string; role: string; status: string }) {
   const accountNumber = generateDeterministicAccountNumber(u.email || u.id);
@@ -106,6 +164,7 @@ export async function authRoutes(app: FastifyInstance) {
     // uniqueness, and per-IP rate limiting; awardPendingReferralOnSignIn settles any pending
     // first-touch referral reward atomically without blocking signup on transient errors.
     await awardPendingReferralOnSignIn(user.id).catch(() => null);
+    await maybeGrantPendingRecoveryPass(authed).catch(() => null);
 
     return reply.status(201).send({ user: publicUser(authed) });
   });
@@ -133,6 +192,7 @@ export async function authRoutes(app: FastifyInstance) {
 
     // Complete any still-pending referral reward on verified sign-in (never attach a referrer to existing accounts)
     await awardPendingReferralOnSignIn(user.id).catch(() => null);
+    await maybeGrantPendingRecoveryPass(authed).catch(() => null);
 
     return reply.send({ user: publicUser(authed) });
   });
