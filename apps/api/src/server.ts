@@ -1,6 +1,7 @@
 import { buildApp } from "./app.js";
 import { env } from "@pro/shared";
-import { closeDb, getDb, providers, runMigrations, seedDatabase, setDbMigrationStatus } from "@pro/database";
+import { closeDb, getDb, models, providers, runMigrations, seedDatabase, setDbMigrationStatus } from "@pro/database";
+import { sql } from "drizzle-orm";
 import { runHealthCheck } from "./routes/admin.js";
 import { runRazorpayRecoveryBatch } from "./lib/razorpay-reconciler.js";
 import { eventHub } from "./lib/events.js";
@@ -23,23 +24,40 @@ try {
     process.exit(1);
   }
 
-  try {
-    await seedDatabase(false);
-    console.log("[prorouter] Catalog seeded successfully.");
-  } catch (e: any) {
-    const msg = e?.cause?.message || e?.message || String(e);
-    console.warn("[prorouter] Seed notice:", msg);
-  } finally {
-    if (typeof (globalThis as { gc?: () => void }).gc === "function") {
-      (globalThis as { gc: () => void }).gc();
-    }
-    const m = process.memoryUsage();
-    console.log(`[prorouter] Memory RSS=${Math.round(m.rss / 1048576)}MB heapUsed=${Math.round(m.heapUsed / 1048576)}MB ext=${Math.round(m.external / 1048576)}MB`);
-  }
-
   const app = await buildApp();
   await app.listen({ port: env.apiPort, host: "0.0.0.0" });
   console.log(`[prorouter] API listening on http://0.0.0.0:${env.apiPort}`);
+
+  // Seed in background AFTER binding port so Render never hits port-scan timeout.
+  // Skip full re-seed when catalog is already populated (saves thousands of SQL ops
+  // per restart on metered PostgreSQL plans like Prisma Postgres 200K ops/month).
+  void (async () => {
+    try {
+      const db = await getDb();
+      const forceSeed = process.env.FORCE_SEED === "true";
+      let shouldSeed = forceSeed;
+      if (!shouldSeed) {
+        const [{ count }] = await db.select({ count: sql<number>`count(*)::int` }).from(models);
+        shouldSeed = Number(count ?? 0) === 0;
+        if (!shouldSeed) {
+          console.log(`[prorouter] Catalog already populated (${count} models); skipping startup seed to conserve SQL ops.`);
+        }
+      }
+      if (shouldSeed) {
+        await seedDatabase(false);
+        console.log("[prorouter] Catalog seeded successfully.");
+      }
+    } catch (e: any) {
+      const msg = e?.cause?.message || e?.message || String(e);
+      console.warn("[prorouter] Seed notice:", msg);
+    } finally {
+      if (typeof (globalThis as { gc?: () => void }).gc === "function") {
+        (globalThis as { gc: () => void }).gc();
+      }
+      const m = process.memoryUsage();
+      console.log(`[prorouter] Memory RSS=${Math.round(m.rss / 1048576)}MB heapUsed=${Math.round(m.heapUsed / 1048576)}MB ext=${Math.round(m.external / 1048576)}MB`);
+    }
+  })();
 
   const shutdown = async (signal: string) => {
     if (shuttingDown) return;
