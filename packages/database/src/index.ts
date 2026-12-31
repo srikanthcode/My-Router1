@@ -116,8 +116,17 @@ export async function getDb(): Promise<Database> {
     console.log(`[prorouter] Database engine: PostgreSQL (host=${host})`);
     const ssl = buildPgSslConfig(env.databaseUrl);
     const poolMax = Math.max(1, Number(process.env.PG_POOL_MAX) || 15);
+    // Normalize sslmode=prefer|require|verify-ca -> verify-full (when uselibpqcompat is not set)
+    // to preserve current strict TLS behavior and silence pg-connection-string deprecation warnings.
+    let connectionString = env.databaseUrl;
+    if (!/uselibpqcompat=/i.test(connectionString)) {
+      connectionString = connectionString.replace(
+        /([?&]sslmode=)(?:prefer|require|verify-ca)(?=&|$)/i,
+        "$1verify-full",
+      );
+    }
     pool = new Pool({
-      connectionString: env.databaseUrl,
+      connectionString,
       max: poolMax,
       connectionTimeoutMillis: 10_000,
       idleTimeoutMillis: 30_000,
