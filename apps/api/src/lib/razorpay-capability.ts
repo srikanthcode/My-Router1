@@ -114,9 +114,16 @@ export async function getRazorpayCapability(
         }
         return result;
       }
-      const data = (await res.json()) as { international?: unknown };
+      const data = (await res.json()) as {
+        international?: unknown;
+        ach?: unknown;
+        intl_bank_transfer?: unknown;
+      };
       const result: RazorpayCapabilityResult = {
-        usdCheckoutSupported: hasEnabledInternationalFlag(data?.international),
+        usdCheckoutSupported:
+          hasEnabledInternationalFlag(data?.international) ||
+          hasEnabledInternationalFlag(data?.ach) ||
+          hasEnabledInternationalFlag(data?.intl_bank_transfer),
         mode,
         source: "razorpay_methods",
       };
