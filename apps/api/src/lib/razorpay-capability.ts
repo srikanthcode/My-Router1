@@ -118,12 +118,37 @@ export async function getRazorpayCapability(
         international?: unknown;
         ach?: unknown;
         intl_bank_transfer?: unknown;
+        apple_pay_provider?: { is_apple_pay_enabled?: boolean };
       };
+      let supported =
+        hasEnabledInternationalFlag(data?.international) ||
+        hasEnabledInternationalFlag(data?.ach) ||
+        hasEnabledInternationalFlag(data?.intl_bank_transfer) ||
+        Boolean(data?.apple_pay_provider?.is_apple_pay_enabled);
+
+      // Razorpay may omit `international` on /v1/methods even when multi-currency USD
+      // orders are LIVE. Fall back to a direct authenticated USD order check if secret is present.
+      const keySecret = process.env.RAZORPAY_KEY_SECRET?.trim() || env.razorpayKeySecret;
+      if (!supported && keySecret && !options.fetchImpl) {
+        try {
+          const auth = Buffer.from(`${keyId}:${keySecret}`).toString("base64");
+          const orderRes = await fetchImpl("https://api.razorpay.com/v1/orders", {
+            method: "POST",
+            headers: {
+              Authorization: `Basic ${auth}`,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({ amount: 100, currency: "USD", receipt: "usd_cap_probe" }),
+            signal: AbortSignal.timeout(5_000),
+          });
+          supported = orderRes.ok;
+        } catch {
+          supported = false;
+        }
+      }
+
       const result: RazorpayCapabilityResult = {
-        usdCheckoutSupported:
-          hasEnabledInternationalFlag(data?.international) ||
-          hasEnabledInternationalFlag(data?.ach) ||
-          hasEnabledInternationalFlag(data?.intl_bank_transfer),
+        usdCheckoutSupported: supported,
         mode,
         source: "razorpay_methods",
       };
