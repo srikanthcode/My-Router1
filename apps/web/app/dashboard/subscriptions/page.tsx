@@ -741,7 +741,9 @@ function SubscriptionsContent() {
             <div className="flex flex-wrap items-center gap-2">
               <Badge tone="accent">All-Access Pass</Badge>
               <span className="text-sm font-semibold text-fg">
-                All ProRouter AI Models — ₹105 for 5 Days Unlimited
+                {currency === "USD"
+                  ? "All ProRouter AI Models — $5 for 5 Days Unlimited"
+                  : "All ProRouter AI Models — ₹105 for 5 Days Unlimited"}
               </span>
             </div>
             <p className="max-w-2xl text-mut">
@@ -751,7 +753,7 @@ function SubscriptionsContent() {
           <div className="flex flex-wrap items-center gap-2">
             {currency === "USD" ? (
               <Button size="sm" onClick={() => setCurrency("INR")}>
-                Switch to INR to Claim ₹105 Pass
+                $5 USD (Switch to INR · ₹105 to pay)
               </Button>
             ) : (
               <Button
@@ -797,18 +799,20 @@ function SubscriptionsContent() {
             <div className="flex flex-wrap items-center gap-2">
               <Badge tone="accent">Launch Offer</Badge>
               <span className="text-sm font-semibold text-fg">
-                deepseek-v4.1-flash-1214-free — ₹50 for this month
+                {currency === "USD"
+                  ? "deepseek-v4.1-flash-1214-free — $1 for this month"
+                  : "deepseek-v4.1-flash-1214-free — ₹50 for this month"}
               </span>
             </div>
             <p className="max-w-2xl text-mut">
               Activate 30-day unlimited monthly access to <span className="font-mono text-fg">deepseek-v4.1-flash-1214-free</span>{" "}
-              (1M context, tool calling, reasoning, streaming) for a one-time ₹50 Razorpay payment under standard fair-use guardrails (60 RPM, 8 concurrent streams).
+              (1M context, tool calling, reasoning, streaming) for a one-time {currency === "USD" ? "$1" : "₹50"} payment under standard fair-use guardrails (60 RPM, 8 concurrent streams).
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             {currency === "USD" ? (
               <Button size="sm" onClick={() => setCurrency("INR")}>
-                Switch to INR to Claim ₹50 Offer
+                $1 USD (Switch to INR · ₹50 to pay)
               </Button>
             ) : (
               <Button

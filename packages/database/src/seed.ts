@@ -127,7 +127,7 @@ export async function seedDatabase(closeAtEnd = false): Promise<void> {
     { key: "DAILY_FREE_ELIGIBLE_MODELS", value: ["deepseek-v4.1-flash", "qwen3.8-27b"], description: "Two configurable canonical models included in the Free 1M tokens/day allowance" },
     { key: "DAILY_QUOTA_TIMEZONE", value: "Asia/Kolkata", description: "Default daily quota reset timezone (Asia/Kolkata IST)" },
     { key: "PRO_UNLIMITED_PRICE_PAISE", value: 10500, description: "5-Day Unlimited Pass price in INR paise (₹105 = 10500)" },
-    { key: "PRO_UNLIMITED_PRICE_USD_CENTS", value: 100, description: "15-Day Unlimited Pass price in USD cents ($1.00 = 100)" },
+    { key: "PRO_UNLIMITED_PRICE_USD_CENTS", value: 500, description: "5-Day Unlimited Pass price in USD cents ($5.00 = 500)" },
     { key: "PRO_UNLIMITED_DURATION_DAYS", value: 15, description: "15-Day Unlimited Pass active duration in days (one-time, non-recurring)" },
     { key: "PRO_UNLIMITED_ELIGIBLE_MODELS", value: ["deepseek-v4.1-flash", "qwen3.8-27b"], description: "Two designated canonical models eligible for the 15-Day Unlimited Pass" },
     { key: "PRO_FAIR_USE_RPM", value: 60, description: "Default high-tier fair-use requests per minute" },
