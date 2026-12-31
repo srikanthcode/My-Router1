@@ -667,6 +667,32 @@ export async function releaseSubscriptionAllowance(params: {
     .catch(() => {});
 }
 
+const DAILY_TOKENS_CACHE_TTL_MS = 20_000;
+const QUOTA_TZ_CACHE_TTL_MS = 300_000;
+const dailyTokensCache = new Map<string, { tokens: number; expiresAt: number }>();
+let cachedQuotaTimezone: { value: string; expiresAt: number } | null = null;
+
+async function getCachedDailyQuotaTimezone(): Promise<string> {
+  const now = Date.now();
+  if (cachedQuotaTimezone && cachedQuotaTimezone.expiresAt > now) {
+    return cachedQuotaTimezone.value;
+  }
+  const tz = await getDailyQuotaTimezone().catch(() => DAILY_QUOTA_TIMEZONE);
+  cachedQuotaTimezone = { value: tz, expiresAt: now + QUOTA_TZ_CACHE_TTL_MS };
+  return tz;
+}
+
+export function bumpProDailyTokensCache(userId: string, tokensUsed: number): void {
+  if (!tokensUsed || tokensUsed <= 0) return;
+  const prefix = `${userId}:`;
+  const now = Date.now();
+  for (const [k, v] of dailyTokensCache) {
+    if (k.startsWith(prefix) && v.expiresAt > now) {
+      v.tokens += tokensUsed;
+    }
+  }
+}
+
 export async function checkProFairUse(params: {
   userId: string;
   fairUse: ProFairUsePolicy;
@@ -689,18 +715,36 @@ export async function checkProFairUse(params: {
     );
   }
 
-  const db = await getDb();
-  const timezone = await getDailyQuotaTimezone().catch(() => DAILY_QUOTA_TIMEZONE);
+  const timezone = await getCachedDailyQuotaTimezone();
   const startOfTzDay = getStartOfDayForTimezone(timezone);
+  const cacheKey = `${params.userId}:${startOfTzDay.toISOString()}`;
+  const now = Date.now();
+  const cached = dailyTokensCache.get(cacheKey);
+  let dailyTokensUsed: number;
 
-  const agg = await db
-    .select({
-      tokens: sql<number>`coalesce(sum(${requests.totalTokens}), 0)::int`,
-    })
-    .from(requests)
-    .where(and(eq(requests.userId, params.userId), sql`${requests.createdAt} >= ${startOfTzDay}`));
+  if (cached && cached.expiresAt > now) {
+    dailyTokensUsed = cached.tokens;
+  } else {
+    const db = await getDb();
+    const agg = await db
+      .select({
+        tokens: sql<number>`coalesce(sum(${requests.totalTokens}), 0)::int`,
+      })
+      .from(requests)
+      .where(and(eq(requests.userId, params.userId), sql`${requests.createdAt} >= ${startOfTzDay}`));
 
-  const dailyTokensUsed = Number(agg[0]?.tokens ?? 0);
+    dailyTokensUsed = Number(agg[0]?.tokens ?? 0);
+    if (dailyTokensCache.size > 10_000) {
+      for (const [k, v] of dailyTokensCache) {
+        if (v.expiresAt <= now) dailyTokensCache.delete(k);
+      }
+    }
+    dailyTokensCache.set(cacheKey, {
+      tokens: dailyTokensUsed,
+      expiresAt: now + DAILY_TOKENS_CACHE_TTL_MS,
+    });
+  }
+
   const softCap = params.fairUse.dailySoftTokenCap;
   const hardAntiAbuseCap = softCap * 2;
 

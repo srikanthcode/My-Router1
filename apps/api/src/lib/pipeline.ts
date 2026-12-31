@@ -317,9 +317,17 @@ export interface ModelContext {
   canonicalModelId?: string | null;
 }
 
+const MODEL_CONTEXT_CACHE_TTL_MS = 30_000;
+const modelContextCache = new Map<string, { value: ModelContext | null; expiresAt: number }>();
+
 export async function loadModelContext(slug: string): Promise<ModelContext | null> {
-  const db = await getDb();
   const lowerSlug = slug.toLowerCase();
+  const now = Date.now();
+  const cached = modelContextCache.get(lowerSlug);
+  if (cached && cached.expiresAt > now) {
+    return cached.value;
+  }
+  const db = await getDb();
   const rows = await db.select({ model: models, pricing: modelPricing, tier: pricingTiers, caps: modelCapabilities, limits: modelLimits }).from(models)
     .leftJoin(modelPricing, eq(modelPricing.modelId, models.id))
     .leftJoin(pricingTiers, eq(pricingTiers.slug, models.pricingTier))
@@ -354,7 +362,7 @@ export async function loadModelContext(slug: string): Promise<ModelContext | nul
           : resolvedInr.outputPerMillion;
       const cachedPaise = resolvedInr.cachedInputPerMillion ?? 0;
 
-      return {
+      const ctx: ModelContext = {
         model: {
           id: `profile-${profile.id}`,
           slug: profile.id,
@@ -409,11 +417,14 @@ export async function loadModelContext(slug: string): Promise<ModelContext | nul
         pricingStatus: profile.pricingStatus ?? "approved",
         canonicalModelId: profile.canonicalModelId ?? profile.id,
       };
+      modelContextCache.set(lowerSlug, { value: ctx, expiresAt: Date.now() + MODEL_CONTEXT_CACHE_TTL_MS });
+      return ctx;
     }
     // Unknown models are rejected rather than silently routed to another model.
+    modelContextCache.set(lowerSlug, { value: null, expiresAt: Date.now() + 10_000 });
     return null;
   }
-  return {
+  const ctx: ModelContext = {
     model: r.model,
     pricing: r.pricing,
     tier: r.tier,
@@ -422,14 +433,28 @@ export async function loadModelContext(slug: string): Promise<ModelContext | nul
     pricingStatus: (r.model as any).pricingStatus ?? "approved",
     canonicalModelId: (r.model as any).canonicalModelId ?? r.model.slug,
   };
+  modelContextCache.set(lowerSlug, { value: ctx, expiresAt: Date.now() + MODEL_CONTEXT_CACHE_TTL_MS });
+  return ctx;
 }
 
-/** Hydrate routing candidates for a model from DB + latest health. */
+const HYDRATE_CACHE_TTL_MS = 15_000;
+const hydrateCandidatesCache = new Map<string, { value: RouteCandidate[]; expiresAt: number }>();
+
+/** Hydrate routing candidates for a model from DB + latest health (short-TTL cached for 60 RPM bursts). */
 export async function hydrateCandidates(
   modelId: string,
   forcedProvider?: string,
   requirements?: { tools?: boolean; reasoning?: boolean; vision?: boolean }
 ): Promise<RouteCandidate[]> {
+  const cacheKey = `${modelId}|${forcedProvider ?? ""}|${requirements?.tools ? 1 : 0}|${requirements?.reasoning ? 1 : 0}|${requirements?.vision ? 1 : 0}`;
+  const now = Date.now();
+  const cached = hydrateCandidatesCache.get(cacheKey);
+  if (cached && cached.expiresAt > now) {
+    return cached.value.map((c) => {
+      const healthy = ProviderHealthMonitor.isAvailable(c.providerSlug);
+      return c.health ? { ...c, health: { ...c.health, available: healthy && c.health.available } } : { ...c };
+    });
+  }
   const db = await getDb();
   const linkRows = await db.select({ link: modelProviders, provider: providers }).from(modelProviders)
     .innerJoin(providers, eq(providers.id, modelProviders.providerId))
@@ -498,7 +523,10 @@ export async function hydrateCandidates(
           isFree: profile.isFree,
         });
       }
-      if (dynamicCandidates.length > 0) return dynamicCandidates;
+      if (dynamicCandidates.length > 0) {
+        hydrateCandidatesCache.set(cacheKey, { value: dynamicCandidates, expiresAt: Date.now() + HYDRATE_CACHE_TTL_MS });
+        return dynamicCandidates;
+      }
     }
   }
 
@@ -513,7 +541,7 @@ export async function hydrateCandidates(
     return true;
   });
 
-  return eligibleLinkRows
+  const hydrated = eligibleLinkRows
     .map((l) => {
       const h = latestHealth.get(l.provider.id);
       return {
@@ -535,6 +563,13 @@ export async function hydrateCandidates(
         isFree: model?.isFree ?? false,
       } satisfies RouteCandidate;
     });
+  if (hydrateCandidatesCache.size > 5_000) {
+    for (const [k, v] of hydrateCandidatesCache) {
+      if (v.expiresAt <= Date.now()) hydrateCandidatesCache.delete(k);
+    }
+  }
+  hydrateCandidatesCache.set(cacheKey, { value: hydrated, expiresAt: Date.now() + HYDRATE_CACHE_TTL_MS });
+  return hydrated;
 }
 
 // ── ProRouter Gateway Key Pool (Loaded securely from process.env) ──
@@ -710,31 +745,65 @@ function isHostUnreachableError(pErr: ProviderError): boolean {
   );
 }
 
-/** Get ordered candidate key pool for in-request rotation and retries. */
-export async function getCandidateKeyPool(candidate: RouteCandidate): Promise<string[]> {
-  const keys: string[] = [];
+const PROVIDER_CACHE_TTL_MS = 60_000;
+const providerRowCache = new Map<string, { value: typeof providers.$inferSelect; expiresAt: number }>();
+const decryptedCredsCache = new Map<string, { keys: string[]; expiresAt: number }>();
 
+async function getDecryptedDbCredentials(providerId: string): Promise<string[]> {
+  const now = Date.now();
+  const cached = decryptedCredsCache.get(providerId);
+  if (cached && cached.expiresAt > now) {
+    return cached.keys;
+  }
+  const out: string[] = [];
   try {
     const db = await getDb();
     const creds = await db
       .select()
       .from(providerCredentials)
-      .where(and(eq(providerCredentials.providerId, candidate.providerId), eq(providerCredentials.active, true)));
-    if (creds.length > 0) {
-      const start = (credentialCursor.get(candidate.providerId) ?? 0) % creds.length;
-      credentialCursor.set(candidate.providerId, start + 1);
-      for (let offset = 0; offset < creds.length; offset++) {
-        const cred = creds[(start + offset) % creds.length];
-        try {
-          const decrypted = decryptSecret(cred.ciphertext, cred.iv, cred.authTag ?? "");
-          if (decrypted && !keys.includes(decrypted)) keys.push(decrypted);
-        } catch {
-          // ignore decrypt failure
-        }
+      .where(and(eq(providerCredentials.providerId, providerId), eq(providerCredentials.active, true)));
+    for (const cred of creds) {
+      try {
+        const decrypted = decryptSecret(cred.ciphertext, cred.iv, cred.authTag ?? "");
+        if (decrypted && !out.includes(decrypted)) out.push(decrypted);
+      } catch {
+        // ignore decrypt failure
       }
     }
+    decryptedCredsCache.set(providerId, { keys: out, expiresAt: now + PROVIDER_CACHE_TTL_MS });
   } catch {
     // db fallback
+  }
+  return out;
+}
+
+async function getCachedProviderRow(providerId: string): Promise<typeof providers.$inferSelect | undefined> {
+  const now = Date.now();
+  const cached = providerRowCache.get(providerId);
+  if (cached && cached.expiresAt > now) {
+    return cached.value;
+  }
+  const db = await getDb();
+  const providerRows = await db.select().from(providers).where(eq(providers.id, providerId));
+  const provider = providerRows[0];
+  if (provider) {
+    providerRowCache.set(providerId, { value: provider, expiresAt: now + PROVIDER_CACHE_TTL_MS });
+  }
+  return provider;
+}
+
+/** Get ordered candidate key pool for in-request rotation and retries. */
+export async function getCandidateKeyPool(candidate: RouteCandidate): Promise<string[]> {
+  const keys: string[] = [];
+
+  const dbCreds = await getDecryptedDbCredentials(candidate.providerId);
+  if (dbCreds.length > 0) {
+    const start = (credentialCursor.get(candidate.providerId) ?? 0) % dbCreds.length;
+    credentialCursor.set(candidate.providerId, start + 1);
+    for (let offset = 0; offset < dbCreds.length; offset++) {
+      const k = dbCreds[(start + offset) % dbCreds.length]!;
+      if (!keys.includes(k)) keys.push(k);
+    }
   }
 
   let envPool: string[] = [];
@@ -865,26 +934,16 @@ function nextPoolIndex(slug: string, len: number): number {
 
 /** Build an adapter with decrypted credentials (secrets never leave the server). */
 export async function getAdapter(candidate: RouteCandidate, apiKeyOverride?: string): Promise<ProviderAdapter> {
-  const db = await getDb();
-  const providerRows = await db.select().from(providers).where(eq(providers.id, candidate.providerId));
-  const provider = providerRows[0];
+  const provider = await getCachedProviderRow(candidate.providerId);
   if (!provider) throw new ApiError("provider_unavailable", "Provider configuration missing.");
 
   let apiKey: string | undefined = apiKeyOverride;
   if (!apiKey) {
-    const creds = await db.select().from(providerCredentials).where(and(eq(providerCredentials.providerId, candidate.providerId), eq(providerCredentials.active, true)));
-    if (creds.length > 0) {
-      const start = (credentialCursor.get(candidate.providerId) ?? 0) % creds.length;
+    const dbCreds = await getDecryptedDbCredentials(candidate.providerId);
+    if (dbCreds.length > 0) {
+      const start = (credentialCursor.get(candidate.providerId) ?? 0) % dbCreds.length;
       credentialCursor.set(candidate.providerId, start + 1);
-      for (let offset = 0; offset < creds.length; offset++) {
-        const cred = creds[(start + offset) % creds.length];
-        try {
-          apiKey = decryptSecret(cred.ciphertext, cred.iv, cred.authTag ?? "");
-          if (apiKey) break;
-        } catch {
-          apiKey = undefined;
-        }
-      }
+      apiKey = dbCreds[start];
     }
 
     if (candidate.providerSlug === "prorouter-gateway") {

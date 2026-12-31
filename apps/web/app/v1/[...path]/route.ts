@@ -2109,10 +2109,10 @@ async function streamGateway(
               headers,
               body: JSON.stringify(buildUpstreamOpenAiBody(payload, effectiveMessages, rescueModel, true)),
             },
-            20_000,
+            10_000,
             clientSignal,
           );
-          if (await forwardOpenAiStream(rescueRes, rescueModel, 15_000, pool.tag)) {
+          if (await forwardOpenAiStream(rescueRes, rescueModel, 12_000, pool.tag)) {
             return;
           }
         } catch { }
@@ -3396,7 +3396,7 @@ export async function handleV1(req: NextRequest, rawPath: string[]) {
                 headers,
                 body: JSON.stringify(buildUpstreamOpenAiBody(payload, dispatchMessages, rescueModel, false)),
               },
-              20_000,
+              12_000,
               req.signal,
             );
             if (rescueRes.ok) {
