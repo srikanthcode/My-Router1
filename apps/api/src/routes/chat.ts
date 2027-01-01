@@ -72,12 +72,22 @@ export async function chatRoutes(app: FastifyInstance) {
   // Do not return a hard-coded five-model list here: coding clients call this
   // endpoint to populate their model selector. Returning an incomplete list
   // made configured models appear unavailable, while the old detail endpoint
+  // Expose ProRouter-branded IDs in /v1/models so coding agents see the exact IDs shown on the UI.
+  // Legacy slugs remain accepted via MODEL_ALIASES in pipeline.ts.
+  const PUBLIC_V1_MODEL_IDS: Record<string, string> = {
+    "deepseek-v4.1-flash-1214-batch-free": "prorouter/deepseek-v4.1-flash-1214-batch:free",
+    "deepseek-v4.1-flash-1214-flex-free": "prorouter/deepseek-v4.1-flash-1214-flex:free",
+    "muse-ember-1.1-free": "prorouter/muse-ember-1.1:free",
+  };
+
   // misleadingly returned Pro Router Nova for every unknown model ID.
   app.get("/v1/models", async (_request, reply) => {
     const catalog = await listModels({ limit: 1000, sort: "popularity" });
     const data = catalog.items.map((model) => {
       const caps = model.capabilities;
       const toolCalling = Boolean(caps?.toolCalls);
+      const publicId = PUBLIC_V1_MODEL_IDS[model.slug] ?? model.slug;
+      const isBranded = Boolean(PUBLIC_V1_MODEL_IDS[model.slug]);
       const supportedParams = [
         ...(toolCalling ? ["tools", "tool_choice", "parallel_tool_calls"] : []),
         "temperature",
@@ -88,10 +98,10 @@ export async function chatRoutes(app: FastifyInstance) {
         "response_format",
       ];
       return {
-        id: model.slug,
+        id: publicId,
         object: "model" as const,
         created: Math.floor(new Date(model.createdAt).getTime() / 1000) || Math.floor(Date.now() / 1000),
-        owned_by: model.providerSlug || "prorouter",
+        owned_by: isBranded ? "prorouter" : (model.providerSlug || "prorouter"),
         name: model.name,
         context_window: model.contextWindow || 128000,
         context_length: model.contextWindow || 128000,
@@ -107,6 +117,12 @@ export async function chatRoutes(app: FastifyInstance) {
           structured_outputs: Boolean(caps?.structuredOutputs),
         },
       };
+    });
+    // Pin the 3 flagship ProRouter-branded unlimited models to the top for coding agents.
+    data.sort((a, b) => {
+      const aPin = a.id.startsWith("prorouter/") ? 0 : 1;
+      const bPin = b.id.startsWith("prorouter/") ? 0 : 1;
+      return aPin - bPin;
     });
     reply.header("Access-Control-Allow-Origin", "*");
     return reply.send({ object: "list", data });
