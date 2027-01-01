@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Eye, EyeOff, TriangleAlert, ShieldCheck } from "lucide-react";
 import { api, ApiError } from "@/lib/api";
 import { Button, IconButton, Input, useToast } from "./ui";
@@ -44,6 +44,32 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [googleHref, setGoogleHref] = useState("/api/auth/google");
+
+  useEffect(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const rawNext = params.get("next") || "";
+      if (rawNext.startsWith("/") && !rawNext.startsWith("//")) {
+        setGoogleHref(`/api/auth/google?next=${encodeURIComponent(rawNext)}`);
+      }
+      const errCode = params.get("error");
+      if (errCode) {
+        const msgMap: Record<string, string> = {
+          google_not_configured: "Google sign-in is not configured yet on this server.",
+          google_cancelled: "Google sign-in was cancelled. Please try again.",
+          google_state_mismatch: "Security check expired. Please click Continue with Google again.",
+          google_token_failed: "Could not complete Google authentication. Please try again.",
+          google_profile_failed: "Could not load your Google profile. Please try again.",
+          google_email_unverified: "Your Google email address must be verified to sign in.",
+          account_suspended: "This account has been suspended. Contact support.",
+        };
+        setError(msgMap[errCode] || "Sign-in failed. Please try again.");
+      }
+    } catch {
+      /* ignore */
+    }
+  }, []);
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -107,7 +133,27 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
             </div>
           )}
 
-          <form onSubmit={submit} className="mt-5 space-y-4">
+          <div className="mt-5">
+            <a
+              href={googleHref}
+              className="flex w-full items-center justify-center gap-2.5 rounded-lg border border-line bg-bg px-4 py-2.5 text-[13px] font-medium text-fg transition-colors hover:border-line-hi hover:bg-panel-hi"
+            >
+              <svg className="size-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                <path fill="#4285F4" d="M23.745 12.27c0-.79-.07-1.54-.19-2.27h-11.3v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82Z" />
+                <path fill="#34A853" d="M12.255 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96h-3.98v3.09C3.515 21.3 7.565 24 12.255 24Z" />
+                <path fill="#FBBC05" d="M5.525 14.29c-.25-.72-.38-1.49-.38-2.29s.14-1.57.38-2.29V6.62h-3.98a11.86 11.86 0 0 0 0 10.76l3.98-3.09Z" />
+                <path fill="#EA4335" d="M12.255 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C18.205 1.19 15.495 0 12.255 0c-4.69 0-8.74 2.7-10.71 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96Z" />
+              </svg>
+              <span>Continue with Google</span>
+            </a>
+            <div className="my-4 flex items-center gap-3 text-[11px] uppercase tracking-wider text-mut">
+              <div className="h-px flex-1 bg-line" />
+              <span>or</span>
+              <div className="h-px flex-1 bg-line" />
+            </div>
+          </div>
+
+          <form onSubmit={submit} className="space-y-4">
             {mode === "signup" && <Input label="Name" placeholder="Your Name" value={name} onChange={(e) => setName(e.target.value)} autoComplete="name" />}
             <Input
               label={mode === "signup" ? "Google Gmail ID" : "Email"}

@@ -1,4 +1,5 @@
 import type { FastifyInstance } from "fastify";
+import { randomBytes, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import { and, eq, or } from "drizzle-orm";
 import { getDb, users, wallets, notifications, auditLogs, plans, subscriptions } from "@pro/database";
@@ -280,4 +281,204 @@ export async function authRoutes(app: FastifyInstance) {
     await db.insert(auditLogs).values({ actorUserId: user.id, action: "auth.password_changed", targetType: "user", targetId: user.id, ip: request.ip || "unknown" });
     return reply.send({ ok: true });
   });
+
+  // ── Google OAuth 2.0 (proxied same-origin via /api/auth/google*) ──────────
+  const getGoogleOAuthConfig = () => {
+    const clientId = (process.env.GOOGLE_CLIENT_ID || "").trim();
+    const clientSecret = (process.env.GOOGLE_CLIENT_SECRET || "").trim();
+    const appOrigin = (env.isProd ? "https://www.prorouter.in" : env.webBaseUrl || "http://localhost:3000").replace(/\/+$/, "");
+    const redirectUri = (process.env.GOOGLE_OAUTH_REDIRECT_URI || `${appOrigin}/api/auth/google/callback`).trim();
+    return { clientId, clientSecret, appOrigin, redirectUri };
+  };
+
+  const sanitizeNextPath = (raw: unknown): string => {
+    if (typeof raw !== "string") return "/dashboard";
+    const trimmed = raw.trim();
+    if (trimmed.startsWith("/") && !trimmed.startsWith("//") && !trimmed.startsWith("/\\")) {
+      return trimmed;
+    }
+    return "/dashboard";
+  };
+
+  const startGoogleOAuth = async (request: any, reply: any) => {
+    const { clientId, clientSecret, appOrigin, redirectUri } = getGoogleOAuthConfig();
+    if (!clientId || !clientSecret) {
+      return reply.redirect(`${appOrigin}/login?error=google_not_configured`);
+    }
+    const state = randomBytes(24).toString("base64url");
+    const nextPath = sanitizeNextPath((request.query as { next?: string } | undefined)?.next);
+    const cookieOpts = {
+      path: "/",
+      httpOnly: true,
+      sameSite: "lax" as const,
+      secure: env.isProd,
+      maxAge: 600,
+    };
+    reply.setCookie("pr_oauth_state", state, cookieOpts);
+    reply.setCookie("pr_oauth_next", nextPath, cookieOpts);
+
+    const params = new URLSearchParams({
+      client_id: clientId,
+      redirect_uri: redirectUri,
+      response_type: "code",
+      scope: "openid email profile",
+      state,
+      prompt: "select_account",
+    });
+    return reply.redirect(`https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`);
+  };
+
+  const callbackGoogleOAuth = async (request: any, reply: any) => {
+    const { clientId, clientSecret, appOrigin, redirectUri } = getGoogleOAuthConfig();
+    const clearOauthCookies = () => {
+      reply.clearCookie("pr_oauth_state", { path: "/" });
+      reply.clearCookie("pr_oauth_next", { path: "/" });
+    };
+
+    const query = (request.query || {}) as { code?: string; state?: string; error?: string };
+    const nextPath = sanitizeNextPath(request.cookies?.pr_oauth_next);
+
+    if (query.error || !query.code || !query.state) {
+      clearOauthCookies();
+      return reply.redirect(`${appOrigin}/login?error=google_cancelled`);
+    }
+
+    const expectedState = String(request.cookies?.pr_oauth_state || "");
+    const gotBuf = Buffer.from(String(query.state), "utf8");
+    const expBuf = Buffer.from(expectedState, "utf8");
+    if (!expectedState || gotBuf.length !== expBuf.length || !timingSafeEqual(gotBuf, expBuf)) {
+      clearOauthCookies();
+      return reply.redirect(`${appOrigin}/login?error=google_state_mismatch`);
+    }
+
+    if (!clientId || !clientSecret) {
+      clearOauthCookies();
+      return reply.redirect(`${appOrigin}/login?error=google_not_configured`);
+    }
+
+    let tokenData: { access_token?: string };
+    try {
+      const tokenRes = await fetch("https://oauth2.googleapis.com/token", {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({
+          code: query.code,
+          client_id: clientId,
+          client_secret: clientSecret,
+          redirect_uri: redirectUri,
+          grant_type: "authorization_code",
+        }),
+      });
+      if (!tokenRes.ok) {
+        clearOauthCookies();
+        return reply.redirect(`${appOrigin}/login?error=google_token_failed`);
+      }
+      tokenData = (await tokenRes.json()) as { access_token?: string };
+    } catch {
+      clearOauthCookies();
+      return reply.redirect(`${appOrigin}/login?error=google_token_failed`);
+    }
+
+    if (!tokenData.access_token) {
+      clearOauthCookies();
+      return reply.redirect(`${appOrigin}/login?error=google_token_failed`);
+    }
+
+    let profile: { email?: string; email_verified?: boolean; name?: string };
+    try {
+      const userRes = await fetch("https://openidconnect.googleapis.com/v1/userinfo", {
+        headers: { Authorization: `Bearer ${tokenData.access_token}` },
+      });
+      if (!userRes.ok) {
+        clearOauthCookies();
+        return reply.redirect(`${appOrigin}/login?error=google_profile_failed`);
+      }
+      profile = (await userRes.json()) as { email?: string; email_verified?: boolean; name?: string };
+    } catch {
+      clearOauthCookies();
+      return reply.redirect(`${appOrigin}/login?error=google_profile_failed`);
+    }
+
+    const email = (profile.email || "").toLowerCase().trim();
+    if (!email || profile.email_verified !== true) {
+      clearOauthCookies();
+      return reply.redirect(`${appOrigin}/login?error=google_email_unverified`);
+    }
+
+    const canonical = canonicalizeEmail(email);
+    const db = await getDb();
+    const ip = request.ip || "unknown";
+
+    const existingRows = await db
+      .select()
+      .from(users)
+      .where(or(eq(users.email, email), eq(users.canonicalEmail, canonical)))
+      .limit(2);
+    let user = existingRows.find((u) => u.email === email) ?? existingRows[0];
+
+    if (!user) {
+      const randomPassword = randomBytes(32).toString("base64url");
+      const inserted = await db
+        .insert(users)
+        .values({
+          email,
+          canonicalEmail: canonical,
+          passwordHash: await hashPassword(randomPassword),
+          name: (profile.name || "").slice(0, 80),
+          emailVerified: true,
+        })
+        .returning();
+      user = inserted[0]!;
+      await db.insert(wallets).values({ userId: user.id, balancePaise: 0 }).onConflictDoNothing({ target: wallets.userId });
+      const freePlan = (await db.select().from(plans).where(eq(plans.slug, "free")))[0];
+      if (freePlan) {
+        await db.insert(subscriptions).values({ userId: user.id, planId: freePlan.id, status: "active" }).onConflictDoNothing();
+      }
+      await db.insert(notifications).values({
+        userId: user.id,
+        type: "welcome",
+        title: "Welcome to ProRouter",
+        body: "One API. Every Model. Create an API key to start building.",
+        href: "/dashboard/keys",
+      });
+      await db.insert(auditLogs).values({
+        actorUserId: user.id,
+        action: "auth.google_register",
+        targetType: "user",
+        targetId: user.id,
+        ip,
+      });
+      await getOrCreateReferralProfile(user.id).catch(() => null);
+      const refCode = await extractValidReferralCookieCode(request).catch(() => null);
+      if (refCode) {
+        await attachReferralAttribution({ newUserId: user.id, newUserEmail: user.email, referralCode: refCode }).catch(() => null);
+        clearReferralCookie(reply);
+      }
+    } else if (user.status === "suspended") {
+      clearOauthCookies();
+      return reply.redirect(`${appOrigin}/login?error=account_suspended`);
+    } else if (!user.emailVerified) {
+      await db.update(users).set({ emailVerified: true, updatedAt: new Date() }).where(eq(users.id, user.id)).catch(() => null);
+    }
+
+    const authed = { id: user.id, email: user.email, name: user.name, role: user.role, status: user.status };
+    clearOauthCookies();
+    await createSession(authed, reply, ip, request.headers["user-agent"]);
+    await db.insert(auditLogs).values({
+      actorUserId: user.id,
+      action: "auth.google_login",
+      targetType: "user",
+      targetId: user.id,
+      ip,
+    });
+    await awardPendingReferralOnSignIn(user.id).catch(() => null);
+    await maybeGrantPendingRecoveryPass(authed).catch(() => null);
+
+    return reply.redirect(`${appOrigin}${nextPath}`);
+  };
+
+  app.get("/auth/google", startGoogleOAuth);
+  app.get("/api/auth/google", startGoogleOAuth);
+  app.get("/auth/google/callback", callbackGoogleOAuth);
+  app.get("/api/auth/google/callback", callbackGoogleOAuth);
 }
