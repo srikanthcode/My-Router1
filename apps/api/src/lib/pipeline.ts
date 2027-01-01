@@ -995,7 +995,7 @@ export async function getAdapter(candidate: RouteCandidate, apiKeyOverride?: str
         .split(/[\s,;\n]+/)
         .map((k) => k.trim())
         .filter(Boolean);
-      apiKey = pool[0] || apiKey;
+      apiKey = (pool.length > 0 ? pool[nextPoolIndex("sybil", pool.length)] : undefined) || apiKey;
     } else if (candidate.providerSlug === "hackclub") {
       const pool = (process.env.PROVIDER_HACKCLUB_API_KEY || "")
         .split(/[\s,;\n]+/)
@@ -1037,25 +1037,25 @@ export async function getAdapter(candidate: RouteCandidate, apiKeyOverride?: str
         .split(/[\s,;\n]+/)
         .map((k) => k.trim())
         .filter(Boolean);
-      apiKey = pool[0] || apiKey;
+      apiKey = (pool.length > 0 ? pool[nextPoolIndex("freeai", pool.length)] : undefined) || apiKey;
     } else if (candidate.providerSlug === "inferdex") {
       const pool = (process.env.PROVIDER_INFERDEX_API_KEY || "")
         .split(/[\s,;\n]+/)
         .map((k) => k.trim())
         .filter(Boolean);
-      apiKey = pool[0] || apiKey;
+      apiKey = (pool.length > 0 ? pool[nextPoolIndex("inferdex", pool.length)] : undefined) || apiKey;
     } else if (candidate.providerSlug === "inferbase") {
       const pool = (process.env.PROVIDER_INFERBASE_API_KEY || "")
         .split(/[\s,;\n]+/)
         .map((k) => k.trim())
         .filter(Boolean);
-      apiKey = pool[0] || apiKey;
+      apiKey = (pool.length > 0 ? pool[nextPoolIndex("inferbase", pool.length)] : undefined) || apiKey;
     } else if (candidate.providerSlug === "freeaicom") {
       const pool = (process.env.PROVIDER_FREEAICOM_API_KEY || "")
         .split(/[\s,;\n]+/)
         .map((k) => k.trim())
         .filter(Boolean);
-      apiKey = pool[0] || apiKey;
+      apiKey = (pool.length > 0 ? pool[nextPoolIndex("freeaicom", pool.length)] : undefined) || apiKey;
     } else if (candidate.providerSlug === "nokeep") {
       const pool = (process.env.PROVIDER_NOKEEP_API_KEY || "")
         .split(/[\s,;\n]+/)
