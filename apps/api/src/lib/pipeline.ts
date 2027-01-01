@@ -39,8 +39,8 @@ export const MODEL_ALIASES: Record<string, string> = {
   "deepseek-ai/deepseek-v4.1-flash": "deepseek-v4.1-flash-1017",
   "deepseek/deepseek-v4.1-flash:free": "deepseek-v4.1-flash",
   "deepseek-v4.1-flash": "deepseek-v4.1-flash",
-  "deepseek-v4-pro-0813": "deepseek-v4-pro-0813",
-  "deepseek-v4-pro": "deepseek-v4-pro-0813",
+  "deepseek-v4-pro-0813": "deepseek-v4.1-flash-1214",
+  "deepseek-v4-pro": "deepseek-v4.1-flash-1214",
   "deepseek-v4": "deepseek-v4.1-flash-1017",
   "deepseek": "deepseek-v4.1-flash-1017",
 
@@ -419,6 +419,30 @@ export async function loadModelContext(slug: string): Promise<ModelContext | nul
       };
       modelContextCache.set(lowerSlug, { value: ctx, expiresAt: Date.now() + MODEL_CONTEXT_CACHE_TTL_MS });
       return ctx;
+    }
+    // Fallback alias lookup for catalog slugs not yet seeded in DB (e.g. Inferdex 7-day unlimited -free variants)
+    const CATALOG_DB_FALLBACKS: Record<string, { target: string; forceFree?: boolean }> = {
+      "deepseek-v4.1-flash-1214-batch-free": { target: "deepseek-v4.1-flash-1214-batch", forceFree: true },
+      "deepseek-v4.1-flash-1214-flex-free": { target: "deepseek-v4.1-flash-1214", forceFree: true },
+      "muse-ember-1.1-free": { target: "muse-ember-1.1", forceFree: true },
+      "deepseek-v4-pro": { target: "deepseek-v4.1-flash-1214" },
+      "deepseek-v4-pro-0813": { target: "deepseek-v4.1-flash-1214" },
+    };
+    const fb = CATALOG_DB_FALLBACKS[lowerSlug];
+    if (fb && fb.target.toLowerCase() !== lowerSlug) {
+      const fbCtx = await loadModelContext(fb.target);
+      if (fbCtx) {
+        const cloned: ModelContext = {
+          ...fbCtx,
+          model: {
+            ...fbCtx.model,
+            slug,
+            isFree: fb.forceFree ? true : fbCtx.model.isFree,
+          },
+        };
+        modelContextCache.set(lowerSlug, { value: cloned, expiresAt: Date.now() + MODEL_CONTEXT_CACHE_TTL_MS });
+        return cloned;
+      }
     }
     // Unknown models are rejected rather than silently routed to another model.
     modelContextCache.set(lowerSlug, { value: null, expiresAt: Date.now() + 10_000 });
