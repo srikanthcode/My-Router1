@@ -476,7 +476,7 @@ export async function hydrateCandidates(
   if (cached && cached.expiresAt > now) {
     return cached.value.map((c) => {
       const healthy = ProviderHealthMonitor.isAvailable(c.providerSlug);
-      return c.health ? { ...c, health: { ...c.health, available: healthy && c.health.available } } : { ...c };
+      return c.health ? { ...c, health: { ...c.health, available: healthy } } : { ...c };
     });
   }
   const db = await getDb();

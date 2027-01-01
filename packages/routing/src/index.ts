@@ -81,10 +81,10 @@ function isUsable(c: RouteCandidate): boolean {
   if (c.linkStatus === "disabled" || c.providerStatus === "disabled") return false;
   if (c.linkStatus === "degraded" || c.providerStatus === "degraded") return false;
   if (c.providerStatus === "unknown") return false;
-  if (c.health && !c.health.available) return false;
-  if (c.health) {
+  if (c.health && !c.health.available) {
     const age = Date.now() - new Date(c.health.checkedAt ?? 0).getTime();
-    if (age > HEALTHY_STALE_MS && !c.health.available) return false;
+    // Only block on a recent unhealthy check; stale failures allow half-open retry.
+    if (age <= HEALTHY_STALE_MS) return false;
   }
   return true;
 }
@@ -144,14 +144,28 @@ export function routeRequest(candidates: RouteCandidate[], opts: RouteOptions): 
     isUsable(candidate) && (!opts.requiresTools || candidate.capabilities?.includes("tool_calls") === true),
   );
   trace.push(`usable=${usable.length}`);
-  if (usable.length === 0) return null;
 
-  const budgeted = usable.filter(
+  // Half-open recovery: never lock out unlimited users with "All providers unhealthy"
+  // when non-disabled candidates exist. Allow them to be attempted so multi-key rotation
+  // and the verified rescue failover pool can still serve the request.
+  const activePool = usable.length > 0
+    ? usable
+    : candidates.filter((candidate) =>
+        candidate.providerStatus !== "disabled" &&
+        candidate.linkStatus !== "disabled" &&
+        (!opts.requiresTools || candidate.capabilities?.includes("tool_calls") === true),
+      );
+  if (usable.length === 0 && activePool.length > 0) {
+    trace.push(`half_open_recovery=${activePool.length}`);
+  }
+  if (activePool.length === 0) return null;
+
+  const budgeted = activePool.filter(
     (c) => opts.maxInputCostPerMillion === undefined || c.isFree || c.inputPerMillion <= opts.maxInputCostPerMillion,
   );
   trace.push(`within_budget=${budgeted.length}`);
 
-  const pool = budgeted.length > 0 ? budgeted : usable;
+  const pool = budgeted.length > 0 ? budgeted : activePool;
 
   const scored = pool
     .map((c) => score(c, opts))
